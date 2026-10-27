@@ -5,7 +5,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const NOTE_SVG = `<svg class="ph" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
+const NOTE_SVG = `<span class="ph alt-ico">🎃</span><svg class="ph def-ico" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
@@ -241,7 +241,7 @@ function renderDetail() {
   </aside>
   <section class="d-right">
     <div class="d-tools">
-      <button class="btn ghost" data-act="edit">✏️ Edit details</button>
+      <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="alt-ico">👻</span> Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
     <div class="mode">
@@ -443,7 +443,7 @@ $("#sourcesOut").addEventListener("click", async e => {
     msg.textContent = "Checking each site…";
     try {
       const { checks } = await api("/api/sources/check", { timeout: 60000 });
-      msg.innerHTML = checks.map(c => `<span style="color:${c.ok ? "var(--green)" : "#a33"}">${c.ok ? "✓" : "✕"} ${esc(sourceName(c.key))}</span>
+      msg.innerHTML = checks.map(c => `<span style="color:${c.ok ? "var(--green)" : "var(--bad)"}">${c.ok ? "✓" : "✕"} ${esc(sourceName(c.key))}</span>
         <span class="muted">${c.ok ? `${(c.ms / 1000).toFixed(1)} s` : esc(c.message)}</span>`).join("<br>");
     } catch (err) { msg.textContent = err.message; }
     return;
@@ -732,6 +732,18 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
 });
+
+// ------------------------------------------------------------ theme
+const FAVICON = $("link[rel=icon]").href;
+const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎃</text></svg>`);
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  $$(".theme-opt").forEach(b => b.classList.toggle("on", b.dataset.themeOpt === t));
+  $("link[rel=icon]").href = t === "halloween" ? PUMPKIN_ICON : FAVICON;
+}
+$$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
+applyTheme(store.get("otome.theme", ""));
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

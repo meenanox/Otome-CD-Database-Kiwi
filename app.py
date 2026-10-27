@@ -12,7 +12,9 @@ import re
 import socket
 import sys
 import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +27,8 @@ import library
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
+SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
+SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
 
 
 class ApiError(Exception):
@@ -149,6 +153,23 @@ class Handler(BaseHTTPRequestHandler):
             return db.stats()
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
+        if path == "/api/sources/check":
+            ready = [s for s in SOURCES.values() if s.status == "ready"]
+
+            def probe(src):
+                t = time.time()
+                try:
+                    msg, ok = src.check(), True
+                except Exception as e:
+                    msg, ok = str(e), False
+                return {"key": src.key, "ok": ok, "message": msg, "ms": int((time.time() - t) * 1000)}
+            futs = [SEARCH_POOL.submit(probe, s) for s in ready]
+            done, _ = wait(futs, timeout=45)
+            out = [f.result() for f in futs if f in done]
+            for s in ready:
+                if not any(o["key"] == s.key for o in out):
+                    out.append({"key": s.key, "ok": False, "message": "No answer within 45 s", "ms": 45000})
+            return {"checks": out}
         if path == "/api/search":
             query = (q.get("q") or "").strip()
             if not query:
@@ -158,12 +179,18 @@ class Handler(BaseHTTPRequestHandler):
             key = q.get("source") or "all"
             srcs = [s for s in SOURCES.values() if s.status == "ready"] if key == "all" else [get_source(key)]
             series, releases, errors = [], [], []
-            for src in srcs:
+            # Ask every source at once; a slow site can't hold up the others.
+            futures = {SEARCH_POOL.submit(src.search, query, key != "all" or src.quick_search): src
+                       for src in srcs}
+            done, pending = wait(futures, timeout=SEARCH_BUDGET if key == "all" else 90)
+            for fut, src in futures.items():   # keep a stable source order
+                if fut in pending:
+                    errors.append(f"{src.name} didn't answer within {SEARCH_BUDGET if key == 'all' else 90} s.")
+                    continue
                 try:
-                    # In "all" mode only quick sources also look for loose releases.
-                    res = src.search(query, releases=(key != "all" or src.quick_search))
-                except SourceError as e:
-                    errors.append(str(e))
+                    res = fut.result()
+                except Exception as e:
+                    errors.append(str(e) if isinstance(e, SourceError) else f"{src.name}: {e}")
                     continue
                 for s in res["series"]:
                     s["source_name"] = src.name
@@ -310,6 +337,13 @@ def main():
     url = f"http://{args.host}:{port}/"
     httpd = ThreadingHTTPServer((args.host, port), Handler)
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
+    # Load otomex's series list in the background so the first search is quick.
+    def _warm():
+        try:
+            SOURCES["otomex"].all_series()
+        except Exception as e:
+            print(f"  (otomex.net archive not reachable yet: {e})")
+    threading.Thread(target=_warm, daemon=True).start()
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

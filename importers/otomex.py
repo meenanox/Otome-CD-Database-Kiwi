@@ -18,7 +18,10 @@ Categorisation (the site's own genre → our tags):
     女性向けドラマCD (type3)              → "Women's"
     18歳以上推奨 marker                   → "Adult"
 """
+import json
+import os
 import re
+import threading
 import time
 from urllib.parse import urlparse, unquote
 
@@ -219,18 +222,24 @@ class OtomexArchiveSource(Source):
         super().__init__()
         self._series = None
         self._last = 0.0
+        self._series_lock = threading.Lock()
+        self._series_error = None      # (time, message) of the last failed load
 
-    def wayback(self, path, delay=None):
-        """Fetch an archived otomex page as raw HTML, politely."""
+    def wayback(self, path, delay=None, patient=False):
+        """Fetch an archived otomex page as raw HTML, politely.
+
+        Interactive calls (search, previews) give up quickly; the background
+        archive import (patient=True) waits out rate limits."""
         url = f"{WAYBACK}/web/{SNAPSHOT_YEAR}id_/{SITE}{path}"
         wait = (delay if delay is not None else self.delay) - (time.time() - self._last)
         if wait > 0:
             time.sleep(wait)
-        backoff = [10, 30, 90]
+        backoff = [10, 30, 90] if patient else [4]
+        timeout = (15, 60) if patient else (10, 25)
         for attempt in range(len(backoff) + 1):
             self._last = time.time()
             try:
-                r = self.http.get(url, timeout=45)
+                r = self.http.get(url, timeout=timeout)
             except requests.RequestException as e:
                 if attempt == len(backoff):
                     raise SourceError(f"Couldn't reach the Wayback Machine: {e}") from e
@@ -247,13 +256,52 @@ class OtomexArchiveSource(Source):
             return r.text
         raise SourceError("The Wayback Machine is rate-limiting; try again in a few minutes.")
 
-    def all_series(self):
-        if self._series is None:
-            self._series = parse_series_index(self.wayback("/cd/series"))
-        return self._series
+    @staticmethod
+    def _cache_path():
+        import db   # local import keeps the importer usable on its own
+        return os.path.join(db.DATA_DIR, "cache", "otomex_series.json")
 
-    def fetch_cd(self, cd_id, delay=None):
-        return parse_cd(self.wayback(f"/cd/{cd_id}", delay=delay), cd_id)
+    def all_series(self, wait=True):
+        """otomex's series index — fetched once, then kept in data/cache/.
+
+        With wait=False (searches) it never blocks: if the list is still being
+        fetched, or archive.org failed in the last few minutes, it says so at once."""
+        if self._series is not None:
+            return self._series
+        if not wait:
+            if self._series_error and time.time() - self._series_error[0] < 300:
+                raise SourceError(f"otomex.net archive unavailable right now ({self._series_error[1]}). "
+                                  "It will be retried in a few minutes.")
+            if self._series_lock.locked():
+                raise SourceError("otomex.net series list is still loading from the Wayback Machine — "
+                                  "search again in a moment.")
+        with self._series_lock:
+            if self._series is None:
+                path = self._cache_path()
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        self._series = json.load(f)
+                except (OSError, ValueError):
+                    try:
+                        series = parse_series_index(self.wayback("/cd/series"))
+                    except SourceError as e:
+                        self._series_error = (time.time(), str(e))
+                        raise
+                    if not series:
+                        raise SourceError("The archived otomex series list came back empty.")
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump(series, f, ensure_ascii=False)
+                    self._series = series
+                    self._series_error = None
+            return self._series
+
+    def fetch_cd(self, cd_id, delay=None, patient=False):
+        return parse_cd(self.wayback(f"/cd/{cd_id}", delay=delay, patient=patient), cd_id)
+
+    def check(self):
+        self.wayback("/cd/series", delay=0)
+        return "Wayback Machine answered"
 
     # --- public API ---------------------------------------------------------
     def handles_url(self, url):
@@ -261,7 +309,7 @@ class OtomexArchiveSource(Source):
 
     def search(self, query, releases=True):
         q = re.sub(r"\s+", "", query).lower()
-        series = [dict(s) for s in self.all_series()
+        series = [dict(s) for s in self.all_series(wait=False)
                   if q in re.sub(r"\s+", "", s["name"]).lower()
                   or q in re.sub(r"\s+", "", s.get("name_jp") or "").lower()]
         return {"series": series[:40], "releases": []}

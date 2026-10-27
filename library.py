@@ -234,7 +234,7 @@ def start_crawl(src):
                     return
                 job["current"] = f"otomex #{cd_id}"
                 try:
-                    rec = src.fetch_cd(cd_id, delay=src.crawl_delay)
+                    rec = src.fetch_cd(cd_id, delay=src.crawl_delay, patient=True)
                     job["current"] = rec["title"]
                     action, _ = save_record(rec, update_existing=True)
                     job["counts"][action] += 1

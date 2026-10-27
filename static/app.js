@@ -17,7 +17,16 @@ const state = {
 async function api(path, opts = {}) {
   const init = { method: opts.method || "GET", headers: {} };
   if (opts.body !== undefined) { init.body = JSON.stringify(opts.body); init.headers["Content-Type"] = "application/json"; }
-  const r = await fetch(path, init);
+  const ctl = new AbortController();
+  const limit = opts.timeout || 180000;
+  const timer = setTimeout(() => ctl.abort(), limit);
+  init.signal = ctl.signal;
+  let r;
+  try { r = await fetch(path, init); }
+  catch (e) {
+    throw new Error(e.name === "AbortError" ? `No answer after ${Math.round(limit / 1000)} s — the site may be down or very slow. Try again, or pick a single source.` :
+      "Can't reach the app — is run.bat still open?");
+  } finally { clearTimeout(timer); }
   let data = null;
   try { data = await r.json(); } catch { /* empty */ }
   if (!r.ok) throw new Error((data && data.error) || `Request failed (${r.status})`);
@@ -355,8 +364,21 @@ function renderSourcesSelect() {
       <td><span class="pill ${s.status}">${s.status === "ready" ? "Connected" : "Planned"}</span></td>
       <td>${s.supports.filter(x => x !== "crawl").map(x => ({ series: "Series", url: "Links", search: "Search" }[x])).join(", ") || "—"}</td>
       <td class="muted">${esc(s.description)}${s.supports.includes("crawl") ? `<br><button class="btn" style="margin-top:8px" data-crawl="${esc(s.key)}">Import whole archive…</button>` : ""}</td></tr>`).join("")}</tbody></table>
+    <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
     <div id="crawlBox"></div>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
+}
+
+// --- "working…" message with a running seconds counter
+function busy(out, text) {
+  const started = Date.now();
+  out.innerHTML = `<div class="loading">${text} <span class="secs"></span></div>`;
+  const tick = setInterval(() => {
+    const el = $(".secs", out);
+    if (!el) return clearInterval(tick);
+    const s = Math.round((Date.now() - started) / 1000);
+    if (s >= 3) el.textContent = `(${s} s)`;
+  }, 1000);
 }
 
 // --- whole-archive crawl
@@ -410,6 +432,16 @@ $("#sourcesOut").addEventListener("click", async e => {
     try { await api("/api/crawl", { method: "POST", body: { source: b.dataset.crawl } }); crawlLastAdded = 0; pollCrawl(); }
     catch (err) { toast(err.message, true); }
   }
+  if (e.target.closest("[data-check]")) {
+    const msg = $("#checkMsg");
+    msg.textContent = "Checking each site…";
+    try {
+      const { checks } = await api("/api/sources/check", { timeout: 60000 });
+      msg.innerHTML = checks.map(c => `<span style="color:${c.ok ? "var(--green)" : "#a33"}">${c.ok ? "✓" : "✕"} ${esc(sourceName(c.key))}</span>
+        <span class="muted">${c.ok ? `${(c.ms / 1000).toFixed(1)} s` : esc(c.message)}</span>`).join("<br>");
+    } catch (err) { msg.textContent = err.message; }
+    return;
+  }
   if (e.target.closest("[data-crawl-cancel]")) { await api("/api/crawl/cancel", { method: "POST", body: {} }); setTimeout(pollCrawl, 500); }
 });
 $("#crawlPill").addEventListener("click", () => openAdd("sources"));
@@ -421,9 +453,9 @@ $("#seriesForm").addEventListener("submit", async e => {
   if (!q) return;
   const out = $("#seriesOut");
   const srcKey = $("#srcSel").value;
-  out.innerHTML = `<div class="loading">Searching ${srcKey === "all" ? "all sources" : esc(sourceName(srcKey))}…</div>`;
+  busy(out, `Searching ${srcKey === "all" ? "all sources" : esc(sourceName(srcKey))}…`);
   try {
-    const res = await api(`/api/search?source=${encodeURIComponent($("#srcSel").value)}&q=${encodeURIComponent(q)}`);
+    const res = await api(`/api/search?source=${encodeURIComponent(srcKey)}&q=${encodeURIComponent(q)}`, { timeout: 120000 });
     if (res.preview_id) return renderPreview(out, res);
     const series = res.series || [];
     const rel = res.releases;
@@ -445,9 +477,9 @@ $("#seriesOut").addEventListener("click", async e => {
   const b = e.target.closest("[data-series]");
   if (!b) return;
   const out = $("#seriesOut");
-  out.innerHTML = `<div class="loading">Fetching every release in the series and comparing with your library…<br><small>Official sites are read page by page, so this can take a few seconds.</small></div>`;
+  busy(out, `Fetching every release in the series and comparing with your library…<br><small>Official sites and the archive are read page by page, so this can take a while.</small>`);
   try {
-    const res = await api("/api/preview", { method: "POST", body: { source: b.dataset.src, series_id: b.dataset.series } });
+    const res = await api("/api/preview", { method: "POST", body: { source: b.dataset.src, series_id: b.dataset.series }, timeout: 600000 });
     renderPreview(out, res);
   } catch (err) { out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 });
@@ -455,8 +487,8 @@ $("#seriesOut").addEventListener("click", async e => {
 // --- link lookup
 async function runLink(url) {
   const out = $("#linkOut");
-  out.innerHTML = `<div class="loading">Looking up…</div>`;
-  try { renderPreview(out, await api("/api/preview", { method: "POST", body: { url } })); }
+  busy(out, "Looking up…");
+  try { renderPreview(out, await api("/api/preview", { method: "POST", body: { url }, timeout: 600000 })); }
   catch (err) { out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 }
 $("#linkForm").addEventListener("submit", e => { e.preventDefault(); runLink($("#linkQ").value.trim()); });

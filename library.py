@@ -20,7 +20,8 @@ FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": 
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags"}
 
 JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
-SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)"}
+SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
+                "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに"}
 _previews = {}
 _jobs = {}
 _lock = threading.Lock()

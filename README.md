@@ -3,8 +3,8 @@
 A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
 repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
-catalogue, pokedora (ポケドラ), REJET's works list and HIBIKIFORUM (from your own
-scraped JSON file).
+catalogue, pokedora (ポケドラ), REJET's works list, HIBIKIFORUM (from your own
+scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 
 ## Start
 
@@ -79,6 +79,23 @@ song albums etc.) are shown but left unticked.
 
 Voice actors are matched across sources by their Japanese name, so
 "Kimura Ryohei" (TEAM) and "Kimura Ryouhei" (rukoji) become one person.
+
+## How the DLsite importer works
+
+Two sources, searched live: **DLsite Girls** (`/girls/`, doujin voice works,
+`RJ…`) and **DLsite がるまに** (`/girls-drama/`, commercial drama / situation
+CDs as downloads, `BJ…`). `importers/dlsite.py` uses the same JSON calls the
+site's own pages make: `/fsr/ajax/` for search and series (only audio works,
+so manga and games never show up), `/product/info/ajax` for series (title id,
+volume), age rating and BL flag, then each work page for date, circle/brand,
+voice actors, scenario, illustrator, genres, cover, story and tracklist.
+Tracklists come from DLsite's own track block when there is one, otherwise
+from the description text (`Track1(08:14)`, `◆トラックリスト` sections), so a
+few works whose tracklist is only an image come in without one.
+
+Paste a work link (`…/work/=/product_id/RJ….html`) or a series link
+(`…/fsr/=/title_id/TITLE…/`) under **From a link**. English editions are
+separate series on DLsite and are marked "(English edition)".
 
 ## Local catalogs (otomex, pokedora, REJET)
 

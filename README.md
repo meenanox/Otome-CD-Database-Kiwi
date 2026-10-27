@@ -119,6 +119,31 @@ CDs you marked wanted get a **Wanted** tag, owned ones switch on
 only if the image exists under the app folder (`covers\…`). `tools\build_db.py`
 from the zip only rebuilds that snapshot and never touches `collection.db`.
 
+Rebuild the snapshot (after changing anything in `raw\`) with:
+
+```
+python tools\build_db.py raw raw\dl_catalog.json data data\catalogs\hibiki.json
+```
+
+It also writes `data\import_report.md`, which lists every row a check flagged.
+The scraped data isn't trusted as-is:
+
+- **Rejet scrape** (`raw\rejet_unshared_catalog.json`, checks in
+  `tools\rejet_validate.py`): a CD found under several series searches appears
+  once, in its official series, and its owned / wanted status becomes *unclear*
+  when the listings disagree or it was found under another series. Singles,
+  albums, OSTs and BEST discs are typed **Music**. "Tokutens only" series keep
+  their Wanted mark, but their rows are regular releases, not Bonus CDs. Each row
+  is compared with HIBIKIFORUM: matching pages add their link, type and cast (when
+  the cast agrees), a different date is noted (the official date is kept), and
+  series the scrape found empty are filled from it.
+- **Spotify catalogues** (`raw\spotify\hypmic.csv`, `paralive.csv`, optional
+  `*_recheck.csv`; checks in `tools\spotify_import.py`): one CD per Spotify
+  release, tagged **All-Ages**. Releases with a Drama Track / Voice Drama part
+  are typed Drama CD, the rest Music. Every release is checked for being part of
+  the franchise, a complete tracklist, a single plausible release date, and
+  presence in the recheck (missing ones are kept with a note).
+
 ## otomex.net through the Wayback Machine
 
 otomex.net (closed) listed ~2,000 drama CDs from 2011–2015. `importers/otomex.py`

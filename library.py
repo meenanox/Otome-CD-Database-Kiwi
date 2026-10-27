@@ -1,0 +1,265 @@
+"""Import pipeline: preview → compare with the library → import/update in a background job."""
+import json
+import mimetypes
+import os
+import re
+import threading
+import time
+import uuid
+
+import requests
+
+import db
+from importers.base import USER_AGENT
+
+COMPARE_FIELDS = ("title", "title_jp", "release_date", "catalog_no", "label", "series",
+                  "cd_type", "scenario", "illustrator", "tracks")
+FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": "Release",
+                "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
+                "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
+                "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags"}
+
+SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)"}
+_previews = {}
+_jobs = {}
+_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------- compare
+
+def _cmp_value(field, v):
+    if field == "tracks":
+        return [(t.get("title") or "").strip() for t in v or []]
+    if field == "voice_actors":
+        return sorted((x.get("name") or "").lower() for x in v or [])
+    if field == "tags":
+        return sorted((x or "").lower() for x in v or [])
+    return (str(v).strip() if v not in (None, "") else None)
+
+
+def _show(field, v):
+    if field == "tracks":
+        return f"{len(v or [])} tracks"
+    if field == "voice_actors":
+        return ", ".join(x.get("name") for x in v or []) or "—"
+    if field == "tags":
+        return ", ".join(v or []) or "—"
+    return v if v not in (None, "") else "—"
+
+
+def compare(record):
+    """How does an online record relate to the library?"""
+    existing_id = db.find_existing(record)
+    if not existing_id:
+        return {"status": "new", "existing_id": None, "diff": []}
+    cd = db.get_cd(existing_id)
+    cross = is_cross_source(cd, record)
+    diff = []
+    for f in COMPARE_FIELDS + ("voice_actors", "tags"):
+        theirs = record.get(f)
+        if theirs in (None, "", []):
+            continue
+        ours = cd.get(f)
+        if cross and f != "tags" and ours not in (None, "", []):
+            continue        # another source owns this field; only fill gaps
+        if f == "tags":   # only report tags we don't have yet
+            if not set(map(str.lower, theirs)) - set(map(str.lower, ours or [])):
+                continue
+        if _cmp_value(f, ours) != _cmp_value(f, theirs):
+            diff.append({"field": f, "label": FIELD_LABELS.get(f, f),
+                         "ours": _show(f, ours), "theirs": _show(f, theirs)})
+    return {"status": "changed" if diff else "in_library", "existing_id": existing_id,
+            "existing_title": cd["title"], "owned": cd["owned"], "diff": diff,
+            "cross_source": cross, "existing_source": cd.get("source")}
+
+
+def is_cross_source(cd, record):
+    return bool(cd.get("source")) and cd.get("source") != record.get("source")
+
+
+def make_preview(series, records, kind="series"):
+    pid = uuid.uuid4().hex[:12]
+    items = []
+    for r in records:
+        c = compare(r)
+        items.append({"key": f"{r['source']}:{r['source_id']}", "record": r, **c})
+    with _lock:
+        _previews[pid] = {"series": series, "items": items, "created": time.time()}
+        for k in [k for k, v in _previews.items() if time.time() - v["created"] > 3600]:
+            _previews.pop(k, None)
+    counts = {s: sum(1 for i in items if i["status"] == s) for s in ("new", "changed", "in_library")}
+    return {"preview_id": pid, "kind": kind, "series": series, "items": items, "counts": counts}
+
+
+# ---------------------------------------------------------------- covers
+
+def _safe(s):
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-")[:80] or "cover"
+
+
+def download_cover(url, stem, alternatives=()):
+    """Save the first of url/alternatives that is a real image (>1 KB)."""
+    for candidate in [url, *alternatives]:
+        name = _download_one(candidate, stem)
+        if name:
+            return name
+    return None
+
+
+def _download_one(url, stem):
+    if not url:
+        return None
+    try:
+        r = requests.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
+        r.raise_for_status()
+    except requests.RequestException:
+        return None
+    ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip()
+    if not ctype.startswith("image/") or len(r.content) < 1024:
+        return None
+    ext = os.path.splitext(url.split("?")[0])[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):
+        ext = mimetypes.guess_extension(ctype) or ".jpg"
+    name = _safe(stem) + ext
+    with open(os.path.join(db.COVERS_DIR, name), "wb") as f:
+        f.write(r.content)
+    return name
+
+
+# ---------------------------------------------------------------- import
+
+def save_record(record, update_existing=True):
+    """Insert a new CD or refresh an existing one. Returns (action, cd_id)."""
+    existing_id = db.find_existing(record)
+    stem = f"{record.get('source', 'manual')}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
+    if existing_id is None:
+        data = {k: record.get(k) for k in db.SOURCE_FIELDS if record.get(k) not in (None, "")}
+        data.update(source=record.get("source"), source_id=record.get("source_id"),
+                    voice_actors=record.get("voice_actors") or [], tags=record.get("tags") or [],
+                    source_checked=db.now())
+        data["cover_path"] = download_cover(record.get("cover_url"), stem, record.get("cover_alt_urls") or ())
+        return "added", db.insert_cd(data)
+    if not update_existing:
+        return "skipped", existing_id
+    cd = db.get_cd(existing_id)
+    cross = is_cross_source(cd, record)
+    data = {k: record[k] for k in db.SOURCE_FIELDS if record.get(k) not in (None, "", [])
+            and k != "source_url" and not (cross and cd.get(k) not in (None, "", []))}
+    if not cross:
+        data["source_url"] = record.get("source_url")
+        data["source_checked"] = db.now()
+    if not cd.get("source"):
+        data.update(source=record.get("source"), source_id=record.get("source_id"))
+    if record.get("voice_actors") and (not cross or not cd["voice_actors"]):
+        data["voice_actors"] = record["voice_actors"]
+    if cross:   # remember the other source's page as an extra link
+        known = {l.get("url") for l in cd.get("links") or []}
+        if record.get("source_url") and record["source_url"] not in known:
+            data["links"] = (data.get("links") or cd.get("links") or []) + [
+                {"label": f"{SOURCE_NAMES.get(record.get('source'), record.get('source'))} entry",
+                 "url": record["source_url"], "note": None}]
+    if record.get("tags"):
+        merged = list(cd["tags"])
+        merged += [t for t in record["tags"] if t.lower() not in {x.lower() for x in merged}]
+        data["tags"] = merged
+    cover_missing = not cd.get("cover_path") or not os.path.exists(
+        os.path.join(db.COVERS_DIR, cd["cover_path"]))
+    if record.get("cover_url") and (cover_missing or (not cross and record["cover_url"] != cd.get("cover_url"))):
+        data["cover_path"] = download_cover(record["cover_url"], stem, record.get("cover_alt_urls") or ()) \
+            or cd.get("cover_path")
+    db.update_cd(existing_id, data)
+    return "updated", existing_id
+
+
+def start_import(preview_id, keys=None, update_existing=True, owned=False):
+    with _lock:
+        prev = _previews.get(preview_id)
+    if not prev:
+        raise KeyError("That preview expired — search again.")
+    items = [i for i in prev["items"] if keys is None or i["key"] in keys]
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "state": "running", "total": len(items), "done": 0,
+           "current": None, "results": [], "error": None}
+    _jobs[job_id] = job
+
+    def run():
+        for item in items:
+            rec = item["record"]
+            job["current"] = rec["title"]
+            try:
+                action, cd_id = save_record(rec, update_existing=update_existing)
+                if owned and action == "added":
+                    db.update_cd(cd_id, {"owned": True})
+                job["results"].append({"title": rec["title"], "action": action, "id": cd_id})
+            except Exception as e:  # keep going; report per item
+                job["results"].append({"title": rec["title"], "action": "error", "error": str(e)})
+            job["done"] += 1
+        job["current"] = None
+        job["state"] = "done"
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def get_job(job_id):
+    return _jobs.get(job_id)
+
+
+def active_crawl():
+    return next((j for j in _jobs.values() if j.get("kind") == "crawl" and j["state"] == "running"), None)
+
+
+def start_crawl(src):
+    """Import every archived CD of a source in the background (resumable: skips ones already imported)."""
+    if active_crawl():
+        return active_crawl()
+    job_id = uuid.uuid4().hex[:12]
+    job = {"id": job_id, "kind": "crawl", "source": src.key, "state": "running", "phase": "Reading the archive index…",
+           "total": 0, "done": 0, "current": None, "counts": {"added": 0, "updated": 0, "skipped": 0, "error": 0},
+           "errors": [], "results": [], "cancel": False, "started": time.time()}
+    _jobs[job_id] = job
+
+    def run():
+        try:
+            ids = src.archived_ids()
+            have = {r[0] for r in db.db().execute("SELECT source_id FROM cds WHERE source = ?", (src.key,))}
+            # CDs merged into an entry from another source keep the otomex page as a link
+            for (links,) in db.db().execute("SELECT links FROM cds WHERE links LIKE '%otomex.net/cd/%'"):
+                have.update(re.findall(r"otomex\.net/cd/(\d+)", links))
+            todo = [i for i in ids if str(i) not in have]
+            job.update(total=len(todo), phase=f"{len(ids)} CDs archived, {len(ids) - len(todo)} already imported")
+            for cd_id in todo:
+                if job["cancel"]:
+                    job["state"] = "cancelled"
+                    return
+                job["current"] = f"otomex #{cd_id}"
+                try:
+                    rec = src.fetch_cd(cd_id, delay=src.crawl_delay)
+                    job["current"] = rec["title"]
+                    action, _ = save_record(rec, update_existing=True)
+                    job["counts"][action] += 1
+                except Exception as e:  # keep crawling
+                    job["counts"]["error"] += 1
+                    job["errors"] = (job["errors"] + [f"#{cd_id}: {e}"])[-20:]
+                job["done"] += 1
+            job["state"] = "done"
+        except Exception as e:
+            job.update(state="error", error=str(e))
+        finally:
+            job["current"] = None
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def manual_record(payload):
+    """Normalise the manual-entry form into a record."""
+    rec = {k: payload.get(k) for k in db.EDITABLE_FIELDS if k in payload}
+    rec["voice_actors"] = payload.get("voice_actors") or []
+    rec["tags"] = payload.get("tags") or []
+    rec["source"] = None
+    return rec
+
+
+def dumps(o):
+    return json.dumps(o, ensure_ascii=False, default=str)

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Otome CD Collection</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a0679f' d='M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M17 9l22-5v24.5a6.5 6.5 0 1 1-4-6V12.5l-14 3.2V33a6.5 6.5 0 1 1-4-6z" fill="currentColor" opacity=".9"/>
+      <path d="M6 30c3-1 5 1 5 3" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".55"/>
+    </svg>
+    <div>
+      <h1>Otome CD Collection</h1>
+      <p class="sub" id="headStats"><b>0</b> owned · <b>0</b> in library</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="crawl-pill" id="crawlPill" hidden></button>
+    <button class="icon-btn" id="reloadBtn" title="Reload library" aria-label="Reload library">↻</button>
+    <button class="btn primary big" id="addBtn">+ Add CD</button>
+  </div>
+</header>
+
+<section class="filters">
+  <div class="frow">
+    <input id="q" class="search" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
+    <label class="field"><span>Sort</span>
+      <select id="sort">
+        <option value="title">Title A→Z</option>
+        <option value="title-desc">Title Z→A</option>
+        <option value="release-desc">Release (newest)</option>
+        <option value="release">Release (oldest)</option>
+        <option value="series">Series order</option>
+        <option value="added">Recently added</option>
+        <option value="rating">Rating</option>
+      </select></label>
+    <label class="field"><span>Group</span>
+      <select id="group">
+        <option value="">No grouping</option>
+        <option value="series">Series</option>
+        <option value="label">Label</option>
+        <option value="va">Voice actor</option>
+        <option value="year">Release year</option>
+        <option value="type">Type</option>
+      </select></label>
+  </div>
+  <div class="frow wrap">
+    <label class="field"><span>Label</span><select id="fLabel"></select></label>
+    <label class="field"><span>Series</span><select id="fSeries"></select></label>
+    <label class="field"><span>Voice actor</span><select id="fVa"></select></label>
+    <label class="field"><span>Type</span><select id="fType"></select></label>
+    <label class="field"><span>Owned</span>
+      <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
+    <div class="spacer"></div>
+    <div class="seg" role="group" aria-label="View">
+      <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
+        <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
+      <button data-view="list" title="List view" aria-label="List view">
+        <svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    </div>
+    <button class="link-btn" id="resetBtn">Reset</button>
+  </div>
+</section>
+
+<main class="results">
+  <div class="rhead"><h2 id="count">0 CDs</h2><span id="countSub" class="muted"></span></div>
+  <div id="list"></div>
+</main>
+
+<!-- detail drawer -->
+<div class="overlay" id="detailOv" hidden>
+  <article class="detail" id="detail" role="dialog" aria-modal="true"></article>
+</div>
+
+<!-- add CD modal -->
+<div class="overlay" id="addOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <header class="mhead">
+      <h2 id="addTitle">Add CDs</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <nav class="tabs">
+      <button data-tab="series" class="on">By series</button>
+      <button data-tab="link">From a link</button>
+      <button data-tab="manual">Manual entry</button>
+      <button data-tab="sources">Sources</button>
+    </nav>
+    <div class="mbody">
+      <div data-pane="series">
+        <form id="seriesForm" class="searchbar">
+          <select id="srcSel" aria-label="Source"></select>
+          <input id="seriesQ" type="search" placeholder="Series name, e.g. Kyuuketsu Darling or BRIDE of PRINCE" autocomplete="off" required>
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <div id="seriesOut"></div>
+      </div>
+      <div data-pane="link" hidden>
+        <form id="linkForm" class="searchbar">
+          <input id="linkQ" type="url" placeholder="rukoji.com, team-e.co.jp or otomex.net link" required>
+          <button class="btn primary" type="submit">Look up</button>
+        </form>
+        <p class="hint">A release page (rukoji.com/posts/…, team-e.co.jp/kdsd-00881/, otomex.net/cd/1050) imports one CD; a series page (rukoji.com/tag/…, team-e.co.jp/titlelist/…, otomex.net/cd/series/…) imports the whole series. otomex links are read from the Wayback Machine; archive links work too.</p>
+        <div id="linkOut"></div>
+      </div>
+      <div data-pane="manual" hidden>
+        <form id="manualForm" class="mform"></form>
+      </div>
+      <div data-pane="sources" hidden><div id="sourcesOut"></div></div>
+    </div>
+  </section>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

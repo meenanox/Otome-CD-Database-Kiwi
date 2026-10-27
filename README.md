@@ -1,0 +1,120 @@
+# Otome CD Collection
+
+A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
+browser, stores everything on your PC, and imports releases from online
+repositories: rukoji.com, TEAM Entertainment (team-e.co.jp) and the closed
+otomex.net catalogue (through the Wayback Machine). HIBIKIFORUM is planned.
+
+## Start
+
+1. Install Python 3.10+ (tick **Add python.exe to PATH**).
+2. Double-click **run.bat**. The first run installs `requests` and `beautifulsoup4`.
+   (Manual: `pip install -r requirements.txt` then `python app.py`.)
+3. Your browser opens at `http://127.0.0.1:8765/`. If that port is busy
+   (e.g. Anki uses 8765), the next free port is picked and printed.
+
+Options: `python app.py --port 8770 --no-browser`
+
+## Adding CDs (+ Add CD)
+
+| Tab | What it does |
+| --- | --- |
+| **By series** | Search a series name across all sources (or pick one), choose the series, and see every release. Each one is compared with your library first. |
+| **From a link** | Paste a release link (rukoji `/posts/...`, TEAM `team-e.co.jp/kdsd-00881/`) for one CD, or a series link (rukoji `/tag/...`, TEAM `/titlelist/...`) for the whole series. |
+| **Manual entry** | Type a CD in by hand (cover upload or URL, voice actors, tracklist). |
+| **Sources** | Which repositories are connected, and **Import whole archive** for otomex.net. |
+
+Every release in a preview gets a status:
+
+- **New** — not in your library; selected by default.
+- **In library** — already there and identical; unselected.
+- **Updates available** — matched (by source entry, catalogue number or title) but
+  some fields differ. Click it to see the differences. Importing updates the
+  source fields only; **owned, formats, rating and notes are never overwritten.**
+
+Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
+
+## Browsing
+
+- Search matches title, Japanese title, VA (romaji or Japanese), label, series,
+  catalogue number, scenario writer, illustrator, notes.
+- Filters: label, series, voice actor, type (tags: All-Ages / Adult / BL), owned.
+- Sort by title, release, series order, recently added, rating. Group by series,
+  label, voice actor, year or type. Grid or list view.
+- In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
+  click label/series/tag/VA to filter, **Translate** machine-translates the
+  Japanese title, tracklist and story (cached after the first time).
+
+## Where data lives
+
+```
+data/collection.db   all CDs, voice actors, tags
+data/covers/         downloaded / uploaded cover images
+```
+Back up those two and you've backed up your library.
+
+## How the rukoji importer works
+
+rukoji.com is WordPress, so the importer uses its JSON API
+(`/wp-json/wp/v2/tags`, `/posts?tags=<series id>`) rather than scraping pages.
+Series, label, VA, scenario and illustrator come from rukoji's tags (VA tag
+descriptions give the Japanese names), the content tag (All-Ages / Adult / BL)
+from its categories, and the CD Info / tracklist / bonuses / links / story are
+parsed from each entry by `importers/rukoji.py`.
+
+## How the TEAM Entertainment importer works
+
+team-e.co.jp has no data feed, so `importers/team_e.py` reads the HTML:
+`/titlelist/` for the series list, `/titlelist/<series>/` for its discography,
+and each release page for date, cover, catalogue number, characters + voice
+actors (`バルト（CV.小野友樹）`, romaji from the artist link), staff, story,
+store bonuses and tracklist. Pages are fetched one at a time with a short pause,
+so a series takes a few seconds. Music-only releases on a series page (theme
+song albums etc.) are shown but left unticked.
+
+Voice actors are matched across sources by their Japanese name, so
+"Kimura Ryohei" (TEAM) and "Kimura Ryouhei" (rukoji) become one person.
+
+## otomex.net through the Wayback Machine
+
+otomex.net (closed) listed ~2,000 drama CDs from 2011–2015. `importers/otomex.py`
+reads the archived pages from web.archive.org:
+
+- **By series** searches otomex's series index (all sources are searched together).
+- **From a link** accepts `otomex.net/cd/1050`, `otomex.net/cd/series/176`, or the
+  same pages as `web.archive.org/web/…` links.
+- **Sources → Import whole archive** walks every archived CD page in the
+  background (about 15 pages a minute so archive.org doesn't block you, so
+  roughly 2–3 hours). A badge in the header shows progress; you can stop it,
+  and starting again skips what's already imported.
+
+Each CD is categorised with otomex's own genre: 乙女向け → **Otome**,
+BL → **BL**, 女性向け → **Women's**, plus **Adult** when the page marks it
+18歳以上推奨. Its ジャンル line decides **Situation CD** vs **Drama CD** and is kept
+as the description. Series, maker (→ label), illustrator, cast with characters,
+release date and the Amazon cover come along too.
+
+### When the same CD is on more than one site
+
+A CD is matched across sites by catalogue number or Japanese title. If it's
+already in your library from another site, an import only **fills in missing
+details** (shown as "Adds details") and adds the other site's page as a link —
+titles, voice actor spellings and other existing data are kept.
+
+## Adding another source
+
+Subclass `Source` in `importers/base.py`, implement `search`, `series_releases`
+and/or `fetch_url` returning records in the documented shape, and register it in
+`importers/__init__.py`. The comparison and import pipeline (`library.py`) works
+for every source automatically.
+
+## Troubleshooting
+
+- **"Couldn't reach rukoji.com"** — check your connection; the site may be down.
+- **Wayback Machine slow or refusing** — archive.org rate-limits busy clients; the
+  importer waits and retries. If it keeps failing, try again later.
+- **Covers missing** — the import still succeeds; use *Change cover* (hover the
+  cover in the CD view) to upload one.
+- **Parser tests** — `python tests/test_rukoji.py`, `tests/test_team_e.py`, `tests/test_otomex.py`
+  check the parsers against saved sample pages. If a site changes its layout,
+  these are the files to update.

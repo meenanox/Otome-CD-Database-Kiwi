@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
             return library.make_preview(series, records)
         if path == "/api/catalog/build":
             key = data.get("source") or "all"
-            keys = ["rejet", "otomex", "pokedora"] if key == "all" else [key]
+            keys = ["hibiki", "rejet", "otomex", "pokedora"] if key == "all" else [key]
             srcs = [get_source(k) for k in keys]
             for src in srcs:
                 if "catalog" not in src.supports:

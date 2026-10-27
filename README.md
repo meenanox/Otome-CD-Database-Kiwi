@@ -3,7 +3,8 @@
 A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
 repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
-catalogue, pokedora (ポケドラ) and REJET's works list. HIBIKIFORUM is planned.
+catalogue, pokedora (ポケドラ), REJET's works list and HIBIKIFORUM (from your own
+scraped JSON file).
 
 ## Start
 
@@ -97,6 +98,15 @@ Covers aren't downloaded while building — only when you import a CD. Missing o
 placeholder covers ("no image" pictures, or the same picture showing up for
 several different CDs) are left blank so you can add your own with
 **Change cover**.
+
+### HIBIKIFORUM from a scraped file
+
+Put `hibikiforum_all_cds.json` (shape `{"source", "scraped_at", "cds": [...]}`)
+in the app folder or in `data\catalogs\`. The app converts it automatically
+into `data\catalogs\hibiki.json` the first time you search, and again whenever
+you drop in a newer file. Tags: BLCD → BL, Situation CD → Otome, R-18 → Adult;
+series are rebuilt from the wiki's Prev CD / Next CD links. Only the
+`_all_cds` file is needed — `hibikiforum_cds.json` is a subset of it.
 
 ## otomex.net through the Wayback Machine
 

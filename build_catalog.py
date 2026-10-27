@@ -1,6 +1,6 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
-    python build_catalog.py                     all catalogs: rejet, otomex, pokedora
+    python build_catalog.py                     all catalogs: hibiki (from your file), rejet, otomex, pokedora
     python build_catalog.py otomex              list pages + series + gaps (~30–60 min)
     python build_catalog.py otomex --details    also every CD page: characters, illustrator (hours)
     python build_catalog.py otomex --fresh      start over instead of resuming
@@ -16,7 +16,7 @@ import time
 import catalogs
 from importers import SOURCES
 
-CATALOG_ORDER = ["rejet", "otomex", "pokedora"]      # smallest first
+CATALOG_ORDER = ["hibiki", "rejet", "otomex", "pokedora"]      # quickest first
 
 
 def main():

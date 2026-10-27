@@ -5,14 +5,8 @@ from .team_e import TeamEntertainmentSource
 from .otomex import OtomexArchiveSource
 from .pokedora import PokedoraSource
 from .rejet import RejetSource
+from .hibiki import HibikiForumSource
 
-
-class HibikiForumSource(Source):
-    key = "hibiki"
-    name = "HIBIKIFORUM"
-    homepage = "https://hibikiforum.net/"
-    status = "planned"
-    description = "Community forum with drama CD threads."
 
 
 SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(), PokedoraSource(), RejetSource(), HibikiForumSource())}
@@ -31,4 +25,4 @@ def source_for_url(url):
     for src in SOURCES.values():
         if src.status == "ready" and src.handles_url(url):
             return src
-    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, pokedora.com, rejet.jp).")
+    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, pokedora.com, rejet.jp, hibikiforum.net).")

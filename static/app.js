@@ -197,9 +197,13 @@ function renderList() {
 
 // ------------------------------------------------------------ detail drawer
 let current = null, mode = "original";
+// Translate options: a web service or a local LLM server; remembered on this PC.
+const trCfg = Object.assign({ kind: "web", web: "auto", deepl_key: "", preset: "lmstudio", base_url: "http://127.0.0.1:1234/v1", model: "" },
+  store.get("translate", {}));
+const trUi = { open: false, busy: false, engines: null, models: null, modelsFor: "", modelsErr: "" };
 async function openDetail(id) {
   current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
-  mode = "original";
+  mode = "original"; trUi.open = false;
   renderDetail();
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
@@ -247,7 +251,10 @@ function renderDetail() {
     <div class="mode">
       <button class="${translated ? "" : "on"}" data-mode="original">Original</button>
       <button class="${translated ? "on" : ""}" data-mode="translate"><span class="globe">🌐</span>Translate</button>
+      <button class="tr-gear ${trUi.open ? "on" : ""}" data-act="tr-open" title="Translation options" aria-label="Translation options">⚙</button>
     </div>
+    ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
+    ${translated ? `<p class="tr-via">Translated${tr.engine ? ` with ${esc(tr.engine)}` : ""} · <a data-act="tr-open">Re-translate</a></p>` : ""}
     <h2 class="d-title">${esc(cd.title)}</h2>
     ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}
     <dl class="facts">
@@ -271,6 +278,86 @@ function renderDetail() {
     ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
   </section>`;
+}
+
+// ------------------------------------------------------------ translate options
+function trPanelHtml() {
+  const c = trCfg, e = trUi.engines || { web: [], presets: [] };
+  const kind = (k, title, hint) => `<label class="tr-kind ${c.kind === k ? "on" : ""}">
+      <input type="radio" name="trkind" value="${k}" data-tr="kind" ${c.kind === k ? "checked" : ""}><b>${title}</b><small>${hint}</small></label>`;
+  const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");
+  return `
+  <div class="tr-kinds">
+    ${kind("web", "Web translation", "Google, MyMemory or DeepL — needs internet")}
+    ${kind("llm", "Local LLM", "LM Studio, Ollama… — runs on your PC")}
+  </div>
+  ${c.kind === "web" ? `
+  <div class="tr-row">
+    <label class="field"><span>Service</span><select data-tr="web">${opts(e.web, c.web)}</select></label>
+    ${c.web === "deepl" ? `<label class="field grow"><span>DeepL API key <a href="https://www.deepl.com/pro-api" target="_blank" rel="noopener noreferrer">get a free key ↗</a></span>
+      <input type="password" data-tr="deepl_key" value="${esc(c.deepl_key)}" placeholder="xxxxxxxx-xxxx-…:fx" autocomplete="off"></label>` : ""}
+  </div>` : `
+  <div class="tr-row">
+    <label class="field"><span>Server</span><select data-tr="preset">${opts(e.presets, c.preset)}<option value="custom" ${e.presets.some(p => p.key === c.preset) ? "" : "selected"}>Other…</option></select></label>
+    <label class="field grow"><span>Address</span><input data-tr="base_url" value="${esc(c.base_url)}" spellcheck="false"></label>
+  </div>
+  <div class="tr-models">${trModelsHtml()}</div>`}
+  <div class="tr-actions">
+    <button class="btn primary" data-act="tr-run" ${trUi.busy ? "disabled" : ""}>${trUi.busy ? "Translating…" : "Translate"}</button>
+    <button class="btn ghost" data-act="tr-close">Cancel</button>
+    ${trUi.busy && c.kind === "llm" ? `<span class="hint">A local model can take a minute or two.</span>` : ""}
+  </div>`;
+}
+function trModelsHtml() {
+  const list = trUi.models;
+  const options = list === null ? `<option>Looking for models…</option>`
+    : !list.length ? `<option value="">No models found</option>`
+    : list.map(m => `<option value="${esc(m)}" ${m === trCfg.model ? "selected" : ""}>${esc(m)}</option>`).join("");
+  return `<div class="tr-row">
+    <label class="field grow"><span>Model</span><select data-tr="model" ${list && list.length ? "" : "disabled"}>${options}</select></label>
+    <button class="btn ghost" data-act="tr-models">↻ Refresh</button>
+  </div>
+  ${trUi.modelsErr ? `<p class="tr-err">${esc(trUi.modelsErr)} Start the server (in LM Studio: Developer → Start Server) and press Refresh.</p>` : ""}`;
+}
+const saveTr = () => store.set("translate", trCfg);
+function redrawTr() { const p = $("#detail .tr-panel"); if (p) p.innerHTML = trPanelHtml(); }
+async function loadModels(force = false) {
+  if (trCfg.kind !== "llm" || (!force && trUi.models && trUi.modelsFor === trCfg.base_url)) return;
+  const url = trUi.modelsFor = trCfg.base_url;
+  trUi.models = null; trUi.modelsErr = "";
+  const box = () => $("#detail .tr-models");
+  if (box()) box().innerHTML = trModelsHtml();
+  let models = [], err = "";
+  try { models = (await api(`/api/translate/models?url=${encodeURIComponent(url)}`, { timeout: 15000 })).models; }
+  catch (e) { err = e.message; }
+  if (trUi.modelsFor !== url) return;   // the address changed while we were asking
+  trUi.models = models; trUi.modelsErr = err;
+  if (models.length && !models.includes(trCfg.model)) { trCfg.model = models[0]; saveTr(); }
+  if (box()) box().innerHTML = trModelsHtml();
+}
+async function openTr() {
+  trUi.open = true; renderDetail();
+  if (!trUi.engines) {
+    try { trUi.engines = await api("/api/translate/engines"); }
+    catch { trUi.engines = { web: [{ key: "auto", name: "Auto" }], presets: [] }; }
+    redrawTr();
+  }
+  loadModels();
+}
+async function runTr() {
+  const c = trCfg;
+  if (c.kind === "llm" && (!c.model || (trUi.models && !trUi.models.includes(c.model)))) return toast("Pick a model first — start your LLM server and press Refresh.", true);
+  const body = c.kind === "web" ? { engine: c.web, api_key: c.web === "deepl" ? c.deepl_key : undefined }
+    : { engine: "llm", base_url: c.base_url, model: c.model };
+  body.force = true;
+  const id = current.id;
+  trUi.busy = true; redrawTr();
+  try {
+    const cd = await api(`/api/cds/${id}/translate`, { method: "POST", body, timeout: 900000 });
+    patchLocal(cd);
+    if (current && current.id === id) { current = cd; mode = "translate"; trUi.open = false; }
+  } catch (e) { toast(e.message, true); }
+  finally { trUi.busy = false; if (current && current.id === id) renderDetail(); }
 }
 
 async function savePatch(patch) {
@@ -305,15 +392,16 @@ $("#detail").addEventListener("click", async e => {
     return savePatch({ rating: n === current.rating ? 0 : n });
   }
   if (t.dataset.mode) {
+    // no saved translation yet: ask how to translate first
+    if (t.dataset.mode === "translate" && !Object.keys(current.translations || {}).length) return openTr();
     mode = t.dataset.mode;
-    if (mode === "translate" && !(current.translations || {}).tracks) {
-      t.textContent = "Translating…";
-      try { current = await api(`/api/cds/${current.id}/translate`, { method: "POST", body: {} }); patchLocal(current); }
-      catch (err) { toast(err.message, true); mode = "original"; }
-    }
     return renderDetail();
   }
   switch (t.dataset.act) {
+    case "tr-open": return trUi.open && !trUi.busy ? (trUi.open = false, renderDetail()) : openTr();
+    case "tr-close": trUi.open = false; return renderDetail();
+    case "tr-models": return loadModels(true);
+    case "tr-run": return trUi.busy ? undefined : runTr();
     case "close": return closeDetail();
     case "delete":
       if (!confirm(`Delete “${current.title}” from your library?`)) return;
@@ -330,8 +418,26 @@ $("#detail").addEventListener("click", async e => {
     }
   }
 });
+// text boxes save as you type, without redrawing (a redraw would swallow a click on Translate)
+$("#detail").addEventListener("input", e => {
+  const k = e.target.dataset.tr;
+  if (k === "deepl_key" || k === "base_url") { trCfg[k] = e.target.value.trim(); saveTr(); }
+});
 $("#detail").addEventListener("change", async e => {
   const t = e.target;
+  if (t.dataset.tr) {
+    const k = t.dataset.tr, presets = (trUi.engines || {}).presets || [];
+    trCfg[k] = t.value.trim();
+    if (k === "preset") { const p = presets.find(p => p.key === t.value); if (p) trCfg.base_url = p.url; }
+    if (k === "base_url") {
+      trCfg.preset = (presets.find(p => p.url === trCfg.base_url) || { key: "custom" }).key;
+      const sel = $("#detail [data-tr=preset]"); if (sel) sel.value = trCfg.preset;
+    }
+    saveTr();
+    if (k === "kind" || k === "web" || k === "preset") redrawTr();
+    if (k === "kind" || k === "preset" || k === "base_url") loadModels();
+    return;
+  }
   if (t.dataset.act === "owned") return savePatch({ owned: t.checked });
   if (t.dataset.act === "notes") return savePatch({ notes: t.value });
   if (t.dataset.act === "cover" && t.files[0]) {

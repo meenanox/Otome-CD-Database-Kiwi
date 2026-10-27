@@ -44,7 +44,11 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
   label, voice actor, year or type. Grid or list view.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
   click label/series/tag/VA to filter, **Translate** machine-translates the
-  Japanese title, tracklist and story (cached after the first time).
+  Japanese title, tracklist and story (cached after the first time). The ⚙
+  next to it picks how: a web service (Auto, Google, MyMemory, or DeepL with
+  your own free API key) or a **local LLM** — LM Studio, Ollama, KoboldCpp,
+  Jan, text-generation-webui or any OpenAI-compatible server. Start the
+  server, pick a model from the list, press Translate.
 
 ## Where data lives
 

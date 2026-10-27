@@ -24,6 +24,7 @@ import requests
 
 import db
 import library
+import translate
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -35,21 +36,6 @@ class ApiError(Exception):
     def __init__(self, msg, status=400):
         super().__init__(msg)
         self.status = status
-
-
-def translate_texts(texts, target="en"):
-    """Machine-translate a list of strings with Google's free endpoint."""
-    out = []
-    for t in texts:
-        if not t or not re.search(r"[぀-ヿ㐀-鿿]", t):
-            out.append(t)
-            continue
-        r = requests.get("https://translate.googleapis.com/translate_a/single",
-                         params={"client": "gtx", "sl": "ja", "tl": target, "dt": "t", "q": t},
-                         timeout=20)
-        r.raise_for_status()
-        out.append("".join(seg[0] for seg in r.json()[0] if seg and seg[0]))
-    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,6 +139,16 @@ class Handler(BaseHTTPRequestHandler):
             return db.stats()
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
+        if path == "/api/translate/engines":
+            return {"web": [{"key": k, "name": v} for k, v in translate.WEB_ENGINES.items()],
+                    "presets": translate.LLM_PRESETS}
+        if path == "/api/translate/detect":
+            return {"servers": translate.detect_servers()}
+        if path == "/api/translate/models":
+            try:
+                return {"models": translate.list_models(q.get("url"))}
+            except translate.TranslateError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/sources/check":
             ready = [s for s in SOURCES.values() if s.status == "ready"]
 
@@ -290,13 +286,16 @@ class Handler(BaseHTTPRequestHandler):
                 return cd
             texts = [cd.get("title_jp") or ""] + [t.get("title") or "" for t in cd["tracks"]] \
                 + [cd.get("synopsis") or ""]
+            engine = data.get("engine") or "auto"
+            opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
             try:
-                tr = translate_texts(texts)
-            except requests.RequestException as e:
-                raise ApiError(f"Translation service unavailable: {e}", 502)
+                tr = translate.translate(texts, engine, **opts)
+            except translate.TranslateError as e:
+                raise ApiError(str(e), 502)
             n = len(cd["tracks"])
             db.update_cd(cd["id"], {"translations": {"title": tr[0], "tracks": tr[1:1 + n],
-                                                     "synopsis": tr[1 + n]}})
+                                                     "synopsis": tr[1 + n],
+                                                     "engine": translate.engine_name(engine, opts)}})
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/check", path)
         if m:

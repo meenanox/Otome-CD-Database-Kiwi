@@ -47,6 +47,8 @@ function fmtDate(d) {
   return `${m[3] ? +m[3] + " " : ""}${MONTHS[+m[2] - 1]} ${m[1]}`;
 }
 // Only covers saved on this PC are shown; anything that failed to download stays blank.
+// Only real web addresses become clickable links (never javascript:, data:, file: …).
+const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
 const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
@@ -212,8 +214,8 @@ function renderDetail() {
   const filterLink = (field, val) => val ? `<a data-filter="${field}" data-val="${esc(val)}">${esc(val)}</a>` : "";
   const subtitle = translated ? (tr.title || cd.title_en || altTitle(cd)) : altTitle(cd);
   const links = [];
-  if (cd.source_url) links.push(`<a href="${esc(cd.source_url)}" target="_blank" rel="noopener">${esc(sourceName(cd.source))} entry ↗</a>`);
-  for (const l of cd.links || []) links.push(`<a href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.note || "")}">${esc(l.label)} ↗${l.note ? ` <small>(${esc(l.note)})</small>` : ""}</a>`);
+  if (safeUrl(cd.source_url)) links.push(`<a href="${esc(safeUrl(cd.source_url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))} entry ↗</a>`);
+  for (const l of cd.links || []) if (safeUrl(l.url)) links.push(`<a href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="${esc(l.note || "")}">${esc(l.label)} ↗${l.note ? ` <small>(${esc(l.note)})</small>` : ""}</a>`);
 
   $("#detail").innerHTML = `
   <aside class="d-left">
@@ -222,7 +224,7 @@ function renderDetail() {
     <div class="badges">
       ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
-      ${cd.source ? `<a class="badge src" href="${esc(cd.source_url || "#")}" target="_blank" rel="noopener">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
+      ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
     </div>
     <div class="collect">
       <span class="lbl">In my collection</span>
@@ -576,7 +578,7 @@ function renderPreview(out, p, opts = {}) {
       const r = it.record;
       return `<div class="rel ${it.status === "in_library" || isMusic(it) ? "dim" : ""}" data-n="${n}">
         <input type="checkbox" data-key="${esc(it.key)}" ${selectable(it) ? "checked" : ""} aria-label="Select ${esc(r.title)}">
-        ${r.cover_url ? `<img loading="lazy" src="${esc(r.cover_url)}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
+        ${safeUrl(r.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(r.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
         <div><div class="t">${esc(r.title)}</div>
           <div class="m">${esc([fmtDate(r.release_date), r.label, r.catalog_no, r.cd_type].filter(Boolean).join(" · "))}
           ${(r.voice_actors || []).length ? ` · <span class="va">${esc(r.voice_actors.map(v => v.name).join(", "))}</span>` : ""}

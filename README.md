@@ -108,6 +108,17 @@ you drop in a newer file. Tags: BLCD → BL, Situation CD → Otome, R-18 → Ad
 series are rebuilt from the wiki's Prev CD / Next CD links. Only the
 `_all_cds` file is needed — `hibikiforum_cds.json` is a subset of it.
 
+### Your own import file (otome-cd-import.zip)
+
+The snapshot from `otome-cd-import.zip` (`data\cds.json`, also accepted in
+`data\imports\`) shows up as the **My import file** source: a searchable
+reference catalog of its Rejet works and DIABOLIK LOVERS items. Nothing enters
+your library until you import it. Store-bonus discs are typed **Bonus CD**,
+CDs you marked wanted get a **Wanted** tag, owned ones switch on
+"In my collection" when imported, and "have audio" is ignored. Covers are used
+only if the image exists under the app folder (`covers\…`). `tools\build_db.py`
+from the zip only rebuilds that snapshot and never touches `collection.db`.
+
 ## otomex.net through the Wayback Machine
 
 otomex.net (closed) listed ~2,000 drama CDs from 2011–2015. `importers/otomex.py`

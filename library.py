@@ -149,6 +149,23 @@ def is_placeholder(content, stem):
         return junk
 
 
+def copy_local_cover(rel_path, stem):
+    """Copy a cover that already sits under the app folder (e.g. covers/…) into data/covers."""
+    if not rel_path:
+        return None
+    import shutil
+    root = os.path.normpath(db.ROOT)
+    src = os.path.normpath(os.path.join(root, rel_path))
+    if not src.startswith(root + os.sep) or not os.path.isfile(src):
+        return None         # never read outside the app folder
+    ext = os.path.splitext(src)[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif") or os.path.getsize(src) < 1024:
+        return None
+    name = _safe(stem) + ext
+    shutil.copyfile(src, os.path.join(db.COVERS_DIR, name))
+    return name
+
+
 def download_cover(url, stem, alternatives=()):
     """Save the first of url/alternatives that is a real image (>1 KB)."""
     for candidate in [url, *alternatives]:
@@ -159,8 +176,8 @@ def download_cover(url, stem, alternatives=()):
 
 
 def _download_one(url, stem):
-    if not url:
-        return None
+    if not url or not re.match(r"^https?://", str(url), re.I):
+        return None         # only fetch real web addresses
     try:
         r = requests.get(url, timeout=30, headers={"User-Agent": USER_AGENT})
         r.raise_for_status()
@@ -191,7 +208,10 @@ def save_record(record, update_existing=True):
         data.update(source=record.get("source"), source_id=record.get("source_id"),
                     voice_actors=record.get("voice_actors") or [], tags=record.get("tags") or [],
                     source_checked=db.now())
-        data["cover_path"] = download_cover(record.get("cover_url"), stem, record.get("cover_alt_urls") or ())
+        data["cover_path"] = copy_local_cover(record.get("cover_file"), stem) or \
+            download_cover(record.get("cover_url"), stem, record.get("cover_alt_urls") or ())
+        if record.get("owned_hint"):
+            data["owned"] = True
         return "added", db.insert_cd(data)
     if not update_existing:
         return "skipped", existing_id

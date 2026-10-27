@@ -1,0 +1,185 @@
+"""Your own import file (otome-cd-import.zip → data/cds.json) as a reference catalog.
+
+The file is a snapshot made by tools/build_db.py:
+    {"series": [...], "cds": [...], "tracks": [...], "user_cds": [...]}
+
+It is converted into data/catalogs/myimport.json and searched like the other
+catalogs. Nothing enters your library until you import it from Add CD.
+
+Mapping (as chosen):
+    kind "tokuten"       → type "Bonus CD" (notes say which CD it came with)
+    user status wanted   → tag "Wanted"
+    user status owned    → switched to "In my collection" when you import it
+    have_audio           → ignored
+    cover_path           → used only if that image file exists under the app folder
+"""
+import glob
+import json
+import os
+import re
+
+from .base import Source, SourceError
+from .team_e import kanji_order
+
+CV_RE = re.compile(r"CV[.:：．]\s*([^\s、,／/）)」』【】]+)")
+KIND_TYPE = {"tokuten": "Bonus CD", "main": "Situation CD", "original": "Situation CD",
+             "main_or_fandisc": "Situation CD", "cd": None}
+
+
+def _safe_link(u):
+    u = (u or "").strip()
+    return u if re.match(r"^https?://", u, re.I) else None
+
+
+def convert(snap, root):
+    if not isinstance(snap, dict) or not isinstance(snap.get("cds"), list):
+        raise SourceError("That file isn't an otome-cd-import snapshot (no 'cds' list).")
+    series = {str(s["id"]): s for s in snap.get("series", [])}
+    status = {u["cd_id"]: u for u in snap.get("user_cds", [])}
+    tracks = {}
+    for t in snap.get("tracks", []):
+        tracks.setdefault(t["cd_id"], []).append(t)
+    out_series, records = {}, {}
+    for cd in snap["cds"]:
+        s = series.get(str(cd.get("series_id"))) or {}
+        series_name = cd.get("official_series") or s.get("name_jp") or s.get("name_en")
+        sid = str(cd.get("series_id")) if not cd.get("official_series") or cd.get("official_series") == s.get("name_jp") \
+            else f"{cd.get('series_id')}:{cd.get('official_series')}"
+        title_jp = (cd.get("title_jp") or "").strip() or None
+        title = (cd.get("title_en") or "").strip() or title_jp or cd.get("ext_id")
+        kind = cd.get("kind") or "cd"
+        tags = []
+        st = (status.get(cd["id"]) or {}).get("status")
+        if st == "wanted":
+            tags.append("Wanted")
+        rec = {"source": "myimport", "source_id": cd["ext_id"], "title": title, "title_jp": title_jp,
+               "release_date": cd.get("release_date"), "label": s.get("publisher") or "Rejet",
+               "series": series_name, "series_id": sid, "tags": tags,
+               "cd_type": KIND_TYPE.get(kind) or ("Situation CD" if re.search(r"シチュエーション|ドS|吸血CD|添い寝", title_jp or "")
+                                               else "Drama CD"),
+               "voice_actors": [], "tracks": [], "bonuses": [], "links": []}
+        if st == "owned":
+            rec["owned_hint"] = True
+        notes = []
+        if kind == "tokuten" and cd.get("tokuten_of"):
+            notes.append(f"Bonus disc for: {cd['tokuten_of']}")
+        if cd.get("notes"):
+            notes.append(cd["notes"])
+        if cd.get("date_quality") and cd["date_quality"] != "official":
+            notes.append(f"Release date is {cd['date_quality']}, not official")
+        if notes:
+            rec["synopsis"] = "\n".join(notes)
+        for name in CV_RE.findall(" ".join(filter(None, [title_jp, cd.get("title_en")]))):
+            if not any(v["name"] == name for v in rec["voice_actors"]):
+                rec["voice_actors"].append({"name": name, "name_jp": name, "character": None})
+        seen_posts = set()
+        for t in tracks.get(cd["id"], []):
+            name = (t.get("title_jp") or t.get("title_en") or "").strip()
+            if name:
+                rec["tracks"].append({"no": len(rec["tracks"]) + 1, "title": name, "duration": None})
+            post = _safe_link(t.get("post_url"))
+            if post and post not in seen_posts and len(seen_posts) < 10:
+                seen_posts.add(post)
+                rec["links"].append({"label": "Fan translation", "url": post, "note": t.get("title_en")})
+        for u, label in ((cd.get("source_url"), "Source page"), (cd.get("link"), "Link")):
+            if _safe_link(u) and not any(l["url"] == u for l in rec["links"]):
+                rec["links"].append({"label": label, "url": u, "note": None})
+        cp = cd.get("cover_path")
+        if cp:
+            full = os.path.normpath(os.path.join(root, cp))
+            if full.startswith(os.path.normpath(root) + os.sep) and os.path.isfile(full):
+                rec["cover_file"] = os.path.relpath(full, root)
+        rec["series_order"] = kanji_order(title_jp or title)
+        records[cd["ext_id"]] = {k: v for k, v in rec.items() if v not in (None, "", [])}
+        if sid not in out_series:
+            out_series[sid] = {"id": sid, "name": series_name or f"Series {sid}"}
+    return {"source": "myimport", "built": None, "complete": True, "progress": {},
+            "series": out_series, "records": records}
+
+
+def snapshot_files():
+    import db
+    files = []
+    for pat in (os.path.join(db.DATA_DIR, "cds.json"), os.path.join(db.DATA_DIR, "imports", "*.json"),
+                os.path.join(db.ROOT, "import", "data", "cds.json")):
+        for f in glob.glob(pat):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    head = fh.read(400)
+                if '"cds"' in head or '"series"' in head:
+                    files.append(f)
+            except OSError:
+                pass
+    return files
+
+
+class MyImportSource(Source):
+    key = "myimport"
+    name = "My import file"
+    homepage = ""
+    description = "Your otome-cd-import snapshot (data/cds.json): Rejet works and DIABOLIK LOVERS, " \
+                  "with your owned / wanted marks."
+    supports = ("search", "series", "catalog")
+    quick_search = True
+    catalog_only = True
+
+    def catalog(self):
+        import catalogs
+        import db
+        files = snapshot_files()
+        path = catalogs.path_for(self.key)
+        if files:
+            newest = max(os.path.getmtime(f) for f in files)
+            if not os.path.exists(path) or os.path.getmtime(path) < newest:
+                merged = {"series": {}, "records": {}}
+                for f in files:
+                    with open(f, encoding="utf-8") as fh:
+                        d = convert(json.load(fh), db.ROOT)
+                    merged["series"].update(d["series"])
+                    merged["records"].update(d["records"])
+                catalogs.Catalog(self.key, dict(convert({"cds": []}, db.ROOT), **merged)).save()
+        cat = catalogs.Catalog.load(self.key)
+        return cat if cat and cat.records else None
+
+    def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
+        if not snapshot_files():
+            raise SourceError("No import snapshot found (expected data\\cds.json).")
+        import catalogs
+        if os.path.exists(catalogs.path_for(self.key)):
+            os.remove(catalogs.path_for(self.key))
+        c = self.catalog()
+        cat.data = c.data if c else cat.data
+        log("done", 1, 1, f"{len(cat.records)} CDs")
+
+    def check(self):
+        return "Using " + ", ".join(os.path.basename(f) for f in snapshot_files()) if snapshot_files() \
+            else "No import snapshot found"
+
+    @staticmethod
+    def _out(rec):
+        import catalogs
+        out = catalogs.public(rec)
+        out["tags"] = list(rec.get("tags", []))
+        out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]
+        return out
+
+    def search(self, query, releases=True):
+        cat = self.catalog()
+        if not cat:
+            raise SourceError("No import snapshot found (expected data\\cds.json).")
+        series = []
+        for s in cat.search_series(query):
+            n = len(cat.series_records(s["id"]))
+            if n:
+                series.append({"id": s["id"], "name": s["name"], "name_jp": None, "count": n,
+                               "url": None, "source": self.key})
+        recs = [self._out(r) for r in cat.search_records(query, limit=40)] if releases else []
+        return {"series": series, "releases": recs}
+
+    def series_releases(self, series_id):
+        cat = self.catalog()
+        if not cat or str(series_id) not in cat.series:
+            raise SourceError("That series isn't in your import file.")
+        s = cat.series[str(series_id)]
+        recs = [self._out(r) for r in cat.series_records(series_id)]
+        return {"id": s["id"], "name": s["name"], "count": len(recs), "source": self.key}, recs

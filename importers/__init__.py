@@ -6,10 +6,11 @@ from .otomex import OtomexArchiveSource
 from .pokedora import PokedoraSource
 from .rejet import RejetSource
 from .hibiki import HibikiForumSource
+from .myimport import MyImportSource
 
 
-
-SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(), PokedoraSource(), RejetSource(), HibikiForumSource())}
+SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(), PokedoraSource(),
+                              RejetSource(), HibikiForumSource(), MyImportSource())}
 
 
 def get_source(key):

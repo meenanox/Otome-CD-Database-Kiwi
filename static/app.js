@@ -46,7 +46,8 @@ function fmtDate(d) {
   if (!m[2]) return m[1];
   return `${m[3] ? +m[3] + " " : ""}${MONTHS[+m[2] - 1]} ${m[1]}`;
 }
-const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : (cd.cover_url || "");
+// Only covers saved on this PC are shown; anything that failed to download stays blank.
+const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
 const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
 const store = {
@@ -362,9 +363,10 @@ function renderSourcesSelect() {
   $("#sourcesOut").innerHTML = `<table class="src-table"><thead><tr><th>Source</th><th>Status</th><th>Imports</th><th>Notes</th></tr></thead><tbody>
     ${state.sources.map(s => `<tr><td><a href="${esc(s.homepage)}" target="_blank" rel="noopener">${esc(s.name)}</a></td>
       <td><span class="pill ${s.status}">${s.status === "ready" ? "Connected" : "Planned"}</span></td>
-      <td>${s.supports.filter(x => x !== "crawl").map(x => ({ series: "Series", url: "Links", search: "Search" }[x])).join(", ") || "—"}</td>
+      <td>${s.supports.map(x => ({ series: "Series", url: "Links", search: "Search", catalog: "Local catalog" }[x])).filter(Boolean).join(", ") || "—"}</td>
       <td class="muted">${esc(s.description)}${s.supports.includes("crawl") ? `<br><button class="btn" style="margin-top:8px" data-crawl="${esc(s.key)}">Import whole archive…</button>` : ""}</td></tr>`).join("")}</tbody></table>
     <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
+    <div id="catalogBox"></div>
     <div id="crawlBox"></div>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
 }
@@ -425,9 +427,9 @@ async function pollCrawl() {
 $("#sourcesOut").addEventListener("click", async e => {
   const b = e.target.closest("[data-crawl]");
   if (b) {
-    if (!confirm("Import every CD the Wayback Machine kept from otomex.net?\n\n" +
-      "That's roughly 2,000 CDs, read slowly so archive.org doesn't block you — expect around 2–3 hours. " +
-      "It runs in the background while the app stays open, and if it's stopped it picks up where it left off.\n\n" +
+    if (!confirm("Import every otomex.net CD into your library?\n\n" +
+      "With the local catalog built this only downloads covers (minutes). Without it, every page is read from the Wayback Machine (hours). " +
+      "It runs in the background, and if it's stopped it picks up where it left off.\n\n" +
       "CDs already in your library are matched and only get missing details filled in. New ones are added as not owned.")) return;
     try { await api("/api/crawl", { method: "POST", body: { source: b.dataset.crawl } }); crawlLastAdded = 0; pollCrawl(); }
     catch (err) { toast(err.message, true); }
@@ -445,6 +447,62 @@ $("#sourcesOut").addEventListener("click", async e => {
   if (e.target.closest("[data-crawl-cancel]")) { await api("/api/crawl/cancel", { method: "POST", body: {} }); setTimeout(pollCrawl, 500); }
 });
 $("#crawlPill").addEventListener("click", () => openAdd("sources"));
+
+// --- local catalogs (scraped once, searched offline)
+let catTimer = null;
+function renderCatalogs(data) {
+  const box = $("#catalogBox");
+  const job = data.job;
+  const running = job && job.state === "running";
+  const pill = $("#catalogPill");
+  pill.hidden = !running;
+  if (running) pill.textContent = `Building catalog ${job.total ? `${job.done}/${job.total}` : "…"}`;
+  if (!box) return;
+  box.innerHTML = `<div class="crawl-h" style="margin-top:18px"><b>Local catalogs</b>${running ? "" :
+      `<button class="btn primary" data-cat-build="all">Build all catalogs</button>`}</div>
+    <p class="hint">Each site is read once and saved on your PC, so searches and imports from it are instant afterwards. Covers are only downloaded when you import.</p>` +
+    data.catalogs.map(c => {
+    const s = c.summary;
+    const mine = job && job.source === c.source ? job : null;
+    const queued = running && (job.queue || []).includes(c.source) && job.source !== c.source;
+    const status = s ? `${s.records.toLocaleString()} CDs · ${s.series} series · ${s.with_cover.toLocaleString()} with covers` +
+      `${s.with_details ? ` · ${s.with_details.toLocaleString()} with cast details` : ""} · ${s.complete ? "complete" : "partial"}, saved ${fmtDate((s.built || "").slice(0, 10))}`
+      : "Not built yet. Building reads the whole site once (it can take a while); after that, searching and importing are instant.";
+    const tags = s && s.tags ? Object.entries(s.tags).map(([t, n]) => `${esc(t)} ${n.toLocaleString()}`).join(" · ") : "";
+    return `<div class="crawl">
+      <div class="crawl-h"><b>${esc(c.name)} — local catalog</b>
+        ${mine && running ? `<button class="btn ghost" data-cat-cancel>Stop</button>` : running ? "" :
+          `<span><button class="btn" data-cat-build="${esc(c.source)}">${s ? (s.complete ? "Update catalog" : "Resume building") : "Build catalog"}</button>
+           ${s && (state.sources.find(x => x.key === c.source) || { supports: [] }).supports.includes("details") ? `<button class="btn ghost" data-cat-details="${esc(c.source)}" title="Reads every CD page for character names, illustrator and official links">Add cast details (slow)</button>` : ""}</span>`}</div>
+      <p class="hint">${esc(status)}${queued ? " · queued" : ""}${job && job.results && job.results[c.source] ? ` · last run: ${esc(job.results[c.source])}` : ""}</p>${tags ? `<p class="hint">${tags}</p>` : ""}
+      ${mine && running ? `<div class="progress"><div style="width:${mine.total ? Math.round(100 * mine.done / mine.total) : 0}%"></div></div>
+        <p class="hint">${esc(mine.phase)} · ${esc(mine.current || "")}</p>` : ""}
+      ${mine && mine.state === "error" ? `<p class="err">${esc(mine.error)}</p>` : ""}
+      ${mine && mine.state === "cancelled" ? `<p class="hint">Stopped — progress is saved; press Resume to continue.</p>` : ""}
+    </div>`;
+  }).join("");
+}
+async function pollCatalogs() {
+  clearTimeout(catTimer);
+  try {
+    const data = await api("/api/catalog", { timeout: 20000 });
+    renderCatalogs(data);
+    if (data.job && data.job.state === "running") catTimer = setTimeout(pollCatalogs, 3000);
+  } catch { catTimer = setTimeout(pollCatalogs, 10000); }
+}
+$("#sourcesOut").addEventListener("click", async e => {
+  const b = e.target.closest("[data-cat-build],[data-cat-details]");
+  if (b) {
+    const details = !!b.dataset.catDetails;
+    if (details && !confirm("Read every archived CD page for character names, illustrators and links?\n\nThis is ~3,000 pages and takes a few hours. It runs in the background and can be stopped and resumed.")) return;
+    try {
+      await api("/api/catalog/build", { method: "POST", body: { source: b.dataset.catBuild || b.dataset.catDetails, details } });
+      pollCatalogs();
+    } catch (err) { toast(err.message, true); }
+  }
+  if (e.target.closest("[data-cat-cancel]")) { await api("/api/catalog/cancel", { method: "POST", body: {} }); setTimeout(pollCatalogs, 800); }
+});
+$("#catalogPill").addEventListener("click", () => openAdd("sources"));
 
 // --- series search
 $("#seriesForm").addEventListener("submit", async e => {
@@ -675,6 +733,6 @@ document.addEventListener("keydown", e => {
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.view = store.get("otome.view", "grid");
 syncControls();
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 })();

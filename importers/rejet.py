@@ -1,0 +1,279 @@
+"""REJET (rejet.jp/works) — official works list, CD releases only.
+
+rejet.jp/works is a WordPress list filtered by series (?cat=<id>&paged=<n>).
+The live /works/ pages currently fail (HTTP 500), so the catalog builder uses
+the Wayback Machine copy and switches to the live site if it recovers.
+
+Each work (article.item):
+    img.worksimg            cover (wp-content/uploads/…)
+    .links a                official site
+    p.type                  CD / 配信 / PSVita / DVD / 書籍 …
+    p.cate a[rel=category]  series (cat id)
+    h2                      title (voice actors usually as "CV.○○")
+    p.date                  発売日:2024年8月28日
+    p.plice                 価格
+    .text pre               blurb
+
+Kept: type CD or 配信. Tags: "Otome" (REJET is a women's label), "Adult" when
+the title/blurb says R18.
+"""
+import hashlib
+import re
+import time
+from urllib.parse import urlparse, parse_qs, unquote
+
+import requests
+from bs4 import BeautifulSoup
+
+from .base import Source, SourceError
+from .rukoji import clean, parse_date
+from .team_e import kanji_order
+
+SITE = "https://rejet.jp"
+WAYBACK = "https://web.archive.org"
+KEEP_TYPES = re.compile(r"^\s*(CD|配信)", re.I)
+ADULT_RE = re.compile(r"R-?18|18禁|成人向け|18歳以上")
+CV_RE = re.compile(r"(?:CV|ＣＶ|cv)\s*[.:：．]?\s*([^\s、,／/）)」』【】]+(?:\s[^\s、,／/）)」』【】A-Za-z]+)?)")
+
+
+def work_id(series_id, title):
+    return hashlib.md5(f"{series_id}|{title}".encode("utf-8")).hexdigest()[:12]
+
+
+def unwrap(url):
+    """Strip a web.archive.org/web/<ts>/ prefix."""
+    return re.sub(r"^https?://web\.archive\.org/web/\d+[a-z_]*/", "", url or "")
+
+
+def parse_series_options(html_text):
+    soup = BeautifulSoup(html_text, "html.parser")
+    out = {}
+    for opt in soup.select("select#cat option"):
+        v = (opt.get("value") or "").strip()
+        if v and v != "0":
+            out[v] = clean(opt.get_text())
+    return out
+
+
+def parse_works_page(html_text, series_id=None, series_name=None):
+    """→ (total works in this series or None, [records] — CD/配信 only, number of works on the page)"""
+    soup = BeautifulSoup(html_text, "html.parser")
+    m = re.search(r"全\s*(\d+)", (soup.select_one(".pager .count") or soup).get_text(" "))
+    total = int(m.group(1)) if m else None
+    recs = []
+    articles = soup.select("article.item")
+    for item in articles:
+        h2 = item.find("h2")
+        if not h2:
+            continue
+        title = clean(h2.get_text())
+        typ = clean((item.select_one("p.type") or item).get_text()) if item.select_one("p.type") else ""
+        if not KEEP_TYPES.match(typ):
+            continue
+        cate = item.select_one("p.cate a[rel=category]") or item.select_one("p.cate a[href*='cat=']")
+        sid, sname = series_id, series_name
+        if cate:
+            q = parse_qs(urlparse(unwrap(cate.get("href", ""))).query)
+            sid = (q.get("cat") or [sid])[0]
+            sname = clean(cate.get_text()) or sname
+        blurb = None
+        txt = item.select_one(".text")
+        if txt:
+            blurb = re.sub(r"[ \t]+", " ", txt.get_text("\n")).strip()
+            blurb = re.sub(r"\n{3,}", "\n\n", blurb) or None
+        rec = {"source": "rejet", "source_id": work_id(sid, title), "title": title, "title_jp": title,
+               "label": "Rejet", "series": sname, "series_id": sid, "tags": ["Otome"],
+               "voice_actors": [], "tracks": [], "bonuses": [], "links": [], "synopsis": blurb,
+               "format": typ,
+               "source_url": f"{SITE}/works/?cat={sid}" if sid else f"{SITE}/works/"}
+        d = item.select_one("p.date")
+        if d:
+            rec["release_date"] = parse_date(re.sub(r"^.*?[:：]", "", clean(d.get_text())))
+        for name in CV_RE.findall(title + " " + (blurb or "")[:300]):
+            name = name.strip()
+            if name and not any(v["name"] == name for v in rec["voice_actors"]):
+                rec["voice_actors"].append({"name": name, "name_jp": name, "character": None})
+        rec["cd_type"] = "Situation CD" if re.search(r"シチュエーション|シチュ|ドS|吸血CD|添い寝|ささやき|囁", title + (blurb or "")) \
+            else "Drama CD"
+        if ADULT_RE.search(title + " " + (blurb or "")):
+            rec["tags"].append("Adult")
+        img = item.select_one("img.worksimg") or item.select_one(".images img")
+        if img and img.get("src") and "btn_" not in img["src"]:
+            src = unwrap(img["src"]).replace("http://", "https://", 1)
+            rec["cover_url"] = src
+            rec["cover_alt_urls"] = [f"{WAYBACK}/web/2026im_/{src}"]
+        for a in item.select(".links a[href]"):
+            href = unwrap(a["href"])
+            if href.startswith("http"):
+                rec["links"].append({"label": "Official Site", "url": href, "note": None})
+        rec["series_order"] = kanji_order(title)
+        recs.append({k: v for k, v in rec.items() if v not in (None, "")})
+    return total, recs, len(articles)
+
+
+def series_pages(fetch, sid, name, log=None):
+    """All CD works of one series, following ?paged= until the pages run out.
+    An unarchived page in the middle is skipped; two missing pages in a row end the series."""
+    out, seen, misses = [], set(), 0
+    for page in range(1, 300):
+        path = f"/works/?cat={sid}" + (f"&paged={page}" if page > 1 else "")
+        try:
+            _, recs, n = parse_works_page(fetch(path), sid, name)
+        except SourceError:
+            if page == 1:
+                raise
+            misses += 1
+            if misses >= 2:
+                break
+            continue
+        misses = 0
+        new = [r for r in recs if r["source_id"] not in seen]
+        if n == 0 or (recs and not new):
+            break           # past the last page (WordPress repeats or returns nothing)
+        for r in new:
+            seen.add(r["source_id"])
+            out.append(r)
+        if log:
+            log(page)
+    return out
+
+
+class RejetSource(Source):
+    key = "rejet"
+    name = "REJET"
+    homepage = SITE + "/works/"
+    description = "REJET official works list (CD and download releases). Read from a local catalog " \
+                  "built from rejet.jp or its Wayback Machine copy."
+    supports = ("search", "series", "url", "catalog")
+    quick_search = True
+    catalog_only = True     # searches need the local catalog
+    delay = 1.2
+
+    def __init__(self):
+        super().__init__()
+        self._last = 0.0
+
+    def _pause(self, delay):
+        wait = (self.delay if delay is None else delay) - (time.time() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        self._last = time.time()
+
+    def live_up(self):
+        try:
+            r = self.http.get(SITE + "/works/?cat=51", timeout=(8, 15))
+            return r.status_code == 200 and "article" in r.text
+        except requests.RequestException:
+            return False
+
+    def page(self, path, live, delay=None):
+        url = SITE + path if live else f"{WAYBACK}/web/2026id_/{SITE}{path}"
+        backoff = [10, 30, 90]
+        for attempt in range(len(backoff) + 1):
+            self._pause(delay)
+            try:
+                r = self.http.get(url, timeout=(12, 60))
+            except requests.RequestException as e:
+                if attempt == len(backoff):
+                    raise SourceError(f"Couldn't reach {'rejet.jp' if live else 'the Wayback Machine'}: {e}") from e
+                time.sleep(backoff[attempt])
+                continue
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < len(backoff):
+                time.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
+                continue
+            if r.status_code >= 400:
+                raise SourceError(f"No copy of rejet.jp{path} ({r.status_code})")
+            r.encoding = "utf-8"
+            return r.text
+        raise SourceError("Rate-limited — try again later.")
+
+    # --- catalog --------------------------------------------------------------
+    @staticmethod
+    def catalog():
+        import catalogs
+        cat = catalogs.Catalog.load("rejet")
+        return cat if cat and cat.records else None
+
+    @staticmethod
+    def _out(rec):
+        import catalogs
+        out = catalogs.public(rec)
+        out["tags"] = list(rec.get("tags", []))
+        out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]
+        return out
+
+    def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
+        prog = cat.progress
+        live = self.live_up()
+        log("start", 0, 0, "rejet.jp works is online" if live else "rejet.jp works is down — reading the Wayback Machine copy")
+        if not prog.get("series_list"):
+            prog["series_list"] = parse_series_options(self.page("/works/?cat=51", live))
+            if not prog["series_list"]:
+                raise SourceError("Couldn't read REJET's series list.")
+            cat.save()
+        done = prog.setdefault("series_done", {})
+        items = list(prog["series_list"].items())
+        for n, (sid, name) in enumerate(items, 1):
+            if sid in done:
+                continue
+            if should_stop():
+                cat.save()
+                raise KeyboardInterrupt
+            log("series", n, len(items), name)
+            cat.series[sid] = {"id": sid, "name": name, "url": f"{SITE}/works/?cat={sid}"}
+            try:
+                recs = series_pages(lambda path: self.page(path, live), sid, name,
+                                    log=lambda pg: log("series", n, len(items), f"{name} — page {pg}"))
+            except SourceError:
+                recs = []
+            for r in recs:
+                cat.put(r["source_id"], r)
+            done[sid] = len(recs)
+            cat.save()
+        cat.data["complete"] = True
+        cat.save()
+        log("done", 1, 1, f"{len(cat.records)} CD works from {len(items)} series")
+
+    # --- source API ------------------------------------------------------------
+    def handles_url(self, url):
+        return "rejet.jp" in url
+
+    def check(self):
+        return "rejet.jp works is up" if self.live_up() else "rejet.jp works is down — the catalog uses the archive"
+
+    def search(self, query, releases=True):
+        cat = self.catalog()
+        if not cat:
+            raise SourceError("REJET has no local catalog yet — build it under Add CD → Sources.")
+        series = []
+        for s in cat.search_series(query):
+            recs = cat.series_records(s["id"])
+            if recs:
+                series.append({"id": s["id"], "name": s["name"], "name_jp": None, "count": len(recs),
+                               "url": s.get("url"), "source": self.key})
+        recs = [self._out(r) for r in cat.search_records(query, limit=40)] if releases else []
+        return {"series": series, "releases": recs}
+
+    def series_releases(self, series_id):
+        cat = self.catalog()
+        if not cat or str(series_id) not in cat.series:
+            raise SourceError("That REJET series isn't in the local catalog.")
+        s = cat.series[str(series_id)]
+        recs = [self._out(r) for r in cat.series_records(series_id)]
+        return {"id": s["id"], "name": s["name"], "count": len(recs), "url": s.get("url"), "source": self.key}, recs
+
+    def fetch_url(self, url):
+        q = parse_qs(urlparse(unwrap(url)).query)
+        sid = (q.get("cat") or [None])[0]
+        if not sid:
+            raise SourceError("Paste a REJET series link (rejet.jp/works/?cat=…).")
+        if self.catalog() and str(sid) in self.catalog().series:
+            info, recs = self.series_releases(sid)
+            return {"kind": "series", "series": info, "releases": recs}
+        live = self.live_up()
+        html = self.page(f"/works/?cat={sid}", live, delay=0)
+        name = parse_series_options(html).get(str(sid), f"REJET series {sid}")
+        recs = series_pages(lambda path: self.page(path, live), sid, name)
+        recs.sort(key=lambda r: (r.get("release_date") or "", r["title"]))
+        return {"kind": "series", "series": {"id": sid, "name": name, "count": len(recs), "source": self.key},
+                "releases": recs}

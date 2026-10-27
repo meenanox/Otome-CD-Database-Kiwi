@@ -177,7 +177,9 @@ class Handler(BaseHTTPRequestHandler):
             if query.startswith("http"):
                 return self.preview_url(query)
             key = q.get("source") or "all"
-            srcs = [s for s in SOURCES.values() if s.status == "ready"] if key == "all" else [get_source(key)]
+            srcs = [s for s in SOURCES.values() if s.status == "ready"
+                    and not (getattr(s, "catalog_only", False) and not s.catalog())] \
+                if key == "all" else [get_source(key)]
             series, releases, errors = [], [], []
             # Ask every source at once; a slow site can't hold up the others.
             futures = {SEARCH_POOL.submit(src.search, query, key != "all" or src.quick_search): src
@@ -200,6 +202,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise SourceError(" ".join(errors))
             loose = library.make_preview(None, releases, kind="search") if releases else None
             return {"kind": "search", "series": series, "releases": loose, "errors": errors}
+        if path == "/api/catalog":
+            import catalogs
+            out = []
+            for src in SOURCES.values():
+                if "catalog" in src.supports:
+                    cat = catalogs.Catalog.load(src.key)
+                    out.append({"source": src.key, "name": src.name,
+                                "summary": cat.summary() if cat else None})
+            job = library.active_catalog_job() or next(
+                (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
+            return {"catalogs": out, "job": job}
         if path == "/api/crawl":
             return {"job": library.active_crawl() or next(
                 (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "crawl"), None)}
@@ -224,6 +237,23 @@ class Handler(BaseHTTPRequestHandler):
             src = get_source(data["source"])
             series, records = src.series_releases(data["series_id"])
             return library.make_preview(series, records)
+        if path == "/api/catalog/build":
+            key = data.get("source") or "all"
+            keys = ["rejet", "otomex", "pokedora"] if key == "all" else [key]
+            srcs = [get_source(k) for k in keys]
+            for src in srcs:
+                if "catalog" not in src.supports:
+                    raise ApiError(f"{src.name} has no catalog builder.")
+            try:
+                return library.start_catalog_build(srcs, details=bool(data.get("details")),
+                                                   fresh=bool(data.get("fresh")))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        if path == "/api/catalog/cancel":
+            job = library.active_catalog_job()
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         if path == "/api/crawl":
             src = get_source(data.get("source") or "otomex")
             if "crawl" not in src.supports:

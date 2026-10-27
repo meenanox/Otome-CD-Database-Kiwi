@@ -213,7 +213,7 @@ class OtomexArchiveSource(Source):
     homepage = archived("/cd")
     description = "Closed CD catalogue (2011–2015), read through the Wayback Machine. " \
                   "Sorted by its own genres: Otome / BL / Women's."
-    supports = ("series", "url", "search", "crawl")
+    supports = ("series", "url", "search", "crawl", "catalog", "details")
     quick_search = True     # the series index is one page
     delay = 1.5             # seconds between archive.org requests
     crawl_delay = 4.0       # slower for the whole-archive crawl (~15 pages/minute)
@@ -296,7 +296,25 @@ class OtomexArchiveSource(Source):
                     self._series_error = None
             return self._series
 
+    # --- local catalog (data/catalogs/otomex.json) ---------------------------
+    @staticmethod
+    def catalog():
+        import catalogs
+        cat = catalogs.Catalog.load("otomex")
+        return cat if cat and cat.records else None
+
+    @staticmethod
+    def _from_catalog(rec):
+        import catalogs
+        out = catalogs.public(rec)
+        out["tags"] = list(rec.get("tags", []))
+        out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]
+        return out
+
     def fetch_cd(self, cd_id, delay=None, patient=False):
+        cat = self.catalog()
+        if cat and cat.get(cd_id):
+            return self._from_catalog(cat.get(cd_id))
         return parse_cd(self.wayback(f"/cd/{cd_id}", delay=delay, patient=patient), cd_id)
 
     def check(self):
@@ -308,6 +326,16 @@ class OtomexArchiveSource(Source):
         return "otomex.net" in url
 
     def search(self, query, releases=True):
+        cat = self.catalog()
+        if cat:
+            series = []
+            for s in cat.search_series(query):
+                n = len(cat.series_records(s["id"]))
+                if n:
+                    series.append({"id": s["id"], "name": s["name"], "name_jp": s.get("description"),
+                                   "count": n, "url": s.get("url"), "source": self.key})
+            recs = [self._from_catalog(r) for r in cat.search_records(query, limit=40)] if releases else []
+            return {"series": series, "releases": recs}
         q = re.sub(r"\s+", "", query).lower()
         series = [dict(s) for s in self.all_series(wait=False)
                   if q in re.sub(r"\s+", "", s["name"]).lower()
@@ -315,6 +343,12 @@ class OtomexArchiveSource(Source):
         return {"series": series[:40], "releases": []}
 
     def series_releases(self, series_id):
+        cat = self.catalog()
+        if cat and str(series_id) in cat.series and cat.series_records(series_id):
+            s = cat.series[str(series_id)]
+            recs = [self._from_catalog(r) for r in cat.series_records(series_id)]
+            return ({"id": s["id"], "name": s["name"], "name_jp": s.get("description"), "count": len(recs),
+                     "url": s.get("url"), "source": self.key}, recs)
         info = next((s for s in self.all_series() if s["id"] == str(series_id)), None) or \
             {"id": str(series_id), "name": f"otomex series {series_id}", "source": self.key,
              "url": archived(f"/cd/series/{series_id}")}
@@ -348,9 +382,16 @@ class OtomexArchiveSource(Source):
         raise SourceError("Paste an otomex.net CD link (otomex.net/cd/1050) or series link "
                           "(otomex.net/cd/series/176) — Wayback links work too.")
 
+    def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
+        build_catalog(self, cat, details=details, log=log, should_stop=should_stop)
+
     # --- whole-archive crawl ----------------------------------------------
-    def archived_ids(self):
-        """Every otomex.net/cd/<n> page the Wayback Machine holds (CDX index)."""
+    def archived_ids(self, live=False):
+        """Every otomex.net/cd/<n> page the Wayback Machine holds (CDX index).
+        Uses the local catalog when there is one, unless live=True."""
+        cat = None if live else self.catalog()
+        if cat:
+            return sorted(int(i) for i in cat.records)
         ids, resume = set(), None
         for _ in range(50):
             params = {"url": "otomex.net/cd/", "matchType": "prefix", "fl": "original",
@@ -378,3 +419,201 @@ class OtomexArchiveSource(Source):
                 break
             time.sleep(2)
         return sorted(ids)
+
+
+# ================================================================ catalog builder
+#
+# Builds data/catalogs/otomex.json from the archived list pages so the app never
+# has to search the Wayback Machine live. Phases (each resumable):
+#   1. lists   – /cd/list/all/type1|2|3?pageID=N  (20 CDs per page, most fields)
+#   2. series  – series index + each series' pages (series name/order, fills
+#                CDs whose list page wasn't archived)
+#   3. gaps    – any other archived /cd/<n> page not seen yet (via the CDX index)
+#   4. details – optional: every CD page, for character names, illustrator, links
+
+LIST_TYPES = {1: "Otome", 2: "BL", 3: "Women's"}
+NO_IMAGE_RE = re.compile(r"no-image|noimage|/images/P/\.09\.|nowprinting", re.I)
+
+
+def list_item_record(item, list_tags=()):
+    """One `.datail` block from a list/series page → record (or None)."""
+    a = item.select_one("h4 a") or item.select_one(".image a")
+    if not a or not a.get("href"):
+        return None
+    m = re.search(r"/cd/(\d+)", a["href"])
+    if not m:
+        return None
+    cd_id = m.group(1)
+    title = clean(a.get_text())
+    cat = item.select_one(".datail-category")
+    cat_text = " ".join([cat.get_text(" ")] + [" ".join(s.get("class", [])) for s in cat.find_all(True)]) if cat else ""
+    tags = list(list_tags) or audience_tags(cat_text)
+    if cat and (cat.select_one(".adult") or ADULT_RE.search(cat_text)):
+        tags.append("Adult")
+    rec = {"source": "otomex", "source_id": cd_id, "source_url": archived(f"/cd/{cd_id}"),
+           "title": title, "title_jp": title, "tags": tags, "voice_actors": [], "tracks": [],
+           "bonuses": [], "links": []}
+    p = item.select_one(".text p") or item.find("p")
+    if p:
+        for br in p.find_all("br"):
+            br.replace_with("\n")
+        for line in p.get_text().split("\n"):
+            line = clean(line)
+            k, _, v = line.partition("：")
+            v = v.strip()
+            if not v or v in ("--", "-", "未定"):
+                continue
+            if k == "メーカー":
+                rec["label"] = v
+            elif k == "発売日":
+                rec["release_date"] = parse_date(v)
+            elif k == "ジャンル":
+                rec["synopsis"] = v
+                rec["cd_type"] = "Situation CD" if "シチュエーション" in v else "Drama CD"
+            elif k == "出演声優":
+                for name in re.split(r"\s*[／/、,]\s*", v):
+                    name = name.strip()
+                    if name and not any(x["name"] == name for x in rec["voice_actors"]):
+                        rec["voice_actors"].append({"name": name, "name_jp": name, "character": None})
+    img = item.select_one(".image img")
+    src = img.get("src") if img else None
+    if src and not NO_IMAGE_RE.search(src):
+        covers = amazon_covers(src) if "amazon" in src else [src, f"{WAYBACK}/web/{SNAPSHOT_YEAR}im_/{src}"]
+        rec["cover_url"], rec["cover_alt_urls"] = covers[0], covers[1:]
+    rec["series_order"] = kanji_order(title)
+    return {k: v for k, v in rec.items() if v not in (None, "")}
+
+
+def parse_list_page(html_text, list_tags=()):
+    """→ (total CDs in the whole list or None, [records on this page])"""
+    soup = BeautifulSoup(html_text, "html.parser")
+    m = re.search(r"全\s*(\d+)\s*件", soup.get_text(" "))
+    total = int(m.group(1)) if m else None
+    recs = [r for r in (list_item_record(it, list_tags) for it in soup.select(".datail")) if r]
+    return total, recs
+
+
+def build_catalog(src, cat, details=False, log=print, should_stop=lambda: False, delay=1.0):
+    """Fill/refresh a Catalog for otomex. Yields nothing; reports through log(phase, done, total, msg)."""
+    prog = cat.progress
+    pages_done = prog.setdefault("pages", {})
+    fetch = lambda path: src.wayback(path, delay=delay, patient=True)
+
+    def stop():
+        if should_stop():
+            cat.save()
+            raise KeyboardInterrupt
+
+    # ---- 1. list pages
+    for t, tag in LIST_TYPES.items():
+        key1 = f"type{t}:1"
+        total_key = f"type{t}:total"
+        if total_key not in prog:
+            try:
+                total, recs = parse_list_page(fetch(f"/cd/list/all/type{t}"), [tag])
+            except SourceError as e:
+                log("lists", 0, 0, f"type{t} first page unavailable: {e}")
+                continue
+            prog[total_key] = total or len(recs)
+            for r in recs:
+                cat.put(r["source_id"], r)
+            pages_done[key1] = len(recs)
+            cat.save()
+        pages = -(-int(prog[total_key]) // 20)
+        for page in range(2, pages + 1):
+            key = f"type{t}:{page}"
+            if key in pages_done:
+                continue
+            stop()
+            log("lists", page, pages, f"{tag} list, page {page} of {pages}")
+            try:
+                _, recs = parse_list_page(fetch(f"/cd/list/all/type{t}?pageID={page}"), [tag])
+                for r in recs:
+                    cat.put(r["source_id"], r)
+                pages_done[key] = len(recs)
+            except SourceError:
+                pages_done[key] = "missing"
+            cat.save()
+    log("lists", 1, 1, f"{len(cat.records)} CDs from list pages")
+
+    # ---- 2. series
+    if not cat.series:
+        try:
+            for s in parse_series_index(fetch("/cd/series")):
+                cat.series[s["id"]] = {"id": s["id"], "name": s["name"], "description": s.get("name_jp"),
+                                       "count": s.get("count"), "category": s.get("category", []),
+                                       "url": s["url"]}
+            cat.save()
+        except SourceError as e:
+            log("series", 0, 0, f"series index unavailable: {e}")
+    series_done = prog.setdefault("series_done", {})
+    sids = list(cat.series)
+    for n, sid in enumerate(sids, 1):
+        if sid in series_done:
+            continue
+        stop()
+        info = cat.series[sid]
+        log("series", n, len(sids), f"series {info['name']}")
+        found, page = 0, 1
+        while True:
+            try:
+                html = fetch(f"/cd/series/{sid}" + (f"?pageID={page}" if page > 1 else ""))
+            except SourceError:
+                break
+            total, recs = parse_list_page(html)
+            ids = parse_list_ids(html) if not recs else [r["source_id"] for r in recs]
+            for r in recs:
+                cat.put(r["source_id"], r)          # fills CDs missing from list pages
+            for cid in ids:
+                rec = cat.get(cid)
+                if rec:
+                    rec["series"], rec["series_id"] = info["name"], sid
+            found += len(ids)
+            if not total or page * 20 >= total or not ids:
+                break
+            page += 1
+        series_done[sid] = found
+        cat.save()
+
+    # ---- 3. gaps: archived CD pages we haven't seen
+    if not prog.get("gaps_done"):
+        try:
+            ids = src.archived_ids(live=True)
+        except SourceError as e:
+            ids = []
+            log("gaps", 0, 0, f"archive index unavailable: {e}")
+        missing = [i for i in ids if str(i) not in cat.records]
+        prog["gaps_total"] = len(missing)
+        for n, cid in enumerate(missing, 1):
+            stop()
+            log("gaps", n, len(missing), f"CD #{cid}")
+            try:
+                rec = parse_cd(fetch(f"/cd/{cid}"), cid)
+                rec["_detailed"] = True
+                cat.put(cid, rec)
+            except SourceError:
+                pass
+            if n % 10 == 0:
+                cat.save()
+        if ids:
+            prog["gaps_done"] = True
+        cat.save()
+
+    # ---- 4. details (optional, slow)
+    if details:
+        todo = [rid for rid, r in cat.records.items() if not r.get("_detailed") and not r.get("_no_detail")]
+        for n, rid in enumerate(todo, 1):
+            stop()
+            log("details", n, len(todo), cat.records[rid].get("title", rid))
+            try:
+                rec = parse_cd(fetch(f"/cd/{rid}"), rid)
+                rec.pop("source_url", None)
+                rec["_detailed"] = True
+                cat.put(rid, rec)
+            except SourceError:
+                cat.records[rid]["_no_detail"] = True
+            if n % 10 == 0:
+                cat.save()
+    cat.data["complete"] = True
+    cat.save()
+    log("done", 1, 1, f"{len(cat.records)} CDs, {len(cat.series)} series")

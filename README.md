@@ -2,8 +2,8 @@
 
 A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
-repositories: rukoji.com, TEAM Entertainment (team-e.co.jp) and the closed
-otomex.net catalogue (through the Wayback Machine). HIBIKIFORUM is planned.
+repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
+catalogue, pokedora (ポケドラ) and REJET's works list. HIBIKIFORUM is planned.
 
 ## Start
 
@@ -75,6 +75,29 @@ song albums etc.) are shown but left unticked.
 Voice actors are matched across sources by their Japanese name, so
 "Kimura Ryohei" (TEAM) and "Kimura Ryouhei" (rukoji) become one person.
 
+## Local catalogs (otomex, pokedora, REJET)
+
+Three sources are scraped **once** into files on your PC and then searched
+offline, so imports from them are instant:
+
+| Catalog | File | What's read | Kept |
+| --- | --- | --- | --- |
+| otomex.net | `data/catalogs/otomex.json` | archived list pages 乙女向け / BL / 女性向け, series pages, gaps | all ~3,100 CDs |
+| pokedora | `data/catalogs/pokedora.json` | every product page (live site, or the Wayback copy while it's in maintenance) | BLCD, シチュエーションCD, 配信限定シチュエーション, 女性向けドラマCD — single tracks, music and other genres skipped |
+| REJET | `data/catalogs/rejet.json` | every series on rejet.jp/works (Wayback copy while /works is down) | CD and 配信 releases — games, DVDs, books skipped |
+
+Build them with **build_catalog.bat** (all three; or `build_catalog.bat otomex`
+for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
+page: stop any time and run again to resume. Rough times: REJET minutes,
+otomex 30–60 min, pokedora several hours (it has many product pages).
+`build_catalog.bat otomex --details` additionally reads every otomex CD page for
+character names and illustrators.
+
+Covers aren't downloaded while building — only when you import a CD. Missing or
+placeholder covers ("no image" pictures, or the same picture showing up for
+several different CDs) are left blank so you can add your own with
+**Change cover**.
+
 ## otomex.net through the Wayback Machine
 
 otomex.net (closed) listed ~2,000 drama CDs from 2011–2015. `importers/otomex.py`
@@ -115,6 +138,7 @@ for every source automatically.
   importer waits and retries. If it keeps failing, try again later.
 - **Covers missing** — the import still succeeds; use *Change cover* (hover the
   cover in the CD view) to upload one.
-- **Parser tests** — `python tests/test_rukoji.py`, `tests/test_team_e.py`, `tests/test_otomex.py`
+- **Parser tests** — run any of `tests/test_*.py` (rukoji, TEAM, otomex, otomex catalog,
+  pokedora, REJET)
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.

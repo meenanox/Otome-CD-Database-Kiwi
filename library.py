@@ -19,6 +19,7 @@ FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": 
                 "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags"}
 
+JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)"}
 _previews = {}
 _jobs = {}
@@ -97,6 +98,57 @@ def _safe(s):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-")[:80] or "cover"
 
 
+_hash_lock = threading.Lock()
+_hashes = None
+
+
+def _hash_file():
+    return os.path.join(db.DATA_DIR, "cache", "cover_hashes.json")
+
+
+def is_placeholder(content, stem):
+    """A store's "no image" picture is a real image, so spot it by repetition:
+    the same bytes arriving for 3+ different CDs is a placeholder. Earlier copies
+    are removed and those CDs go back to a blank cover."""
+    import hashlib
+    global _hashes
+    h = hashlib.md5(content).hexdigest()
+    with _hash_lock:
+        if _hashes is None:
+            try:
+                with open(_hash_file(), encoding="utf-8") as f:
+                    _hashes = json.load(f)
+            except (OSError, ValueError):
+                _hashes = {"junk": [], "seen": {}}
+        if h in _hashes["junk"]:
+            return True
+        stems = _hashes["seen"].setdefault(h, [])
+        if stem not in stems:
+            stems.append(stem)
+        junk = len(stems) >= 3
+        if junk:
+            _hashes["junk"].append(h)
+            for old in stems:
+                for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):
+                    p = os.path.join(db.COVERS_DIR, _safe(old) + ext)
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+                        with db._lock:
+                            db.db().execute("UPDATE cds SET cover_path = NULL WHERE cover_path = ?",
+                                            (_safe(old) + ext,))
+                            db.db().commit()
+            _hashes["seen"].pop(h, None)
+        if len(_hashes["seen"]) > 20000:     # only recent hashes matter
+            _hashes["seen"] = dict(list(_hashes["seen"].items())[-10000:])
+        os.makedirs(os.path.dirname(_hash_file()), exist_ok=True)
+        with open(_hash_file(), "w", encoding="utf-8") as f:
+            json.dump(_hashes, f)
+        return junk
+
+
 def download_cover(url, stem, alternatives=()):
     """Save the first of url/alternatives that is a real image (>1 KB)."""
     for candidate in [url, *alternatives]:
@@ -115,7 +167,9 @@ def _download_one(url, stem):
     except requests.RequestException:
         return None
     ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip()
-    if not ctype.startswith("image/") or len(r.content) < 1024:
+    if not ctype.startswith("image/") or len(r.content) < 1024 or JUNK_COVER.search(r.url or ""):
+        return None         # placeholders ("no image", 1×1 pixels) are left blank
+    if is_placeholder(r.content, stem):
         return None
     ext = os.path.splitext(url.split("?")[0])[1].lower()
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):
@@ -203,6 +257,51 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
 
 def get_job(job_id):
     return _jobs.get(job_id)
+
+
+def active_catalog_job():
+    return next((j for j in _jobs.values() if j.get("kind") == "catalog" and j["state"] == "running"), None)
+
+
+def start_catalog_build(srcs, details=False, fresh=False):
+    """Scrape one or more sources into data/catalogs/<source>.json in the background (resumable)."""
+    import catalogs
+    if not isinstance(srcs, (list, tuple)):
+        srcs = [srcs]
+    if active_catalog_job():
+        raise RuntimeError("A catalog is already being built — wait for it or stop it first.")
+    job = {"id": uuid.uuid4().hex[:12], "kind": "catalog", "source": srcs[0].key,
+           "queue": [s.key for s in srcs], "state": "running", "phase": "starting", "done": 0, "total": 0,
+           "current": "Starting…", "cancel": False, "started": time.time(), "details": details,
+           "records": 0, "results": {}}
+    _jobs[job["id"]] = job
+
+    def log(phase, done, total, msg):
+        job.update(phase=phase, done=done, total=total, current=msg)
+
+    def run():
+        for src in srcs:
+            if job["cancel"]:
+                break
+            job.update(source=src.key, phase="starting", done=0, total=0, current=f"Starting {src.name}…")
+            cat = catalogs.Catalog(src.key) if fresh else catalogs.Catalog.open_for_build(src.key)
+            try:
+                src.build_catalog(cat, details=details, log=log, should_stop=lambda: job["cancel"])
+                job["results"][src.key] = "done"
+            except KeyboardInterrupt:
+                job["results"][src.key] = "stopped"
+            except Exception as e:
+                cat.save()
+                job["results"][src.key] = f"failed: {e}"
+            finally:
+                job["records"] = len(cat.records)
+        failed = {k: v for k, v in job["results"].items() if v.startswith("failed")}
+        job["state"] = "cancelled" if job["cancel"] else ("error" if failed and len(failed) == len(srcs) else "done")
+        if failed:
+            job["error"] = "; ".join(f"{k} {v}" for k, v in failed.items())
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
 
 
 def active_crawl():

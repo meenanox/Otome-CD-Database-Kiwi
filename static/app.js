@@ -241,7 +241,7 @@ function renderDetail() {
   </aside>
   <section class="d-right">
     <div class="d-tools">
-      <button class="btn ghost" data-act="edit">Edit details</button>
+      <button class="btn ghost" data-act="edit">✏️ Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
     <div class="mode">

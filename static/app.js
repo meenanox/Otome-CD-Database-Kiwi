@@ -236,12 +236,14 @@ function renderDetail() {
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
-      <button class="btn ghost" data-act="edit">Edit details</button>
       <button class="btn ghost danger" data-act="delete">Delete</button>
     </div>
   </aside>
   <section class="d-right">
-    <button class="d-close" data-act="close" aria-label="Close">×</button>
+    <div class="d-tools">
+      <button class="btn ghost" data-act="edit">Edit details</button>
+      <button class="d-close" data-act="close" aria-label="Close">×</button>
+    </div>
     <div class="mode">
       <button class="${translated ? "" : "on"}" data-mode="original">Original</button>
       <button class="${translated ? "on" : ""}" data-mode="translate"><span class="globe">🌐</span>Translate</button>

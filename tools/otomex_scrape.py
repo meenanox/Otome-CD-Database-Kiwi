@@ -91,7 +91,15 @@ def save(data):
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, OUT)         # never leaves a half-written file behind
+    for attempt in range(60):
+        try:
+            os.replace(tmp, OUT)     # never leaves a half-written file behind
+            return
+        except PermissionError:      # the file is open elsewhere (viewer, antivirus) — wait for it
+            if attempt == 0:
+                log(f"{os.path.basename(OUT)} is open in another program; waiting to save…")
+            time.sleep(5)
+    raise PermissionError(f"Couldn't save {OUT}: close any program that has it open, then run again.")
 
 
 # ---------------------------------------------------------------- fetching

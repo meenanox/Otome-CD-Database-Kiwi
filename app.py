@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import cover_search
 import db
 import library
 import translate
@@ -202,6 +203,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise SourceError(" ".join(errors))
             loose = library.make_preview(None, releases, kind="search") if releases else None
             return {"kind": "search", "series": series, "releases": loose, "errors": errors}
+        if path == "/api/cover-search":
+            try:
+                results, errors = cover_search.search(q.get("q"), int(q.get("page") or 1), q.get("source") or "all")
+                return {"results": results, "errors": errors}
+            except cover_search.CoverSearchError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/catalog":
             import catalogs
             out = []
@@ -309,7 +316,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.preview_url(cd["source_url"])
         m = re.fullmatch(r"/api/cds/(\d+)/cover", path)
         if m:
-            name = save_data_url(data.get("cover_data"))
+            if data.get("cover_url"):     # picked from "Find cover online"
+                name = library.download_cover(data["cover_url"], f"picked-{m.group(1)}-{uuid.uuid4().hex[:8]}",
+                                              [u for u in [data.get("cover_alt")] if u], picked=True)
+                if not name:
+                    raise ApiError("That image couldn't be downloaded — try another one.", 502)
+            else:
+                name = save_data_url(data.get("cover_data"))
             db.update_cd(int(m.group(1)), {"cover_path": name})
             return db.get_cd(int(m.group(1)))
         return None

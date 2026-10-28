@@ -185,16 +185,17 @@ def copy_local_cover(rel_path, stem):
     return name
 
 
-def download_cover(url, stem, alternatives=()):
-    """Save the first of url/alternatives that is a real image (>1 KB)."""
+def download_cover(url, stem, alternatives=(), picked=False):
+    """Save the first of url/alternatives that is a real image (>1 KB).
+    picked: the user chose this image, so skip the repeated-placeholder check."""
     for candidate in [url, *alternatives]:
-        name = _download_one(candidate, stem)
+        name = _download_one(candidate, stem, picked)
         if name:
             return name
     return None
 
 
-def _download_one(url, stem):
+def _download_one(url, stem, picked=False):
     if not url or not re.match(r"^https?://", str(url), re.I):
         return None         # only fetch real web addresses
     try:
@@ -205,7 +206,7 @@ def _download_one(url, stem):
     ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip()
     if not ctype.startswith("image/") or len(r.content) < 1024 or JUNK_COVER.search(r.url or ""):
         return None         # placeholders ("no image", 1×1 pixels) are left blank
-    if is_placeholder(r.content, stem):
+    if not picked and is_placeholder(r.content, stem):
         return None
     ext = os.path.splitext(url.split("?")[0])[1].lower()
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):

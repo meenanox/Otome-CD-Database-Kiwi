@@ -231,7 +231,9 @@ function renderDetail() {
   $("#detail").innerHTML = `
   <aside class="d-left">
     <div class="d-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}
-      <label class="btn cover-edit">Change cover<input type="file" accept="image/*" hidden data-act="cover"></label></div>
+      <div class="cover-edit ${src ? "" : "show"}">
+        <button class="btn" data-act="cover-find">🔍 Find online</button>
+        <label class="btn">${src ? "Change" : "Upload"}<input type="file" accept="image/*" hidden data-act="cover"></label></div></div>
     <div class="badges">
       ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
@@ -423,6 +425,7 @@ $("#detail").addEventListener("click", async e => {
       closeDetail(); renderHead(); renderFacets(); renderList(); toast("Deleted");
       return;
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
+    case "cover-find": return openCoverFind(current);
     case "check": {
       const cd = current; closeDetail(); openAdd("link");
       $("#linkQ").value = cd.source_url;
@@ -460,6 +463,96 @@ $("#detail").addEventListener("change", async e => {
   }
 });
 $("#detailOv").addEventListener("mousedown", e => { if (e.target.id === "detailOv") closeDetail(); });
+
+// ------------------------------------------------------------ find cover online
+// Search shops (Amazon JP, BOOKOFF, Suruga-ya, SKITDOLCE) and Yahoo! JAPAN images,
+// let the user pick one, then the server downloads it.
+const coverFind = { cd: null, q: "", page: 0, results: [], pick: -1, busy: false, done: false };
+function openCoverFind(cd) {
+  Object.assign(coverFind, { cd, results: [], pick: -1 });
+  $("#coverQ").value = cd.title_jp || cd.title || "";   // Japanese titles find the shop listings
+  $("#coverSrc").value = store.get("coverSrc", "all");
+  $("#coverPick").innerHTML = ""; $("#coverOut").innerHTML = "";
+  $("#coverOv").hidden = false;
+  runCoverFind();
+}
+function closeCoverFind() { $("#coverOv").hidden = true; }
+async function runCoverFind(more = false) {
+  if (coverFind.busy) return;
+  const q = $("#coverQ").value.trim();
+  if (!q) return;
+  if (!more) {
+    Object.assign(coverFind, { q, src: $("#coverSrc").value, page: 0, results: [], pick: -1, done: false });
+    renderCoverPick();
+    $("#coverOut").innerHTML = `<p class="hint">Searching…</p>`;
+  }
+  coverFind.busy = true;
+  try {
+    const res = await api(`/api/cover-search?q=${encodeURIComponent(coverFind.q)}&source=${coverFind.src}&page=${coverFind.page + 1}`, { timeout: 60000 });
+    if (res.errors.length) toast(res.errors.join(" "), true);   // one shop failing doesn't stop the rest
+    const seen = new Set(coverFind.results.map(r => r.image));
+    const fresh = res.results.filter(r => !seen.has(r.image));
+    coverFind.results.push(...fresh);
+    coverFind.page++;
+    coverFind.done = !fresh.length;
+  } catch (err) { toast(err.message, true); }
+  coverFind.busy = false;
+  renderCoverOut();
+}
+const cvImg = (src, fallback) => `<img src="${esc(safeUrl(src))}" alt="" referrerpolicy="no-referrer" data-fallback="${esc(safeUrl(fallback || ""))}">`;
+function renderCoverOut() {
+  const rs = coverFind.results;
+  $("#coverOut").innerHTML = !rs.length ? `<p class="hint">No images found. Try a shorter title, the series name plus volume, or the catalogue number.</p>` :
+    `<div class="cv-grid">${rs.map((r, i) => `<button class="cv-tile ${i === coverFind.pick ? "on" : ""}" data-pick="${i}" title="${esc(r.title)}">
+      ${cvImg(r.thumb, r.image)}<span class="cv-site">${esc(r.site)}</span>${r.width ? `<span class="cv-dim">${r.width}×${r.height}</span>` : ""}</button>`).join("")}</div>
+    ${coverFind.done ? "" : `<div class="cv-more"><button class="btn ghost" data-act="cv-more">More results</button></div>`}`;
+}
+function renderCoverPick() {
+  const r = coverFind.results[coverFind.pick];
+  $("#coverPick").innerHTML = !r ? "" : `<div class="cv-pick">
+    ${cvImg(r.image, r.thumb)}
+    <div class="cv-info">
+      <b>${esc(r.title)}</b>
+      <span class="muted">${esc(r.site)}${r.width ? ` · ${r.width}×${r.height}` : ""}</span>
+      ${safeUrl(r.page) ? `<a href="${esc(safeUrl(r.page))}" target="_blank" rel="noopener noreferrer">Open the page to check ↗</a>` : ""}
+      <button class="btn primary" data-act="cv-use">Use this cover</button>
+    </div></div>`;
+}
+// an image that won't load tries its other size once, then its tile is hidden
+$("#coverOv").addEventListener("error", e => {
+  const img = e.target;
+  if (img.tagName !== "IMG") return;
+  if (img.dataset.fallback) { img.src = img.dataset.fallback; img.dataset.fallback = ""; }
+  else { const tile = img.closest(".cv-tile"); if (tile) tile.hidden = true; }
+}, true);
+$("#coverForm").addEventListener("submit", e => { e.preventDefault(); runCoverFind(); });
+$("#coverSrc").addEventListener("change", e => { store.set("coverSrc", e.target.value); runCoverFind(); });
+$("#coverOv").addEventListener("mousedown", e => { if (e.target.id === "coverOv") closeCoverFind(); });
+$("#coverOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeCoverFind();
+  const tile = e.target.closest("[data-pick]");
+  if (tile) {
+    coverFind.pick = +tile.dataset.pick;
+    $$(".cv-tile", $("#coverOut")).forEach(t => t.classList.toggle("on", t === tile));
+    renderCoverPick();
+    $("#coverOv .mbody").scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  if (btn.dataset.act === "cv-more") { btn.disabled = true; btn.textContent = "Loading…"; return runCoverFind(true); }
+  if (btn.dataset.act === "cv-use") {
+    const r = coverFind.results[coverFind.pick];
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const cd = await api(`/api/cds/${coverFind.cd.id}/cover`, { method: "POST", body: { cover_url: r.image, cover_alt: r.thumb } });
+      patchLocal(cd);
+      if (current && current.id === cd.id) { current = cd; renderDetail(); }
+      renderList();
+      closeCoverFind(); toast("Cover saved");
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = "Use this cover"; }
+  }
+});
 
 // ------------------------------------------------------------ add modal
 function openAdd(tab = "series", editCd = null) {
@@ -879,7 +972,8 @@ $("#list").addEventListener("keydown", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
+  if (!$("#coverOv").hidden) closeCoverFind();
+  else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
   else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
 });
 

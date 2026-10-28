@@ -40,5 +40,35 @@ def test_build():
     assert src.search("斉藤壮馬")["releases"]
     assert src.search("ヴォーカリスト")["series"][0]["count"] == 4
 
+def test_rate_limited_resume():
+    """A refused fetch stops the build without marking the series done; the next run reads it.
+    0s saved by older builds (failed fetches) are read again; real empty series are not."""
+    src = rj.RejetSource()
+    src.live_up = lambda: False
+    calls, refuse = [], {"/works/?cat=25"}
+    def page(path, live, delay=None):
+        calls.append(path)
+        if path in refuse:
+            raise rj.RateLimited("the Wayback Machine keeps answering 429")
+        if path == "/works/?cat=51":
+            return PAGE
+        raise SourceError("missing")
+    src.page = page
+    cat = catalogs.Catalog("rejet")
+    cat.progress["series_list"] = {"6": "DIABOLIK LOVERS", "51": "ディア♥ヴォーカリスト", "25": "剣が君"}
+    cat.progress["series_done"] = {"6": 0}                      # left by an old build: unknown
+    try:
+        src.build_catalog(cat, log=lambda *a: None)
+        raise AssertionError("should have stopped")
+    except SourceError as e:
+        assert not isinstance(e, rj.RateLimited) and "1 series still to read" in str(e)
+    p = cat.progress
+    assert "25" not in p["series_done"] and not cat.data["complete"]
+    assert p["series_done"]["51"] == 2 and p["series_empty"] == ["6"]      # 6 re-read: never archived
+    calls.clear(); refuse.clear()
+    src.build_catalog(cat, log=lambda *a: None)
+    assert calls == ["/works/?cat=25"] and cat.data["complete"]           # 6 and 51 not read again
+    assert p["series_empty"] == ["6", "25"]
+
 if __name__ == "__main__":
-    test_parse(); test_build(); print("OK")
+    test_parse(); test_build(); test_rate_limited_resume(); print("OK")

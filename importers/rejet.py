@@ -36,6 +36,10 @@ ADULT_RE = re.compile(r"R-?18|18禁|成人向け|18歳以上")
 CV_RE = re.compile(r"(?:CV|ＣＶ|cv)\s*[.:：．]?\s*([^\s、,／/）)」』【】]+(?:\s[^\s、,／/）)」』【】A-Za-z]+)?)")
 
 
+class RateLimited(SourceError):
+    """The site or archive keeps refusing (429 / 5xx / no connection) — stop and try again later."""
+
+
 def work_id(series_id, title):
     return hashlib.md5(f"{series_id}|{title}".encode("utf-8")).hexdigest()[:12]
 
@@ -119,6 +123,8 @@ def series_pages(fetch, sid, name, log=None):
         path = f"/works/?cat={sid}" + (f"&paged={page}" if page > 1 else "")
         try:
             _, recs, n = parse_works_page(fetch(path), sid, name)
+        except RateLimited:
+            raise           # not a missing page: the series isn't finished
         except SourceError:
             if page == 1:
                 raise
@@ -148,6 +154,7 @@ class RejetSource(Source):
     quick_search = True
     catalog_only = True     # searches need the local catalog
     delay = 1.2
+    wayback_delay = 4.0     # archive.org allows ~15 requests a minute
 
     def __init__(self):
         super().__init__()
@@ -168,6 +175,9 @@ class RejetSource(Source):
 
     def page(self, path, live, delay=None):
         url = SITE + path if live else f"{WAYBACK}/web/2026id_/{SITE}{path}"
+        where = "rejet.jp" if live else "the Wayback Machine"
+        if delay is None and not live:
+            delay = self.wayback_delay
         backoff = [10, 30, 90]
         for attempt in range(len(backoff) + 1):
             self._pause(delay)
@@ -175,17 +185,19 @@ class RejetSource(Source):
                 r = self.http.get(url, timeout=(12, 60))
             except requests.RequestException as e:
                 if attempt == len(backoff):
-                    raise SourceError(f"Couldn't reach {'rejet.jp' if live else 'the Wayback Machine'}: {e}") from e
+                    raise RateLimited(f"Couldn't reach {where}: {e}") from e
                 self.sleep(backoff[attempt])
                 continue
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < len(backoff):
+            if r.status_code in (429, 500, 502, 503, 504):
+                if attempt == len(backoff):
+                    raise RateLimited(f"{where} keeps answering {r.status_code} — try again later.")
                 self.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
                 continue
             if r.status_code >= 400:
                 raise SourceError(f"No copy of rejet.jp{path} ({r.status_code})")
             r.encoding = "utf-8"
             return r.text
-        raise SourceError("Rate-limited — try again later.")
+        raise RateLimited(f"{where} is rate-limiting — try again later.")
 
     # --- catalog --------------------------------------------------------------
     @staticmethod
@@ -212,10 +224,14 @@ class RejetSource(Source):
                 raise SourceError("Couldn't read REJET's series list.")
             cat.save()
         done = prog.setdefault("series_done", {})
+        empty = prog.setdefault("series_empty", [])     # read fine (or never archived) and had no CDs
         items = list(prog["series_list"].items())
-        for n, (sid, name) in enumerate(items, 1):
-            if sid in done:
-                continue
+        # A series counts as finished when it gave CDs or is known to have none. A 0 in
+        # series_done without series_empty is from older builds that saved failed fetches
+        # as empty, so it is read again.
+        todo = [(n, sid, name) for n, (sid, name) in enumerate(items, 1)
+                if not done.get(sid) and sid not in empty]
+        for n, sid, name in todo:
             if should_stop():
                 cat.save()
                 raise KeyboardInterrupt
@@ -224,11 +240,17 @@ class RejetSource(Source):
             try:
                 recs = series_pages(lambda path: self.page(path, live), sid, name,
                                     log=lambda pg: log("series", n, len(items), f"{name} — page {pg}"))
+            except RateLimited as e:
+                cat.save()
+                left = sum(1 for _, s, _ in todo if not done.get(s) and s not in empty)
+                raise SourceError(f"{e} Stopped at {name}; {left} series still to read — run again later.") from e
             except SourceError:
-                recs = []
+                recs = []       # page 1 was never archived
             for r in recs:
                 cat.put(r["source_id"], r)
             done[sid] = len(recs)
+            if not recs and sid not in empty:
+                empty.append(sid)
             cat.save()
         cat.data["complete"] = True
         cat.save()

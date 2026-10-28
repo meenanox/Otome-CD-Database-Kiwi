@@ -51,6 +51,8 @@ function fmtDate(d) {
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+// the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
+const TYPE_TAGS = ["All-Ages", "Adult", "Music"];
 const NO_SERIES = "__none__";  // series filter value for CDs with no series
 const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
 // store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
@@ -102,7 +104,8 @@ function renderFacets() {
   fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series,
     [[NO_SERIES, "No series", state.cds.filter(c => !c.series).length]]);
   fillSelect($("#fVa"), "All voice actors", facetCounts(c => (c.voice_actors || []).map(v => v.name)), f.va);
-  fillSelect($("#fType"), "All types", facetCounts(c => c.tags || []), f.type);
+  if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
+  fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
 }
 
@@ -144,7 +147,7 @@ function groupKeys(cd) {
     case "label": return [cd.label || "No label"];
     case "va": return (cd.voice_actors || []).length ? cd.voice_actors.map(v => v.name) : ["Unknown"];
     case "year": return [(cd.release_date || "").slice(0, 4) || "Unknown"];
-    case "type": return (cd.tags || []).length ? cd.tags : ["Untagged"];
+    case "type": { const t = (cd.tags || []).filter(x => TYPE_TAGS.includes(x)); return t.length ? t : ["No type"]; }
     default: return [""];
   }
 }
@@ -867,7 +870,7 @@ function buildManual(cd = null) {
     <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
     <label>Type<input name="cd_type" value="${v("cd_type")}" list="dlType" placeholder="Situation CD, Drama CD…"></label>
-    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, BL"></label>
+    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, Music"></label>
     <label>Scenario<input name="scenario" value="${v("scenario")}"></label>
     <label>Illustrator<input name="illustrator" value="${v("illustrator")}"></label>
     <label>Based on<input name="original_work" value="${v("original_work")}" placeholder="Manga, Novel, Game…"></label>
@@ -1003,7 +1006,7 @@ $("#selBar").addEventListener("click", e => {
 const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
   ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],
   ["original_work", "Based on"], ["original_author", "Original author"]];
-const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, BL"], ["genres", "Genre", "Comedy, Romance"],
+const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, Music"], ["genres", "Genre", "Comedy, Romance"],
   ["voice_actors", "Voice actors", "Name / 日本語名, …"]];
 const selectedCds = () => state.cds.filter(c => state.sel.has(c.id));
 // the one value every selected CD shares, or undefined when they differ

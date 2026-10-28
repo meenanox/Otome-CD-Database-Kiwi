@@ -50,6 +50,68 @@ def keys(cd):
     return out
 
 
+CV_NAME = re.compile(r"\bCV\s*[.:．：]\s*([^\s,、/)）】&＆]+)", re.I)
+LATIN_STOP = {"cv", "vol", "the", "and", "no", "wo", "ni", "to", "de", "ga", "wa", "ver", "disc", "cd", "drama"}
+
+
+def _cast_keys(cd):
+    """Voice actors as comparable keys: Japanese name and romaji key, plus "CV.名前" written in the title."""
+    out = set()
+    for v in cd.get("voice_actors") or []:
+        if v.get("name_jp"):
+            out.add((v["name_jp"] or "").replace(" ", ""))
+        if v.get("name"):
+            out.add(v["name"].replace(" ", "") if db.JAPANESE.search(v["name"]) else db.romaji_key(v["name"]))
+    for f in ("title", "title_jp"):
+        for name in CV_NAME.findall(unicodedata.normalize("NFKC", cd.get(f) or "")):
+            out.add(name.replace(" ", "") if db.JAPANESE.search(name) else db.romaji_key(name))
+    return out - {""}
+
+
+def _latin_words(cd):
+    text = unicodedata.normalize("NFKC", " ".join(clean_title(cd.get(f)) for f in ("title", "title_jp"))).lower()
+    return {w for w in re.findall(r"[a-z]{3,}", text) if w not in LATIN_STOP}
+
+
+def _numbers(cd):
+    return set(re.findall(r"\d+", " ".join(clean_title(cd.get(f)) for f in ("title", "title_jp"))))
+
+
+def _japanese_title(cd):
+    return next((db.norm(clean_title(cd.get(f))) for f in ("title_jp", "title")
+                 if db.JAPANESE.search(clean_title(cd.get(f)))), "")
+
+
+def _day(cd):
+    from datetime import date
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", cd.get("release_date") or "")
+    try:
+        return date(*map(int, m.groups())).toordinal() if m else None
+    except ValueError:
+        return None
+
+
+def same_release(a, b, only_pair=False):
+    """For titles that can't be compared (romaji vs Japanese): released within a day of each other,
+    sharing a voice actor, in the same series or with the same English words in the title
+    ("Honey jam"), and nothing that says otherwise (two different Japanese titles, other volume numbers).
+    `only_pair`: the two are the series' only CDs that day, from different sites — then the cast may
+    differ (R18 releases often credit a pen name: CV.久喜大 on DLsite, 高橋英則 on rukoji)."""
+    da, dbb = _day(a), _day(b)
+    if da is None or dbb is None or abs(da - dbb) > 1:
+        return False
+    if not only_pair and not (_cast_keys(a) & _cast_keys(b)):
+        return False
+    ja, jb = _japanese_title(a), _japanese_title(b)
+    if ja and jb and ja != jb:
+        return False
+    na, nb = _numbers(a), _numbers(b)
+    if na and nb and not (na & nb):
+        return False
+    same_series = db.norm(a.get("series")) and db.norm(a.get("series")) == db.norm(b.get("series"))
+    return bool(same_series or (_latin_words(a) & _latin_words(b)))
+
+
 def find_groups(cds):
     """Groups (lists of CDs, 2+) that share any key; union-find so A~B~C becomes one group."""
     parent = list(range(len(cds)))
@@ -66,6 +128,24 @@ def find_groups(cds):
                 parent[root(i)] = root(seen[k])
             else:
                 seen[k] = i
+    by_day = {}
+    for i, cd in enumerate(cds):
+        if _day(cd) is not None:
+            by_day.setdefault(_day(cd), []).append(i)
+    for day, idx in by_day.items():
+        for i in idx:
+            for j in by_day.get(day, []) + by_day.get(day + 1, []):
+                if i < j or day + 1 == _day(cds[j]):
+                    if root(i) != root(j) and same_release(cds[i], cds[j]):
+                        parent[root(i)] = root(j)
+    by_series_day = {}
+    for i, cd in enumerate(cds):
+        if db.norm(cd.get("series")) and _day(cd) is not None:
+            by_series_day.setdefault((db.norm(cd["series"]), _day(cd)), []).append(i)
+    for (i, j) in (v for v in by_series_day.values() if len(v) == 2):
+        a, b = cds[i], cds[j]
+        if a.get("source") != b.get("source") and root(i) != root(j) and same_release(a, b, only_pair=True):
+            parent[root(i)] = root(j)
     groups = {}
     for i, cd in enumerate(cds):
         groups.setdefault(root(i), []).append(cd)

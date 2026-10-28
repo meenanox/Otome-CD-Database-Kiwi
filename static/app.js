@@ -1165,7 +1165,10 @@ async function openDupes() {
     dup.groups = (await api("/api/duplicates")).groups;
     dup.picks = Object.fromEntries(dup.groups.map(g => [dupKey(g), Object.fromEntries(g.conflicts.map(c => [c.field, c.default]))]));
     renderDupes();
-  } catch (err) { $("#dupOut").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+  } catch (err) {
+    const msg = err.message === "Not found" ? "The app running now is older than this page — close run.bat and start it again, then scan." : err.message;
+    $("#dupOut").innerHTML = `<div class="err">${esc(msg)}</div>`;
+  }
 }
 function closeDupes() { $("#dupOv").hidden = true; document.body.style.overflow = ""; }
 async function mergeGroup(g) {

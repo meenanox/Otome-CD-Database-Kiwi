@@ -59,7 +59,30 @@ def test_merge_uses_picks():
     assert dupes.scan() == [] and db.get_cd(OTHER)
 
 
+def test_romaji_only_title_still_matches():
+    dl = {"title": "【CV.彩和矢】Honey jam(ハニジャム)結婚記念日&溺愛される夜", "release_date": "2026-04-25",
+          "series": "Honey jam", "voice_actors": []}
+    rk = {"title": "Honey jam Kekkon Kinenbi & Dekiai Sareru Yoru", "release_date": "2026-04-25",
+          "series": None, "voice_actors": [{"name": "Aya Kazuya", "name_jp": "彩和矢"}]}
+    assert dupes.same_release(dl, rk)                                 # CV.名前 in the title = the cast
+    assert dupes.same_release(dl, dict(rk, release_date="2026-04-24"))
+    assert not dupes.same_release(dl, dict(rk, release_date="2026-05-25"))
+    assert not dupes.same_release(dl, dict(rk, voice_actors=[{"name": "Ishiya Haruki", "name_jp": "石谷春貴"}]))
+    # same day, same series and voice actor, but different volumes / different Japanese titles
+    v1 = {"title": "Kyuuketsu Darling case.1", "release_date": "2013-07-24", "series": "Kyuuketsu Darling",
+          "voice_actors": [{"name": "Ono Yuuki", "name_jp": "小野友樹"}]}
+    assert not dupes.same_release(v1, dict(v1, title="Kyuuketsu Darling case.2"))
+    assert not dupes.same_release(dict(v1, title="吸血ダーリン 上巻"), dict(v1, title="吸血ダーリン 下巻"))
+    # pen name on one site, real name on the other: only when they're the series' only CDs that day
+    pen = dict(rk, voice_actors=[{"name": "Takahashi Hidenori", "name_jp": "高橋英則"}], series="Honey jam")
+    dl2 = dict(dl, title="【CV.久喜大】Honey jam(ハニージャム)兄のトモダチ&ヒミツの恋")
+    pen = dict(pen, title="Honey jam Ani no Tomodachi & Himitsu no Koi")
+    assert not dupes.same_release(dl2, pen) and dupes.same_release(dl2, pen, only_pair=True)
+    assert not dupes.same_release(v1, dict(v1, title="Kyuuketsu Darling case.2"), only_pair=True)
+
+
 if __name__ == "__main__":
     test_scan_finds_the_pair()
+    test_romaji_only_title_still_matches()
     test_merge_uses_picks()
     print("ok")

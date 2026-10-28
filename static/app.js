@@ -794,6 +794,7 @@ function renderPreview(out, p, opts = {}) {
     <div class="opts">
       <label><input type="checkbox" data-opt="owned"> Mark new imports as owned</label>
       <label><input type="checkbox" data-opt="update" checked> Apply updates to CDs already in library</label>
+      <button class="link-btn" data-act="toggle-all" style="margin-left:auto;padding:0 4px"></button>
     </div>
     <div class="progress" hidden><div></div></div>
     <div class="rel-list">${items.map((it, n) => {
@@ -812,16 +813,25 @@ function renderPreview(out, p, opts = {}) {
     }).join("")}</div>`;
 
   const btn = $("[data-act=import]", out);
+  const toggleBtn = $("[data-act=toggle-all]", out);
   const updateBtn = () => {
     const n = $$("input[data-key]:checked", out).length;
     btn.disabled = !n;
     btn.textContent = n ? `Import ${n}` : "Nothing to import";
+    toggleBtn.textContent = n ? "Uncheck all" : "Check all";
   };
   updateBtn();
   out.onchange = e => { if (e.target.dataset.key) updateBtn(); };
   out.onclick = async e => {
     const d = e.target.closest("[data-diff]");
     if (d) { const box = $(`.rel[data-n="${d.dataset.diff}"] .diff`, out); box.hidden = !box.hidden; return; }
+    if (e.target.closest("[data-act=toggle-all]")) {
+      // "Check all" restores the default selection (new + updates, no music)
+      const any = $$("input[data-key]:checked", out).length;
+      $$("input[data-key]", out).forEach((c, n) => { c.checked = !any && selectable(items[n]); });
+      updateBtn();
+      return;
+    }
     if (!e.target.closest("[data-act=import]") || btn.disabled) return;
     const keys = $$("input[data-key]:checked", out).map(i => i.dataset.key);
     btn.disabled = true;

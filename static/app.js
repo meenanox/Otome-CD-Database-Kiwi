@@ -1111,6 +1111,92 @@ $("#bulkForm").addEventListener("submit", async e => {
   renderHead(); renderFacets(); renderList();
 });
 
+// ------------------------------------------------------------ duplicates
+// groups the user said aren't duplicates stay hidden on later scans
+const dup = { groups: [], picks: {}, ignored: new Set(store.get("otome.notDupes", [])) };
+const dupKey = g => [...g.ids].sort((a, b) => a - b).join(",");
+const cdById = id => state.cds.find(c => c.id === id);
+function dupSource(cd) {
+  return [cd.source ? sourceName(cd.source) : "added by hand", cd.catalog_no].filter(Boolean).join(" · ");
+}
+function dupValueHTML(field, v) {
+  if (field === "cover") return `<img class="dup-cover" src="/covers/${encodeURIComponent(v)}" alt="">`;
+  if (field === "tracks") return `<details><summary>${v.length} track${v.length === 1 ? "" : "s"}</summary>
+    <ol>${v.map(t => `<li>${esc(t.title)}${t.duration ? ` <span class="muted">${esc(t.duration)}</span>` : ""}</li>`).join("")}</ol></details>`;
+  if (field === "voice_actors") return esc(v.map(a => a.name + (a.name_jp && a.name_jp !== a.name ? ` (${a.name_jp})` : "")
+    + (a.character ? ` — ${a.character}` : "")).join(", "));
+  if (field === "dummy_head") return v ? "Yes" : "No";
+  const s = String(v);
+  return s.length > 160 ? `<details><summary>${esc(s.slice(0, 120))}…</summary><div class="dup-long">${esc(s)}</div></details>` : esc(s);
+}
+function dupGroupHTML(g, gi) {
+  const picks = dup.picks[dupKey(g)];
+  const cds = g.ids.map(cdById).filter(Boolean);
+  return `<div class="dup-group" data-g="${gi}">
+    <ul class="dup-cds">${cds.map(cd => `<li>
+      ${cd.cover_path ? `<img class="thumb" src="${coverSrc(cd)}" alt="">` : `<span class="thumb">${NOTE_SVG}</span>`}
+      <span><b>${esc(cd.title)}</b><br><small class="muted">${esc(dupSource(cd))}</small></span>
+      <span class="badge">${cd.id === g.keep ? "kept" : "merged in, then removed"}</span></li>`).join("")}</ul>
+    ${g.filled.length ? `<p class="hint">Fills in: ${esc(g.filled.join(", "))}</p>` : ""}
+    ${g.conflicts.length ? `<div class="dup-conf"><p class="dup-conf-head">${g.conflicts.length} field${g.conflicts.length === 1 ? "" : "s"} differ — pick the version to keep:</p>
+      ${g.conflicts.map(c => `<fieldset><legend>${esc(c.label)}</legend>
+        ${c.options.map(o => `<label class="dup-opt"><input type="radio" name="g${gi}-${c.field}" value="${o.cd_id}"
+            data-field="${c.field}" ${String(picks[c.field]) === String(o.cd_id) ? "checked" : ""}>
+          <span><small class="muted">${o.cd_id === "both" ? "Both combined" : esc(dupSource(cdById(o.cd_id) || {}))}</small><br>
+          ${dupValueHTML(c.field, o.value)}</span></label>`).join("")}</fieldset>`).join("")}</div>`
+      : `<p class="hint">No conflicts — the copies agree wherever both have a value.</p>`}
+    <div class="actions"><button class="link-btn" data-dup="ignore">Not duplicates</button>
+      <button class="btn primary" data-dup="merge">Merge ${cds.length} into one</button></div>
+  </div>`;
+}
+function renderDupes() {
+  const shown = dup.groups.filter(g => !dup.ignored.has(dupKey(g)));
+  $("#dupTitle").textContent = shown.length ? `${shown.length} possible duplicate${shown.length === 1 ? "" : "s"}` : "Duplicates";
+  $("#dupOut").innerHTML = shown.length
+    ? shown.map(g => dupGroupHTML(g, dup.groups.indexOf(g))).join("") +
+      (shown.length > 1 ? `<div class="actions dup-all"><button class="btn primary" data-dup="all">Merge all ${shown.length} with these picks</button></div>` : "")
+    : `<p class="hint">No duplicates found ♡${dup.ignored.size ? ` <button class="link-btn" data-dup="unignore">Show the ${dup.ignored.size} marked “not duplicates”</button>` : ""}</p>`;
+}
+async function openDupes() {
+  $("#dupOv").hidden = false;
+  document.body.style.overflow = "hidden";
+  $("#dupOut").innerHTML = `<p class="hint">Scanning ${state.cds.length} CDs…</p>`;
+  try {
+    dup.groups = (await api("/api/duplicates")).groups;
+    dup.picks = Object.fromEntries(dup.groups.map(g => [dupKey(g), Object.fromEntries(g.conflicts.map(c => [c.field, c.default]))]));
+    renderDupes();
+  } catch (err) { $("#dupOut").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+function closeDupes() { $("#dupOv").hidden = true; document.body.style.overflow = ""; }
+async function mergeGroup(g) {
+  const cd = await api("/api/duplicates/merge", { method: "POST", body: { ids: g.ids, keep: g.keep, choices: dup.picks[dupKey(g)] } });
+  state.cds = state.cds.filter(c => c.id === cd.id || !g.ids.includes(c.id));
+  dup.groups = dup.groups.filter(x => x !== g);
+  patchLocal(cd);
+}
+$("#dupBtn").addEventListener("click", openDupes);
+$("#dupOv").addEventListener("mousedown", e => { if (e.target.id === "dupOv") closeDupes(); });
+$("#dupOv").addEventListener("change", e => {
+  const r = e.target.closest("input[type=radio][data-field]"), g = dup.groups[+e.target.closest("[data-g]")?.dataset.g];
+  if (r && g) dup.picks[dupKey(g)][r.dataset.field] = r.value;
+});
+$("#dupOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeDupes();
+  const btn = e.target.closest("[data-dup]");
+  if (!btn) return;
+  const act = btn.dataset.dup, g = dup.groups[+btn.closest("[data-g]")?.dataset.g];
+  if (act === "unignore") { dup.ignored.clear(); store.set("otome.notDupes", []); return renderDupes(); }
+  if (act === "ignore") { dup.ignored.add(dupKey(g)); store.set("otome.notDupes", [...dup.ignored]); return renderDupes(); }
+  const todo = act === "all" ? dup.groups.filter(x => !dup.ignored.has(dupKey(x))) : [g];
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const x of todo) { btn.textContent = `Merging ${done + 1}/${todo.length}…`; await mergeGroup(x); done++; }
+    toast(done === 1 ? "Merged into one CD" : `Merged ${done} groups`);
+  } catch (err) { toast(`${err.message}${todo.length > 1 ? ` — ${done} of ${todo.length} merged` : ""}`, true); }
+  renderDupes();
+});
+
 // ------------------------------------------------------------ theme
 const FAVICON = $("link[rel=icon]").href;
 const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(

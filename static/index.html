@@ -28,6 +28,7 @@
     <button class="crawl-pill" id="crawlPill" hidden></button>
     <button class="crawl-pill" id="catalogPill" hidden></button>
     <button class="icon-btn" id="reloadBtn" title="Reload library" aria-label="Reload library">↻</button>
+    <button class="btn" id="dupBtn" title="Find the same CD added twice (e.g. from different sites) and merge them into one">⧉ Scan for duplicates</button>
     <button class="btn primary big" id="addBtn">+ Add CD</button>
   </div>
 </header>
@@ -150,6 +151,21 @@
     <div class="mbody">
       <p class="hint bulk-hint">Only the fields you change are saved. A field that already matches on every CD shows its value; “Mixed” fields are left alone unless you type in them.</p>
       <form id="bulkForm" class="mform"></form>
+    </div>
+  </section>
+</div>
+
+<!-- merge duplicates -->
+<div class="overlay" id="dupOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="dupTitle">
+    <header class="mhead">
+      <h2 id="dupTitle">Duplicates</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody">
+      <p class="hint bulk-hint">The same CD added more than once — matched by title (romaji or Japanese, ignoring “【CV.…】” tags), catalogue no., JAN or source page.
+        Details only one copy has are filled in and links, tags and bonuses are combined. Where the copies disagree, pick the version to keep.</p>
+      <div id="dupOut"></div>
     </div>
   </section>
 </div>

@@ -342,6 +342,18 @@ def update_cd(cd_id, data):
         con.commit()
 
 
+def _remove_unused_covers(con, names):
+    for name in names:
+        if not name or con.execute("SELECT 1 FROM cds WHERE cover_path = ?", (name,)).fetchone():
+            continue
+        p = os.path.join(COVERS_DIR, name)
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
 def delete_cd(cd_id):
     with _lock:
         con = db()
@@ -350,10 +362,28 @@ def delete_cd(cd_id):
         con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
         con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
         con.commit()
-        if row and row[0]:
-            p = os.path.join(COVERS_DIR, row[0])
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        _remove_unused_covers(con, [row and row[0]])
+
+
+def merge_cds(keep_id, remove_ids, data):
+    """Save the merged CD and remove the other copies, in one transaction."""
+    with _lock:
+        con = db()
+        covers = [r[0] for r in con.execute(
+            f"SELECT cover_path FROM cds WHERE id IN ({','.join('?' * (len(remove_ids) + 1))})",
+            [keep_id, *remove_ids])]
+        try:
+            # first, so the kept CD can take over a removed copy's (source, source_id)
+            con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
+            fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path") if f in data]
+            fields = list(dict.fromkeys(fields))
+            con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
+                        [_encode(f, data[f]) for f in fields] + [now(), keep_id])
+            _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"))
+            con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
+            con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        _remove_unused_covers(con, covers)

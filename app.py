@@ -24,6 +24,7 @@ import requests
 
 import cover_search
 import db
+import dupes
 import library
 import translate
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -142,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             return cd
         if path == "/api/stats":
             return db.stats()
+        if path == "/api/duplicates":
+            return {"groups": dupes.scan()}
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
         if path == "/api/translate/engines":
@@ -278,6 +281,11 @@ class Handler(BaseHTTPRequestHandler):
                                             owned=data.get("owned", False))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        if path == "/api/duplicates/merge":
+            try:
+                return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))
+            except ValueError as e:
+                raise ApiError(str(e), 409)
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")

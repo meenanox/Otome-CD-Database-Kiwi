@@ -156,7 +156,7 @@ class RejetSource(Source):
     def _pause(self, delay):
         wait = (self.delay if delay is None else delay) - (time.time() - self._last)
         if wait > 0:
-            time.sleep(wait)
+            self.sleep(wait)
         self._last = time.time()
 
     def live_up(self):
@@ -176,10 +176,10 @@ class RejetSource(Source):
             except requests.RequestException as e:
                 if attempt == len(backoff):
                     raise SourceError(f"Couldn't reach {'rejet.jp' if live else 'the Wayback Machine'}: {e}") from e
-                time.sleep(backoff[attempt])
+                self.sleep(backoff[attempt])
                 continue
             if r.status_code in (429, 500, 502, 503, 504) and attempt < len(backoff):
-                time.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
+                self.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
                 continue
             if r.status_code >= 400:
                 raise SourceError(f"No copy of rejet.jp{path} ({r.status_code})")
@@ -267,13 +267,6 @@ class RejetSource(Source):
         sid = (q.get("cat") or [None])[0]
         if not sid:
             raise SourceError("Paste a REJET series link (rejet.jp/works/?cat=…).")
-        if self.catalog() and str(sid) in self.catalog().series:
-            info, recs = self.series_releases(sid)
-            return {"kind": "series", "series": info, "releases": recs}
-        live = self.live_up()
-        html = self.page(f"/works/?cat={sid}", live, delay=0)
-        name = parse_series_options(html).get(str(sid), f"REJET series {sid}")
-        recs = series_pages(lambda path: self.page(path, live), sid, name)
-        recs.sort(key=lambda r: (r.get("release_date") or "", r["title"]))
-        return {"kind": "series", "series": {"id": sid, "name": name, "count": len(recs), "source": self.key},
-                "releases": recs}
+        # offline only: everything comes from the local catalog, never the website
+        info, recs = self.series_releases(sid)
+        return {"kind": "series", "series": info, "releases": recs}

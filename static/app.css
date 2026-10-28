@@ -52,8 +52,6 @@
   --chev-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23ccc' stroke-width='1.8' fill='none'/%3E%3C/svg%3E");
   --serif: "Libre Baskerville", Georgia, "Times New Roman", serif;
   --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif;
-  --serif: "Libre Baskerville", Georgia, "Times New Roman", serif;
-  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; }
@@ -118,6 +116,15 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--rose-soft); color: var(--rose); }
 .seg svg { width: 19px; height: 19px; }
+.knob-btn { display: inline-flex; align-items: center; gap: 10px; height: 46px; padding: 0 16px; border: 1px solid var(--line-strong);
+  border-radius: 10px; background: var(--field); color: var(--muted); font-size: 15px; }
+.knob-btn:hover { color: var(--rose); }
+.knob-btn[aria-pressed="true"] { background: var(--rose-soft); color: var(--rose); border-color: var(--rose); }
+.knob { width: 32px; height: 18px; border-radius: 999px; background: var(--line-strong); position: relative; transition: background .2s; flex: none; }
+.knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .25s ease; }
+.knob-btn[aria-pressed="true"] .knob { background: var(--rose); }
+.knob-btn[aria-pressed="true"] .knob::after { transform: translateX(14px); }
 
 /* ---------- results ---------- */
 .results { padding: 22px 32px 60px; }
@@ -153,6 +160,12 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .chip.label { background: var(--rose-soft); color: var(--rose-ink); }
 .chip.series { background: var(--cream); color: var(--cream-ink); }
 .chip.tag { background: var(--tag-bg); color: var(--ink-2); }
+
+/* Hide labels: covers-only grid, the owned badge stays */
+.labels-off .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.labels-off .card { border: 0; background: transparent; }
+.labels-off .card-body { display: none; }
+.labels-off .owned-dot { top: 6px; left: 6px; font-size: 11.5px; padding: 2px 8px 2px 6px; }
 
 /* list view */
 .table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -325,6 +338,7 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .mform { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
 .mform .full { grid-column: 1 / -1; }
 .mform label { display: grid; gap: 6px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mform label.check { display: flex; align-items: center; gap: 8px; align-self: end; padding-bottom: 10px; }
 .mform input, .mform textarea, .mform select { height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--ink); background-color: var(--field); max-width: none; }
 .mform textarea { height: auto; min-height: 90px; padding: 10px 12px; resize: vertical; }
 .mform .hint { text-transform: none; letter-spacing: 0; margin: 0; }

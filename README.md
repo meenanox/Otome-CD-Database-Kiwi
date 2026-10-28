@@ -53,10 +53,13 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 ## Where data lives
 
 ```
-data/collection.db   all CDs, voice actors, tags
-data/covers/         downloaded / uploaded cover images
+data/collection.db            your library: all CDs, voice actors, tags
+data/covers/                  downloaded / uploaded cover images
+data/catalogs/catalogs.db     the offline catalogs (every source's CDs, permanent)
+data/archive/                 raw pages downloaded while building catalogs
 ```
-Back up those two and you've backed up your library.
+Back up the first two and you've backed up your library; back up `catalogs.db`
+and `archive/` too to keep the offline catalogs without ever re-downloading.
 
 ## How the rukoji importer works
 
@@ -97,23 +100,58 @@ Paste a work link (`…/work/=/product_id/RJ….html`) or a series link
 (`…/fsr/=/title_id/TITLE…/`) under **From a link**. English editions are
 separate series on DLsite and are marked "(English edition)".
 
+## How the ステラプレイヤー importer works
+
+stellaplayer.jp (Stellaworth's download store) is an empty page shell that
+loads everything from a public GraphQL API (`https://api.stellaplayer.jp/graphql`,
+no login), so `importers/stellaplayer.py` asks it directly, the way the
+rukoji importer uses WordPress's API. One call returns every field, cast
+included (voice actors, scenario and illustrator are tagged separately by the
+site), so search, links and series are quick. "Adult" comes from the
+description (18歳以上推奨 …), because the site's own adult flag is never set.
+Track lengths aren't published.
+
+The site has no series pages, so without a local catalog the first series
+import reads the whole list once (~15 s) to find each series' works.
+
+To save the whole store (~2,300 works, 23 requests, ~13 MB) as raw JSON and
+turn it into an offline catalog:
+
+    python -m importers.stellaplayer             → stellaplayer_all_cds.json
+    python -m importers.stellaplayer --fresh     start over instead of resuming
+    python build_catalog.py stellaplayer         that file → data/catalogs/catalogs.db
+
+`build_catalog.py stellaplayer` (or **Build** in the app) only converts the
+file — it downloads first when the file is missing or unfinished, or on
+"start over". Once built, search, links and series come from the catalog
+with no connection; a product newer than the catalog is still found by its
+link. Re-running the dump updates the file, and the catalog picks it up on the
+next search.
+
 ## Local catalogs (otomex, pokedora, REJET)
 
-Three sources are scraped **once** into files on your PC and then searched
-offline, so imports from them are instant:
+Three sources are scraped **once** into a permanent database on your PC,
+`data/catalogs/catalogs.db`, and from then on searched and imported **without
+any connection** (only covers are downloaded, when you import a CD). These
+sources never fall back to the website: a CD that isn't in the catalog says so.
+Saving only adds or updates CDs — nothing is ever deleted, so a stopped, failed
+or "start over" build never loses what was already saved.
 
-| Catalog | File | What's read | Kept |
-| --- | --- | --- | --- |
-| otomex.net | `data/catalogs/otomex.json` | archived list pages 乙女向け / BL / 女性向け, series pages, gaps | all ~3,100 CDs |
-| pokedora | `data/catalogs/pokedora.json` | every product page (live site, or the Wayback copy while it's in maintenance) | BLCD, シチュエーションCD, 配信限定シチュエーション, 女性向けドラマCD — single tracks, music and other genres skipped |
-| REJET | `data/catalogs/rejet.json` | every series on rejet.jp/works (Wayback copy while /works is down) | CD and 配信 releases — games, DVDs, books skipped |
+| Catalog | What's read | Kept |
+| --- | --- | --- |
+| otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
+| pokedora | every product page (live site, or the Wayback copy while it's in maintenance); raw pages kept in `data/archive/pokedora/` | BLCD, シチュエーションCD, 配信限定シチュエーション, 女性向けドラマCD — single tracks, music and other genres skipped |
+| REJET | every series on rejet.jp/works (Wayback copy while /works is down) | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings) |
+
+The Sources tab shows, for each catalog, how many CDs it holds and what share of
+them have cast, synopsis, tracks, series, label and a cover link stored.
 
 Build them with **build_catalog.bat** (all three; or `build_catalog.bat otomex`
 for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
 page: stop any time and run again to resume. Rough times: REJET minutes,
-otomex 30–60 min, pokedora several hours (it has many product pages).
-`build_catalog.bat otomex --details` additionally reads every otomex CD page for
-character names and illustrators.
+otomex and pokedora several hours each (every CD page is read). The Wayback
+Machine blocks for a while when asked too often (HTTP 429); builds wait it out
+and the console shows each wait and each CD as it is saved.
 
 Covers aren't downloaded while building — only when you import a CD. Missing or
 placeholder covers ("no image" pictures, or the same picture showing up for
@@ -124,7 +162,7 @@ several different CDs) are left blank so you can add your own with
 
 Put `hibikiforum_all_cds.json` (shape `{"source", "scraped_at", "cds": [...]}`)
 in the app folder or in `data\catalogs\`. The app converts it automatically
-into `data\catalogs\hibiki.json` the first time you search, and again whenever
+into the offline catalog database the first time you search, and again whenever
 you drop in a newer file. Tags: BLCD → BL, Situation CD → Otome, R-18 → Adult;
 series are rebuilt from the wiki's Prev CD / Next CD links. Only the
 `_all_cds` file is needed — `hibikiforum_cds.json` is a subset of it.
@@ -143,7 +181,7 @@ from the zip only rebuilds that snapshot and never touches `collection.db`.
 Rebuild the snapshot (after changing anything in `raw\`) with:
 
 ```
-python tools\build_db.py raw raw\dl_catalog.json data data\catalogs\hibiki.json
+python tools\build_db.py raw raw\dl_catalog.json data data\catalogs\catalogs.db
 ```
 
 It also writes `data\import_report.md`, which lists every row a check flagged.

@@ -12,6 +12,7 @@ Categorisation: BLCD → "BL"; Situation CD (non-BL) → "Otome"; R-18 → "Adul
 Series are rebuilt from the wiki's Prev CD / Next CD links.
 """
 import glob
+from collections import Counter
 import os
 import re
 import unicodedata
@@ -76,6 +77,38 @@ def _fix_shifted(cd):
                 if field and m.group(2).strip() and not fixed.get(field):
                     fixed[field] = m.group(2).strip()
     return fixed
+
+
+def _val(s):
+    """Field text, or None for wiki leftovers ('* Company: …', '==Synopsis==', templates)."""
+    s = clean(re.sub(r"\[\[|\]\]|'''|''", "", s)) if isinstance(s, str) else ""
+    return None if not s or s.startswith(("*", "=", "{{", "|", "}}")) else s
+
+
+# Extra wiki fields → credit role. "Scenarist 2" etc. are second/third staff of the same kind.
+EXTRA_ROLES = (("Illustrator", "Illustrator"), ("Scenarist", "Scenario"), ("Mangaka", "Original author"),
+               ("Author", "Original author"), ("Based On", "Based on"))
+
+
+def _credits(cd, extra, rec):
+    """Staff beyond the main scenario / illustrator / original author fields."""
+    out = []
+
+    def add(role, name):
+        if name and not any(c["role"] == role and c["name"] == name for c in out):
+            out.append({"role": role, "name": name})
+
+    add("Producer", _val(cd.get("producer")) or _val(extra.get("Producer")))
+    add("Theme song", _val(cd.get("theme_song")))
+    if _val(cd.get("mangaka")) and _val(cd.get("author")):     # both given: author goes here
+        add("Original author", _first(_val(cd.get("author"))))
+    for prefix, role in EXTRA_ROLES:
+        for n in range(2, 6):
+            v = _val(extra.get(f"{prefix} {n}"))
+            name = v if role == "Based on" else _first(v)
+            if name and name != rec.get({"Illustrator": "illustrator", "Scenario": "scenario"}.get(role, "")):
+                add(role, name)
+    return out
 
 
 def _tracks(lines):
@@ -171,11 +204,45 @@ def _series_name(titles):
     return bases[0]
 
 
+def _kanji_fixer(cds):
+    """The wiki sometimes pairs a romaji name with someone else's kanji (Satou Takuya / 堀内賢雄).
+
+    Across the whole scrape each person has a usual kanji. A row whose kanji is another
+    person's usual one gets this person's usual kanji instead (or none if they have none);
+    rarer spellings of the person's own name (岸尾だいすけ / 岸尾大輔) are left alone.
+    """
+    from db import romaji_key, JAPANESE
+    seen = {}       # romaji key → Counter(kanji)
+    for cd in cds:
+        for c in cd.get("cast") or []:
+            if isinstance(c, dict) and c.get("seiyuu_romaji") and c.get("seiyuu_kanji"):
+                seen.setdefault(romaji_key(c["seiyuu_romaji"]), Counter())[c["seiyuu_kanji"].strip()] += 1
+    usual = {k: n.most_common(1)[0] for k, n in seen.items()}
+    owner = {}      # kanji → (romaji key, count) of whoever uses it most
+    for k, n in seen.items():
+        for kanji, cnt in n.items():
+            if cnt > owner.get(kanji, (None, 0))[1]:
+                owner[kanji] = (k, cnt)
+
+    def fix(romaji, kanji):
+        if not kanji or JAPANESE.search(romaji) or not JAPANESE.search(kanji):
+            return kanji        # not a romaji / Japanese pair (e.g. '他' = "and others")
+        key = romaji_key(romaji)
+        if not key or key not in usual or usual[key][0] == kanji:
+            return kanji
+        other = owner.get(kanji)
+        if other and other[0] != key and usual.get(other[0], (None,))[0] == kanji:
+            return usual[key][0] if usual[key][1] >= 2 else None
+        return kanji
+    return fix
+
+
 def convert(raw):
     """Raw HIBIKIFORUM JSON → catalog data dict (see catalogs.py)."""
     cds = raw.get("cds") if isinstance(raw, dict) else raw
     if not isinstance(cds, list):
         raise SourceError("That file doesn't look like a HIBIKIFORUM scrape (no 'cds' list).")
+    fix_kanji = _kanji_fixer(cds)
     records, by_title = {}, {}
     for cd in cds:
         cd = _fix_shifted(cd)
@@ -207,8 +274,11 @@ def convert(raw):
         for c in cd.get("cast") or []:
             if isinstance(c, dict):
                 name = (c.get("seiyuu_romaji") or c.get("seiyuu_kanji") or "").strip()
+                kanji = (c.get("seiyuu_kanji") or "").strip() or None
+                if c.get("seiyuu_romaji"):
+                    kanji = fix_kanji(c["seiyuu_romaji"], kanji)
                 if name and not any(v["name"] == name for v in rec["voice_actors"]):
-                    rec["voice_actors"].append({"name": name, "name_jp": (c.get("seiyuu_kanji") or "").strip() or None,
+                    rec["voice_actors"].append({"name": name, "name_jp": kanji,
                                                 "character": (c.get("character") or "").strip() or None})
             elif isinstance(c, str) and c.strip() and not c.startswith(("{{", "|", "}}")):
                 m = re.match(r"^(.*?)\s+([぀-ヿ㐀-鿿].*)$", c.strip())
@@ -218,9 +288,16 @@ def convert(raw):
         w, h = cd.get("image_width") or 0, cd.get("image_height") or 0
         if img and not JUNK_IMAGE.search(img) and not (w and h and (w < 80 or h < 80)):
             rec["cover_url"] = img
-        if cd.get("genre"):
-            rec["keywords"] = [g.strip() for g in str(cd["genre"]).split(",") if g.strip()][:12]
         extra = cd.get("extra") or {}
+        if _val(cd.get("genre")):
+            rec["genres"] = [g.strip() for g in str(cd["genre"]).split(",") if g.strip()][:12]
+        # "64:12", "~71:00", or per disc "2 / 63:52 / 62:00" (leading disc count dropped)
+        rec["runtime"] = " / ".join(re.findall(r"~?\d{1,3}:\d{2}(?::\d{2})?", cd.get("runtime") or "")) or None
+        rec["original_work"] = _val(cd.get("based_on"))
+        rec["original_author"] = _first(_val(cd.get("mangaka")) or _val(cd.get("author")))
+        if re.match(r"yes", _val(cd.get("dummy_head_mic")) or _val(extra.get("Dummy Head")) or "", re.I):
+            rec["dummy_head"] = True
+        rec["credits"] = _credits(cd, extra, rec)
         rec["_prev"] = extra.get("Prev CD")
         rec["_next"] = extra.get("Next CD")
         records[key] = {k: v for k, v in rec.items() if v not in (None, "", [])}
@@ -304,13 +381,16 @@ class HibikiForumSource(Source):
         import json
         import catalogs
         files = raw_files()
-        cat_path = catalogs.path_for(self.key)
         if files:
             newest_raw = max(os.path.getmtime(f) for f in files)
-            if not os.path.exists(cat_path) or os.path.getmtime(cat_path) < newest_raw:
+            if (catalogs.saved_at(self.key) or 0) < newest_raw:
                 with open(files[0], encoding="utf-8") as f:
                     data = convert(json.load(f))
-                cat = catalogs.Catalog(self.key, data)
+                cat = catalogs.Catalog.open_for_build(self.key)     # adds to / updates the saved CDs
+                cat.series.update(data["series"])
+                for rid, rec in data["records"].items():
+                    cat.put(rid, rec, merge=False)
+                cat.data["complete"] = data.get("complete", True)
                 cat.save()
         cat = catalogs.Catalog.load(self.key)
         return cat if cat and cat.records else None

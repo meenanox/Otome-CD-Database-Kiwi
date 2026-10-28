@@ -108,8 +108,9 @@ function matches(cd) {
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
-      cd.scenario, cd.illustrator, cd.notes, ...(cd.tags || []),
-      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character])].join(" ").toLowerCase();
+      cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
+      ...(cd.credits || []).map(c => c.name),
+      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as])].join(" ").toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
   }
   return true;
@@ -263,14 +264,19 @@ function renderDetail() {
       ${fact("Label", filterLink("label", cd.label))}
       ${fact("Series", filterLink("series", cd.series))}
       ${fact("Tags", (cd.tags || []).map(t => filterLink("type", t)).join(", "))}
+      ${fact("Runtime", esc(cd.runtime || ""))}
+      ${fact("Genre", esc((cd.genres || []).join(", ")))}
+      ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
       ${fact("Scenario", esc(cd.scenario || ""))}
       ${fact("Illustrator", esc(cd.illustrator || ""))}
+      ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
+      ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
       ${fact("Added", esc(fmtDate((cd.added_at || "").slice(0, 10))))}
       ${fact("Updated", esc(fmtDate((cd.updated_at || "").slice(0, 10))))}
       <dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>
     </dl>
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}</span>`).join("")}</div>` : ""}
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -579,12 +585,14 @@ function renderCatalogs(data) {
       `${s.with_details ? ` · ${s.with_details.toLocaleString()} with cast details` : ""} · ${s.complete ? "complete" : "partial"}, saved ${fmtDate((s.built || "").slice(0, 10))}`
       : "Not built yet. Building reads the whole site once (it can take a while); after that, searching and importing are instant.";
     const tags = s && s.tags ? Object.entries(s.tags).map(([t, n]) => `${esc(t)} ${n.toLocaleString()}`).join(" · ") : "";
+    const stored = s && s.records && s.fields ? "Stored offline: " + Object.entries(s.fields)
+      .map(([f, n]) => `${esc(f)} ${Math.round(100 * n / s.records)}%`).join(" · ") : "";
     return `<div class="crawl">
       <div class="crawl-h"><b>${esc(c.name)} — local catalog</b>
-        ${mine && running ? `<button class="btn ghost" data-cat-cancel>Stop</button>` : running ? "" :
+        ${mine && running ? (job.cancel ? `<span class="hint">Stopping…</span>` : `<button class="btn ghost" data-cat-cancel>Stop</button>`) : running ? "" :
           `<span><button class="btn" data-cat-build="${esc(c.source)}">${s ? (s.complete ? "Update catalog" : "Resume building") : "Build catalog"}</button>
            ${s && (state.sources.find(x => x.key === c.source) || { supports: [] }).supports.includes("details") ? `<button class="btn ghost" data-cat-details="${esc(c.source)}" title="Reads every CD page for character names, illustrator and official links">Add cast details (slow)</button>` : ""}</span>`}</div>
-      <p class="hint">${esc(status)}${queued ? " · queued" : ""}${job && job.results && job.results[c.source] ? ` · last run: ${esc(job.results[c.source])}` : ""}</p>${tags ? `<p class="hint">${tags}</p>` : ""}
+      <p class="hint">${esc(status)}${queued ? " · queued" : ""}${job && job.results && job.results[c.source] ? ` · last run: ${esc(job.results[c.source])}` : ""}</p>${tags ? `<p class="hint">${tags}</p>` : ""}${stored ? `<p class="hint">${stored}</p>` : ""}
       ${mine && running ? `<div class="progress"><div style="width:${mine.total ? Math.round(100 * mine.done / mine.total) : 0}%"></div></div>
         <p class="hint">${esc(mine.phase)} · ${esc(mine.current || "")}</p>` : ""}
       ${mine && mine.state === "error" ? `<p class="err">${esc(mine.error)}</p>` : ""}
@@ -744,7 +752,8 @@ function buildManual(cd = null) {
   const f = $("#manualForm");
   f.dataset.edit = cd ? cd.id : "";
   const v = k => esc(cd ? (cd[k] ?? "") : "");
-  const vas = cd ? (cd.voice_actors || []).map(x => x.name_jp ? `${x.name} / ${x.name_jp}` : x.name).join("\n") : "";
+  // a credit under another name is shown as that name, so saving links it to the person again
+  const vas = cd ? (cd.voice_actors || []).map(x => x.credited_as || (x.name_jp ? `${x.name} / ${x.name_jp}` : x.name)).join("\n") : "";
   const tracks = cd ? (cd.tracks || []).map(t => t.duration ? `${t.title} (${t.duration})` : t.title).join("\n") : "";
   f.innerHTML = `
     <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
@@ -758,6 +767,11 @@ function buildManual(cd = null) {
     <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, BL"></label>
     <label>Scenario<input name="scenario" value="${v("scenario")}"></label>
     <label>Illustrator<input name="illustrator" value="${v("illustrator")}"></label>
+    <label>Based on<input name="original_work" value="${v("original_work")}" placeholder="Manga, Novel, Game…"></label>
+    <label>Original author<input name="original_author" value="${v("original_author")}"></label>
+    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12"></label>
+    <label>Genre<input name="genres" value="${esc(cd ? (cd.genres || []).join(", ") : "")}" placeholder="Comedy, Romance"></label>
+    <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
     <label>Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
     <label>Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
     <label>Cover image URL<input name="cover_url" type="url" value="${v("cover_url")}"></label>
@@ -773,9 +787,12 @@ $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator", "cover_url", "notes"])
+  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+                   "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
+  body.genres = (fd.get("genres") || "").split(",").map(s => s.trim()).filter(Boolean);
+  body.dummy_head = fd.get("dummy_head") === "on";
   body.tags = (fd.get("tags") || "").split(",").map(s => s.trim()).filter(Boolean);
   body.voice_actors = (fd.get("vas") || "").split("\n").map(s => s.trim()).filter(Boolean).map(l => {
     const [name, jp] = l.split(/\s+\/\s+/); return { name: name.trim(), name_jp: jp ? jp.trim() : null };
@@ -817,6 +834,14 @@ $(".seg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   state.view = b.dataset.view; saveFilters(); syncControls(); renderList();
 });
+function applyLabels(hide) {
+  $("#list").classList.toggle("labels-off", hide);
+  $("#labelsBtn").setAttribute("aria-pressed", String(hide));
+}
+$("#labelsBtn").addEventListener("click", () => {
+  const hide = $("#labelsBtn").getAttribute("aria-pressed") !== "true";
+  store.set("otome.hideLabels", hide); applyLabels(hide);
+});
 function resetFilters() {
   state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", owned: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
@@ -855,6 +880,7 @@ applyTheme(store.get("otome.theme", ""));
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.view = store.get("otome.view", "grid");
 syncControls();
+applyLabels(store.get("otome.hideLabels", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 })();

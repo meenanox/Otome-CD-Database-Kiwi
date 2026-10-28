@@ -10,6 +10,8 @@ import threading
 import unicodedata
 from datetime import datetime, timezone
 
+import va_names
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
@@ -33,7 +35,13 @@ CREATE TABLE IF NOT EXISTS cds (
     illustrator     TEXT,
     synopsis        TEXT,
     characters      TEXT,
-    tracks          TEXT DEFAULT '[]',      -- [{no,title,duration}]
+    runtime         TEXT,                   -- "64:12"
+    genres          TEXT DEFAULT '[]',      -- ["Comedy","Romance"]
+    original_work   TEXT,                   -- what it's based on: Manga, Novel, Game…
+    original_author TEXT,
+    dummy_head      INTEGER,                -- 1 = recorded with a dummy-head mic
+    credits         TEXT DEFAULT '[]',      -- other staff: [{role,name}]
+    tracks         TEXT DEFAULT '[]',      -- [{no,title,duration}]
     bonuses         TEXT DEFAULT '[]',      -- [{store,items:[..]}]
     links           TEXT DEFAULT '[]',      -- [{label,url,note}]
     cover_url       TEXT,
@@ -63,6 +71,7 @@ CREATE TABLE IF NOT EXISTS cd_voice_actors (
     cd_id     INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
     va_id     INTEGER NOT NULL REFERENCES voice_actors(id) ON DELETE CASCADE,
     character TEXT,
+    credited_as TEXT,                       -- other name used on this CD (often R18), e.g. Hiiragi Santa
     position  INTEGER DEFAULT 0,
     PRIMARY KEY (cd_id, va_id)
 );
@@ -77,14 +86,19 @@ CREATE TABLE IF NOT EXISTS cd_tags (
 );
 """
 
-JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations")
+# Columns added after the first release; older databases get them on start-up.
+ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
+                 ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
+                 ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"))
+
+JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
 # Fields that come from an online source. User fields (owned, rating, notes,
 # formats, translations) are never overwritten by an import.
 SOURCE_FIELDS = (
     "title", "title_jp", "release_date", "catalog_no", "jan", "label",
     "series", "series_jp", "series_order", "cd_type", "scenario", "illustrator",
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
-    "source_url",
+    "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
 USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations")
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
@@ -113,7 +127,12 @@ def db():
     with _lock:
         if _con is None:
             _con = connect()
+            for table, col, typ in ADDED_COLUMNS:
+                have = {r[1] for r in _con.execute(f"PRAGMA table_info({table})")}
+                if have and col not in have:
+                    _con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             _con.executescript(SCHEMA)
+            _repair_va_names(_con)
             _con.commit()
         return _con
 
@@ -124,6 +143,29 @@ def norm(s):
         return ""
     s = unicodedata.normalize("NFKC", s).lower()
     return re.sub(r"[\s\-_・·.,:;!?~〜～\"'()\[\]【】「」『』/]+", "", s)
+
+
+JAPANESE = re.compile(r"[぀-ヿ㐀-鿿]")
+
+
+def romaji_key(name):
+    """Spelling-proof key for a romaji name: Kimura Ryohei = Kimura Ryouhei = Ryouhei Kimura."""
+    words = []
+    for w in unicodedata.normalize("NFKC", name or "").lower().split():
+        w = re.sub(r"[^a-z]", "", w)
+        w = re.sub(r"ou|oh(?![aeiou])|oo", "o", w)
+        w = re.sub(r"uu", "u", w).replace("aa", "a").replace("ii", "i").replace("ee", "e")
+        w = re.sub(r"m(?=[bp])", "n", w)
+        if w:
+            words.append(w)
+    return " ".join(sorted(words))
+
+
+def same_person(a, b):
+    """Could two VA names be one person? A Japanese-only name can't be checked, so it's trusted."""
+    if not a or not b or JAPANESE.search(a) or JAPANESE.search(b):
+        return True
+    return romaji_key(a) == romaji_key(b)
 
 
 def norm_catalog(s):
@@ -151,11 +193,11 @@ def _attach(cds):
     marks = ",".join("?" * len(ids))
     vas, tags = {}, {}
     for r in con.execute(
-        f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character
+        f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character, cva.credited_as
             FROM cd_voice_actors cva JOIN voice_actors va ON va.id = cva.va_id
             WHERE cva.cd_id IN ({marks}) ORDER BY cva.position""", ids):
         vas.setdefault(r[0], []).append(
-            {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4]})
+            {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4], "credited_as": r[5]})
     for r in con.execute(
         f"""SELECT ct.cd_id, t.name FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
             WHERE ct.cd_id IN ({marks}) ORDER BY t.name""", ids):
@@ -214,23 +256,31 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
     if voice_actors is not None:
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
         for pos, va in enumerate(voice_actors):
+            resolved = va_names.resolve(va)         # aliases and known Japanese names
+            known = resolved is not va
+            va = resolved
             name = (va.get("name") or "").strip()
             if not name:
                 continue
+            name_jp = (va.get("name_jp") or "").replace(" ", "") or None
+            # someone else already has this Japanese name: only the same person (Ono Yuki / Ono Yuuki)
+            # may join them; a mismatched pair from a source (Satou Takuya / 堀内賢雄) must not
+            owner = con.execute("SELECT id, name FROM voice_actors WHERE name_jp = ?",
+                                (name_jp,)).fetchone() if name_jp else None
+            if owner and not same_person(name, owner[1]):
+                name_jp, owner = None, None
             row = con.execute("SELECT id, name_jp FROM voice_actors WHERE name = ?", (name,)).fetchone()
-            if not row and va.get("name_jp"):
-                # same person spelled differently by another source (Ono Yuki / Ono Yuuki)
-                row = con.execute("SELECT id, name_jp FROM voice_actors WHERE name_jp = ?",
-                                  (va["name_jp"].replace(" ", ""),)).fetchone()
+            if not row and owner:
+                row = (owner[0], name_jp)
             if row:
                 va_id = row[0]
-                if va.get("name_jp") and not row[1]:
-                    con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (va["name_jp"], va_id))
+                if name_jp and (not row[1] or (known and row[1] != name_jp)):
+                    con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (name_jp, va_id))
             else:
                 va_id = con.execute("INSERT INTO voice_actors(name, name_jp) VALUES (?, ?)",
-                                    (name, (va.get("name_jp") or "").replace(" ", "") or None)).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, position) VALUES (?,?,?,?)",
-                        (cd_id, va_id, va.get("character"), pos))
+                                    (name, name_jp)).lastrowid
+            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
+                        " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
     if tags is not None:
         con.execute("DELETE FROM cd_tags WHERE cd_id = ?", (cd_id,))
         for t in tags:
@@ -242,12 +292,24 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
             con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id) VALUES (?, ?)", (cd_id, tag_id))
 
 
+def _repair_va_names(con):
+    """Give voice actors the directory's Japanese name (fixes junk like '小野友樹|Aliases:…')."""
+    if not va_names.directory():
+        return
+    for va_id, name, name_jp in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
+        fixed = va_names.resolve({"name": name, "name_jp": name_jp})
+        if fixed.get("name") == name and fixed.get("name_jp") != name_jp:
+            con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (fixed["name_jp"], va_id))
+
+
 def _encode(field, value):
     if field in JSON_FIELDS:
         return json.dumps(value if value is not None else ([] if field != "translations" else {}),
                           ensure_ascii=False)
     if field == "owned":
         return 1 if value else 0
+    if field == "dummy_head":
+        return 1 if value else None
     return value
 
 

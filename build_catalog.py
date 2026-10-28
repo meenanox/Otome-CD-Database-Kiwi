@@ -1,9 +1,10 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
-    python build_catalog.py                     all catalogs: hibiki (from your file), rejet, otomex, pokedora
-    python build_catalog.py otomex              list pages + series + gaps (~30–60 min)
-    python build_catalog.py otomex --details    also every CD page: characters, illustrator (hours)
+    python build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex, pokedora
+    python build_catalog.py stellaplayer        from stellaplayer_all_cds.json (downloads it first if missing)
+    python build_catalog.py otomex              list pages + series + every CD page (hours)
     python build_catalog.py otomex --fresh      start over instead of resuming
+    python build_catalog.py names               only the voice actor name list (rukoji.com/va/)
 
 Safe to stop with Ctrl+C or by closing the window — run it again to resume.
 Once built, searching and importing from that source no longer needs the web
@@ -16,17 +17,21 @@ import time
 import catalogs
 from importers import SOURCES
 
-CATALOG_ORDER = ["hibiki", "rejet", "otomex", "pokedora"]      # quickest first
+CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex", "pokedora"]      # quickest first
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", nargs="?", default="all",
-                    choices=["all"] + CATALOG_ORDER)
+                    choices=["all", "names"] + CATALOG_ORDER)
     ap.add_argument("--details", action="store_true", help="also read every CD page (slow)")
-    ap.add_argument("--fresh", action="store_true", help="ignore the saved progress and start over")
+    ap.add_argument("--fresh", action="store_true", help="read the whole site again from the start (CDs already saved are kept)")
     args = ap.parse_args()
     status = 0
+    if args.source in ("all", "names"):
+        status = build_names()
+        if args.source == "names":
+            return status
     for key in (CATALOG_ORDER if args.source == "all" else [args.source]):
         status = build_one(SOURCES[key], args) or status
         if status == 1:
@@ -34,9 +39,21 @@ def main():
     return status
 
 
+def build_names():
+    """Voice actor names and aliases, used to match the same person across sources."""
+    import va_names
+    print(f"\n  Voice actor names → {va_names.path()}")
+    try:
+        va_names.build(log=lambda msg: print("  " + msg))
+        return 0
+    except Exception as e:      # not needed for the catalogs, so carry on
+        print(f"  Couldn't download the voice actor list: {e}")
+        return 2
+
+
 def build_one(src, args):
-    cat = catalogs.Catalog(src.key) if args.fresh else catalogs.Catalog.open_for_build(src.key)
-    print(f"\n  Building the {src.name} catalog → {catalogs.path_for(src.key)}")
+    cat = catalogs.Catalog.open_for_build(src.key, fresh=args.fresh)     # never wipes saved CDs
+    print(f"\n  Building the {src.name} catalog → {catalogs.location(src.key)}")
     if cat.records:
         print(f"  Resuming: {len(cat.records)} CDs already saved.")
     print("  Ctrl+C stops safely; run again to continue.\n")

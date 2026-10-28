@@ -1,6 +1,6 @@
 """Build data/otome_cd.sqlite + data/cds.json from raw scrapes.
 Usage: python build_db.py <rejet_dir> <dl_catalog.json> <out_dir> [hibiki.json]
-hibiki.json (data/catalogs/hibiki.json) is optional: with it the Rejet rows are
+hibiki.json (or the app's data/catalogs/catalogs.db) is optional: with it the Rejet rows are
 cross-checked against HIBIKIFORUM and empty series are filled from it.
 Re-runnable; raw inputs are never modified. Writes import_report.md next to cds.json."""
 import json, re, sqlite3, sys, os
@@ -38,7 +38,16 @@ def series(name_jp, name_en=None, publisher="Rejet", cat=None, tag=None):
 
 # ---- Rejet (every check lives in rejet_validate.py)
 rows = rd(os.path.join(rej_dir, "rejet_unshared_catalog.json"))
-hib = rv.rejet_records(rd(hib_path)["records"]) if hib_path else {}
+def hibiki_records(path):
+    """The HIBIKIFORUM catalog: an old hibiki.json file, or the app's catalogs.db."""
+    if path.endswith(".db"):
+        con = sqlite3.connect(path)
+        return {i: json.loads(d) for i, d in con.execute(
+            "SELECT id, data FROM catalog_records WHERE source = 'hibiki'")}
+    return rd(path)["records"]
+
+
+hib = rv.rejet_records(hibiki_records(hib_path)) if hib_path else {}
 report = []                    # (ext_id, title, flags, notes) for import_report.md
 for s in rows:                 # keep the scrape's series order, empty series included
     series(s["series"], cat=s["category"])

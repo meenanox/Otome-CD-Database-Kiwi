@@ -42,7 +42,11 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "OtomeCD/1.0"
 
     def log_message(self, fmt, *args):
-        if "/api/jobs/" not in (args[0] if args else ""):
+        request = str(args[0]) if args else ""
+        status = str(args[1]) if len(args) > 1 else ""
+        # the page polls these every second while a job runs; the job prints its own progress
+        polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ")
+        if not (polling and status.startswith(("2", "3"))):
             sys.stderr.write("  %s\n" % (fmt % args))
 
     # ------------------------------------------------------------ plumbing
@@ -235,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
             return library.make_preview(series, records)
         if path == "/api/catalog/build":
             key = data.get("source") or "all"
-            keys = ["hibiki", "rejet", "otomex", "pokedora"] if key == "all" else [key]
+            keys = ["hibiki", "stellaplayer", "rejet", "otomex", "pokedora"] if key == "all" else [key]
             srcs = [get_source(k) for k in keys]
             for src in srcs:
                 if "catalog" not in src.supports:
@@ -366,13 +370,6 @@ def main():
     url = f"http://{args.host}:{port}/"
     httpd = ThreadingHTTPServer((args.host, port), Handler)
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
-    # Load otomex's series list in the background so the first search is quick.
-    def _warm():
-        try:
-            SOURCES["otomex"].all_series()
-        except Exception as e:
-            print(f"  (otomex.net archive not reachable yet: {e})")
-    threading.Thread(target=_warm, daemon=True).start()
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

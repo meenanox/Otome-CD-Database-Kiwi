@@ -3,8 +3,10 @@ import json
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
+import traceback
 import uuid
 
 import requests
@@ -13,15 +15,20 @@ import db
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "release_date", "catalog_no", "label", "series",
-                  "cd_type", "scenario", "illustrator", "tracks")
+                  "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
+                  "original_work", "original_author", "dummy_head", "credits")
 FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
                 "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
-                "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags"}
+                "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
+                "runtime": "Runtime", "genres": "Genre", "original_work": "Based on",
+                "original_author": "Original author", "dummy_head": "Dummy-head mic",
+                "credits": "Other credits", "title_en": "English title"}
 
 JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
-                "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに"}
+                "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに",
+                "stellaplayer": "ステラプレイヤー"}
 _previews = {}
 _jobs = {}
 _lock = threading.Lock()
@@ -34,8 +41,12 @@ def _cmp_value(field, v):
         return [(t.get("title") or "").strip() for t in v or []]
     if field == "voice_actors":
         return sorted((x.get("name") or "").lower() for x in v or [])
-    if field == "tags":
+    if field in ("tags", "genres"):
         return sorted((x or "").lower() for x in v or [])
+    if field == "credits":
+        return sorted(((x.get("role") or "").lower(), (x.get("name") or "").strip()) for x in v or [])
+    if field == "dummy_head":
+        return bool(v)
     return (str(v).strip() if v not in (None, "") else None)
 
 
@@ -44,8 +55,12 @@ def _show(field, v):
         return f"{len(v or [])} tracks"
     if field == "voice_actors":
         return ", ".join(x.get("name") for x in v or []) or "—"
-    if field == "tags":
+    if field in ("tags", "genres"):
         return ", ".join(v or []) or "—"
+    if field == "credits":
+        return "; ".join(f"{x.get('role')}: {x.get('name')}" for x in v or []) or "—"
+    if field == "dummy_head":
+        return "Yes" if v else "—"
     return v if v not in (None, "") else "—"
 
 
@@ -70,6 +85,9 @@ def compare(record):
         if _cmp_value(f, ours) != _cmp_value(f, theirs):
             diff.append({"field": f, "label": FIELD_LABELS.get(f, f),
                          "ours": _show(f, ours), "theirs": _show(f, theirs)})
+    if record.get("title_en") and not cd.get("title_en"):   # yours once set, so only fill a gap
+        diff.append({"field": "title_en", "label": FIELD_LABELS["title_en"],
+                     "ours": "—", "theirs": record["title_en"]})
     return {"status": "changed" if diff else "in_library", "existing_id": existing_id,
             "existing_title": cd["title"], "owned": cd["owned"], "diff": diff,
             "cross_source": cross, "existing_source": cd.get("source")}
@@ -206,6 +224,8 @@ def save_record(record, update_existing=True):
     stem = f"{record.get('source', 'manual')}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
     if existing_id is None:
         data = {k: record.get(k) for k in db.SOURCE_FIELDS if record.get(k) not in (None, "")}
+        if record.get("title_en"):
+            data["title_en"] = record["title_en"]
         data.update(source=record.get("source"), source_id=record.get("source_id"),
                     voice_actors=record.get("voice_actors") or [], tags=record.get("tags") or [],
                     source_checked=db.now())
@@ -220,6 +240,8 @@ def save_record(record, update_existing=True):
     cross = is_cross_source(cd, record)
     data = {k: record[k] for k in db.SOURCE_FIELDS if record.get(k) not in (None, "", [])
             and k != "source_url" and not (cross and cd.get(k) not in (None, "", []))}
+    if record.get("title_en") and not cd.get("title_en"):
+        data["title_en"] = record["title_en"]
     if not cross:
         data["source_url"] = record.get("source_url")
         data["source_checked"] = db.now()
@@ -258,19 +280,26 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
     _jobs[job_id] = job
 
     def run():
+        console(f"[import  ] {len(items)} CDs")
         for item in items:
             rec = item["record"]
             job["current"] = rec["title"]
+            name = f"「{rec['title']}」 ({rec.get('source')} #{rec.get('source_id')})"
             try:
                 action, cd_id = save_record(rec, update_existing=update_existing)
                 if owned and action == "added":
                     db.update_cd(cd_id, {"owned": True})
                 job["results"].append({"title": rec["title"], "action": action, "id": cd_id})
+                console(f"[import  ] {job['done'] + 1}/{len(items)}  {action}: {name}")
             except Exception as e:  # keep going; report per item
                 job["results"].append({"title": rec["title"], "action": "error", "error": str(e)})
+                console(f"[import  ] {job['done'] + 1}/{len(items)}  ERROR {name}: {e}")
             job["done"] += 1
         job["current"] = None
         job["state"] = "done"
+        console(f"[import  ] finished: " + ", ".join(
+            f"{sum(1 for r in job['results'] if r['action'] == a)} {a}" for a in ("added", "updated", "skipped", "error")
+            if any(r["action"] == a for r in job["results"])))
 
     threading.Thread(target=run, daemon=True).start()
     return job
@@ -282,6 +311,17 @@ def get_job(job_id):
 
 def active_catalog_job():
     return next((j for j in _jobs.values() if j.get("kind") == "catalog" and j["state"] == "running"), None)
+
+
+def console(msg):
+    """One timestamped line in the app's console window (never fails on a non-UTF-8 console)."""
+    line = f"  {time.strftime('%H:%M:%S')} {msg}\n"
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        sys.stdout.write(line.encode(enc, "replace").decode(enc))
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
 
 
 def start_catalog_build(srcs, details=False, fresh=False):
@@ -299,27 +339,46 @@ def start_catalog_build(srcs, details=False, fresh=False):
 
     def log(phase, done, total, msg):
         job.update(phase=phase, done=done, total=total, current=msg)
+        count = f"{done}/{total}  " if total else ""
+        console(f"[{job['source']:8}] [{phase:8}] {count}{msg}")
 
     def run():
+        import va_names
+        console(f"Catalog build started: {', '.join(job['queue'])}" + (" (fresh)" if fresh else ""))
+        job.update(phase="names", current="Voice actor names (rukoji.com/va/)…")
+        try:
+            va_names.build(log=lambda msg: job.update(current=msg))
+        except Exception as e:      # only helps matching names; the catalogs don't need it
+            console(f"Voice actor name list skipped: {e}")
+        if job["cancel"]:
+            console("Stop pressed: no catalog was started.")
         for src in srcs:
             if job["cancel"]:
                 break
             job.update(source=src.key, phase="starting", done=0, total=0, current=f"Starting {src.name}…")
-            cat = catalogs.Catalog(src.key) if fresh else catalogs.Catalog.open_for_build(src.key)
+            cat = catalogs.Catalog.open_for_build(src.key, fresh=fresh)   # never wipes saved CDs
+            console(f"[{src.key:8}] building -> {catalogs.location(src.key)}"
+                    + (f" (resuming, {len(cat.records)} CDs saved)" if cat.records else ""))
+            src.stop_check = lambda: job["cancel"]      # also ends rate-limit waits early
             try:
                 src.build_catalog(cat, details=details, log=log, should_stop=lambda: job["cancel"])
                 job["results"][src.key] = "done"
             except KeyboardInterrupt:
+                cat.save()
                 job["results"][src.key] = "stopped"
             except Exception as e:
                 cat.save()
                 job["results"][src.key] = f"failed: {e}"
+                console(f"[{src.key:8}] FAILED: {e}\n" + traceback.format_exc())
             finally:
                 job["records"] = len(cat.records)
+                del src.stop_check
+            console(f"[{src.key:8}] {job['results'][src.key]}: {len(cat.records)} CDs, {len(cat.series)} series saved")
         failed = {k: v for k, v in job["results"].items() if v.startswith("failed")}
         job["state"] = "cancelled" if job["cancel"] else ("error" if failed and len(failed) == len(srcs) else "done")
         if failed:
             job["error"] = "; ".join(f"{k} {v}" for k, v in failed.items())
+        console(f"Catalog build {job['state']} after {int((time.time() - job['started']) / 60)} min")
 
     threading.Thread(target=run, daemon=True).start()
     return job
@@ -347,6 +406,7 @@ def start_crawl(src):
             for (links,) in db.db().execute("SELECT links FROM cds WHERE links LIKE '%otomex.net/cd/%'"):
                 have.update(re.findall(r"otomex\.net/cd/(\d+)", links))
             todo = [i for i in ids if str(i) not in have]
+            src.stop_check = lambda: job["cancel"]
             job.update(total=len(todo), phase=f"{len(ids)} CDs archived, {len(ids) - len(todo)} already imported")
             for cd_id in todo:
                 if job["cancel"]:
@@ -358,8 +418,13 @@ def start_crawl(src):
                     job["current"] = rec["title"]
                     action, _ = save_record(rec, update_existing=True)
                     job["counts"][action] += 1
+                    console(f"[crawl   ] {job['done'] + 1}/{job['total']}  {action}: 「{rec['title']}」 (otomex #{cd_id})")
+                except KeyboardInterrupt:
+                    job["state"] = "cancelled"
+                    return
                 except Exception as e:  # keep crawling
                     job["counts"]["error"] += 1
+                    console(f"[crawl   ] {job['done'] + 1}/{job['total']}  ERROR otomex #{cd_id}: {e}")
                     job["errors"] = (job["errors"] + [f"#{cd_id}: {e}"])[-20:]
                 job["done"] += 1
             job["state"] = "done"
@@ -367,6 +432,7 @@ def start_crawl(src):
             job.update(state="error", error=str(e))
         finally:
             job["current"] = None
+            src.__dict__.pop("stop_check", None)    # searches and previews must not see this job's Stop
 
     threading.Thread(target=run, daemon=True).start()
     return job

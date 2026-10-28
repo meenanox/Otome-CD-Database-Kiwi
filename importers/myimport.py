@@ -147,17 +147,21 @@ class MyImportSource(Source):
         import catalogs
         import db
         files = snapshot_files()
-        path = catalogs.path_for(self.key)
         if files:
             newest = max(os.path.getmtime(f) for f in files)
-            if not os.path.exists(path) or os.path.getmtime(path) < newest:
+            if (catalogs.saved_at(self.key) or 0) < newest:
                 merged = {"series": {}, "records": {}}
                 for f in files:
                     with open(f, encoding="utf-8") as fh:
                         d = convert(json.load(fh), db.ROOT)
                     merged["series"].update(d["series"])
                     merged["records"].update(d["records"])
-                catalogs.Catalog(self.key, dict(convert({"cds": []}, db.ROOT), **merged)).save()
+                cat = catalogs.Catalog.open_for_build(self.key)     # adds to / updates the saved CDs
+                cat.series.update(merged["series"])
+                for rid, rec in merged["records"].items():
+                    cat.put(rid, rec, merge=False)
+                cat.data["complete"] = True
+                cat.save()
         cat = catalogs.Catalog.load(self.key)
         return cat if cat and cat.records else None
 
@@ -165,8 +169,8 @@ class MyImportSource(Source):
         if not snapshot_files():
             raise SourceError("No import snapshot found (expected data\\cds.json).")
         import catalogs
-        if os.path.exists(catalogs.path_for(self.key)):
-            os.remove(catalogs.path_for(self.key))
+        catalogs.conn().execute("UPDATE catalog_meta SET saved_at = 0 WHERE source = ?", (self.key,))  # re-read the snapshot
+        catalogs.conn().commit()
         c = self.catalog()
         cat.data = c.data if c else cat.data
         log("done", 1, 1, f"{len(cat.records)} CDs")

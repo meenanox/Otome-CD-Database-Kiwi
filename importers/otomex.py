@@ -207,14 +207,17 @@ def parse_list_ids(html_text):
 
 # ---------------------------------------------------------------- source
 
+NO_CATALOG = "otomex.net has no local catalog yet — build it under Add CD → Sources."
+
 class OtomexArchiveSource(Source):
     key = "otomex"
     name = "otomex.net (archive)"
     homepage = archived("/cd")
     description = "Closed CD catalogue (2011–2015), read through the Wayback Machine. " \
                   "Sorted by its own genres: Otome / BL / Women's."
-    supports = ("series", "url", "search", "crawl", "catalog", "details")
-    quick_search = True     # the series index is one page
+    supports = ("series", "url", "search", "crawl", "catalog")
+    quick_search = True
+    catalog_only = True     # searches and imports read the local catalog only — never the website
     delay = 1.5             # seconds between archive.org requests
     crawl_delay = 4.0       # slower for the whole-archive crawl (~15 pages/minute)
 
@@ -233,7 +236,7 @@ class OtomexArchiveSource(Source):
         url = f"{WAYBACK}/web/{SNAPSHOT_YEAR}id_/{SITE}{path}"
         wait = (delay if delay is not None else self.delay) - (time.time() - self._last)
         if wait > 0:
-            time.sleep(wait)
+            self.sleep(wait)
         backoff = [10, 30, 90] if patient else [4]
         timeout = (15, 60) if patient else (10, 25)
         for attempt in range(len(backoff) + 1):
@@ -243,10 +246,10 @@ class OtomexArchiveSource(Source):
             except requests.RequestException as e:
                 if attempt == len(backoff):
                     raise SourceError(f"Couldn't reach the Wayback Machine: {e}") from e
-                time.sleep(backoff[attempt])
+                self.sleep(backoff[attempt])
                 continue
             if r.status_code in (429, 503, 502, 504) and attempt < len(backoff):
-                time.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
+                self.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
                 continue
             if r.status_code == 404:
                 raise SourceError(f"The Wayback Machine has no copy of otomex.net{path}.")
@@ -313,9 +316,11 @@ class OtomexArchiveSource(Source):
 
     def fetch_cd(self, cd_id, delay=None, patient=False):
         cat = self.catalog()
-        if cat and cat.get(cd_id):
-            return self._from_catalog(cat.get(cd_id))
-        return parse_cd(self.wayback(f"/cd/{cd_id}", delay=delay, patient=patient), cd_id)
+        if not cat:
+            raise SourceError(NO_CATALOG)
+        if not cat.get(cd_id):
+            raise SourceError(f"otomex #{cd_id} isn't in the local catalog (the archive has no copy of it).")
+        return self._from_catalog(cat.get(cd_id))
 
     def check(self):
         self.wayback("/cd/series", delay=0)
@@ -336,11 +341,7 @@ class OtomexArchiveSource(Source):
                                    "count": n, "url": s.get("url"), "source": self.key})
             recs = [self._from_catalog(r) for r in cat.search_records(query, limit=40)] if releases else []
             return {"series": series, "releases": recs}
-        q = re.sub(r"\s+", "", query).lower()
-        series = [dict(s) for s in self.all_series(wait=False)
-                  if q in re.sub(r"\s+", "", s["name"]).lower()
-                  or q in re.sub(r"\s+", "", s.get("name_jp") or "").lower()]
-        return {"series": series[:40], "releases": []}
+        raise SourceError(NO_CATALOG)
 
     def series_releases(self, series_id):
         cat = self.catalog()
@@ -349,6 +350,9 @@ class OtomexArchiveSource(Source):
             recs = [self._from_catalog(r) for r in cat.series_records(series_id)]
             return ({"id": s["id"], "name": s["name"], "name_jp": s.get("description"), "count": len(recs),
                      "url": s.get("url"), "source": self.key}, recs)
+        raise SourceError(NO_CATALOG if not cat else "That otomex series isn't in the local catalog.")
+
+    def _series_releases_online(self, series_id):
         info = next((s for s in self.all_series() if s["id"] == str(series_id)), None) or \
             {"id": str(series_id), "name": f"otomex series {series_id}", "source": self.key,
              "url": archived(f"/cd/series/{series_id}")}
@@ -383,7 +387,8 @@ class OtomexArchiveSource(Source):
                           "(otomex.net/cd/series/176) — Wayback links work too.")
 
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
-        build_catalog(self, cat, details=details, log=log, should_stop=should_stop)
+        # always read every CD page: the catalog must hold tracks, story and cast, not just the list summary
+        build_catalog(self, cat, details=True, log=log, should_stop=should_stop)
 
     # --- whole-archive crawl ----------------------------------------------
     def archived_ids(self, live=False):
@@ -392,6 +397,8 @@ class OtomexArchiveSource(Source):
         cat = None if live else self.catalog()
         if cat:
             return sorted(int(i) for i in cat.records)
+        if not live:
+            raise SourceError(NO_CATALOG)
         ids, resume = set(), None
         for _ in range(50):
             params = {"url": "otomex.net/cd/", "matchType": "prefix", "fl": "original",
@@ -417,7 +424,7 @@ class OtomexArchiveSource(Source):
                     ids.add(int(m.group(1)))
             if not resume:
                 break
-            time.sleep(2)
+            self.sleep(2)
         return sorted(ids)
 
 
@@ -586,20 +593,21 @@ def build_catalog(src, cat, details=False, log=print, should_stop=lambda: False,
         prog["gaps_total"] = len(missing)
         for n, cid in enumerate(missing, 1):
             stop()
-            log("gaps", n, len(missing), f"CD #{cid}")
             try:
                 rec = parse_cd(fetch(f"/cd/{cid}"), cid)
                 rec["_detailed"] = True
                 cat.put(cid, rec)
-            except SourceError:
-                pass
+                cast = "、".join(v.get("name") or "" for v in rec.get("voice_actors", [])[:4])
+                log("gaps", n, len(missing), f"added #{cid} 「{rec.get('title')}」" + (f" · CV {cast}" if cast else ""))
+            except SourceError as e:
+                log("gaps", n, len(missing), f"skipped #{cid}: {e}")
             if n % 10 == 0:
                 cat.save()
         if ids:
             prog["gaps_done"] = True
         cat.save()
 
-    # ---- 4. details (optional, slow)
+    # ---- 4. details: every CD page (tracks, story, characters, illustrator)
     if details:
         todo = [rid for rid, r in cat.records.items() if not r.get("_detailed") and not r.get("_no_detail")]
         for n, rid in enumerate(todo, 1):

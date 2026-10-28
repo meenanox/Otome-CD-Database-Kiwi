@@ -1,33 +1,92 @@
-"""Local catalog files: a whole source's CD metadata saved on disk.
+"""Local catalogs: every source's CD metadata, kept permanently on this PC.
 
 A catalog is built once by a scraper (see build_catalog.py) and then used in
-place of live web lookups, so searching and importing from that source is
-instant. Files live in data/catalogs/<source>.json:
+place of the website, so searching and importing from that source needs no
+connection (only covers are downloaded, when you import a CD).
 
-    {
-      "source": "otomex",
-      "built": "2026-10-27T08:00:00+00:00",     # last time the builder saved
-      "complete": false,                         # true once every phase finished
-      "progress": {...},                         # builder bookkeeping (resume)
-      "series": {"176": {"id": "176", "name": "男遊郭", ...}, ...},
-      "records": {"1050": {<normalised record, see importers/base.py>}, ...}
-    }
+All catalogs live in one SQLite database, data/catalogs/catalogs.db:
+
+    catalog_records (source, id, data JSON, first_saved, last_saved)
+    catalog_series  (source, id, data JSON)
+    catalog_meta    (source, built, saved_at, complete, progress JSON)
+
+Saving only ever inserts or updates rows — nothing is deleted, so a stopped,
+failed or "start over" build never loses CDs already saved. Older
+data/catalogs/<source>.json files are imported on first use and renamed to
+<source>.json.imported.
 """
+import glob
 import json
 import os
 import re
+import sqlite3
 import threading
+import time
 import unicodedata
 
 import db
 
 CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")
+NOT_CATALOGS = {"va_names"}         # other JSON files kept in the same folder
 _cache = {}
 _lock = threading.RLock()
+_conn = {"path": None, "db": None}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS catalog_records (
+    source TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
+    first_saved TEXT, last_saved TEXT, PRIMARY KEY (source, id));
+CREATE TABLE IF NOT EXISTS catalog_series (
+    source TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (source, id));
+CREATE TABLE IF NOT EXISTS catalog_meta (
+    source TEXT PRIMARY KEY, built TEXT, saved_at REAL, complete INTEGER DEFAULT 0, progress TEXT DEFAULT '{}');
+"""
 
 
-def path_for(source):
-    return os.path.join(CATALOG_DIR, f"{source}.json")
+def db_path():
+    return os.path.join(CATALOG_DIR, "catalogs.db")
+
+
+def location(source):
+    """Where a catalog is stored, for messages."""
+    return f"{db_path()} ({source})"
+
+
+def conn():
+    """The catalog database (created, and old JSON catalogs imported, on first use)."""
+    with _lock:
+        if _conn["path"] != db_path():
+            os.makedirs(CATALOG_DIR, exist_ok=True)
+            c = sqlite3.connect(db_path(), check_same_thread=False)
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA synchronous=NORMAL")
+            c.executescript(SCHEMA)
+            _conn.update(path=db_path(), db=c)
+            _cache.clear()
+            _import_json_files(c)
+        return _conn["db"]
+
+
+def _import_json_files(c):
+    for p in sorted(glob.glob(os.path.join(CATALOG_DIR, "*.json"))):
+        source = os.path.splitext(os.path.basename(p))[0]
+        if source in NOT_CATALOGS:
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or "records" not in data:
+            continue
+        Catalog(source, data)._write(c, keep_built=True)
+        os.replace(p, p + ".imported")
+
+
+def saved_at(source):
+    """Unix time of the last save of a catalog, or None if it has never been saved."""
+    row = conn().execute("SELECT saved_at FROM catalog_meta WHERE source = ?", (source,)).fetchone()
+    return row[0] if row else None
 
 
 class Catalog:
@@ -35,40 +94,74 @@ class Catalog:
         self.source = source
         self.data = data or {"source": source, "built": None, "complete": False,
                              "progress": {}, "series": {}, "records": {}}
+        self.data.setdefault("progress", {})
+        self.data.setdefault("series", {})
+        self.data.setdefault("records", {})
         self._index = None
+        self._saved = {}        # id -> JSON last written, so a save only touches changed rows
 
     # --- persistence ----------------------------------------------------------
     @classmethod
     def load(cls, source):
-        p = path_for(source)
-        try:
-            mtime = os.path.getmtime(p)
-        except OSError:
-            return None
+        c = conn()
         with _lock:
+            meta = c.execute("SELECT built, saved_at, complete, progress FROM catalog_meta WHERE source = ?",
+                             (source,)).fetchone()
+            if not meta:
+                return None
             hit = _cache.get(source)
-            if hit and hit[0] == mtime:
+            if hit and hit[0] == meta[1]:
                 return hit[1]
-            with open(p, encoding="utf-8") as f:
-                cat = cls(source, json.load(f))
-            _cache[source] = (mtime, cat)
+            cat = cls(source, {"source": source, "built": meta[0], "complete": bool(meta[2]),
+                               "progress": json.loads(meta[3] or "{}"), "series": {}, "records": {}})
+            for rid, data in c.execute("SELECT id, data FROM catalog_records WHERE source = ?", (source,)):
+                cat.records[rid] = json.loads(data)
+                cat._saved[rid] = data
+            for sid, data in c.execute("SELECT id, data FROM catalog_series WHERE source = ?", (source,)):
+                cat.series[sid] = json.loads(data)
+            _cache[source] = (meta[1], cat)
             return cat
 
     @classmethod
-    def open_for_build(cls, source):
-        return cls.load(source) or cls(source)
+    def open_for_build(cls, source, fresh=False):
+        """The saved catalog to add to. fresh=True re-reads the site from the start
+        (resets the builder's bookkeeping) but keeps every CD already saved."""
+        cat = cls.load(source) or cls(source)
+        if fresh:
+            cat.data["progress"] = {}
+            cat.data["complete"] = False
+        return cat
 
     def save(self):
-        os.makedirs(CATALOG_DIR, exist_ok=True)
-        self.data["built"] = db.now()
-        p = path_for(self.source)
-        tmp = p + ".tmp"
         with _lock:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, separators=(",", ":"))
-            os.replace(tmp, p)
+            self._write(conn())
             _cache.pop(self.source, None)
         self._index = None
+
+    def _write(self, c, keep_built=False):
+        now = db.now()
+        if not (keep_built and self.data.get("built")):
+            self.data["built"] = now
+        with c:
+            for rid, rec in self.records.items():
+                s = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+                if self._saved.get(rid) == s:
+                    continue
+                c.execute("""INSERT INTO catalog_records (source, id, data, first_saved, last_saved)
+                             VALUES (?, ?, ?, ?, ?)
+                             ON CONFLICT (source, id) DO UPDATE SET data = excluded.data,
+                                                                    last_saved = excluded.last_saved""",
+                          (self.source, str(rid), s, now, now))
+                self._saved[rid] = s
+            for sid, info in self.series.items():
+                c.execute("""INSERT INTO catalog_series (source, id, data) VALUES (?, ?, ?)
+                             ON CONFLICT (source, id) DO UPDATE SET data = excluded.data""",
+                          (self.source, str(sid), json.dumps(info, ensure_ascii=False)))
+            c.execute("""INSERT INTO catalog_meta (source, built, saved_at, complete, progress) VALUES (?, ?, ?, ?, ?)
+                         ON CONFLICT (source) DO UPDATE SET built = excluded.built, saved_at = excluded.saved_at,
+                                                           complete = excluded.complete, progress = excluded.progress""",
+                      (self.source, self.data["built"], time.time(), int(bool(self.data.get("complete"))),
+                       json.dumps(self.progress, ensure_ascii=False)))
 
     # --- access ---------------------------------------------------------------
     @property
@@ -120,6 +213,13 @@ class Catalog:
                 "records": len(self.records), "series": len(self.series),
                 "with_cover": sum(1 for r in recs if r.get("cover_url")),
                 "with_details": sum(1 for r in recs if r.get("_detailed")), "tags": tags,
+                # what is stored offline, field by field
+                "fields": {"cast": sum(1 for r in recs if r.get("voice_actors")),
+                           "synopsis": sum(1 for r in recs if r.get("synopsis") and len(r["synopsis"]) > 40),
+                           "tracks": sum(1 for r in recs if r.get("tracks")),
+                           "series": sum(1 for r in recs if r.get("series")),
+                           "label": sum(1 for r in recs if r.get("label")),
+                           "cover link": sum(1 for r in recs if r.get("cover_url"))},
                 "progress": {k: v for k, v in self.progress.items() if not isinstance(v, (list, dict))}}
 
     # --- search ---------------------------------------------------------------

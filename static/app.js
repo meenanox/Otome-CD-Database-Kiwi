@@ -51,6 +51,7 @@ function fmtDate(d) {
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+const NO_SERIES = "__none__";  // series filter value for CDs with no series
 const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
 // store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
 const TOKUTEN_RE = /特典|tokuten/i;
@@ -87,16 +88,19 @@ function facetCounts(getter) {
   for (const cd of state.cds) for (const v of getter(cd)) if (v) m.set(v, (m.get(v) || 0) + 1);
   return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "ja"));
 }
-function fillSelect(sel, allLabel, entries, value) {
+// extra: [value, text, count] options listed straight after "All …", e.g. "No series"
+function fillSelect(sel, allLabel, entries, value, extra = []) {
   sel.innerHTML = `<option value="">${esc(allLabel)}</option>` +
+    extra.map(([v, t, n]) => `<option value="${esc(v)}">${esc(t)} (${n})</option>`).join("") +
     entries.map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join("");
-  sel.value = entries.some(([v]) => v === value) ? value : "";
+  sel.value = [...extra, ...entries].some(([v]) => v === value) ? value : "";
   sel.classList.toggle("active", !!sel.value);
 }
 function renderFacets() {
   const f = state.f;
   fillSelect($("#fLabel"), "All labels", facetCounts(c => [c.label]), f.label);
-  fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series);
+  fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series,
+    [[NO_SERIES, "No series", state.cds.filter(c => !c.series).length]]);
   fillSelect($("#fVa"), "All voice actors", facetCounts(c => (c.voice_actors || []).map(v => v.name)), f.va);
   fillSelect($("#fType"), "All types", facetCounts(c => c.tags || []), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
@@ -107,7 +111,7 @@ function matches(cd) {
   const f = state.f;
   if (state.hideTokuten && isTokuten(cd)) return false;
   if (f.label && cd.label !== f.label) return false;
-  if (f.series && cd.series !== f.series) return false;
+  if (f.series && (f.series === NO_SERIES ? !!cd.series : cd.series !== f.series)) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
   if (f.type && !(cd.tags || []).includes(f.type)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;

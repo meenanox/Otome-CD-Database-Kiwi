@@ -71,6 +71,8 @@
     <label class="field"><span>Owned</span>
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
     <div class="spacer"></div>
+    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
+      <span class="knob"></span><span>Hide tokuten</span></button>
     <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
       <span class="knob"></span><span>Hide labels</span></button>
     <div class="seg" role="group" aria-label="View">
@@ -127,6 +129,27 @@
         <form id="manualForm" class="mform"></form>
       </div>
       <div data-pane="sources" hidden><div id="sourcesOut"></div></div>
+    </div>
+  </section>
+</div>
+
+<!-- bulk edit -->
+<div class="selbar" id="selBar" hidden>
+  <b id="selCount"></b>
+  <span class="muted">click or shift+click to add more</span>
+  <button class="link-btn" data-sel="all">Select all shown</button>
+  <button class="link-btn" data-sel="clear">Clear</button>
+  <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
+</div>
+<div class="overlay" id="bulkOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+    <header class="mhead">
+      <h2 id="bulkTitle">Edit CDs</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody">
+      <p class="hint bulk-hint">Only the fields you change are saved. A field that already matches on every CD shows its value; “Mixed” fields are left alone unless you type in them.</p>
+      <form id="bulkForm" class="mform"></form>
     </div>
   </section>
 </div>

@@ -9,7 +9,7 @@ const NOTE_SVG = `<span class="ph alt-ico">🎃</span><svg class="ph def-ico" vi
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
-  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [],
+  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false,
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", owned: "" },
 };
 
@@ -51,6 +51,10 @@ function fmtDate(d) {
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
+// store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
+const TOKUTEN_RE = /特典|tokuten/i;
+const isTokuten = cd => [cd.cd_type, cd.title, cd.title_jp, cd.title_en, ...(cd.tags || [])].some(s => TOKUTEN_RE.test(s || ""));
 const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -101,6 +105,7 @@ function renderFacets() {
 // ------------------------------------------------------------ filtering
 function matches(cd) {
   const f = state.f;
+  if (state.hideTokuten && isTokuten(cd)) return false;
   if (f.label && cd.label !== f.label) return false;
   if (f.series && cd.series !== f.series) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
@@ -143,7 +148,7 @@ function groupKeys(cd) {
 // ------------------------------------------------------------ list rendering
 function cardHTML(cd) {
   const src = coverSrc(cd);
-  return `<article class="card" tabindex="0" data-id="${cd.id}">
+  return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
       ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}</div>
     <div class="card-body">
@@ -158,7 +163,7 @@ function cardHTML(cd) {
 }
 function tableHTML(list) {
   return `<table class="table"><thead><tr><th></th><th>Title</th><th>Voice actors</th><th>Label</th><th>Series</th><th>Release</th><th>Owned</th></tr></thead><tbody>
-  ${list.map(cd => `<tr data-id="${cd.id}">
+  ${list.map(cd => `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
     <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverSrc(cd))}" alt="">` : `<div class="thumb"></div>`}</td>
     <td><div class="t">${esc(cd.title)}</div><div class="tj">${esc(altTitle(cd))}</div></td>
     <td class="va">${esc(vaNames(cd))}</td>
@@ -170,7 +175,8 @@ function renderList() {
   const list = sorted(state.cds.filter(matches));
   const owned = list.filter(c => c.owned).length;
   $("#count").textContent = `${list.length} CD${list.length === 1 ? "" : "s"}`;
-  $("#countSub").textContent = `${owned} owned · ${list.length - owned} to find`;
+  const hidden = state.hideTokuten ? state.cds.filter(isTokuten).length : 0;
+  $("#countSub").textContent = `${owned} owned · ${list.length - owned} to find${hidden ? ` · ${hidden} tokuten hidden` : ""}`;
   const out = $("#list");
   if (!state.cds.length) {
     out.innerHTML = `<div class="empty"><h3>Your library is empty</h3>
@@ -781,7 +787,7 @@ function buildManual(cd = null) {
       <button class="btn primary" type="submit">${cd ? "Save changes" : "Add CD"}</button></div>
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="dlType">${["Situation CD", "Drama CD", "BLCD", "Character CD"].map(s => `<option value="${s}">`).join("")}</datalist>`;
+    <datalist id="dlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
 }
 $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -842,6 +848,14 @@ $("#labelsBtn").addEventListener("click", () => {
   const hide = $("#labelsBtn").getAttribute("aria-pressed") !== "true";
   store.set("otome.hideLabels", hide); applyLabels(hide);
 });
+function applyTokuten(hide) {
+  state.hideTokuten = hide;
+  $("#tokutenBtn").setAttribute("aria-pressed", String(hide));
+}
+$("#tokutenBtn").addEventListener("click", () => {
+  const hide = !state.hideTokuten;
+  store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
+});
 function resetFilters() {
   state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", owned: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
@@ -854,14 +868,136 @@ $("#list").addEventListener("click", e => {
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
   const c = e.target.closest("[data-id]");
-  if (c) openDetail(+c.dataset.id);
+  if (!c) return;
+  // shift/ctrl+click starts a selection; while one is open, plain clicks add to it
+  if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
 });
+$("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
 $("#list").addEventListener("keydown", e => {
-  if (e.key === "Enter" && e.target.matches(".card")) openDetail(+e.target.dataset.id);
+  if (e.key !== "Enter" || !e.target.matches(".card")) return;
+  if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
+  else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
+});
+
+// ------------------------------------------------------------ multi-select + bulk edit
+function renderSelBar() {
+  const n = state.sel.size;
+  $("#selBar").hidden = !n;
+  $("#selCount").textContent = `${n} selected`;
+}
+function toggleSel(id) {
+  if (state.sel.has(id)) state.sel.delete(id); else state.sel.add(id);
+  $$(`#list [data-id="${id}"]`).forEach(el => el.classList.toggle("sel", state.sel.has(id)));
+  renderSelBar();
+}
+function clearSel() { state.sel.clear(); $$("#list .sel").forEach(el => el.classList.remove("sel")); renderSelBar(); }
+$("#selBar").addEventListener("click", e => {
+  const act = e.target.closest("[data-sel]")?.dataset.sel;
+  if (act === "clear") clearSel();
+  if (act === "all") { state.cds.filter(matches).forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar(); }
+  if (act === "edit") openBulk();
+});
+
+const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
+  ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],
+  ["original_work", "Based on"], ["original_author", "Original author"]];
+const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, BL"], ["genres", "Genre", "Comedy, Romance"],
+  ["voice_actors", "Voice actors", "Name / 日本語名, …"]];
+const selectedCds = () => state.cds.filter(c => state.sel.has(c.id));
+// the one value every selected CD shares, or undefined when they differ
+function common(cds, get) {
+  const vals = [...new Set(cds.map(c => JSON.stringify(get(c) ?? null)))];
+  return vals.length === 1 ? JSON.parse(vals[0]) : undefined;
+}
+function openBulk() {
+  const cds = selectedCds();
+  if (!cds.length) return;
+  $("#bulkTitle").textContent = `Edit ${cds.length} CD${cds.length === 1 ? "" : "s"}`;
+  const text = ([k, label, list, ph]) => {
+    const v = common(cds, c => c[k]);
+    return `<label>${label}<input name="${k}" ${list ? `list="${list}"` : ""} value="${esc(v ?? "")}"
+      ${v === undefined ? `class="mixed" placeholder="Mixed — leave to keep"` : ph ? `placeholder="${ph}"` : ""}></label>`;
+  };
+  const lists = ([k, label, ph]) => `<label>${label} <span class="hint">comma-separated</span><div class="bulk-list">
+      <select name="${k}_mode"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace with</option></select>
+      <input name="${k}" placeholder="${esc(ph)}"></div></label>`;
+  const tri = (k, label, yes, no) => {
+    const v = common(cds, c => !!c[k]);
+    return `<label>${label}<select name="${k}"><option value="">${v === undefined ? "Mixed — keep" : `Keep (${v ? yes : no})`}</option>
+      <option value="1">${yes}</option><option value="0">${no}</option></select></label>`;
+  };
+  $("#bulkForm").innerHTML = `${BULK_TEXT.map(text).join("")}
+    ${BULK_LISTS.map(lists).join("")}
+    ${tri("owned", "In my collection", "Owned", "Not owned")}
+    ${tri("dummy_head", "Dummy-head mic", "Yes", "No")}
+    <label>Rating<select name="rating"><option value="">Keep</option><option value="0">No rating</option>
+      ${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${"★".repeat(n)}</option>`).join("")}</select></label>
+    <label class="full">Notes<div class="bulk-list"><select name="notes_mode"><option value="append">Add to end</option><option value="replace">Replace with</option></select>
+      <input name="notes" placeholder="Leave empty to keep"></div></label>
+    <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
+      <button class="btn primary" type="submit">Save ${cds.length} CD${cds.length === 1 ? "" : "s"}</button></div>
+    <datalist id="bdlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="bdlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+  $("#bulkOv").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+function closeBulk() { $("#bulkOv").hidden = true; document.body.style.overflow = ""; }
+$("#bulkOv").addEventListener("mousedown", e => { if (e.target.id === "bulkOv") closeBulk(); });
+$("#bulkOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeBulk(); });
+$("#bulkForm").addEventListener("input", e => { if (e.target.name) e.target.dataset.dirty = "1"; });
+
+function bulkPatch(cd, f) {
+  const p = {}, split = s => s.split(",").map(x => x.trim()).filter(Boolean);
+  for (const [k] of BULK_TEXT) if (f[k].dataset.dirty) p[k] = f[k].value.trim() || null;
+  for (const [k] of BULK_LISTS) {
+    const mode = f[`${k}_mode`].value, vals = split(f[k].value);
+    if (!vals.length && mode !== "replace") continue;
+    if (mode === "replace" && !f[k].dataset.dirty) continue;
+    if (k === "voice_actors") {
+      const items = vals.map(l => { const [name, jp] = l.split(/\s*\/\s*/); return { name, name_jp: jp || null }; });
+      const cur = cd.voice_actors || [], has = new Set(items.map(v => v.name.toLowerCase()));
+      p[k] = mode === "replace" ? items : mode === "remove" ? cur.filter(v => !has.has(v.name.toLowerCase()))
+        : [...cur, ...items.filter(v => !cur.some(c => c.name.toLowerCase() === v.name.toLowerCase()))];
+    } else {
+      const cur = cd[k] || [];
+      p[k] = mode === "replace" ? vals : mode === "remove" ? cur.filter(t => !vals.includes(t)) : [...new Set([...cur, ...vals])];
+    }
+  }
+  if (f.owned.value) p.owned = f.owned.value === "1";
+  if (f.dummy_head.value) p.dummy_head = f.dummy_head.value === "1";
+  if (f.rating.value) p.rating = +f.rating.value || null;
+  const note = f.notes.value.trim();
+  if (f.notes_mode.value === "replace" ? f.notes.dataset.dirty : note)
+    p.notes = f.notes_mode.value === "replace" ? note : [cd.notes, note].filter(Boolean).join("\n");
+  return p;
+}
+$("#bulkForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, btn = $("button[type=submit]", f), cds = selectedCds();
+  const jobs = cds.map(cd => [cd, bulkPatch(cd, f)]).filter(([, p]) => Object.keys(p).length);
+  if (!jobs.length) { toast("Nothing was changed"); return; }
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const [cd, p] of jobs) {
+      btn.textContent = `Saving ${done + 1}/${jobs.length}…`;
+      const upd = await api(`/api/cds/${cd.id}`, { method: "PATCH", body: p });
+      state.cds[state.cds.findIndex(c => c.id === upd.id)] = upd;
+      done++;
+    }
+    toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
+    closeBulk(); state.sel.clear(); renderSelBar();
+  } catch (err) {
+    toast(`${err.message} — ${done} of ${jobs.length} saved`, true);
+    btn.disabled = false; btn.textContent = "Try again";
+  }
+  state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
+  renderHead(); renderFacets(); renderList();
 });
 
 // ------------------------------------------------------------ theme
@@ -881,6 +1017,7 @@ state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
+applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 })();

@@ -3,6 +3,6 @@ title Build CD catalogs
 cd /d "%~dp0"
 python -c "import requests, bs4" >nul 2>nul
 if errorlevel 1 python -m pip install -r requirements.txt
-rem  No argument = build every catalog (rejet, otomex, pokedora). Or: build_catalog.bat otomex
+rem  No argument = build every catalog (hibiki, stellaplayer, rejet, otomex). Or: build_catalog.bat otomex
 python build_catalog.py %*
 pause

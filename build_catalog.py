@@ -1,6 +1,6 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
-    python build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex, pokedora
+    python build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex
     python build_catalog.py stellaplayer        from stellaplayer_all_cds.json (downloads it first if missing)
     python build_catalog.py otomex              list pages + series + every CD page (hours)
     python build_catalog.py otomex --fresh      start over instead of resuming
@@ -17,7 +17,7 @@ import time
 import catalogs
 from importers import SOURCES
 
-CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex", "pokedora"]      # quickest first
+CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex"]      # quickest first
 
 
 def main():
@@ -26,6 +26,7 @@ def main():
                     choices=["all", "names"] + CATALOG_ORDER)
     ap.add_argument("--details", action="store_true", help="also read every CD page (slow)")
     ap.add_argument("--fresh", action="store_true", help="read the whole site again from the start (CDs already saved are kept)")
+    ap.add_argument("--offline", action="store_true", help="rejet: only load raw/rejet_unshared_catalog.json, no web")
     args = ap.parse_args()
     status = 0
     if args.source in ("all", "names"):
@@ -66,7 +67,10 @@ def build_one(src, args):
             last[0] = line
 
     try:
-        src.build_catalog(cat, details=args.details, log=log)
+        if args.offline and src.key == "rejet":
+            src.build_catalog(cat, details=args.details, log=log, offline=True)
+        else:
+            src.build_catalog(cat, details=args.details, log=log)
     except KeyboardInterrupt:
         cat.save()
         print(f"\n  Stopped. {len(cat.records)} CDs saved so far — run again to resume.")

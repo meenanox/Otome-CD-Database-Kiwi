@@ -3,7 +3,7 @@
 A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
 repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
-catalogue, pokedora (ポケドラ), REJET's works list, HIBIKIFORUM (from your own
+catalogue, REJET's works list, HIBIKIFORUM (from your own
 scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 
 ## Start
@@ -128,9 +128,9 @@ with no connection; a product newer than the catalog is still found by its
 link. Re-running the dump updates the file, and the catalog picks it up on the
 next search.
 
-## Local catalogs (otomex, pokedora, REJET)
+## Local catalogs (otomex, REJET)
 
-Three sources are scraped **once** into a permanent database on your PC,
+These sources are scraped **once** into a permanent database on your PC,
 `data/catalogs/catalogs.db`, and from then on searched and imported **without
 any connection** (only covers are downloaded, when you import a CD). These
 sources never fall back to the website: a CD that isn't in the catalog says so.
@@ -140,16 +140,18 @@ or "start over" build never loses what was already saved.
 | Catalog | What's read | Kept |
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
-| pokedora | every product page (live site, or the Wayback copy while it's in maintenance); raw pages kept in `data/archive/pokedora/` | BLCD, シチュエーションCD, 配信限定シチュエーション, 女性向けドラマCD — single tracks, music and other genres skipped |
-| REJET | every series on rejet.jp/works (Wayback copy while /works is down) | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings) |
+| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus the friend's scrape in `raw/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). `build_catalog.py rejet --offline` loads only the scrape (no covers, no web) |
+
+pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
+importer is kept in `importers/pokedora.py` to switch back on later.
 
 The Sources tab shows, for each catalog, how many CDs it holds and what share of
 them have cast, synopsis, tracks, series, label and a cover link stored.
 
-Build them with **build_catalog.bat** (all three; or `build_catalog.bat otomex`
+Build them with **build_catalog.bat** (all of them; or `build_catalog.bat otomex`
 for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
 page: stop any time and run again to resume. Rough times: REJET minutes,
-otomex and pokedora several hours each (every CD page is read). The Wayback
+otomex several hours (every CD page is read). The Wayback
 Machine blocks for a while when asked too often (HTTP 429); builds wait it out
 and the console shows each wait and each CD as it is saved.
 

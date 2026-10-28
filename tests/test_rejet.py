@@ -6,6 +6,7 @@ import catalogs
 catalogs.CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")
 import importers.rejet as rj
 from importers.base import SourceError
+rj.SCRAPE_FILE = os.path.join(db.DATA_DIR, "no_scrape.json")      # tests use their own scrape
 
 PAGE = open(os.path.join(os.path.dirname(__file__), "fixtures", "rejet_cat51.html"), encoding="utf-8").read()
 
@@ -70,5 +71,43 @@ def test_rate_limited_resume():
     assert calls == ["/works/?cat=25"] and cat.data["complete"]           # 6 and 51 not read again
     assert p["series_empty"] == ["6", "25"]
 
+def test_seed_from_scrape():
+    """The friend's scrape fills the catalog offline; a CD already read from the site keeps its
+    record and cover, and a later site read replaces the scrape's copy instead of adding a second."""
+    import json
+    raw = [{"series": "ディア♥ヴォーカリスト", "status": "Owned — unshared", "category": "Drama CD series", "entries": [
+        {"title": "ディア♥ヴォーカリスト Evolve ENTRY No.1 CV.斉藤 壮馬", "release": "2024年08月28日",
+         "productType": "CD", "officialSeries": "ディア♥ヴォーカリスト", "source": "https://rejet.jp/works/?s=x"},
+        {"title": "ディア♥ヴォーカリスト ENTRY No.99 CV.KENN＆CV.鈴木裕斗", "release": "2013年01月23日",
+         "productType": "CD", "officialSeries": "ディア♥ヴォーカリスト", "source": "https://rejet.jp/works/?s=x"}]},
+           {"series": "剣が君", "status": "Need collection", "category": "Drama CD series", "entries": []}]
+    path = os.path.join(db.DATA_DIR, "scrape.json")
+    json.dump(raw, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+    cat = catalogs.Catalog("rejet")
+    cat.progress["series_list"] = {"51": "ディア♥ヴォーカリスト", "25": "剣が君"}
+    site = rj.parse_works_page(PAGE, "51", "ディア♥ヴォーカリスト")[1][0]
+    title = site["title"]
+    raw[0]["entries"][0]["title"] = title.replace("♥", " ♥ ")          # same CD, spelled a little differently
+    raw[0]["entries"][0]["release"] = "2024年8月28日"
+    json.dump(raw, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+    cat.put(site["source_id"], dict(site))
+    assert rj.seed_from_scrape(cat, path) == 1 and len(cat.records) == 2
+    assert cat.get(site["source_id"])["cover_url"] == site["cover_url"]
+    assert cat.get(site["source_id"])["title"] == title
+    new = next(r for r in cat.records.values() if "No.99" in r["title"])
+    assert new["series_id"] == "51" and new["release_date"] == "2013-01-23" and "cover_url" not in new
+    assert [v["name"] for v in new["voice_actors"]] == ["KENN", "鈴木裕斗"]
+    assert rj.seed_from_scrape(cat, path) == 0                         # loading again adds nothing
+    src = rj.RejetSource()
+    rj.SCRAPE_FILE, old = path, rj.SCRAPE_FILE
+    try:
+        cat2 = catalogs.Catalog("rejet")
+        cat2.progress["series_list"] = {"51": "ディア♥ヴォーカリスト"}
+        src.live_up = lambda: (_ for _ in ()).throw(AssertionError("offline must not go online"))
+        src.build_catalog(cat2, log=lambda *a: None, offline=True)
+        assert len(cat2.records) == 2 and src.search("鈴木裕斗")["releases"]
+    finally:
+        rj.SCRAPE_FILE = old
+
 if __name__ == "__main__":
-    test_parse(); test_build(); test_rate_limited_resume(); print("OK")
+    test_parse(); test_build(); test_rate_limited_resume(); test_seed_from_scrape(); print("OK")

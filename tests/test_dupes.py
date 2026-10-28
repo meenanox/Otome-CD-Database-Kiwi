@@ -59,30 +59,60 @@ def test_merge_uses_picks():
     assert dupes.scan() == [] and db.get_cd(OTHER)
 
 
-def test_romaji_only_title_still_matches():
-    dl = {"title": "【CV.彩和矢】Honey jam(ハニジャム)結婚記念日&溺愛される夜", "release_date": "2026-04-25",
-          "series": "Honey jam", "voice_actors": []}
-    rk = {"title": "Honey jam Kekkon Kinenbi & Dekiai Sareru Yoru", "release_date": "2026-04-25",
-          "series": None, "voice_actors": [{"name": "Aya Kazuya", "name_jp": "彩和矢"}]}
-    assert dupes.same_release(dl, rk)                                 # CV.名前 in the title = the cast
-    assert dupes.same_release(dl, dict(rk, release_date="2026-04-24"))
-    assert not dupes.same_release(dl, dict(rk, release_date="2026-05-25"))
-    assert not dupes.same_release(dl, dict(rk, voice_actors=[{"name": "Ishiya Haruki", "name_jp": "石谷春貴"}]))
-    # same day, same series and voice actor, but different volumes / different Japanese titles
-    v1 = {"title": "Kyuuketsu Darling case.1", "release_date": "2013-07-24", "series": "Kyuuketsu Darling",
-          "voice_actors": [{"name": "Ono Yuuki", "name_jp": "小野友樹"}]}
-    assert not dupes.same_release(v1, dict(v1, title="Kyuuketsu Darling case.2"))
-    assert not dupes.same_release(dict(v1, title="吸血ダーリン 上巻"), dict(v1, title="吸血ダーリン 下巻"))
-    # pen name on one site, real name on the other: only when they're the series' only CDs that day
-    pen = dict(rk, voice_actors=[{"name": "Takahashi Hidenori", "name_jp": "高橋英則"}], series="Honey jam")
-    dl2 = dict(dl, title="【CV.久喜大】Honey jam(ハニージャム)兄のトモダチ&ヒミツの恋")
-    pen = dict(pen, title="Honey jam Ani no Tomodachi & Himitsu no Koi")
-    assert not dupes.same_release(dl2, pen) and dupes.same_release(dl2, pen, only_pair=True)
-    assert not dupes.same_release(v1, dict(v1, title="Kyuuketsu Darling case.2"), only_pair=True)
+SYN = "「しねぇよ。ガッカリなんて。どんなお前でも好きになる自信、俺はもう持ってるから」過保護な兄と一緒にルームシェアをしているあなた。"
+
+
+def test_romaji_title_matches_on_other_fields():
+    # no title in common, a pen name on one site: tracklist, synopsis, date and series carry it
+    dl = {"id": 1, "title": "【CV.久喜大】Honey jam(ハニージャム)兄のトモダチ&ヒミツの恋", "release_date": "2025-12-18",
+          "series": "Honey jam", "synopsis": SYN, "source": "dlsite-girls", "source_id": "RJ1", "catalog_no": "RJ1",
+          "tracks": [{"title": "秘密のキス(5:52)- - - -"}, {"title": "求められて( 収録内容 : キス)"}, {"title": "初めてのセックス"}]}
+    rk = {"id": 2, "title": "Honey jam Ani no Tomodashi & Himitsu no Koi", "release_date": "2025-12-18",
+          "series": "Honey jam", "synopsis": SYN.replace("。", "。 "), "source": "rukoji", "source_id": "43865",
+          "voice_actors": [{"name": "Takahashi Hidenori", "name_jp": "高橋英則"}],
+          "tracks": [{"title": "秘密のキス 5:52"}, {"title": "求められて 4:30"}, {"title": "初めてのセックス 26:46"}]}
+    pts, why = dupes.score(dl, rk)
+    assert pts >= dupes.MATCH_AT and "Same tracklist" in why and "Same synopsis" in why
+    assert dupes.score(dl, dict(rk, release_date="2025"))[0] >= dupes.MATCH_AT     # still clear without a full date
+    # CV.名前 in the title counts as the cast
+    assert "Same voice actor" in dupes.score(dl, dict(rk, voice_actors=[{"name": "Kuki Dai", "name_jp": "久喜大"}]))[1]
+    assert [sorted(c["id"] for c in g) for g, _ in dupes.find_groups([dl, rk])] == [[1, 2]]
+
+
+def test_series_volumes_stay_apart():
+    # Kyuuketsu Darling case.1 / case.2: same day, series, synopsis and most track titles, still different CDs
+    v1 = {"id": 1, "title": "Kyuuketsu Darling case.1 Kokunai Kekkon", "release_date": "2013-07-24",
+          "series": "Kyuuketsu Darling", "synopsis": SYN, "catalog_no": "MMCC-4360", "source": "rukoji", "source_id": "1",
+          "voice_actors": [{"name": "Ono Yuuki", "name_jp": "小野友樹"}],
+          "tracks": [{"title": t} for t in ("始まりの物語", "職員室にて", "甘い痺れ", "運命の巡り合わせ")]}
+    v2 = dict(v1, id=2, title="Kyuuketsu Darling case.2 Kokusai Kekkon", catalog_no="MMCC-4361", source_id="2",
+              voice_actors=[{"name": "Yoshino Hiroyuki", "name_jp": "吉野裕行"}],
+              tracks=[{"title": t} for t in ("始まりの物語", "予感", "甘い痺れ", "運命の巡り合わせ")])
+    assert dupes.score(v1, v2)[0] < dupes.MATCH_AT
+    v3 = dict(v2, id=3, catalog_no=None, source="dlsite-girls", title="吸血ダーリン case.2", voice_actors=[])
+    assert dupes.score(v1, v3)[0] < dupes.MATCH_AT                   # other volume number
+    # the two case.2 copies (rukoji + DLsite) are one CD; case.1 stays on its own
+    assert [sorted(c["id"] for c in g) for g, _ in dupes.find_groups([v1, v2, v3])] == [[2, 3]]
+
+
+def test_cover_fingerprint():
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (300, 300), "white")
+    ImageDraw.Draw(im).ellipse((40, 60, 200, 260), fill="purple")
+    im.save(os.path.join(db.COVERS_DIR, "a.jpg"))
+    im.resize((500, 500)).save(os.path.join(db.COVERS_DIR, "b.webp"))
+    other = Image.new("RGB", (300, 300), "white")
+    ImageDraw.Draw(other).rectangle((150, 10, 290, 120), fill="black")
+    other.save(os.path.join(db.COVERS_DIR, "c.png"))
+    h = dupes.cover_hash
+    assert bin(h("a.jpg") ^ h("b.webp")).count("1") <= 6
+    assert bin(h("a.jpg") ^ h("c.png")).count("1") > 12
 
 
 if __name__ == "__main__":
     test_scan_finds_the_pair()
-    test_romaji_only_title_still_matches()
+    test_romaji_title_matches_on_other_fields()
+    test_series_volumes_stay_apart()
+    test_cover_fingerprint()
     test_merge_uses_picks()
     print("ok")

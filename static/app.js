@@ -1137,6 +1137,7 @@ function dupGroupHTML(g, gi) {
       ${cd.cover_path ? `<img class="thumb" src="${coverSrc(cd)}" alt="">` : `<span class="thumb">${NOTE_SVG}</span>`}
       <span><b>${esc(cd.title)}</b><br><small class="muted">${esc(dupSource(cd))}</small></span>
       <span class="badge">${cd.id === g.keep ? "kept" : "merged in, then removed"}</span></li>`).join("")}</ul>
+    ${g.why && g.why.length ? `<p class="hint dup-why">Matched on: ${esc(g.why.join(" · "))}</p>` : ""}
     ${g.filled.length ? `<p class="hint">Fills in: ${esc(g.filled.join(", "))}</p>` : ""}
     ${g.conflicts.length ? `<div class="dup-conf"><p class="dup-conf-head">${g.conflicts.length} field${g.conflicts.length === 1 ? "" : "s"} differ — pick the version to keep:</p>
       ${g.conflicts.map(c => `<fieldset><legend>${esc(c.label)}</legend>

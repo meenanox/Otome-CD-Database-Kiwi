@@ -1,12 +1,17 @@
 """Scan the library for the same CD added twice, and merge them into one.
 
-Two CDs are the same when they share a title (romaji or Japanese, ignoring
-【CV.…】 / "CV.…" tags), a catalogue number, a JAN or a source page.
+The same catalogue number, JAN or source page means the same CD. Otherwise
+each pair of CDs gets a score from everything both copies have, so a romaji
+title and a Japanese one still match: title, tracklist, synopsis, cover image,
+release date, cast (including "CV.名前" in a title), series, staff. Things
+that rule a match out count against it: other volume numbers, other catalogue
+numbers, two different entries on the same site.
 
 A merge keeps the most complete CD. Fields only one copy has are filled in,
 lists (links, bonuses, genres, tags, staff) are combined, and fields where the
 copies disagree are conflicts: the user picks whose value to keep.
 """
+import difflib
 import json
 import os
 import re
@@ -37,34 +42,40 @@ def clean_title(t):
     return re.sub(r"\s+", " ", CV_TAG.sub(" ", t)).strip()
 
 
-def keys(cd):
-    out = {"t:" + k for k in (db.norm(clean_title(cd.get(f))) for f in ("title", "title_jp")) if len(k) >= 6}
+CV_NAME = re.compile(r"\bCV\s*[.:．：]\s*([^\s,、/)）】&＆]+)", re.I)
+LATIN_STOP = {"cv", "vol", "the", "and", "no", "wo", "ni", "to", "de", "ga", "wa", "ver", "disc", "cd", "drama"}
+MATCH_AT = 6      # score from which two CDs are the same release
+
+
+def _ids(cd):
+    """Identifiers that mean the same CD outright."""
+    out = {}
     cat = db.norm_catalog(cd.get("catalog_no"))
     if len(cat) >= 4:
-        out.add("c:" + cat)
+        out["c:" + cat] = "Same catalogue no."
     if re.fullmatch(r"\d{8,14}", cd.get("jan") or ""):
-        out.add("j:" + cd["jan"])
-    for url in [cd.get("source_url")]:
-        if url:
-            out.add("u:" + url.split("://")[-1].rstrip("/").lower())
+        out["j:" + cd["jan"]] = "Same JAN"
+    if cd.get("source_url"):
+        out["u:" + cd["source_url"].split("://")[-1].rstrip("/").lower()] = "Same source page"
     return out
 
 
-CV_NAME = re.compile(r"\bCV\s*[.:．：]\s*([^\s,、/)）】&＆]+)", re.I)
-LATIN_STOP = {"cv", "vol", "the", "and", "no", "wo", "ni", "to", "de", "ga", "wa", "ver", "disc", "cd", "drama"}
+def _title_keys(cd):
+    return {k for k in (db.norm(clean_title(cd.get(f))) for f in ("title", "title_jp")) if len(k) >= 6}
+
+
+def _name_key(name):
+    name = unicodedata.normalize("NFKC", name or "")
+    return name.replace(" ", "") if db.JAPANESE.search(name) else db.romaji_key(name)
 
 
 def _cast_keys(cd):
     """Voice actors as comparable keys: Japanese name and romaji key, plus "CV.名前" written in the title."""
     out = set()
     for v in cd.get("voice_actors") or []:
-        if v.get("name_jp"):
-            out.add((v["name_jp"] or "").replace(" ", ""))
-        if v.get("name"):
-            out.add(v["name"].replace(" ", "") if db.JAPANESE.search(v["name"]) else db.romaji_key(v["name"]))
+        out |= {_name_key(v.get("name_jp")), _name_key(v.get("name"))}
     for f in ("title", "title_jp"):
-        for name in CV_NAME.findall(unicodedata.normalize("NFKC", cd.get(f) or "")):
-            out.add(name.replace(" ", "") if db.JAPANESE.search(name) else db.romaji_key(name))
+        out |= {_name_key(n) for n in CV_NAME.findall(unicodedata.normalize("NFKC", cd.get(f) or ""))}
     return out - {""}
 
 
@@ -77,11 +88,6 @@ def _numbers(cd):
     return set(re.findall(r"\d+", " ".join(clean_title(cd.get(f)) for f in ("title", "title_jp"))))
 
 
-def _japanese_title(cd):
-    return next((db.norm(clean_title(cd.get(f))) for f in ("title_jp", "title")
-                 if db.JAPANESE.search(clean_title(cd.get(f)))), "")
-
-
 def _day(cd):
     from datetime import date
     m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", cd.get("release_date") or "")
@@ -91,65 +97,175 @@ def _day(cd):
         return None
 
 
-def same_release(a, b, only_pair=False):
-    """For titles that can't be compared (romaji vs Japanese): released within a day of each other,
-    sharing a voice actor, in the same series or with the same English words in the title
-    ("Honey jam"), and nothing that says otherwise (two different Japanese titles, other volume numbers).
-    `only_pair`: the two are the series' only CDs that day, from different sites — then the cast may
-    differ (R18 releases often credit a pen name: CV.久喜大 on DLsite, 高橋英則 on rukoji)."""
-    da, dbb = _day(a), _day(b)
-    if da is None or dbb is None or abs(da - dbb) > 1:
-        return False
-    if not only_pair and not (_cast_keys(a) & _cast_keys(b)):
-        return False
-    ja, jb = _japanese_title(a), _japanese_title(b)
-    if ja and jb and ja != jb:
-        return False
+def _track_key(title):
+    """"2度目の会話(11:33)- - - -", "2度目の会話 11:33" and "好きの確認( 収録内容 : キス)" → bare title."""
+    t = unicodedata.normalize("NFKC", title or "")
+    t = re.sub(r"\(\s*収録内容[^)]*\)?|\d{1,3}:\d{2}(:\d{2})?|^\s*(track|tr\.?)\s*\d+\s*[.:]?", " ", t, flags=re.I)
+    return re.sub(r"[\s\-_・·.,:;!?~〜「」『』()\[\]【】\"'/]+", "", t).lower()
+
+
+def _same_track(x, y):
+    return x in y or y in x or difflib.SequenceMatcher(None, x, y).ratio() >= .8
+
+
+def _tracks_alike(a, b):
+    """Share of the shorter tracklist found in the other (fuzzy titles), or None when too short to tell."""
+    ta = [k for k in map(_track_key, (t.get("title") for t in a.get("tracks") or [])) if k]
+    tb = [k for k in map(_track_key, (t.get("title") for t in b.get("tracks") or [])) if k]
+    if len(ta) < 2 or len(tb) < 2:
+        return None
+    short, other = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    return sum(any(_same_track(x, y) for y in other) for x in short) / len(short)
+
+
+def _grams(text):
+    t = db.norm(text)
+    return {t[i:i + 3] for i in range(len(t) - 2)}
+
+
+def _text_alike(a, b):
+    ga, gb = _grams(a), _grams(b)
+    if len(ga) < 20 or len(gb) < 20:
+        return None
+    return len(ga & gb) / len(ga | gb)
+
+
+_hashes = {}
+
+
+def cover_hash(name):
+    """64-bit difference hash of a cover: the same picture saved by two sites (jpg / webp, other sizes) stays close."""
+    p = os.path.join(db.COVERS_DIR, name or "")
+    if not name or not os.path.isfile(p):
+        return None
+    key = (p, os.path.getmtime(p))
+    if key not in _hashes:
+        try:
+            from PIL import Image
+            with Image.open(p) as im:
+                px = list(im.convert("L").resize((9, 8)).getdata())
+            _hashes[key] = sum(1 << i for i in range(64) if px[i // 8 * 9 + i % 8] > px[i // 8 * 9 + i % 8 + 1])
+        except Exception:
+            _hashes[key] = None
+    return _hashes[key]
+
+
+def score(a, b):
+    """How sure are we that a and b are the same release? Returns (points, reasons)."""
+    pts, why = 0, []
+
+    def add(n, reason):
+        nonlocal pts
+        pts += n
+        why.append(reason)
+    if _title_keys(a) & _title_keys(b):
+        add(6, "Same title")
+    tr = _tracks_alike(a, b)
+    if tr is not None and tr >= .9:
+        add(4, "Same tracklist")
+    elif tr is not None and tr >= .6:
+        add(2, "Similar tracklist")
+    sim = _text_alike(a.get("synopsis"), b.get("synopsis"))
+    if sim is not None and sim >= .6:
+        add(3, "Same synopsis")
+    elif sim is not None and sim >= .35:
+        add(1, "Similar synopsis")
+    sim = _text_alike(a.get("characters"), b.get("characters"))
+    if sim is not None and sim >= .6:
+        add(1, "Same character text")
+    ha, hb = cover_hash(a.get("cover_path")), cover_hash(b.get("cover_path"))
+    if ha is not None and hb is not None:
+        dist = bin(ha ^ hb).count("1")
+        if dist <= 6:
+            add(4, "Same cover")
+        elif dist <= 12:
+            add(2, "Similar cover")
+        elif dist >= 24:
+            add(-2, "Different cover")
+    da, dd = _day(a), _day(b)
+    if da is not None and dd is not None:
+        if da == dd:
+            add(2, "Same release date")
+        elif abs(da - dd) == 1:
+            add(1, "Release dates a day apart")
+        elif abs(da - dd) > 7:
+            add(-4, "Different release date")
+    ca, cb = _cast_keys(a), _cast_keys(b)
+    if ca & cb:
+        add(2, "Same voice actor")
+    elif ca and cb:
+        add(-1, "Different voice actor")   # mild: R18 releases often credit a pen name
+    if db.norm(a.get("series")) and db.norm(a.get("series")) == db.norm(b.get("series")):
+        add(1, "Same series")
+    elif len(_latin_words(a) & _latin_words(b)) >= 2:
+        add(1, "Shared title words")
+    for field, label in (("scenario", "Same scenario writer"), ("illustrator", "Same illustrator")):
+        if db.norm(a.get(field)) and db.norm(a.get(field)) == db.norm(b.get(field)):
+            add(1, label)
     na, nb = _numbers(a), _numbers(b)
     if na and nb and not (na & nb):
-        return False
-    same_series = db.norm(a.get("series")) and db.norm(a.get("series")) == db.norm(b.get("series"))
-    return bool(same_series or (_latin_words(a) & _latin_words(b)))
+        add(-6, "Different volume numbers")
+    if db.norm_catalog(a.get("catalog_no")) and db.norm_catalog(b.get("catalog_no")):
+        add(-8, "Different catalogue no.")   # equal ones are matched before scoring
+    if re.fullmatch(r"\d{8,14}", a.get("jan") or "") and re.fullmatch(r"\d{8,14}", b.get("jan") or ""):
+        add(-8, "Different JAN")
+    if a.get("source") and a.get("source") == b.get("source") and a.get("source_id") != b.get("source_id"):
+        add(-3, "Two entries on the same site")
+    return pts, why
+
+
+def _blocks(cd):
+    """Cheap keys so only CDs with something in common are scored, not every pair in a big library."""
+    out = {"t:" + k for k in _title_keys(cd)}
+    out |= {"k:" + k for k in map(_track_key, (t.get("title") for t in (cd.get("tracks") or [])[:3])) if len(k) >= 3}
+    if _day(cd) is not None:
+        out |= {f"d:{_day(cd)}", f"d:{_day(cd) + 1}"}
+    syn = db.norm(cd.get("synopsis"))
+    if len(syn) >= 20:
+        out.add("s:" + syn[:20])
+    return out
 
 
 def find_groups(cds):
-    """Groups (lists of CDs, 2+) that share any key; union-find so A~B~C becomes one group."""
+    """Groups (lists of CDs, 2+) of the same release, each with the reasons it matched;
+    union-find so A~B and B~C become one group."""
     parent = list(range(len(cds)))
+    reasons = {}
 
     def root(i):
         while parent[i] != i:
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
+
+    def join(i, j, why):
+        ri, rj = root(i), root(j)
+        carried = reasons.pop(ri, []) if ri != rj else []
+        parent[ri] = rj
+        have = reasons.setdefault(rj, [])
+        have.extend(w for w in dict.fromkeys(carried + why) if w not in have)
     seen = {}
     for i, cd in enumerate(cds):
-        for k in keys(cd):
+        for k, why in _ids(cd).items():
             if k in seen:
-                parent[root(i)] = root(seen[k])
+                join(i, seen[k], [why])
             else:
                 seen[k] = i
-    by_day = {}
+    buckets = {}
     for i, cd in enumerate(cds):
-        if _day(cd) is not None:
-            by_day.setdefault(_day(cd), []).append(i)
-    for day, idx in by_day.items():
-        for i in idx:
-            for j in by_day.get(day, []) + by_day.get(day + 1, []):
-                if i < j or day + 1 == _day(cds[j]):
-                    if root(i) != root(j) and same_release(cds[i], cds[j]):
-                        parent[root(i)] = root(j)
-    by_series_day = {}
-    for i, cd in enumerate(cds):
-        if db.norm(cd.get("series")) and _day(cd) is not None:
-            by_series_day.setdefault((db.norm(cd["series"]), _day(cd)), []).append(i)
-    for (i, j) in (v for v in by_series_day.values() if len(v) == 2):
-        a, b = cds[i], cds[j]
-        if a.get("source") != b.get("source") and root(i) != root(j) and same_release(a, b, only_pair=True):
-            parent[root(i)] = root(j)
+        for k in _blocks(cd):
+            buckets.setdefault(k, []).append(i)
+    pairs = {(i, j) for idx in buckets.values() if len(idx) < 200 for x, i in enumerate(idx) for j in idx[x + 1:]}
+    for i, j in sorted(pairs):
+        if root(i) == root(j):
+            continue
+        pts, why = score(cds[i], cds[j])
+        if pts >= MATCH_AT:
+            join(i, j, [w for w in why if not w.startswith(("Different", "Two entries"))])
     groups = {}
     for i, cd in enumerate(cds):
         groups.setdefault(root(i), []).append(cd)
-    return [g for g in groups.values() if len(g) > 1]
+    return [(g, reasons.get(r, [])) for r, g in groups.items() if len(g) > 1]
 
 
 def _empty(v):
@@ -268,7 +384,7 @@ def _merged_list(group, field):
 
 
 def scan():
-    return [plan(g) for g in find_groups(db.list_cds())]
+    return [dict(plan(g), why=why) for g, why in find_groups(db.list_cds())]
 
 
 def merge(ids, keep_id=None, choices=None):

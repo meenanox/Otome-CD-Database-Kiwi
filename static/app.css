@@ -539,3 +539,4 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .dup-cover { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; background: var(--cover-bg); display: block; margin-top: 4px; }
 .dup-group .actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 10px; }
 .dup-all { display: flex; justify-content: flex-end; }
+.dup-why { color: var(--green); margin-top: 8px; }

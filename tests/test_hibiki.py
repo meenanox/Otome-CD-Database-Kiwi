@@ -3,7 +3,7 @@ import os, sys, tempfile, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import db
 db.DATA_DIR = tempfile.mkdtemp()
-db.ROOT = db.DATA_DIR                      # don't pick up the real hibikiforum*.json in the app folder
+db.ROOT = db.JSON_DIR = db.DATA_DIR                      # don't pick up the real hibikiforum*.json in the app folder
 db.COVERS_DIR = os.path.join(db.DATA_DIR, "covers")
 import catalogs
 catalogs.CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")

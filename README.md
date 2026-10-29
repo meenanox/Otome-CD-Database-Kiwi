@@ -135,7 +135,7 @@ status is under **+ Add CD → Sources → Optional tools**.
 | --- | --- |
 | **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
 
-To install one, click **Install…** there, or double-click **install_tools.bat** in the
+To install one, click **Install…** there, or double-click **bats\install\install_tools.bat** in the
 app folder. It opens in its own window and:
 - lists each tool and whether it's installed
 - asks before installing anything, using **winget** (Windows' own package manager),
@@ -230,11 +230,11 @@ import reads the whole list once (~15 s) to find each series' works.
 To save the whole store (~2,300 works, 23 requests, ~13 MB) as raw JSON and
 turn it into an offline catalog:
 
-    python -m importers.stellaplayer             → stellaplayer_all_cds.json
+    python -m importers.stellaplayer             → JSONS\stellaplayer_all_cds.json
     python -m importers.stellaplayer --fresh     start over instead of resuming
-    python build_catalog.py stellaplayer         that file → data/catalogs/catalogs.db
+    python tools\build_catalog.py stellaplayer         that file → data/catalogs/catalogs.db
 
-`build_catalog.py stellaplayer` (or **Build** in the app) only converts the
+`tools\build_catalog.py stellaplayer` (or **Build** in the app) only converts the
 file — it downloads first when the file is missing or unfinished, or on
 "start over". Once built, search, links and series come from the catalog
 with no connection; a product newer than the catalog is still found by its
@@ -253,7 +253,7 @@ or "start over" build never loses what was already saved.
 | Catalog | What's read | Kept |
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
-| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus the friend's scrape in `raw/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). `build_catalog.py rejet --offline` loads only the scrape (no covers, no web) |
+| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus the friend's scrape in `JSONS/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). `tools\build_catalog.py rejet --offline` loads only the scrape (no covers, no web) |
 
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
 importer is kept in `importers/pokedora.py` to switch back on later.
@@ -261,7 +261,7 @@ importer is kept in `importers/pokedora.py` to switch back on later.
 The Sources tab shows, for each catalog, how many CDs it holds and what share of
 them have cast, synopsis, tracks, series, label and a cover link stored.
 
-Build them with **build_catalog.bat** (all of them; or `build_catalog.bat otomex`
+Build them with **bats\metadata\build_catalog.bat** (all of them; or `bats\metadata\build_catalog.bat otomex`
 for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
 page: stop any time and run again to resume. Rough times: REJET minutes,
 otomex several hours (every CD page is read). The Wayback
@@ -275,7 +275,7 @@ several different CDs) are left blank so you can add your own with
 
 ### HIBIKIFORUM from a scraped file
 
-Put `hibikiforum_all_cds.json` (shape `{"source", "scraped_at", "cds": [...]}`)
+Put `hibikiforum_all_cds.json` in the `JSONS` folder (shape `{"source", "scraped_at", "cds": [...]}`)
 in the app folder or in `data\catalogs\`. The app converts it automatically
 into the offline catalog database the first time you search, and again whenever
 you drop in a newer file. Tags: BLCD → BL, Situation CD → Otome, R-18 → Adult;
@@ -362,3 +362,11 @@ for every source automatically.
   pokedora, REJET)
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
+
+## Folder layout
+
+- `run.bat` starts the app; the Python app modules sit next to it.
+- `bats\install\` optional tools (FFmpeg…), `bats\scrape\` otomex/pokedora scrapers, `bats\metadata\` catalog builder, `bats\tests\` test runner.
+- `JSONS\` scraped/raw JSON files (`*_all_cds.json`, Rejet scrape, Spotify CSVs, `exports\`).
+- `LOGS\` scrape and build logs. `data\scrape_covers\` holds the scraped otomex/pokedora covers.
+- `docs\sessions\` session notes. `data\archive\cleanup-2026-10-30.zip` holds files removed in the tidy-up.

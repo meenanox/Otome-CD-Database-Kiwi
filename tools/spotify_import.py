@@ -1,4 +1,4 @@
-"""Spotify album catalogues (raw/spotify/<franchise>.csv) → snapshot rows for build_db.py.
+"""Spotify album catalogues (JSONS/spotify/<franchise>.csv) → snapshot rows for build_db.py.
 
 The CSVs come from a friend's Spotify backup scripts (HYPMIC SPOTIFY BACKUP,
 PARADOX LIVE ARCHIVE): one row per track with album, release_date,

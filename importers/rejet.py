@@ -35,7 +35,7 @@ SITE = "https://rejet.jp"
 WAYBACK = "https://web.archive.org"
 # A friend's scrape of rejet.jp's search (title, date, type, series — no covers or blurbs)
 SCRAPE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "raw", "rejet_unshared_catalog.json")
+                           "JSONS", "rejet_unshared_catalog.json")
 KEEP_TYPES = re.compile(r"^\s*(CD|配信)", re.I)
 ADULT_RE = re.compile(r"R-?18|18禁|成人向け|18歳以上")
 CV_RE = re.compile(r"(?:CV|ＣＶ|cv)\s*[.:：．]?\s*([^\s、,／/）)」』【】]+(?:\s[^\s、,／/）)」』【】A-Za-z]+)?)")
@@ -278,7 +278,7 @@ class RejetSource(Source):
         return out
 
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False, offline=False):
-        """offline=True only adds the friend's scrape (raw/rejet_unshared_catalog.json)."""
+        """offline=True only adds the friend's scrape (JSONS/rejet_unshared_catalog.json)."""
         prog = cat.progress
         seed_from_scrape(cat, log=log)
         if offline:

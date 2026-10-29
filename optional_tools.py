@@ -60,7 +60,7 @@ def open_installer(key=None):
     if key and key not in TOOLS:
         raise KeyError(key)
     _found.pop(key, None)
-    subprocess.Popen(["cmd", "/c", "start", "Install optional tools", os.path.join(ROOT, "install_tools.bat")]
+    subprocess.Popen(["cmd", "/c", "start", "Install optional tools", os.path.join(ROOT, "bats", "install", "install_tools.bat")]
                      + ([key] if key else []), cwd=ROOT)
 
 

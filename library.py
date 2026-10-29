@@ -174,8 +174,13 @@ def copy_local_cover(rel_path, stem):
         return None
     import shutil
     root = os.path.normpath(db.ROOT)
-    src = os.path.normpath(os.path.join(root, rel_path))
-    if not src.startswith(root + os.sep) or not os.path.isfile(src):
+    src = None
+    for base in (root, os.path.normpath(db.SCRAPE_COVERS_DIR)):     # scraped covers live under data/scrape_covers
+        cand = os.path.normpath(os.path.join(base, rel_path))
+        if cand.startswith(base + os.sep) and os.path.isfile(cand):
+            src = cand
+            break
+    if not src:
         return None         # never read outside the app folder
     ext = os.path.splitext(src)[1].lower()
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif") or os.path.getsize(src) < 1024:

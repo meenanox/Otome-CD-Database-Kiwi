@@ -15,6 +15,8 @@ import va_names
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
+JSON_DIR = os.path.join(ROOT, "JSONS")                         # scraped/raw JSON files
+SCRAPE_COVERS_DIR = os.path.join(DATA_DIR, "scrape_covers")    # otomex_covers/, pokedora_covers/
 DB_PATH = os.path.join(DATA_DIR, "collection.db")
 
 SCHEMA = """

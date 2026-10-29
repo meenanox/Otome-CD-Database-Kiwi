@@ -1,18 +1,21 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
-    python build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex
-    python build_catalog.py stellaplayer        from stellaplayer_all_cds.json (downloads it first if missing)
-    python build_catalog.py otomex              list pages + series + every CD page (hours)
-    python build_catalog.py otomex --fresh      start over instead of resuming
-    python build_catalog.py names               only the voice actor name list (rukoji.com/va/)
+    python tools/build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex
+    python tools/build_catalog.py stellaplayer        from JSONS/stellaplayer_all_cds.json (downloads it first if missing)
+    python tools/build_catalog.py otomex              list pages + series + every CD page (hours)
+    python tools/build_catalog.py otomex --fresh      start over instead of resuming
+    python tools/build_catalog.py names               only the voice actor name list (rukoji.com/va/)
 
 Safe to stop with Ctrl+C or by closing the window — run it again to resume.
 Once built, searching and importing from that source no longer needs the web
 (except for downloading covers).
 """
 import argparse
+import os
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # app modules live one folder up
 
 import catalogs
 from importers import SOURCES
@@ -26,7 +29,7 @@ def main():
                     choices=["all", "names"] + CATALOG_ORDER)
     ap.add_argument("--details", action="store_true", help="also read every CD page (slow)")
     ap.add_argument("--fresh", action="store_true", help="read the whole site again from the start (CDs already saved are kept)")
-    ap.add_argument("--offline", action="store_true", help="rejet: only load raw/rejet_unshared_catalog.json, no web")
+    ap.add_argument("--offline", action="store_true", help="rejet: only load JSONS/rejet_unshared_catalog.json, no web")
     args = ap.parse_args()
     status = 0
     if args.source in ("all", "names"):

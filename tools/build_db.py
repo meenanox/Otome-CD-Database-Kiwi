@@ -121,7 +121,7 @@ for sea in c["seasons"]:
                 db.execute("INSERT INTO tracks(cd_id,title_en,title_jp,cv,audio_url,post_url) VALUES(?,?,?,?,?,?)",
                            (cid, t.get("track"), t.get("jp"), t.get("cv"), t.get("audio"), t.get("post"))); n_tr += 1
 
-# ---- Spotify catalogues (raw/spotify/<franchise>.csv, checks in spotify_import.py)
+# ---- Spotify catalogues (JSONS/spotify/<franchise>.csv, checks in spotify_import.py)
 n_sp = 0
 for key, (main, recheck) in sp.franchise_files(rej_dir).items():
     cfg = sp.FRANCHISES[key]

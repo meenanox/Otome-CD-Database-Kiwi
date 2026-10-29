@@ -363,6 +363,7 @@ def raw_files():
     import db
     pats = [os.path.join(db.DATA_DIR, "catalogs", "hibikiforum*.json"),
             os.path.join(db.DATA_DIR, "imports", "hibikiforum*.json"),
+            os.path.join(db.JSON_DIR, "hibikiforum*.json"),
             os.path.join(db.ROOT, "hibikiforum*.json")]
     files = {f for p in pats for f in glob.glob(p)}
     return sorted(files, key=lambda f: os.path.getsize(f), reverse=True)
@@ -398,7 +399,7 @@ class HibikiForumSource(Source):
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
         files = raw_files()
         if not files:
-            raise SourceError("Put hibikiforum_all_cds.json in the app folder or data\\catalogs\\ first.")
+            raise SourceError("Put hibikiforum_all_cds.json in the JSONS folder (or data/catalogs/) first.")
         import json
         log("convert", 0, 1, f"reading {os.path.basename(files[0])}")
         with open(files[0], encoding="utf-8") as f:
@@ -424,7 +425,7 @@ class HibikiForumSource(Source):
     def search(self, query, releases=True):
         cat = self.catalog()
         if not cat:
-            raise SourceError("No HIBIKIFORUM file found — put hibikiforum_all_cds.json in data\\catalogs\\.")
+            raise SourceError("No HIBIKIFORUM file found — put hibikiforum_all_cds.json in the JSONS folder.")
         series = [{"id": s["id"], "name": s["name"], "name_jp": None, "count": s.get("count"),
                    "url": None, "source": self.key} for s in cat.search_series(query)]
         recs = [self._out(r) for r in cat.search_records(query, limit=40)] if releases else []

@@ -2,7 +2,7 @@
 rem Optional tools for Otome CD Collection (FFmpeg, ...). Nothing here is required.
 rem   install_tools.bat          shows each tool and asks before installing the missing ones
 rem   install_tools.bat ffmpeg   just that tool
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 chcp 65001 >nul
 where python >nul 2>nul
 if errorlevel 1 (

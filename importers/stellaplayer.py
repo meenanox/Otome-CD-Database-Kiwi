@@ -22,7 +22,7 @@ built from a lean pass over the list.
 
     python -m importers.stellaplayer             every product, raw, to stellaplayer_all_cds.json
     python -m importers.stellaplayer --fresh     start over instead of resuming
-    python build_catalog.py stellaplayer         that file -> the offline catalog
+    python tools/build_catalog.py stellaplayer         that file -> the offline catalog
 
 Once the catalog is built, search, links and series are answered from it
 without the web; a newer dump file is converted again automatically.
@@ -43,7 +43,7 @@ from .rukoji import clean, series_order
 SITE = "https://www.stellaplayer.jp"
 API = "https://api.stellaplayer.jp/graphql"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DUMP_FILE = os.path.join(ROOT, "stellaplayer_all_cds.json")
+DUMP_FILE = os.path.join(ROOT, "JSONS", "stellaplayer_all_cds.json")
 PAGE_SIZE = 100                 # the API refuses more
 
 PRODUCT_FIELDS = """

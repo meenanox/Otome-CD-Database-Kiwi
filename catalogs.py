@@ -1,6 +1,6 @@
 """Local catalogs: every source's CD metadata, kept permanently on this PC.
 
-A catalog is built once by a scraper (see build_catalog.py) and then used in
+A catalog is built once by a scraper (see tools/build_catalog.py) and then used in
 place of the website, so searching and importing from that source needs no
 connection (only covers are downloaded, when you import a CD).
 

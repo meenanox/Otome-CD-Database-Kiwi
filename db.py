@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS cds (
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
     translations    TEXT DEFAULT '{}',
+    audio_dir       TEXT,                   -- folder with this CD's audio files
     source          TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
@@ -86,7 +87,7 @@ SOURCE_FIELDS = (
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url",
 )
-USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations")
+USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir")
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()
@@ -114,6 +115,9 @@ def db():
         if _con is None:
             _con = connect()
             _con.executescript(SCHEMA)
+            cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
+            if "audio_dir" not in cols:      # libraries made before transcription
+                _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
             _con.commit()
         return _con
 

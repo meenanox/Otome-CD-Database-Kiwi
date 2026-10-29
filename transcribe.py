@@ -1,0 +1,545 @@
+"""Japanese → Japanese transcription of a CD's audio with faster-whisper.
+
+A CD gets an audio folder (``audio_dir``). Every audio file in it that has no
+subtitle file yet (.srt / .vtt / .lrc / .ass, or a script .txt with the same
+name, anywhere under the folder) can be transcribed. The result is written as
+``<track>.srt`` next to the audio, or under data/transcripts/<cd id>/ if that
+folder can't be written to.
+
+Models: Whisper large-v2, large-v3 and kotoba-whisper v2.0 (a Japanese
+distillation of large-v3, ~6x faster). None are installed by default: pick
+them in install-whisper.bat (``python transcribe.py``), which downloads them
+from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). The app only
+uses models that are already on disk.
+"""
+import json
+import os
+import re
+import threading
+import time
+import uuid
+
+import db
+
+TRANSCRIPTS_DIR = os.path.join(db.DATA_DIR, "transcripts")
+SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
+
+AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
+SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
+
+MODELS = {
+    "large-v2": {"name": "Whisper large-v2", "repo": "large-v2", "size": "~3 GB",
+                 "note": "Most reliable on whispered / breathy drama CD speech."},
+    "large-v3": {"name": "Whisper large-v3", "repo": "large-v3", "size": "~3 GB",
+                 "note": "Newer, but hallucinates more on quiet or breathy lines."},
+    "kotoba-v2": {"name": "kotoba-whisper v2.0", "repo": "kotoba-tech/kotoba-whisper-v2.0-faster", "size": "~1.5 GB",
+                  "note": "Japanese-trained distillation of large-v3, about 6x faster.",
+                  # what kotoba-tech recommends for this model in faster-whisper
+                  "chunk_length": 15},
+}
+
+DEFAULTS = {
+    "model": "large-v2",
+    "vad_filter": True,              # skip silence / music before decoding
+    "beam_size": 5,
+    "condition_on_previous_text": False,
+    "word_timestamps": False,        # align every word; snaps line edges to speech
+    "batch_size": 0,                 # >1 = batched decoding (needs VAD)
+    "hotwords": True,                # bias towards the CD's title and character names
+    "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
+    "next_to_audio": True,           # write .srt beside the audio file
+}
+
+_jobs = {}
+_queue_lock = threading.Lock()
+_gpu_lock = threading.Lock()         # one decode at a time; a GPU can't do two well
+
+
+# ---------------------------------------------------------------- settings
+
+def get_settings():
+    s = dict(DEFAULTS)
+    try:
+        with open(SETTINGS_PATH, encoding="utf-8") as f:
+            s.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
+    except (OSError, ValueError):
+        pass
+    if s["model"] not in MODELS:
+        s["model"] = DEFAULTS["model"]
+    return s
+
+
+def save_settings(data):
+    s = get_settings()
+    for k, v in data.items():
+        if k not in DEFAULTS:
+            continue
+        if k == "model":
+            if v not in MODELS:
+                raise ValueError(f"Unknown model: {v}")
+        elif k == "beam_size":
+            v = max(1, min(10, int(v)))
+        elif k == "batch_size":
+            v = max(0, min(32, int(v)))
+        else:
+            v = bool(v)
+        s[k] = v
+    os.makedirs(db.DATA_DIR, exist_ok=True)
+    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+        json.dump(s, f, indent=2)
+    return s
+
+
+# ---------------------------------------------------------------- environment
+
+def _bootstrap_cuda():
+    """Put the pip CUDA 12 DLLs (nvidia-cublas-cu12 / nvidia-cudnn-cu12) on the
+    Windows DLL path before ctranslate2 loads; they aren't found otherwise.
+    ctranslate2 loads cuBLAS lazily with a plain LoadLibrary, which only
+    searches PATH, so add_dll_directory alone isn't enough."""
+    os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+    if not hasattr(os, "add_dll_directory"):
+        return
+    try:
+        import glob
+        import nvidia
+        for root in nvidia.__path__:
+            for d in glob.glob(os.path.join(root, "*", "bin")):
+                _dll_dirs.append(os.add_dll_directory(d))   # handle must stay alive
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
+
+
+_dll_dirs = []
+
+
+_bootstrap_cuda()
+# Windows without Developer Mode can't symlink; the HF cache still works, just warns.
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+
+def status():
+    """What's installed: faster-whisper, GPU, which models are downloaded."""
+    out = {"installed": False, "device": None, "error": None, "models": []}
+    try:
+        import ctranslate2
+        import faster_whisper
+        out["installed"] = True
+        out["version"] = faster_whisper.__version__
+        out["device"] = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+    except Exception as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    for key, m in MODELS.items():
+        out["models"].append({"key": key, "name": m["name"], "size": m["size"], "note": m["note"],
+                              "downloaded": _is_downloaded(m["repo"])})
+    return out
+
+
+def _is_downloaded(repo):
+    if "/" not in repo:
+        repo = "Systran/faster-whisper-" + repo
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        return isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+    except Exception:
+        return False
+
+
+def is_installed(key):
+    return key in MODELS and _is_downloaded(MODELS[key]["repo"])
+
+
+def download(key):
+    """Fetch a model into the Hugging Face cache (install-time only)."""
+    from faster_whisper.utils import download_model
+    return download_model(MODELS[key]["repo"])
+
+
+_model_lock = threading.Lock()
+_model_key = None
+_model = None
+
+
+def _get_model(key):
+    """Load a model once and keep it on the GPU; a different model replaces it
+    (two large models don't fit in VRAM together)."""
+    global _model_key, _model
+    from faster_whisper import WhisperModel
+    import ctranslate2
+    device, compute = ("cuda", "float16") if ctranslate2.get_cuda_device_count() > 0 else ("cpu", "int8")
+    with _model_lock:
+        if _model_key != (key, device):
+            _model = None
+            _model = WhisperModel(MODELS[key]["repo"], device=device, compute_type=compute,
+                                  local_files_only=True)
+            _model_key = (key, device)
+        return _model, device
+
+
+# ---------------------------------------------------------------- tracks
+
+def _base(name):
+    """'01 Track.wav.vtt' / '01 Track.wav.txt' / '01 Track.srt' → '01 track'."""
+    name = name.lower()
+    while True:
+        stem, ext = os.path.splitext(name)
+        if ext in SUB_EXTS or ext in AUDIO_EXTS or ext == ".txt":
+            name = stem
+        else:
+            return name.strip()
+
+
+def _is_nosfx(path):
+    return bool(re.search(r"(no|non|without|w/o)[ _-]?(sfx|se)\b|se\s*(なし|無し)|seなし|効果音なし",
+                          path, re.I))
+
+
+def scan(audio_dir, settings=None):
+    """Audio files under audio_dir and whether each already has a transcript."""
+    settings = settings or get_settings()
+    if not audio_dir or not os.path.isdir(audio_dir):
+        raise FileNotFoundError(f"Folder not found: {audio_dir}")
+    audio, subs = [], {}
+    for root, dirs, files in os.walk(audio_dir):
+        dirs.sort()
+        for fn in sorted(files):
+            ext = os.path.splitext(fn)[1].lower()
+            full = os.path.join(root, fn)
+            if ext in AUDIO_EXTS:
+                audio.append(full)
+            elif ext in SUB_EXTS or ext == ".txt":
+                subs.setdefault(_base(fn), []).append(full)
+    tracks = []
+    for path in audio:
+        rel = os.path.relpath(path, audio_dir)
+        beside, stored = _transcript_paths(path, audio_dir)
+        # a subtitle belongs to the track if it's in the track's folder or below it (Script\)
+        here = os.path.dirname(path) + os.sep
+        found = [p for p in subs.get(_base(os.path.basename(path)), []) if p.startswith(here)]
+        if os.path.isfile(beside):
+            transcript = os.path.relpath(beside, audio_dir)
+        elif os.path.isfile(stored):      # resolve() also looks in our store
+            transcript = os.path.relpath(stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+        else:
+            transcript = os.path.relpath(found[0], audio_dir) if found else None
+        tracks.append({"path": rel, "name": os.path.basename(path), "folder": os.path.dirname(rel),
+                       "nosfx": _is_nosfx(rel), "transcript": transcript, "alt_mix": False})
+    # When a track exists both with and without sound effects (in the file or
+    # folder name), the copy we don't prefer is marked so "transcribe missing"
+    # skips it.
+    groups = {}
+    for t in tracks:
+        key = re.sub(r"(no|non|without)[ _-]?(sfx|se)\b|se\s*(なし|無し)|効果音なし|\W+", "", _base(t["name"]), flags=re.I)
+        groups.setdefault(key, []).append(t)
+    for group in groups.values():
+        if len({t["nosfx"] for t in group}) == 2:
+            for t in group:
+                t["alt_mix"] = t["nosfx"] != settings["prefer_nosfx"]
+    return tracks
+
+
+def _transcript_paths(audio_path, audio_dir):
+    """Where our .srt for this audio file lives: beside it, or in data/transcripts."""
+    stem = os.path.splitext(os.path.basename(audio_path))[0]
+    rel = os.path.relpath(os.path.dirname(audio_path), audio_dir)
+    return [os.path.join(os.path.dirname(audio_path), stem + ".srt"),
+            os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), rel, stem + ".srt")]
+
+
+def _dir_key(audio_dir):
+    import hashlib
+    return hashlib.sha1(os.path.normcase(os.path.abspath(audio_dir)).encode("utf-8")).hexdigest()[:12]
+
+
+def resolve(audio_dir, rel):
+    """A path inside audio_dir (or our transcript store for it) — never outside."""
+    base = os.path.abspath(audio_dir)
+    for root in (base, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir))):
+        full = os.path.abspath(os.path.join(root, rel))
+        if os.path.commonpath([full, root]) == root and os.path.isfile(full):
+            return full
+    return None
+
+
+# ---------------------------------------------------------------- subtitles
+
+def _ts(sec, sep=","):
+    ms = int(round(max(sec, 0) * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02}:{m:02}:{s:02}{sep}{ms:03}"
+
+
+def to_srt(segments):
+    return "\n".join(f"{i}\n{_ts(s['start'])} --> {_ts(s['end'])}\n{s['text']}\n"
+                     for i, s in enumerate(segments, 1))
+
+
+_TIME = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
+
+
+def read_subtitles(path):
+    """Parse .srt / .vtt / .lrc into [{start, end, text}] (best effort)."""
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = f.read()
+    ext = os.path.splitext(path)[1].lower()
+
+    def sec(m, off=0):
+        h, mi, s, frac = m.group(1 + off), m.group(2 + off), m.group(3 + off), m.group(4 + off)
+        return int(h or 0) * 3600 + int(mi) * 60 + int(s) + int(frac.ljust(3, "0")[:3]) / 1000
+
+    out = []
+    if ext == ".lrc":
+        for line in text.splitlines():
+            m = re.match(r"\[(\d+):(\d{2})[.:](\d{1,3})\](.*)", line)
+            if m and m.group(4).strip():
+                out.append({"start": int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3).ljust(3, "0")[:3]) / 1000,
+                            "end": None, "text": m.group(4).strip()})
+        for a, b in zip(out, out[1:]):
+            a["end"] = b["start"]
+        return out
+    if ext not in (".srt", ".vtt"):
+        return [{"start": None, "end": None, "text": l.strip()} for l in text.splitlines() if l.strip()]
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        m = re.search(_TIME + r"\s*-->\s*" + _TIME, block)
+        if not m:
+            continue
+        body = block[m.end():].strip()
+        body = re.sub(r"<[^>]+>", "", body)
+        if body:
+            out.append({"start": sec(m), "end": sec(m, 4), "text": body})
+    return out
+
+
+# ---------------------------------------------------------------- decoding
+
+def _hotwords(cd):
+    parts = [cd.get("title_jp"), cd.get("series_jp")]
+    parts += [va.get("character") for va in cd.get("voice_actors") or []]
+    seen, out = set(), []
+    for p in parts:
+        p = (p or "").strip()
+        if p and not p.isascii() and p not in seen:
+            seen.add(p)
+            out.append(p)
+    # hotwords go into every 30 s window's 448-token prompt; keep them short
+    return "、".join(out)[:128] or None
+
+
+def _norm(text):
+    return re.sub(r"[^\w぀-ヿ一-鿿]", "", text).lower()
+
+
+def _decode(model, audio, settings, hotwords, on_progress, should_stop):
+    from faster_whisper import BatchedInferencePipeline
+    m = MODELS[settings["model"]]
+    kw = dict(language="ja", task="transcribe", beam_size=settings["beam_size"],
+              vad_filter=settings["vad_filter"], word_timestamps=settings["word_timestamps"],
+              condition_on_previous_text=settings["condition_on_previous_text"], hotwords=hotwords)
+    if m.get("chunk_length"):
+        kw["chunk_length"] = m["chunk_length"]
+    if settings["batch_size"] > 1 and settings["vad_filter"]:
+        # keep timestamp tokens, or each VAD chunk collapses into one 30 s line
+        gen, info = BatchedInferencePipeline(model=model).transcribe(
+            audio, batch_size=settings["batch_size"], without_timestamps=False, **kw)
+    else:
+        gen, info = model.transcribe(audio, **kw)
+    segs = []
+    for s in gen:
+        if should_stop():
+            raise InterruptedError
+        text = s.text.strip()
+        # Whisper loops on silence: drop a line identical to the one before it
+        if text and not (segs and _norm(segs[-1]["text"]) == _norm(text)):
+            seg = {"start": round(s.start, 3), "end": round(s.end, 3), "text": text}
+            if settings["word_timestamps"] and s.words:
+                seg["words"] = [{"w": w.word, "s": round(w.start, 3), "e": round(w.end, 3)} for w in s.words]
+            segs.append(seg)
+        if info.duration:
+            on_progress(min(s.end / info.duration, 0.99))
+    return segs, info
+
+
+def load_audio(path):
+    """Decode any audio file to 16 kHz mono float32, as Whisper expects.
+
+    Done here rather than by faster-whisper: its loader passes an argument
+    newer PyAV versions dropped, and an open file handle sidesteps problems
+    with Japanese file names."""
+    import av
+    import numpy as np
+    chunks = []
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+    with open(path, "rb") as f, av.open(f, mode="r") as container:
+        stream = container.streams.audio[0]
+        for frame in container.decode(stream):
+            for out in resampler.resample(frame):
+                chunks.append(out.to_ndarray().reshape(-1))
+        for out in resampler.resample(None):
+            chunks.append(out.to_ndarray().reshape(-1))
+    if not chunks:
+        raise ValueError("No audio in this file")
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
+def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False):
+    model, device = _get_model(settings["model"])
+    audio = load_audio(audio_path)
+    hot = _hotwords(cd) if settings["hotwords"] else None
+    t0 = time.time()
+    try:
+        segs, info = _decode(model, audio, settings, hot, on_progress, should_stop)
+    except ValueError as e:
+        # an over-long hotword prompt can eat the whole decode budget
+        if not hot or "maximum decoding length" not in str(e).lower():
+            raise
+        segs, info = _decode(model, audio, settings, None, on_progress, should_stop)
+    srt = to_srt(segs)
+    targets = _transcript_paths(audio_path, audio_dir)
+    if not settings["next_to_audio"]:
+        targets = targets[1:]
+    for target in targets:
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(srt)
+            break
+        except OSError:
+            continue
+    else:
+        raise OSError("Couldn't write the transcript anywhere")
+    if settings["word_timestamps"]:
+        words = os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir),
+                             os.path.relpath(os.path.splitext(audio_path)[0], audio_dir) + ".words.json")
+        os.makedirs(os.path.dirname(words), exist_ok=True)
+        with open(words, "w", encoding="utf-8") as f:
+            json.dump(segs, f, ensure_ascii=False)
+    return {"segments": len(segs), "seconds": round(time.time() - t0, 1), "audio_seconds": round(info.duration, 1),
+            "device": device, "transcript": target}
+
+
+# ---------------------------------------------------------------- jobs
+
+def active_job(cd_id=None):
+    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
+                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+
+
+def latest_job(cd_id):
+    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+
+
+def get_job(job_id):
+    return _jobs.get(job_id)
+
+
+def start(cd, paths=None, overrides=None):
+    """Transcribe the given tracks (relative paths), or every track without a
+    transcript. Jobs queue up and run one at a time."""
+    audio_dir = cd.get("audio_dir")
+    settings = get_settings()
+    settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})
+    if settings["model"] not in MODELS:
+        raise ValueError("Unknown model")
+    if not is_installed(settings["model"]):
+        raise ValueError(f"{MODELS[settings['model']]['name']} isn't installed. "
+                         "Run install-whisper.bat and pick it, then try again.")
+    tracks = scan(audio_dir, settings)
+    if paths:
+        wanted = set(paths)
+        todo = [t["path"] for t in tracks if t["path"] in wanted]
+    else:
+        todo = [t["path"] for t in tracks if not t["transcript"] and not t["alt_mix"]]
+    if not todo:
+        raise ValueError("Every track already has a transcript.")
+    with _queue_lock:
+        if active_job(cd["id"]):
+            raise RuntimeError("This CD is already being transcribed.")
+        job = {"id": uuid.uuid4().hex[:12], "kind": "transcribe", "cd_id": cd["id"], "title": cd["title"],
+               "state": "queued", "model": settings["model"], "total": len(todo), "done": 0, "track": None,
+               "track_progress": 0, "results": [], "error": None, "cancel": False, "started": time.time()}
+        _jobs[job["id"]] = job
+
+    def run():
+        with _gpu_lock:
+            if job["cancel"]:
+                job["state"] = "cancelled"
+                return
+            job["state"] = "running"
+            try:
+                job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
+                _get_model(settings["model"])
+                job["phase"] = None
+                for rel in todo:
+                    if job["cancel"]:
+                        break
+                    job.update(track=rel, track_progress=0)
+                    try:
+                        res = transcribe_file(cd, os.path.join(audio_dir, rel), audio_dir, settings,
+                                              on_progress=lambda f: job.update(track_progress=round(f, 3)),
+                                              should_stop=lambda: job["cancel"])
+                        job["results"].append({"path": rel, "ok": True, **res})
+                    except InterruptedError:
+                        break
+                    except Exception as e:
+                        job["results"].append({"path": rel, "ok": False, "error": f"{type(e).__name__}: {e}"})
+                    job["done"] += 1
+                job["state"] = "cancelled" if job["cancel"] else "done"
+            except Exception as e:
+                job.update(state="error", error=f"{type(e).__name__}: {e}")
+            finally:
+                job.update(track=None, phase=None, finished=time.time())
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+# ---------------------------------------------------------------- install
+
+def _install_menu(argv):
+    """python transcribe.py                  ask about each model (default: no)
+    python transcribe.py large-v2 kotoba-v2  download just these
+    python transcribe.py --list              show what's installed"""
+    wanted = [a for a in argv if not a.startswith("-")]
+    bad = [a for a in wanted if a not in MODELS]
+    if bad:
+        print("Unknown model(s):", ", ".join(bad), "- choose from", ", ".join(MODELS))
+        return 2
+    print("Whisper models (none are installed by default):")
+    for key, m in MODELS.items():
+        print(f"  {key:10} {m['name']:22} {m['size']:8} {'installed' if is_installed(key) else '-'}")
+    if "--list" in argv:
+        return 0
+    if not wanted:
+        print()
+        for key, m in MODELS.items():
+            if is_installed(key):
+                continue
+            try:
+                ans = input(f"Download {m['name']} ({m['size']})? [y/N] ").strip().lower()
+            except EOFError:
+                ans = ""
+            if ans in ("y", "yes"):
+                wanted.append(key)
+    if not wanted:
+        print("Nothing to download. Run install-whisper.bat again any time to add a model.")
+        return 0
+    for key in wanted:
+        if is_installed(key):
+            print(f"{MODELS[key]['name']} is already installed.")
+            continue
+        print(f"Downloading {MODELS[key]['name']} ({MODELS[key]['size']})...", flush=True)
+        try:
+            download(key)
+        except Exception as e:
+            print(f"  failed: {type(e).__name__}: {e}")
+            return 1
+        print("  done.")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(_install_menu(sys.argv[1:]))

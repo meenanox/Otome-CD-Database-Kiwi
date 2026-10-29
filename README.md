@@ -46,11 +46,65 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
   click label/series/tag/VA to filter, **Translate** machine-translates the
   Japanese title, tracklist and story (cached after the first time).
 
+## Audio and transcripts (Whisper)
+
+Every CD can be linked to the folder holding its audio files (**Audio &
+transcripts** at the bottom of a CD: *Choose folder…* or paste a path). The
+app then lists every audio file in it, including subfolders, plays them, and
+transcribes Japanese speech into Japanese subtitles with
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper).
+
+- **Setup (optional):** Whisper isn't part of the normal install — run.bat
+  never installs it or downloads a model. Double-click **install-whisper.bat**:
+  it installs faster-whisper (~1 GB), then asks about each model (answer `y`
+  for the ones you want; the default is no). Restart run.bat afterwards. Run
+  it again any time to add another model, or name them directly:
+  `install-whisper.bat kotoba-v2 large-v2`. An NVIDIA GPU is used
+  automatically; without one it runs (slowly) on the CPU.
+- **Models** (pick an installed one in the CD view; it's remembered):
+
+  | Model | Download | Notes |
+  | --- | --- | --- |
+  | Whisper large-v2 | ~3 GB | Most reliable on whispered / breathy drama CD speech. Default. |
+  | Whisper large-v3 | ~3 GB | Newer, but makes up more lines on quiet passages. |
+  | kotoba-whisper v2.0 | ~1.5 GB | [kotoba-tech](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0)'s Japanese-trained distillation of large-v3, about 6x faster. Uses their recommended 15 s windows. |
+
+  Models come from Hugging Face and live in its cache
+  (`%USERPROFILE%\.cache\huggingface\hub`); delete a model's folder there to
+  remove it. The app never downloads one itself — models that aren't
+  installed show as *(not installed)* and can't be picked.
+- **Transcribe N without transcript** does only the tracks that have no
+  subtitle file yet. A track counts as transcribed when a `.srt`, `.vtt`,
+  `.lrc`, `.ass` or script `.txt` with the same name exists anywhere in the
+  folder (`01 Track.srt`, `01 Track.wav.vtt`, `Script Track.wav.txt`).
+  **Transcribe** / **Redo** on a row does a single track.
+- **Options** (timing and decoding):
+  - *Skip silence (VAD filter)* — removes pauses, breathing and music first;
+    fewer made-up lines and less timestamp drift.
+  - *Word-level timestamps* — aligns each word so lines start and end on the
+    speech; word timings are saved as `.words.json` in `data	ranscripts`.
+  - *Condition on previous text* — uses earlier lines as context; smoother,
+    but errors snowball on long tracks. Off by default.
+  - *Beam size* (1–10, default 5) — lower it if output repeats itself.
+  - *Batch size* — 8–16 decodes several chunks at once on a GPU (needs VAD).
+  - *Hint names from this CD* — gives Whisper the Japanese title, series and
+    character names so it spells them right.
+  - *Prefer the no-SFX mix* — when a track exists with and without sound
+    effects (`SEなし`, `no SE`, `no SFX` in the file or folder name), only
+    the preferred copy is transcribed.
+  - *Save .srt next to the audio* — otherwise (or if the folder is read-only)
+    transcripts go to `data	ranscripts`.
+- Click ▶ to play a track; its transcript scrolls along and clicking a line
+  jumps there. Only one transcription runs at a time; others wait their turn,
+  and a badge in the header shows progress.
+
 ## Where data lives
 
 ```
 data/collection.db   all CDs, voice actors, tags
 data/covers/         downloaded / uploaded cover images
+data/transcripts/    transcripts that couldn't be saved next to the audio
+data/whisper.json    transcription settings
 ```
 Back up those two and you've backed up your library.
 

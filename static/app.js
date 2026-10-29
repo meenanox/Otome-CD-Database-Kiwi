@@ -293,6 +293,7 @@ function renderDetail() {
     </dl>
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
       `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
+    ${cd.local_path ? `<div class="sec">Play from your folder</div><div class="pl-files" data-cd="${cd.id}"><p class="hint">Reading the folder…</p></div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -300,6 +301,7 @@ function renderDetail() {
     ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
   </section>`;
+  if (cd.local_path && window.otomePlayer) window.otomePlayer.fill(cd);
 }
 
 // ------------------------------------------------------------ translate options
@@ -1477,4 +1479,7 @@ applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+
+// shared with player.js
+window.otome = { $, $$, esc, api, store, toast, openDetail, NOTE_SVG, get current() { return current; } };
 })();

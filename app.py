@@ -26,6 +26,7 @@ import cover_search
 import db
 import dupes
 import library
+import player
 import scanner
 import translate
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -48,7 +49,8 @@ class Handler(BaseHTTPRequestHandler):
         request = str(args[0]) if args else ""
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
-        polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ")
+        polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
+            or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
         if not (polling and status.startswith(("2", "3"))):
             sys.stderr.write("  %s\n" % (fmt % args))
 
@@ -76,6 +78,47 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "max-age=86400" if cache else "no-cache")
         self.end_headers()
         self.wfile.write(data)
+
+    def send_range(self, path, ctype):
+        """Stream a file, honouring Range requests so the player can seek without loading it whole."""
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        start, end, status = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start, end = int(m.group(1)), int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            end = min(end, size - 1)
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            status = 206
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        left = end - start + 1
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                while left > 0:
+                    chunk = f.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass        # the player seeked or skipped and dropped this request
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -147,6 +190,28 @@ class Handler(BaseHTTPRequestHandler):
             return db.stats()
         if path == "/api/duplicates":
             return {"groups": dupes.scan()}
+        m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
+        if m:
+            cd_id = int(m.group(1))
+            if m.group(3) is not None:
+                subs = player.subtitles(cd_id, m.group(2), m.group(3))
+                if subs is None:
+                    raise ApiError("No such subtitle file", 404)
+                return subs
+            if m.group(2) is not None:
+                t = player.track_path(cd_id, m.group(2))
+                if not t:
+                    raise ApiError("No such track", 404)
+                self.send_range(t["path"], player.mime(t["path"]))
+                return False
+            cd, tracks = player.files(cd_id)
+            if not cd:
+                raise ApiError("This CD has no folder on this PC — add it with Scan folder.", 404)
+            if not os.path.exists(cd["local_path"]):
+                raise ApiError(f"The folder isn't there any more: {cd['local_path']}", 404)
+            return {"tracks": player.public(tracks), "positions": player.positions(cd_id), "folder": cd["local_path"]}
+        if path == "/api/playback/recent":
+            return {"recent": player.recent()}
         m = re.fullmatch(r"/api/scan/(\w+)/cover/(\d+)", path)
         if m:
             try:
@@ -293,6 +358,13 @@ class Handler(BaseHTTPRequestHandler):
                                             owned=data.get("owned", False))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        if path == "/api/playback":
+            try:
+                ok = player.save_position(int(data["cd_id"]), str(data["track"]), float(data.get("position") or 0),
+                                          float(data["duration"]) if data.get("duration") else None)
+            except (KeyError, TypeError, ValueError):
+                raise ApiError("cd_id, track and position are needed.")
+            return {"ok": ok}
         if path == "/api/scan":
             try:
                 return scanner.start_scan(data.get("path"))

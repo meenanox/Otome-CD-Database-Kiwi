@@ -350,6 +350,10 @@ class RukojiSource(Source):
         cats = self.categories()
         return [parse_post(p, tagmap, cats) for p in posts]
 
+    def check(self):
+        self.get(f"{API}/categories", params={"per_page": 1, "_fields": "id"}, timeout=15)
+        return "API answered"
+
     @staticmethod
     def _series_info(tag):
         _, name = split_tag(tag["name"])

@@ -323,8 +323,11 @@ class OtomexArchiveSource(Source):
         return self._from_catalog(cat.get(cd_id))
 
     def check(self):
-        self.wayback("/cd/series", delay=0)
-        return "Wayback Machine answered"
+        # Searches and imports only read the local catalog, so that's what matters here.
+        cat = self.catalog()
+        if not cat:
+            raise SourceError(NO_CATALOG)
+        return f"Local catalog has {len(cat.records)} CDs (the site itself is closed)"
 
     # --- public API ---------------------------------------------------------
     def handles_url(self, url):

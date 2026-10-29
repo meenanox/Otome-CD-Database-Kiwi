@@ -82,6 +82,11 @@ class Source:
         """Return {"kind": "release"|"series", "series": info|None, "releases": [record]}"""
         raise SourceError(f"{self.name} doesn't support URL import yet")
 
+    def check(self):
+        """Quick reachability test for the Sources tab; return a short message or raise SourceError."""
+        self.get(self.homepage, timeout=15)
+        return "Site answered"
+
     def info(self):
         return {"key": self.key, "name": self.name, "homepage": self.homepage,
                 "status": self.status, "description": self.description,

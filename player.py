@@ -159,7 +159,10 @@ def files(cd_id):
 
 
 def public(tracks):
-    return [{"i": n, **{k: v for k, v in t.items() if k != "path"},
+    import optional_tools as tools
+    ffmpeg = bool(tools.find("ffmpeg"))
+    # convertible: when this browser can't play the file, FFmpeg can make a copy it can
+    return [{"i": n, **{k: v for k, v in t.items() if k != "path"}, "convertible": ffmpeg and not t["video"],
              "subs": [{"j": j, "name": s["name"], "label": s["label"], "lang": s["lang"]} for j, s in enumerate(t["subs"])]}
             for n, t in enumerate(tracks)]
 

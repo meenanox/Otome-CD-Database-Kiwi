@@ -596,9 +596,31 @@ function renderSourcesSelect() {
       <td class="muted">${esc(s.description)}${s.supports.includes("crawl") ? `<br><button class="btn" style="margin-top:8px" data-crawl="${esc(s.key)}">Import whole archive…</button>` : ""}</td></tr>`).join("")}</tbody></table>
     <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
     <div id="catalogBox"></div>
+    <div id="toolsBox"></div>
     <div id="crawlBox"></div>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
 }
+
+// --- optional tools (FFmpeg, …): status and an installer you run yourself
+async function renderTools() {
+  const box = $("#toolsBox");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/tools"); } catch { return; }
+  box.innerHTML = `<h3 class="tools-h">Optional tools</h3>
+    <p class="hint">Not needed for anything else — each one adds a feature when it's installed.</p>
+    <table class="src-table"><tbody>${r.tools.map(t => `<tr><td><b>${esc(t.name)}</b></td>
+      <td><span class="pill ${t.installed ? "ready" : "planned"}">${t.installed ? "Installed" : "Not installed"}</span></td>
+      <td class="muted">${esc(t.used_for)}${t.installed ? `<br><small>${esc(t.path)}</small>` : ""}</td>
+      <td>${t.installed ? "" : t.can_install ? `<button class="btn" data-tool="${esc(t.key)}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table>
+    <p class="hint">Install… opens <b>install_tools.bat</b> in its own window: it asks before installing (with winget) and shows everything it does. Restart the app afterwards. You can also run install_tools.bat from the app folder at any time.</p>`;
+}
+$("#sourcesOut").addEventListener("click", async e => {
+  const b = e.target.closest("[data-tool]");
+  if (!b) return;
+  try { await api("/api/tools/install", { method: "POST", body: { key: b.dataset.tool } }); toast("The installer opened in its own window."); }
+  catch (err) { toast(err.message, true); }
+});
 
 // --- "working…" message with a running seconds counter
 function busy(out, text) {
@@ -1477,7 +1499,7 @@ state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCrawl(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // shared with player.js

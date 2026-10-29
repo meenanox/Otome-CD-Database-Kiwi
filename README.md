@@ -120,8 +120,33 @@ Every CD added with **Scan folder** can play right in the app. Its page gets a
     *Watch in Picture-in-Picture*).
   - Video files (PVs) pop out as the video itself, with subtitles.
 - **Formats:** MP3, M4A/AAC/M4B, WAV, FLAC, OGG/Opus and MP4 play in current
-  browsers (older Safari versions can't play OGG). APE, WMA, WV, TTA, DSF and MKV are listed but marked
-  *can't play in this browser*. Archives need unpacking first.
+  browsers (older Safari versions can't play OGG). With **FFmpeg** installed (see
+  below), APE, WMA, WavPack, TTA and DSF play too: the first play makes a FLAC copy
+  (MP3 for lossy sources) in `data\cache\converted`, and later plays use that copy.
+  Without FFmpeg they're marked *can't play in this browser*. Videos in MKV/AVI/WMV
+  aren't converted. Archives need unpacking first.
+
+## Optional tools
+
+Some features use extra programs when they're installed. Nothing needs them. Their
+status is under **+ Add CD → Sources → Optional tools**.
+
+| Tool | Adds |
+| --- | --- |
+| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
+
+To install one, click **Install…** there, or double-click **install_tools.bat** in the
+app folder. It opens in its own window and:
+- lists each tool and whether it's installed
+- asks before installing anything, using **winget** (Windows' own package manager),
+  which shows the package's licence terms for you to accept
+- tells you where it put the tool
+
+Restart the app afterwards. Without winget, it prints a download link instead. You
+can also put the program (e.g. `ffmpeg.exe`) in a `tools\bin` folder inside the app
+folder by hand. The app also finds tools on your PATH and in winget's own folders.
+
+Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
 
 ## Browsing
 

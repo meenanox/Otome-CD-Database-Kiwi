@@ -28,6 +28,7 @@ import dupes
 import library
 import player
 import scanner
+import optional_tools as tools
 import translate
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -202,6 +203,13 @@ class Handler(BaseHTTPRequestHandler):
                 t = player.track_path(cd_id, m.group(2))
                 if not t:
                     raise ApiError("No such track", 404)
+                if q.get("convert") and not t["video"]:     # a format this browser can't play: FFmpeg copy
+                    try:
+                        conv, ctype = tools.converted(t["path"], os.path.join(db.DATA_DIR, "cache", "converted"))
+                    except RuntimeError as e:
+                        raise ApiError(str(e), 502)
+                    self.send_range(conv, ctype)
+                    return False
                 self.send_range(t["path"], player.mime(t["path"]))
                 return False
             cd, tracks = player.files(cd_id)
@@ -212,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"tracks": player.public(tracks), "positions": player.positions(cd_id), "folder": cd["local_path"]}
         if path == "/api/playback/recent":
             return {"recent": player.recent()}
+        if path == "/api/tools":
+            return {"tools": tools.status()}
         m = re.fullmatch(r"/api/scan/(\w+)/cover/(\d+)", path)
         if m:
             try:
@@ -358,6 +368,14 @@ class Handler(BaseHTTPRequestHandler):
                                             owned=data.get("owned", False))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        if path == "/api/tools/install":
+            try:
+                tools.open_installer(data.get("key"))
+            except KeyError:
+                raise ApiError("Unknown tool.")
+            except (RuntimeError, OSError) as e:
+                raise ApiError(str(e))
+            return {"ok": True}
         if path == "/api/playback":
             try:
                 ok = player.save_position(int(data["cd_id"]), str(data["track"]), float(data.get("position") or 0),

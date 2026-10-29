@@ -30,6 +30,7 @@ const plFmt = s => {
 // what this browser can play (FLAC answers to either name; Ogg/Opus isn't playable in older Safari)
 const plCan = t => !!t && (!!plMedia.canPlayType(t.mime) || !!plMedia.canPlayType(t.mime.split(";")[0])
   || (t.ext === ".flac" && !!plMedia.canPlayType("audio/x-flac")));
+const plOk = t => plCan(t) || !!(t && t.convertible);      // FFmpeg can make a copy the browser plays
 const plFiles = {};         // cd id -> last listing, so redrawing the CD page doesn't flicker
 const plCover = cd => cd && cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 
@@ -67,12 +68,12 @@ function plRenderFiles(box, cd, res) {
   let folder = null;
   box.innerHTML = `
     <div class="pl-resume">
-      <button class="btn primary" data-play="${last ? last.i : res.tracks.findIndex(plCan)}" data-resume="1">
+      <button class="btn primary" data-play="${last ? last.i : res.tracks.findIndex(plOk)}" data-resume="1">
         ▶ ${last ? `Resume ${esc(titles[last.i])} at ${plFmt(last.position)}` : "Play from the start"}</button>
       <span class="muted">${res.tracks.length} file${res.tracks.length === 1 ? "" : "s"}</span>
     </div>
     <ol class="pl-list">${res.tracks.map((t, n) => {
-      const pos = res.positions[t.rel], ok = plCan(t);
+      const pos = res.positions[t.rel], ok = plOk(t);
       const dur = t.duration || (pos && pos.duration);
       const pct = pos && dur ? Math.min(100, 100 * pos.position / dur) : 0;
       const head = t.folder !== folder ? (folder = t.folder, t.folder ? `<li class="pl-folder">📁 ${esc(t.folder)}</li>` : "") : "";
@@ -80,7 +81,8 @@ function plRenderFiles(box, cd, res) {
         <button class="pl-go" data-play="${n}" ${ok ? "" : "disabled"} aria-label="Play ${esc(titles[n])}">${playing && pl.i === n && !plMedia.paused ? "❚❚" : "▶"}</button>
         <span class="pl-name"><span class="nm">${esc(titles[n])}</span>
           ${titles[n] !== t.name.replace(/\.[^.]+$/, "") ? `<small>${esc(t.name)}</small>` : ""}
-          ${ok ? "" : `<small class="bad">${esc(t.ext.slice(1).toUpperCase())} can't play in this browser</small>`}</span>
+          ${plCan(t) ? "" : ok ? `<small>${esc(t.ext.slice(1).toUpperCase())}: converted with FFmpeg when played</small>`
+            : `<small class="bad">${esc(t.ext.slice(1).toUpperCase())} can't play in this browser${t.video ? "" : " — install FFmpeg under Add CD → Sources to play it"}</small>`}</span>
         ${t.subs.length ? `<span class="pl-cc" title="${esc(t.subs.map(s => s.name).join("\n"))}">CC${t.subs.some(s => s.lang) ? " " + esc([...new Set(t.subs.map(s => s.lang).filter(Boolean))].join("/")) : ""}</span>` : "<span></span>"}
         ${t.video ? `<span class="pl-cc">VIDEO</span>` : "<span></span>"}
         <span class="pl-dur">${pos && pos.position > 1 && pct < 99 ? `${plFmt(pos.position)} / ` : ""}${dur ? plFmt(dur) : ""}</span>
@@ -92,13 +94,13 @@ function plResumePoint(tracks, positions) {
   let best = null;
   tracks.forEach((t, i) => {
     const p = positions[t.rel];
-    if (!p || !plCan(t)) return;
+    if (!p || !plOk(t)) return;
     if (!best || (p.updated_at || "") > (best.updated_at || "")) best = { i, ...p };
   });
   if (!best) return null;
   const t = tracks[best.i], dur = t.duration || best.duration;
   if (dur && best.position >= dur - PL_DONE_MARGIN) {       // finished that one: offer the next
-    const next = tracks.findIndex((x, n) => n > best.i && plCan(x));
+    const next = tracks.findIndex((x, n) => n > best.i && plOk(x));
     return next >= 0 ? { i: next, position: (positions[tracks[next].rel] || {}).position || 0 } : null;
   }
   return best.position > 1 ? best : null;
@@ -124,10 +126,11 @@ function plOpen(cd, data, n) {
 async function plLoad(n, resume) {
   const t = pl.tracks[n];
   if (!t) return;
-  if (!plCan(t)) { toast(`${t.name} can't play in this browser.`, true); return; }
+  if (!plOk(t)) { toast(`${t.name} can't play in this browser.`, true); return; }
   plSave(true);
   pl.i = n; pl.cues = []; pl.cues2 = []; pl.cue = pl.cue2 = -1;
-  plMedia.src = `/api/cds/${pl.cd.id}/files/${n}`;
+  plMedia.src = `/api/cds/${pl.cd.id}/files/${n}${plCan(t) ? "" : "?convert=1"}`;
+  if (!plCan(t)) toast(`Converting ${t.name} with FFmpeg — the first play of a file takes a moment.`);
   const p = pl.positions[t.rel];
   const dur = t.duration || (p && p.duration);
   const start = resume !== false && p && p.position > 1 && !(dur && p.position >= dur - PL_DONE_MARGIN) ? p.position : 0;
@@ -164,7 +167,7 @@ function plPickSubs(subs) {
 }
 function plToggle() { if (!pl.cd) return; plMedia.paused ? plMedia.play().catch(() => {}) : plMedia.pause(); }
 function plStep(d) {
-  for (let n = pl.i + d; n >= 0 && n < pl.tracks.length; n += d) if (plCan(pl.tracks[n])) return plLoad(n, false);
+  for (let n = pl.i + d; n >= 0 && n < pl.tracks.length; n += d) if (plOk(pl.tracks[n])) return plLoad(n, false);
 }
 function plClose() {
   plSave(true);

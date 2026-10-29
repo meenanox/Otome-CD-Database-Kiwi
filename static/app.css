@@ -411,6 +411,8 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 
 .src-table { width: 100%; border-collapse: collapse; }
 .src-table td, .src-table th { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tools-h { margin: 22px 0 0; font: 700 17px var(--serif); }
+.src-table td small { overflow-wrap: anywhere; }
 .src-table th { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
 .pill.ready { background: var(--green-soft); color: var(--green); }

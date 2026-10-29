@@ -7,7 +7,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -c "import requests, bs4" >nul 2>nul
+python -c "import requests, bs4, mutagen" >nul 2>nul
 if errorlevel 1 (
   echo Installing requirements...
   python -m pip install -r requirements.txt

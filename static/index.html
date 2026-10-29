@@ -106,6 +106,7 @@
     <nav class="tabs">
       <button data-tab="series" class="on">By series</button>
       <button data-tab="link">From a link</button>
+      <button data-tab="scan">Scan folder</button>
       <button data-tab="manual">Manual entry</button>
       <button data-tab="sources">Sources</button>
     </nav>
@@ -125,6 +126,15 @@
         </form>
         <p class="hint">A release page (rukoji.com/posts/…, team-e.co.jp/kdsd-00881/, otomex.net/cd/1050) imports one CD; a series page (rukoji.com/tag/…, team-e.co.jp/titlelist/…, otomex.net/cd/series/…) imports the whole series. otomex links are read from the Wayback Machine; archive links work too.</p>
         <div id="linkOut"></div>
+      </div>
+      <div data-pane="scan" hidden>
+        <form id="scanForm" class="searchbar">
+          <button class="btn" type="button" id="scanPick">Browse…</button>
+          <input id="scanPath" type="text" placeholder="Folder to scan, e.g. E:\AUDIO-CD\Drama CDs" autocomplete="off" required>
+          <button class="btn primary" type="submit">Scan</button>
+        </form>
+        <p class="hint">Reads the folder and every folder inside it, and matches each release with your library and the local catalogs. Nothing is imported, copied or changed on disk. A folder named after a series (e.g. <i>PRINCE OF BRIDE</i>) means everything inside it belongs to that series. Everything you add from a scan is marked <b>owned</b> and linked to its folder.</p>
+        <div id="scanOut"></div>
       </div>
       <div data-pane="manual" hidden>
         <form id="manualForm" class="mform"></form>

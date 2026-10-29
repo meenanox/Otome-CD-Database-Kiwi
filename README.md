@@ -22,6 +22,7 @@ Options: `python app.py --port 8770 --no-browser`
 | --- | --- |
 | **By series** | Search a series name across all sources (or pick one), choose the series, and see every release. Each one is compared with your library first. |
 | **From a link** | Paste a release link (rukoji `/posts/...`, TEAM `team-e.co.jp/kdsd-00881/`) for one CD, or a series link (rukoji `/tag/...`, TEAM `/titlelist/...`) for the whole series. |
+| **Scan folder** | Point it at a folder of rips on your PC. Every release inside is matched with your library and the local catalogs, and what you add is marked **owned** and linked to its folder. Files are only read, never imported or changed. |
 | **Manual entry** | Type a CD in by hand (cover upload or URL, voice actors, tracklist). |
 | **Sources** | Which repositories are connected, and **Import whole archive** for otomex.net. |
 
@@ -34,6 +35,54 @@ Every release in a preview gets a status:
   source fields only; **owned, formats, rating and notes are never overwritten.**
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
+
+## Scan folder to add
+
+**+ Add CD → Scan folder**, then **Browse…** (or paste a path) and **Scan**. Nothing
+on disk is copied, moved or changed.
+
+How the folder tree is read:
+
+```
+Corpse Hearts\                     series folder: its name picks the series
+  AUDIO\                           generic names (AUDIO, MP3, FLAC…) are skipped
+    1stNight NIGHT PRINCE リジィ\   release: a folder with audio in it
+      Sample Voice\                extras inside a release stay part of it
+    特典CD「…」.wav                  a loose file is a release of its own
+  Covers\vol1.jpg                  volN.jpg anywhere in the series folder = that volume's cover
+BRIDE of PRINCE\Vol.02\Disc 1\ Disc 2\   disc folders belong to their release
+```
+
+- **Series.** The nearest folder above a release whose name fits a series in your
+  library or a local catalog. It ignores symbols, a plural "s", list numbers
+  (`01 Criminale!`) and dates (`[2019.09.25] …`), and also finds a Japanese series
+  name inside a longer folder name (`1st Season 新撰組 黙秘録 勿忘草` → 勿忘草). It
+  looks up to two folders above the one you scanned, so scanning `Corpse Hearts\AUDIO`
+  still knows the series. Each folder has a series dropdown if the guess is wrong.
+- **Releases** are then matched inside that series only, by:
+  - volume (`Vol.2`, `2nd Night`, `第二巻`, `#02`, `Ch.1`, `Vol.Ⅲ`)
+  - character or voice actor name (`リジィ`, `CV.木村良平`)
+  - catalogue number (`KDSD-00881`)
+  - title, from the folder name or the album tag
+
+  A sub-series folder (`Dance with Devils -Charming Book-`, `MOTTO LIP ON MY PRINCE`,
+  `Criminale! F`) has to match the CD's title too. Without a series folder, a release is
+  looked up by catalogue number and title across everything.
+- **Statuses:**
+  - **Add as owned** / **Mark owned:** sure matches, ticked.
+  - **Check match:** a likely CD that you confirm by ticking it, or with **Accept
+    suggestions** for the whole folder.
+  - **No match:** use **Search…** to look it up, or **➕ New entry from the files**,
+    for store bonuses no catalog lists.
+  - Bonus, PV, sample and song folders are only matched by title or catalogue number.
+- **Compare ▾** puts your files next to the matched CD: volume, catalogue no., track
+  count, length, release date, format, track titles and cover. Embedded tags need
+  `mutagen` (installed by run.bat). Without it the scan still works from folder and
+  file names.
+- **Adding** marks every CD **owned**, saves its folder (rescans show it as
+  **Linked**, and the CD gets a **📁 Open folder** button), and ticks **CD** for
+  lossless rips (WAV/FLAC) or **WEB RIP** for MP3/AAC. A missing cover comes from the
+  folder. Nothing is ever marked not-owned, even when a folder disappears.
 
 ## Browsing
 

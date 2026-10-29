@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS cds (
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
     translations    TEXT DEFAULT '{}',
+    local_path      TEXT,                   -- folder (or file) on this PC, from Scan folder to add
     source          TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
@@ -89,7 +90,8 @@ CREATE TABLE IF NOT EXISTS cd_tags (
 # Columns added after the first release; older databases get them on start-up.
 ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
                  ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
-                 ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"))
+                 ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
+                 ("cds", "local_path", "TEXT"))
 
 JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
 # Fields that come from an online source. User fields (owned, rating, notes,
@@ -317,7 +319,7 @@ def insert_cd(data):
     with _lock:
         con = db()
         fields = [f for f in EDITABLE_FIELDS if f in data]
-        extra = ["source", "source_id", "cover_path", "source_checked"]
+        extra = ["source", "source_id", "cover_path", "source_checked", "local_path"]
         fields += [f for f in extra if f in data]
         ts = now()
         cols = fields + ["added_at", "updated_at"]
@@ -332,7 +334,7 @@ def insert_cd(data):
 def update_cd(cd_id, data):
     with _lock:
         con = db()
-        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked")
+        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked", "local_path")
                   if f in data]
         if fields:
             sets = ", ".join(f"{f} = ?" for f in fields)
@@ -375,7 +377,7 @@ def merge_cds(keep_id, remove_ids, data):
         try:
             # first, so the kept CD can take over a removed copy's (source, source_id)
             con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
-            fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path") if f in data]
+            fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]
             fields = list(dict.fromkeys(fields))
             con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
                         [_encode(f, data[f]) for f in fields] + [now(), keep_id])

@@ -1,3 +1,4 @@
 requests>=2.28
 beautifulsoup4>=4.11
 Pillow>=9            # cover fingerprints for Scan for duplicates (optional)
+mutagen>=1.45        # reads audio tags for Scan folder to add (optional)

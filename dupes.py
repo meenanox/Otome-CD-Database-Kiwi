@@ -427,6 +427,7 @@ def merge(ids, keep_id=None, choices=None):
             notes.append(n)
     data["notes"] = "\n\n".join(notes)
     data["translations"] = next((cd["translations"] for cd in group if cd.get("translations")), {})
+    data["local_path"] = keep.get("local_path") or next((cd["local_path"] for cd in rest if cd.get("local_path")), None)
     if not keep.get("source"):
         donor = next((cd for cd in rest if cd.get("source")), None)
         if donor:   # the removed copy's source moves over, so a re-import still finds this CD

@@ -26,6 +26,7 @@ import cover_search
 import db
 import dupes
 import library
+import scanner
 import translate
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -96,7 +97,8 @@ class Handler(BaseHTTPRequestHandler):
             result = handler(path, q) if handler else None
             if result is None:
                 raise ApiError("Not found", 404)
-            self.send_json(result)
+            if result is not False:     # False: the handler already sent a file
+                self.send_json(result)
         except ApiError as e:
             self.send_json({"error": str(e)}, e.status)
         except SourceError as e:
@@ -145,6 +147,16 @@ class Handler(BaseHTTPRequestHandler):
             return db.stats()
         if path == "/api/duplicates":
             return {"groups": dupes.scan()}
+        m = re.fullmatch(r"/api/scan/(\w+)/cover/(\d+)", path)
+        if m:
+            try:
+                f = scanner.cover_file(m.group(1), m.group(2))
+            except (KeyError, IndexError):
+                f = None
+            if not f:
+                raise ApiError("No cover", 404)
+            self.send_file(f)
+            return False
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
         if path == "/api/translate/engines":
@@ -281,6 +293,37 @@ class Handler(BaseHTTPRequestHandler):
                                             owned=data.get("owned", False))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        if path == "/api/scan":
+            try:
+                return scanner.start_scan(data.get("path"))
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/scan/pick":
+            return {"path": scanner.pick_folder()}
+        if path == "/api/scan/cancel":
+            job = library.get_job(data.get("job_id") or "")
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        if path in ("/api/scan/series", "/api/scan/search", "/api/scan/add"):
+            try:
+                if path == "/api/scan/series":
+                    return scanner.set_series(data["scan_id"], data["group"], data.get("series"))
+                if path == "/api/scan/search":
+                    return scanner.search_item(data["scan_id"], data["item"], data.get("q") or "")
+                return scanner.start_add(data["scan_id"], data.get("picks") or [], bool(data.get("set_format", True)))
+            except KeyError as e:
+                raise ApiError(str(e).strip("'"), 410)
+        m = re.fullmatch(r"/api/cds/(\d+)/open-folder", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            if not cd or not cd.get("local_path"):
+                raise ApiError("This CD has no folder on this PC.")
+            try:
+                scanner.open_folder(cd["local_path"])
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            return {"ok": True}
         if path == "/api/duplicates/merge":
             try:
                 return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))

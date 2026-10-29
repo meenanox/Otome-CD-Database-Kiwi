@@ -256,6 +256,7 @@ function renderDetail() {
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
+      ${cd.local_path ? `<button class="btn ghost" data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
       <button class="btn ghost danger" data-act="delete">Delete</button>
     </div>
   </aside>
@@ -433,6 +434,10 @@ $("#detail").addEventListener("click", async e => {
       return;
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
     case "cover-find": return openCoverFind(current);
+    case "open-folder":
+      try { await api(`/api/cds/${current.id}/open-folder`, { method: "POST", body: {} }); }
+      catch (err) { toast(err.message, true); }
+      return;
     case "check": {
       const cd = current; closeDetail(); openAdd("link");
       $("#linkQ").value = cd.source_url;
@@ -774,6 +779,257 @@ async function runLink(url) {
   catch (err) { out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 }
 $("#linkForm").addEventListener("submit", e => { e.preventDefault(); runLink($("#linkQ").value.trim()); });
+
+// --- scan folder to add
+const SCAN_STATUS = { add: "Add as owned", mark_owned: "Mark owned", owned: "Already owned", linked: "Linked",
+  possible: "Check match", none: "No match", create: "New entry", skip: "Skipped" };
+const SCAN_FILTERS = [["all", "All"], ["todo", "Will be added"], ["possible", "Check match"], ["none", "No match"], ["done", "Owned / linked"]];
+const scan = { data: null, picks: {}, checked: new Set(), filter: "all", open: new Set(), job: null };
+const scanItem = id => scan.data.items[id];
+const scanCand = it => it.candidates.find(c => c.key === scan.picks[it.id]);
+function scanState(it) {
+  const k = scan.picks[it.id];
+  if (it.status === "linked" && (!k || k === it.pick)) return "linked";
+  if (!k) return it.status === "none" ? "none" : "skip";
+  if (k === "create") return "create";
+  const c = scanCand(it);
+  if (!c) return "none";
+  if (it.linked && c.existing_id === it.linked) return "linked";
+  // a suggestion stays "Check match" until it's ticked
+  if (it.status === "possible" && !scan.checked.has(it.id)) return "possible";
+  return c.existing_id ? (c.owned ? "owned" : "mark_owned") : "add";
+}
+function fmtSecs(s) {
+  if (!s) return "";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function scanFiles(it) {
+  const i = it.info;
+  return [it.kind === "archive" ? "packed archive" : `${i.tracks} track${i.tracks === 1 ? "" : "s"}`,
+    i.discs > 1 && `${i.discs} discs`, (i.formats || []).join("/"), fmtSecs(i.tags.duration),
+    i.subtitles && `${i.subtitles} subtitle file${i.subtitles === 1 ? "" : "s"}`, i.extra && "bonus / extra"].filter(Boolean).join(" · ");
+}
+function scanCompare(it, c) {
+  const i = it.info, t = i.tags || {};
+  const rows = [["Title", t.album || i.title, c ? (c.title_jp && c.title_jp !== c.title ? `${c.title} / ${c.title_jp}` : c.title) : "—"]];
+  rows.push(["Volume", i.volume ?? "—", (c && c.volume) ?? "—"]);
+  rows.push(["Catalogue no.", (i.catalog_nos || []).join(", ") || "—", (c && c.catalog_no) || "—"]);
+  const ct = c && (c.track_titles || []).length;
+  rows.push(["Tracks", it.kind === "archive" ? "packed" : i.tracks, ct ? ct : (c ? "no tracklist" : "—"), ct && it.kind !== "archive" && ct !== i.tracks]);
+  rows.push(["Length", fmtSecs(t.duration) || "—", (c && c.runtime) || "—"]);
+  rows.push(["Release", t.date || "—", c ? fmtDate(c.release_date) : "—"]);
+  rows.push(["Format", `${(i.formats || []).join("/") || "—"}${i.format ? ` → marked ${i.format}` : ""}`, c && (c.formats || []).length ? c.formats.join(", ") : "—"]);
+  if (c && (c.voice_actors || []).length) rows.push(["Cast", "", c.voice_actors.map(v => `${v.character ? v.character + " — " : ""}${v.name}`).join(", ")]);
+  if ((t.titles || []).length && ct) {
+    const diff = t.titles.map((x, n) => [x, c.track_titles[n]]).filter(([a, b]) => a && b && db_norm(a) !== db_norm(b)).length;
+    rows.push(["Track titles", `${t.titles.filter(Boolean).length} tagged`, diff ? `${diff} differ` : "match", !!diff]);
+  }
+  rows.push(["Cover", i.cover_file ? "image in folder" : "—", c && c.cover ? "yes" : "—"]);
+  return `<table class="scan-cmp"><tr><th></th><th>Your files</th><th>${c ? esc(c.kind === "library" ? "Your library" : sourceName(c.source)) : "Match"}</th></tr>${rows.map(([k, a, b, bad]) =>
+    `<tr class="${bad ? "bad" : ""}"><td>${esc(k)}</td><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>
+    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}</p>`;
+}
+const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
+
+function scanRowHTML(it) {
+  const st = scanState(it), c = scanCand(it);
+  // your own folder's cover first, then the match's
+  const img = it.info.cover_file ? `/api/scan/${scan.data.scan_id}/cover/${it.id}`
+    : c && c.cover ? (c.cover.startsWith("/covers/") ? c.cover : safeUrl(c.cover)) : "";
+  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
+  return `<div class="rel scan-row ${["owned", "linked"].includes(st) ? "dim" : ""}" data-id="${it.id}">
+    <input type="checkbox" data-scan="${it.id}" ${scan.checked.has(it.id) ? "checked" : ""} ${["owned", "linked"].includes(st) || (!scan.picks[it.id]) ? "disabled" : ""} aria-label="Add ${esc(it.name)}">
+    ${img ? `<img loading="lazy" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
+    <div class="scan-main">
+      <div class="t">${esc(c ? c.title : it.name)}</div>
+      <div class="m"><span class="path" title="${esc(it.path)}">📁 ${esc(it.rel)}</span> · ${esc(scanFiles(it))}</div>
+      <div class="scan-pick">
+        <select data-pick="${it.id}" aria-label="Match for ${esc(it.name)}">
+          <option value="">${it.candidates.length ? "— Skip —" : "— No match found —"}</option>${opts}
+          <option value="create" ${scan.picks[it.id] === "create" ? "selected" : ""}>➕ New entry from the files</option>
+        </select>
+        <button class="link-btn" data-cmp="${it.id}">Compare ${scan.open.has(it.id) ? "▴" : "▾"}</button>
+        ${st === "none" || st === "possible" ? `<button class="link-btn" data-find="${it.id}">Search…</button>` : ""}
+      </div>
+      ${scan.open.has(it.id) ? `<div class="diff scan-diff">${scanCompare(it, c)}</div>` : ""}
+    </div>
+    <span class="st scan-${st}">${SCAN_STATUS[st]}</span>
+  </div>`;
+}
+function scanVisible(it) {
+  const st = scanState(it);
+  switch (scan.filter) {
+    case "todo": return scan.checked.has(it.id);
+    case "possible": return st === "possible";
+    case "none": return st === "none" || st === "create" || st === "skip";
+    case "done": return st === "owned" || st === "linked";
+    default: return true;
+  }
+}
+function renderScan() {
+  const out = $("#scanOut"), d = scan.data;
+  const n = scan.checked.size;
+  const groups = d.groups.map(g => {
+    const items = g.items.map(scanItem).filter(scanVisible);
+    if (!items.length) return "";
+    const cur = g.matched && g.matched[0] ? `${g.matched[0].source}:${g.matched[0].id}` : "";
+    const sopts = (g.options || []).map(h => `<option value="${esc(h.source + ":" + h.id)}" ${h.source + ":" + h.id === cur ? "selected" : ""}>${esc(h.name)} — ${esc(h.source_name)} (${h.count})</option>`).join("");
+    const unsure = items.filter(it => scanState(it) === "possible").length;
+    return `<section class="scan-group" data-group="${esc(g.key)}">
+      <h4><span class="gf">📁 ${esc(g.folder)}</span>
+        ${(g.options || []).length ? `<select data-series aria-label="Series for ${esc(g.folder)}"><option value="">No series</option>${sopts}</select>`
+          : `<span class="muted">no series found</span>`}
+        ${unsure ? `<button class="link-btn" data-accept>Accept ${unsure} suggestion${unsure === 1 ? "" : "s"}</button>` : ""}</h4>
+      <div class="rel-list">${items.map(scanRowHTML).join("")}</div></section>`;
+  }).join("");
+  out.innerHTML = `
+    <div class="banner"><span class="ico">📂</span>
+      <span class="what">${esc(d.root)}<span class="found">${d.items.length} release${d.items.length === 1 ? "" : "s"} found</span></span>
+      <button class="btn primary go" data-act="scan-add" ${n ? "" : "disabled"}>${n ? `Add ${n} as owned` : "Nothing to add"}</button></div>
+    <p class="hint scan-sum" style="margin:-4px 4px 10px">${esc(scanSummary())}</p>
+    ${!d.mutagen ? `<p class="hint">Tip: install <b>mutagen</b> (<code>pip install mutagen</code>) to compare embedded tags and track lengths too.</p>` : ""}
+    <div class="opts">
+      <label><input type="checkbox" data-opt="scanfmt" ${store.get("otome.scanFormat", true) ? "checked" : ""}> Set CD / WEB RIP from the audio format (lossless = CD)</label>
+      <span class="seg scan-filter">${SCAN_FILTERS.map(([k, l]) => `<button data-filter-scan="${k}" class="${scan.filter === k ? "on" : ""}">${l}</button>`).join("")}</span>
+    </div>
+    <div class="progress" hidden><div></div></div>
+    ${groups || `<p class="hint">Nothing to show here.</p>`}`;
+}
+function scanDefaults() {
+  scan.picks = {}; scan.checked = new Set(); scan.open = new Set();
+  for (const it of scan.data.items) {
+    scan.picks[it.id] = it.pick || (it.status === "possible" && it.candidates[0] ? it.candidates[0].key : "");
+    if (it.status === "add" || it.status === "mark_owned") scan.checked.add(it.id);
+  }
+}
+async function runScan(path) {
+  const out = $("#scanOut");
+  out.innerHTML = `<div class="loading"><span class="scan-msg">Starting…</span> <button class="link-btn" data-act="scan-cancel">Stop</button></div>`;
+  try {
+    let job = await api("/api/scan", { method: "POST", body: { path } });
+    scan.job = job.id;
+    while (job.state === "running") {
+      const msg = $(".scan-msg", out);
+      if (msg) msg.textContent = job.total ? `${job.phase} ${job.done} / ${job.total}${job.current ? " — " + job.current : ""}` : `${job.phase} ${job.current || ""}`;
+      await new Promise(r => setTimeout(r, 400));
+      job = await api(`/api/jobs/${job.id}`);
+    }
+    scan.job = null;
+    if (job.state === "error") throw new Error(job.error || "The scan failed.");
+    if (!job.result) { out.innerHTML = `<p class="hint">Scan stopped.</p>`; return; }
+    scan.data = job.result; scan.filter = "all";
+    store.set("otome.scanPath", path);
+    scanDefaults();
+    renderScan();
+  } catch (err) { scan.job = null; out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+$("#scanForm").addEventListener("submit", e => { e.preventDefault(); runScan($("#scanPath").value.trim()); });
+$("#scanPick").addEventListener("click", async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try { const r = await api("/api/scan/pick", { method: "POST", body: {}, timeout: 610000 }); if (r.path) $("#scanPath").value = r.path; }
+  catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; }
+});
+$("#scanPath").value = store.get("otome.scanPath", "");
+function scanSummary() {
+  const counts = {};
+  for (const it of scan.data.items) { const s = scanState(it); counts[s] = (counts[s] || 0) + 1; }
+  return ["add", "mark_owned", "create", "possible", "none", "skip", "owned", "linked"].filter(s => counts[s])
+    .map(s => `${counts[s]} ${SCAN_STATUS[s].toLowerCase()}`).join(" · ");
+}
+function redrawScanRow(id) {
+  const row = $(`#scanOut .scan-row[data-id="${id}"]`);
+  if (row) row.outerHTML = scanRowHTML(scanItem(id));
+  const btn = $("#scanOut [data-act=scan-add]"), n = scan.checked.size;
+  if (btn) { btn.disabled = !n; btn.textContent = n ? `Add ${n} as owned` : "Nothing to add"; }
+  const sum = $("#scanOut .scan-sum");
+  if (sum) sum.textContent = scanSummary();
+}
+$("#scanOut").addEventListener("change", async e => {
+  const t = e.target;
+  if (t.dataset.scan !== undefined) { const id = +t.dataset.scan; t.checked ? scan.checked.add(id) : scan.checked.delete(id); return redrawScanRow(id); }
+  if (t.dataset.pick !== undefined) {
+    const id = +t.dataset.pick;
+    scan.picks[id] = t.value;
+    const st = scanState(scanItem(id));
+    if (t.value && !["owned", "linked"].includes(st)) scan.checked.add(id); else scan.checked.delete(id);
+    return redrawScanRow(id);
+  }
+  if (t.dataset.opt === "scanfmt") return store.set("otome.scanFormat", t.checked);
+  if (t.dataset.series !== undefined) {
+    const g = t.closest("[data-group]").dataset.group;
+    t.disabled = true;
+    try {
+      const keep = { picks: scan.picks, checked: scan.checked };
+      scan.data = await api("/api/scan/series", { method: "POST", body: { scan_id: scan.data.scan_id, group: g, series: t.value || null } });
+      scanDefaults();
+      // only the re-matched folder gets new defaults; choices elsewhere stay
+      const ids = new Set(scan.data.groups.find(x => x.key === g).items);
+      for (const id of Object.keys(keep.picks).map(Number)) if (!ids.has(id)) {
+        scan.picks[id] = keep.picks[id];
+        keep.checked.has(id) ? scan.checked.add(id) : scan.checked.delete(id);
+      }
+      renderScan();
+    } catch (err) { toast(err.message, true); t.disabled = false; }
+  }
+});
+$("#scanOut").addEventListener("click", async e => {
+  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-act]");
+  if (!t) return;
+  if (t.dataset.act === "scan-cancel") { if (scan.job) await api("/api/scan/cancel", { method: "POST", body: { job_id: scan.job } }); return; }
+  if (t.dataset.cmp) { const id = +t.dataset.cmp; scan.open.has(id) ? scan.open.delete(id) : scan.open.add(id); return redrawScanRow(id); }
+  if (t.dataset.filterScan) { scan.filter = t.dataset.filterScan; return renderScan(); }
+  if (t.dataset.accept !== undefined) {
+    const g = scan.data.groups.find(x => x.key === t.closest("[data-group]").dataset.group);
+    for (const id of g.items) {
+      const it = scanItem(id);
+      if (scanState(it) === "possible" && scan.picks[id]) scan.checked.add(id);
+    }
+    return renderScan();
+  }
+  if (t.dataset.find) {
+    const id = +t.dataset.find, it = scanItem(id);
+    const q = prompt("Search the catalogs for (title, series or catalogue no.):", it.info.tags.album || it.info.title);
+    if (!q) return;
+    try {
+      const r = await api("/api/scan/search", { method: "POST", body: { scan_id: scan.data.scan_id, item: id, q } });
+      if (!r.candidates.length) return toast("Nothing found — try fewer words or the Japanese title.", true);
+      const have = new Set(it.candidates.map(c => c.key));
+      it.candidates = [...r.candidates.filter(c => !have.has(c.key)), ...it.candidates];
+      scan.picks[id] = r.candidates[0].key;
+      scan.checked.add(id);
+      redrawScanRow(id);
+      toast(`${r.candidates.length} found — the best one is picked; check it with Compare.`);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  if (t.dataset.act === "scan-add" && !t.disabled) {
+    const picks = [...scan.checked].filter(id => scan.picks[id]).map(id => ({ id, key: scan.picks[id] }));
+    t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
+    const bar = $("#scanOut .progress"); bar.hidden = false;
+    try {
+      let job = await api("/api/scan/add", { method: "POST", body: { scan_id: scan.data.scan_id, picks, set_format: $("[data-opt=scanfmt]").checked } });
+      while (job.state === "running") {
+        bar.firstElementChild.style.width = `${Math.round(100 * job.done / Math.max(job.total, 1))}%`;
+        await new Promise(r => setTimeout(r, 400));
+        job = await api(`/api/jobs/${job.id}`);
+      }
+      bar.firstElementChild.style.width = "100%";
+      const cnt = a => job.results.filter(r => r.action === a).length;
+      const errs = job.results.filter(r => r.action === "error");
+      toast([cnt("added") && `Added ${cnt("added")}`, cnt("marked") && `marked ${cnt("marked")} owned`, errs.length && `${errs.length} failed`]
+        .filter(Boolean).join(" · ") || "Done", !!errs.length);
+      if (errs.length) console.warn("Scan add errors", errs);
+      for (const p of picks) {     // these are now in the library and linked to their folder
+        const r = job.results[picks.indexOf(p)];
+        if (r && r.action !== "error") { const it = scanItem(p.id); it.linked = r.id; it.status = "linked"; scan.picks[p.id] = ""; scan.checked.delete(p.id); }
+      }
+      await load();
+      renderScan();
+    } catch (err) { toast(err.message, true); renderScan(); }
+  }
+});
 
 // --- preview + import
 const STATUS = { new: "New", in_library: "In library", changed: "Updates available" };

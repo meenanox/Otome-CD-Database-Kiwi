@@ -26,6 +26,7 @@ import cover_search
 import db
 import dupes
 import library
+import metadata
 import player
 import scanner
 import optional_tools as tools
@@ -382,6 +383,21 @@ class Handler(BaseHTTPRequestHandler):
             if job:
                 job["cancel"] = True
             return {"ok": True}
+        if path == "/api/metadata/search":
+            if not data.get("ids"):
+                raise ApiError("Select at least one CD.")
+            return metadata.start_search(data["ids"], online=bool(data.get("online", True)))
+        if path == "/api/metadata/cancel":
+            job = library.get_job(data.get("job_id") or "")
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        if path == "/api/metadata/apply":
+            try:
+                return metadata.start_apply(data.get("job_id"), data.get("choices") or [],
+                                            merge_same=bool(data.get("merge_same", True)))
+            except KeyError as e:
+                raise ApiError(str(e).strip("'"), 410)
         if path in ("/api/scan/series", "/api/scan/search", "/api/scan/add"):
             try:
                 if path == "/api/scan/series":

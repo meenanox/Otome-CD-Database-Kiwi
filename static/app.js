@@ -1222,6 +1222,7 @@ $("#list").addEventListener("keydown", e => {
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("#delOv").hidden) closeDel();
+  else if (!$("#metaOv").hidden) closeMeta();
   else if (!$("#coverOv").hidden) closeCoverFind();
   else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
   else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
@@ -1243,6 +1244,12 @@ $("#selBar").addEventListener("click", e => {
   const act = e.target.closest("[data-sel]")?.dataset.sel;
   if (act === "clear") clearSel();
   if (act === "all") { state.cds.filter(matches).forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar(); }
+  if (act === "unmatched") {
+    const um = state.cds.filter(c => matches(c) && isUnmatched(c));
+    um.forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar();
+    if (!um.length) toast("Every CD shown is already linked to a source.");
+  }
+  if (act === "meta") openMeta([...state.sel]);
   if (act === "edit") openBulk();
   if (act === "delete") openDel();
 });
@@ -1281,6 +1288,189 @@ $("#delOv").addEventListener("click", async e => {
   btn.disabled = false; btn.textContent = "Yes";
   closeDel(); renderSelBar(); renderHead(); renderFacets(); renderList();
 });
+
+// ------------------------------------------------------------ search for metadata (selected CDs)
+// "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
+const isUnmatched = cd => !cd.source || cd.source === "myimport";
+// fields: per "cdId:candidate" the fields where the found version replaces the CD's own (default: keep the CD's)
+const meta = { ids: [], job: null, timer: null, choice: {}, ticked: new Set(), applying: false, online: true, fields: {}, open: new Set() };
+function openMeta(ids) {
+  Object.assign(meta, { ids, job: null, choice: {}, ticked: new Set(), applying: false, fields: {}, open: new Set() });
+  meta.online = store.get("otome.metaOnline", true);
+  const unmatched = state.cds.filter(c => ids.includes(c.id) && isUnmatched(c)).length;
+  $("#metaOut").innerHTML = `
+    <p>Look up <b>${ids.length} CD${ids.length === 1 ? "" : "s"}</b>${unmatched < ids.length ? ` (${unmatched} unmatched)` : ""} in the local catalogs${meta.online ? " and online sources" : ""},
+      the same way <i>Scan folder to add</i> matches folders: by catalogue no., title, series volume, character and voice actor.</p>
+    <p class="hint">Nothing changes until you review the matches and press Apply. Applying only fills fields that are empty — titles, notes,
+      ownership and anything you typed stay as they are.</p>
+    <div class="opts" style="margin-top:14px"><label><input type="checkbox" data-mopt="online" ${meta.online ? "checked" : ""}> Also search online sources (slower — about 3 s per CD)</label></div>
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-mact="start">Search</button></div>`;
+  $("#metaOv").hidden = false; document.body.style.overflow = "hidden";
+}
+function closeMeta() {
+  clearTimeout(meta.timer);
+  if (meta.job && meta.job.state === "running") api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }).catch(() => {});
+  $("#metaOv").hidden = true; document.body.style.overflow = "";
+}
+async function startMeta() {
+  busy($("#metaOut"), `Starting the search…`);
+  try {
+    meta.job = await api("/api/metadata/search", { method: "POST", body: { ids: meta.ids, online: meta.online } });
+    pollMeta();
+  } catch (err) { $("#metaOut").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+async function pollMeta() {
+  clearTimeout(meta.timer);
+  if (!meta.job || $("#metaOv").hidden) return;
+  try {
+    const job = await api(`/api/jobs/${meta.job.id}`);
+    for (const r of job.results) {     // tick the scanner's confident matches that add something, once
+      if (r.cd_id in meta.choice) continue;
+      meta.choice[r.cd_id] = 0;
+      const c = r.candidates[0];
+      if (c && c.sure && c.changes.length) meta.ticked.add(r.cd_id);
+    }
+    meta.job = job;
+    if (!meta.applying) renderMeta();
+    if (job.state === "running") meta.timer = setTimeout(pollMeta, 1000);
+  } catch (err) { toast(err.message, true); meta.timer = setTimeout(pollMeta, 4000); }
+}
+const metaPick = r => (r.candidates || [])[meta.choice[r.cd_id] || 0];
+const metaFields = r => meta.fields[`${r.cd_id}:${meta.choice[r.cd_id] || 0}`] || {};
+const replacing = r => Object.keys(metaFields(r)).filter(f => metaFields(r)[f] === "theirs");
+const fillable = r => !!(metaPick(r) && (metaPick(r).changes.length || replacing(r).length));
+function metaValueHTML(field, v) {
+  if (field === "cover") return `<img class="dup-cover" src="${esc(/^https?:/i.test(v) ? safeUrl(v) : `/covers/${encodeURIComponent(v)}`)}" alt="" onerror="this.style.visibility='hidden'">`;
+  return dupValueHTML(field, v);
+}
+function metaDiffHTML(r, c) {
+  const diffs = c.conflicts || [];
+  if (!diffs.length) return "";
+  const picks = metaFields(r), n = replacing(r).length;
+  return `<details class="m-diff" data-mopen="${r.cd_id}" ${meta.open.has(r.cd_id) ? "open" : ""}>
+    <summary>${diffs.length} field${diffs.length === 1 ? "" : "s"} differ${diffs.length === 1 ? "s" : ""} from yours${n ? ` · <b>${n} replaced</b>` : " · keeping yours"}</summary>
+    <div class="dup-conf">${diffs.map(d => {
+      const theirs = picks[d.field] === "theirs", name = `m${r.cd_id}-${d.field}`;
+      return `<fieldset><legend>${esc(d.label)}</legend>
+        <label class="dup-opt"><input type="radio" name="${name}" data-mfield="${esc(d.field)}" data-cd="${r.cd_id}" value="ours" ${theirs ? "" : "checked"} ${meta.applying ? "disabled" : ""}>
+          <span><small class="muted">Yours (keep)</small><br>${metaValueHTML(d.field, d.ours)}</span></label>
+        <label class="dup-opt"><input type="radio" name="${name}" data-mfield="${esc(d.field)}" data-cd="${r.cd_id}" value="theirs" ${theirs ? "checked" : ""} ${meta.applying ? "disabled" : ""}>
+          <span><small class="muted">Found on ${esc(c.source_name)}</small><br>${metaValueHTML(d.field, d.theirs)}</span></label></fieldset>`;
+    }).join("")}
+    ${diffs.length > 1 ? `<div class="m-diff-all"><button class="link-btn" data-mall="ours" data-cd="${r.cd_id}">Keep all mine</button>
+      <button class="link-btn" data-mall="theirs" data-cd="${r.cd_id}">Use all found</button></div>` : ""}</div></details>`;
+}
+function metaRowHTML(r) {
+  const cands = r.candidates || [], i = meta.choice[r.cd_id] || 0, c = cands[i];
+  const ours = `<div class="m-ours">${r.cover_path ? `<img src="/covers/${encodeURIComponent(r.cover_path)}" alt="">` : `<div class="noimg"></div>`}
+    <div><div class="t">${esc(r.title)}</div>${r.title_jp && r.title_jp !== r.title ? `<div class="m">${esc(r.title_jp)}</div>` : ""}</div></div>`;
+  if (!c) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">${r.error ? `<span class="err-inline">${esc(r.error)}</span>` : "No match found"}</div></div>`;
+  const nothing = !c.changes.length && !(c.conflicts || []).length, rep = replacing(r);
+  const badge = c.sure ? `<span class="score sure">Match</span>` : `<span class="score maybe">Possible match</span>`;
+  return `<div class="mrow${nothing ? " dim" : ""}">
+    <input type="checkbox" data-mpick="${r.cd_id}" ${meta.ticked.has(r.cd_id) ? "checked" : ""} ${nothing || meta.applying ? "disabled" : ""} aria-label="Use this match for ${esc(r.title)}">
+    ${ours}
+    <div class="m-cand">
+      ${safeUrl(c.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(c.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
+      <div>
+        <div class="t">${esc(c.title)}${safeUrl(c.source_url) ? ` <a class="m-link" href="${esc(safeUrl(c.source_url))}" target="_blank" rel="noopener noreferrer" title="Open the source page">↗</a>` : ""}</div>
+        ${c.title_jp && c.title_jp !== c.title ? `<div class="m">${esc(c.title_jp)}</div>` : ""}
+        <div class="m">${esc([c.source_name, fmtDate(c.release_date), c.label, c.catalog_no].filter(Boolean).join(" · "))}${c.voice_actors.length ? ` · <span class="va">${esc(c.voice_actors.join(", "))}</span>` : ""}</div>
+        <div class="m">${badge} <span class="muted">${esc((c.why || []).join(", "))}</span></div>
+        <div class="m-fill">${nothing ? "Nothing new — this CD already has these details." : c.changes.length ? `Fills in: ${c.changes.map(esc).join(" · ")}` : "Nothing empty to fill."}</div>
+        ${rep.length ? `<div class="m-fill m-rep">Replaces: ${rep.map(f => esc((c.conflicts.find(d => d.field === f) || {}).label || f)).join(" · ")}</div>` : ""}
+        ${cands.length > 1 ? `<select data-malt="${r.cd_id}" ${meta.applying ? "disabled" : ""} aria-label="Other matches">${cands.map((x, n) =>
+          `<option value="${n}" ${n === i ? "selected" : ""}>${esc(x.title)} — ${esc(x.source_name)}${x.why && x.why.length ? ` (${esc(x.why.join(", "))})` : ""}</option>`).join("")}</select>` : ""}
+      </div>
+    </div>${metaDiffHTML(r, c)}</div>`;
+}
+function renderMeta() {
+  const job = meta.job, out = $("#metaOut");
+  if (!job) return;
+  const running = job.state === "running", res = job.results;
+  const pct = Math.round(100 * job.done / Math.max(job.total, 1));
+  const found = res.filter(r => r.candidates.length).length;
+  const n = meta.ticked.size, canFill = res.filter(fillable).length;
+  const notes = Object.values(job.notes || {});
+  // keep the reader's place while results stream in
+  const body = out.closest(".mbody"), top = body.scrollTop;
+  out.innerHTML = `
+    <div class="banner"><span class="ico">🔎</span>
+      <span class="what">${running ? (job.phase ? esc(job.phase) : `Searching ${Math.min(job.done + 1, job.total)} of ${job.total}…`) :
+        job.state === "cancelled" ? "Search stopped" : job.state === "error" ? "Search failed" : "Search finished"}<span class="found">${found} of ${res.length} with a match</span></span>
+      ${running ? `<button class="btn ghost" data-mact="stop">Stop</button>` : ""}
+      <button class="btn primary go" data-mact="apply" ${n && !meta.applying ? "" : "disabled"}>${meta.applying ? `<span class="spin"></span>` : n ? `Apply ${n}` : "Nothing ticked"}</button></div>
+    ${running ? `<div class="progress"><div style="width:${pct}%"></div></div>${job.current ? `<p class="hint" style="margin-top:-4px">Now: ${esc(job.current)}</p>` : ""}` : ""}
+    ${job.error ? `<div class="err">${esc(job.error)}</div>` : ""}
+    ${(job.sources || []).length ? `<p class="hint">Searched: ${esc(job.sources.join(", "))}.</p>` : ""}
+    ${notes.length ? `<p class="hint">⚠ ${esc(notes.join(" "))}</p>` : ""}
+    ${canFill ? `<div class="opts" style="margin-top:12px">
+      <label><input type="checkbox" data-mact="all" ${n === canFill ? "checked" : ""} ${meta.applying ? "disabled" : ""}> Tick every match that adds something (${canFill})</label>
+      <label title="When several sites list the same CD (same catalogue no., or same title and volume), the others fill whatever the picked one doesn't have"><input type="checkbox" data-mopt="merge" ${store.get("otome.metaMerge", true) ? "checked" : ""}> Also fill gaps from other sites' entries for the same CD</label></div>` : ""}
+    <div class="m-list">${res.map(metaRowHTML).join("")}</div>`;
+  body.scrollTop = top;
+}
+$("#metaOv").addEventListener("mousedown", e => { if (e.target.id === "metaOv") closeMeta(); });
+// remember which "fields differ" sections are open, since results re-render while the search runs
+$("#metaOv").addEventListener("toggle", e => {
+  const d = e.target.closest?.("[data-mopen]");
+  if (d) d.open ? meta.open.add(+d.dataset.mopen) : meta.open.delete(+d.dataset.mopen);
+}, true);
+$("#metaOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeMeta();
+  const all = e.target.closest("button[data-mall]");
+  if (all && !meta.applying) {
+    const id = +all.dataset.cd, r = meta.job.results.find(x => x.cd_id === id);
+    meta.fields[`${id}:${meta.choice[id] || 0}`] = Object.fromEntries(metaPick(r).conflicts.map(d => [d.field, all.dataset.mall]));
+    if (all.dataset.mall === "theirs") meta.ticked.add(id); else if (!fillable(r)) meta.ticked.delete(id);
+    return renderMeta();
+  }
+  const b = e.target.closest("button[data-mact]");
+  if (!b || b.disabled) return;
+  if (b.dataset.mact === "start") return startMeta();
+  if (b.dataset.mact === "stop") { await api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }); return; }
+  if (b.dataset.mact === "apply") return applyMeta();
+});
+$("#metaOv").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.mopt === "online") { meta.online = t.checked; store.set("otome.metaOnline", t.checked); return; }
+  if (t.dataset.mopt === "merge") { store.set("otome.metaMerge", t.checked); return; }
+  if (t.dataset.mfield) {
+    const id = +t.dataset.cd, r = meta.job.results.find(x => x.cd_id === id), key = `${id}:${meta.choice[id] || 0}`;
+    (meta.fields[key] ||= {})[t.dataset.mfield] = t.value;
+    if (t.value === "theirs") meta.ticked.add(id);
+    else if (!fillable(r)) meta.ticked.delete(id);
+  } else if (t.dataset.mpick) { const id = +t.dataset.mpick; t.checked ? meta.ticked.add(id) : meta.ticked.delete(id); }
+  else if (t.dataset.malt) {
+    const id = +t.dataset.malt;
+    meta.choice[id] = +t.value;
+    fillable(meta.job.results.find(r => r.cd_id === id)) ? meta.ticked.add(id) : meta.ticked.delete(id);
+  } else if (t.dataset.mact === "all") {
+    meta.ticked.clear();
+    if (t.checked) for (const r of meta.job.results) if (fillable(r)) meta.ticked.add(r.cd_id);
+  } else return;
+  renderMeta();
+});
+async function applyMeta() {
+  const choices = [...meta.ticked].map(id => ({ cd_id: id, index: meta.choice[id] || 0,
+    fields: meta.fields[`${id}:${meta.choice[id] || 0}`] || {} }));
+  if (!choices.length) return;
+  clearTimeout(meta.timer);
+  if (meta.job.state === "running") await api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }).catch(() => {});
+  meta.applying = true; renderMeta();
+  try {
+    let job = await api("/api/metadata/apply", { method: "POST", body: { job_id: meta.job.id, choices, merge_same: store.get("otome.metaMerge", true) } });
+    while (job.state === "running") { await new Promise(r => setTimeout(r, 500)); job = await api(`/api/jobs/${job.id}`); }
+    const count = a => job.results.filter(r => r.action === a).length;
+    const errs = job.results.filter(r => r.action === "error");
+    toast([count("updated") && `Filled in ${count("updated")} CD${count("updated") === 1 ? "" : "s"}`,
+      count("skipped") && `${count("skipped")} had nothing new`, errs.length && `${errs.length} failed`].filter(Boolean).join(" · ") || "Done", !!errs.length);
+    if (errs.length) console.warn("Metadata errors", errs);
+    meta.job = null;
+    closeMeta(); clearSel();
+    await load();
+  } catch (err) { toast(err.message, true); meta.applying = false; renderMeta(); }
+}
 
 const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
   ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],

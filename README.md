@@ -163,6 +163,32 @@ Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
   Jan, text-generation-webui or any OpenAI-compatible server. Start the
   server, pick a model from the list, press Translate.
 
+## Search for metadata (selected CDs)
+
+Shift+click a CD to start a selection, then **Select unmatched** adds every CD
+shown that isn't linked to a source yet: manual entries, rows from your import
+file and CDs made by *Scan folder to add*. **🔎 Search for metadata** looks each
+selected CD up in the local catalogs and, if ticked, every online source,
+and ranks the hits the way *Scan folder to add* ranks folders: catalogue no.,
+title, series volume, character and voice actor names. A sub-series in the
+title (Dance with Devils *-Charming Book-*) rules out the other sub-series.
+
+The review list shows the best match next to each CD, what it would fill in,
+and a menu with the other matches. **Match** rows that add something are ticked;
+**Possible match** rows aren't. Where your CD already has a value and the
+match has a different one (title, release date, label, tracklist, cast, cover…),
+**N fields differ** opens both versions side by side: yours is selected, so
+nothing you entered changes unless you pick the found version (or **Use all
+found**). Picking one ticks the row. **Apply** fills fields that are empty
+(notes, ownership and anything you didn't switch stay as they are), adds
+missing tags, Japanese VA names, characters and the cover, and links the CD to
+the matched entry. A CD with no source becomes that site's entry, so
+**Compare with source** works for it afterwards. With *Also fill gaps from other
+sites' entries for the same CD*, every site listing the same CD (same catalogue
+no., or same title and volume) fills what the picked one lacks: e.g. the
+catalogue no. from SKiT Dolce and the illustrator from otomex. Entries another
+library CD already uses are left out; use **Scan for duplicates** for those.
+
 ## Where data lives
 
 ```

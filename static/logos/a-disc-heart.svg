@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 180">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe6ea"/><stop offset=".5" stop-color="#f4a9bd"/><stop offset="1" stop-color="#c9b8f2"/></linearGradient></defs>
+<circle cx="90" cy="90" r="72" fill="url(#g)" stroke="#c04f6d" stroke-width="5"/>
+<circle cx="90" cy="90" r="50" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-dasharray="1 8" stroke-linecap="round"/>
+<circle cx="90" cy="90" r="26" fill="#fdfaf9" stroke="#c04f6d" stroke-width="4"/>
+<path d="M0 60 C-90 0 -60 -70 0 -35 C60 -70 90 0 0 60Z" transform="translate(90 91) scale(.28)" fill="#c04f6d"/>
+<path d="M40 62 A58 58 0 0 1 68 38" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".85"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(160 28)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(172 146) scale(.6)" fill="#9d6aa0"/>
+<text x="186" y="94" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="42" font-weight="800" fill="#c04f6d">乙女・マイCD</text>
+<text x="190" y="134" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="25" font-weight="700" fill="#6656b0" letter-spacing="2">乙女・MyCD</text>
+</svg>

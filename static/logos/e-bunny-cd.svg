@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe6ea"/><stop offset=".5" stop-color="#f4a9bd"/><stop offset="1" stop-color="#c9b8f2"/></linearGradient></defs>
+<path d="M105 100 C100 70 88 18 66 18 C46 18 40 60 52 100 C30 120 22 160 30 190 C38 222 75 232 105 232 C135 232 172 222 180 190 C188 160 180 120 158 100 C170 60 164 18 144 18 C122 18 110 70 105 100Z" fill="#fbf6ef" stroke="#8a4a52" stroke-width="5" stroke-linejoin="round"/>
+<ellipse cx="70" cy="62" rx="14" ry="33" transform="rotate(-10 70 62)" fill="#f7b9c4"/>
+<ellipse cx="140" cy="62" rx="14" ry="33" transform="rotate(10 140 62)" fill="#f7b9c4"/>
+<ellipse cx="78" cy="160" rx="8" ry="10" fill="#4a2a2a"/><ellipse cx="132" cy="160" rx="8" ry="10" fill="#4a2a2a"/>
+<circle cx="81" cy="156" r="3.2" fill="#fff"/><circle cx="135" cy="156" r="3.2" fill="#fff"/><circle cx="76" cy="164" r="1.6" fill="#fff"/><circle cx="130" cy="164" r="1.6" fill="#fff"/>
+<ellipse cx="58" cy="182" rx="14" ry="8" fill="#f79aa8"/><ellipse cx="152" cy="182" rx="14" ry="8" fill="#f79aa8"/>
+<ellipse cx="105" cy="172" rx="4.5" ry="3.5" fill="#8a4a52"/>
+<path d="M92 181 Q98 191 105 181 Q112 191 118 181" fill="none" stroke="#8a4a52" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(105 232) scale(.8) translate(-105 -232)">
+<g stroke="#8a4a52" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+<path d="M96 240 L64 284 L88 286 L108 246Z" fill="#c8405e"/><path d="M114 240 L146 284 L122 286 L102 246Z" fill="#c8405e"/>
+<path d="M105 232 C80 205 46 204 38 218 C32 234 38 254 50 260 C70 264 90 250 105 232Z" fill="#e0506e"/>
+<path d="M105 232 C130 205 164 204 172 218 C178 234 172 254 160 260 C140 264 120 250 105 232Z" fill="#e0506e"/>
+<path d="M60 222 Q54 236 60 250 M82 232 Q72 240 72 254 M150 222 Q156 236 150 250 M128 232 Q138 240 138 254" fill="none" stroke-width="2" opacity=".45"/>
+</g>
+<circle cx="105" cy="232" r="21" fill="url(#g)" stroke="#8a4a52" stroke-width="3.5"/>
+<circle cx="105" cy="232" r="14" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>
+<circle cx="105" cy="232" r="5.5" fill="#fdfaf9" stroke="#8a4a52" stroke-width="2.5"/>
+</g>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(222 70)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(490 230) scale(.6)" fill="#9d6aa0"/>
+<text x="228" y="150" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="44" font-weight="800" fill="#c04f6d">乙女・マイCD</text>
+<text x="232" y="194" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="26" font-weight="700" fill="#6656b0" letter-spacing="2">乙女・MyCD</text>
+</svg>

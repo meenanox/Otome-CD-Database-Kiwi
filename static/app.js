@@ -960,11 +960,15 @@ $("#scanOut").addEventListener("click", async e => {
     return renderScan();
   }
   if (t.dataset.find) {
+    if (t.disabled) return;
     const id = +t.dataset.find, it = scanItem(id);
-    const q = prompt("Search the catalogs for (title, series or catalogue no.):", it.info.tags.album || it.info.title);
+    const q = prompt("Search the catalogs and online sources for (title, series or catalogue no.):", it.info.tags.album || it.info.title);
     if (!q) return;
+    const label = t.textContent;
+    t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
     try {
-      const r = await api("/api/scan/search", { method: "POST", body: { scan_id: scan.data.scan_id, item: id, q } });
+      const r = await api("/api/scan/search", { method: "POST", body: { scan_id: scan.data.scan_id, item: id, q }, timeout: 60000 });
+      if (r.errors?.length) toast(`Some sources didn't answer: ${r.errors.join(" ")}`, true);
       if (!r.candidates.length) return toast("Nothing found — try fewer words or the Japanese title.", true);
       const have = new Set(it.candidates.map(c => c.key));
       it.candidates = [...r.candidates.filter(c => !have.has(c.key)), ...it.candidates];
@@ -973,6 +977,7 @@ $("#scanOut").addEventListener("click", async e => {
       redrawScanRow(id);
       toast(`${r.candidates.length} found — the best one is picked; check it with Compare.`);
     } catch (err) { toast(err.message, true); }
+    finally { t.disabled = false; t.textContent = label; }      // the row may have been redrawn already
     return;
   }
   if (t.dataset.act === "scan-add" && !t.disabled) {

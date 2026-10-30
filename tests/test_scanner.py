@@ -141,3 +141,33 @@ def test_add_marks_owned_and_links_the_folder(lib):
     again = _by_name(_scan(os.path.join(TREE, "Corpse Hearts")))       # a rescan knows both folders
     assert again["1stNight NIGHT PRINCE リジィ"]["status"] == "linked"
     assert again[bonus["name"]]["status"] == "linked"
+
+
+def test_typed_search_asks_online_sources(lib, monkeypatch):
+    class Fake:
+        status, supports, quick_search = "ready", ("search", "series"), True
+
+        def __init__(self, key, releases=(), series=(), fail=False):
+            self.key, self.name, self._rel, self._ser, self._fail = key, key.upper(), list(releases), list(series), fail
+
+        def search(self, query, releases=True):
+            if self._fail:
+                raise RuntimeError("offline")
+            return {"series": self._ser, "releases": self._rel}
+
+        def series_releases(self, sid):
+            return {}, [{"title": "Dance with Devils -Twin Lead- Vol.1 ローエン", "source": self.key, "source_id": "s1",
+                         "series": "Dance with Devils -Twin Lead-", "tracks": [], "voice_actors": []}]
+
+    shop = Fake("shop", releases=[{"title": "Dance with Devils -Twin Lead- Vol.2 シキ", "source": "shop",
+                                   "source_id": "r2", "tracks": [], "voice_actors": []}])
+    wiki = Fake("wiki", series=[{"id": "9", "name": "Dance with Devils -Twin Lead-"}, {"id": "8", "name": "Unrelated"}])
+    down = Fake("down", fail=True)
+    monkeypatch.setattr(scanner, "online_sources", lambda pool: [shop, wiki, down])
+    scan = _scan(os.path.join(TREE, "Dance with Devils"))
+    rem = _by_name(scan)["Vol.01 レム"]
+    r = scanner.search_item(scan["id"], rem["id"], "Dance with Devils -Twin Lead-")
+    keys = {c["key"] for c in r["candidates"]}
+    assert {"shop:r2", "wiki:s1"} <= keys
+    assert r["errors"] == ["DOWN: offline"]
+    assert scanner.search_item(scan["id"], rem["id"], "Dance with Devils -Twin Lead-", online=False)["errors"] == []

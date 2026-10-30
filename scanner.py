@@ -29,6 +29,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import db
 import library
@@ -409,6 +410,47 @@ class Pool:
         return out
 
 
+ONLINE_BUDGET = 25      # seconds a typed search waits for the online sources
+_online_pool = ThreadPoolExecutor(max_workers=8)
+
+
+def online_sources(pool):
+    """Connected sources that look things up on their website (local catalogs are already in the pool)."""
+    from importers import SOURCES
+    local = {src.key for src, _, _ in pool.sources}
+    return [s for s in SOURCES.values() if s.status == "ready" and "search" in s.supports
+            and s.key not in local and not getattr(s, "catalog_only", False)]
+
+
+def _online_search(src, query):
+    """Releases one site finds for a typed search; a site that only lists series gives its best series."""
+    res = src.search(query, src.quick_search)
+    recs = list(res.get("releases") or [])
+    if not recs and res.get("series") and "series" in src.supports:
+        k = skey(query)
+        fit = lambda s: max(key_score(k, skey(s.get("name"))), key_score(k, skey(s.get("name_jp"))))
+        best = max(res["series"], key=fit)
+        if fit(best):
+            recs = src.series_releases(best["id"])[1]
+    return recs
+
+
+def online_candidates(sources, query, budget=ONLINE_BUDGET):
+    """Ask every online source at once; returns (candidates, notes about sites that failed or were slow)."""
+    futures = {_online_pool.submit(_online_search, src, query): src for src in sources}
+    done, pending = wait(futures, timeout=budget)
+    out, notes = [], []
+    for fut, src in futures.items():
+        if fut in pending:
+            notes.append(f"{src.name} didn't answer within {budget} s.")
+            continue
+        try:
+            out += [catalog_candidate(r) for r in fut.result()]
+        except Exception as e:
+            notes.append(f"{src.name}: {e}")
+    return out, notes
+
+
 def _public(src, rec):
     for conv in ("_out", "_from_catalog"):
         if hasattr(src, conv):
@@ -785,19 +827,24 @@ def set_series(scan_id, group_key, choice):
     return public_scan(scan)
 
 
-def search_item(scan_id, item_id, query):
-    """Candidates for one release from a typed search (for "No match" items)."""
+def search_item(scan_id, item_id, query, online=True):
+    """Candidates for one release from a typed search (for "No match" items): local catalogs,
+    the library and, unless online=False, every online source too."""
     scan = get_scan(scan_id)
     it = scan["items"][int(item_id)]
     info = dict(it["info"], title=query, catalog_nos=CATNO.findall(unicodedata.normalize("NFKC", query).upper()),
                 tags=dict(it["info"]["tags"], album=None))
-    ranked, _ = match(info, scan["pool"].search_candidates(info, limit=30), None, in_series=False)
+    cands, notes = scan["pool"].search_candidates(info, limit=30), []
+    if online:
+        found, notes = online_candidates(online_sources(scan["pool"]), query)
+        cands += found
+    ranked, _ = match(info, cands, None, in_series=False)
     for pts, why, c in ranked[:15]:
         scan["records"][c["key"]] = c
     found = [dict(_client(c), score=pts, why=why) for pts, why, c in ranked[:15]]
     have = {c["key"] for c in it["candidates"]}
     it["candidates"] += [c for c in found if c["key"] not in have]
-    return {"item": it["id"], "candidates": found}
+    return {"item": it["id"], "candidates": found, "errors": notes}
 
 
 # ---------------------------------------------------------------- adding to the library

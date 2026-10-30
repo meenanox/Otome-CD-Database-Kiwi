@@ -171,3 +171,15 @@ def test_typed_search_asks_online_sources(lib, monkeypatch):
     assert {"shop:r2", "wiki:s1"} <= keys
     assert r["errors"] == ["DOWN: offline"]
     assert scanner.search_item(scan["id"], rem["id"], "Dance with Devils -Twin Lead-", online=False)["errors"] == []
+
+
+def test_pick_folder_keeps_japanese_folder_names(monkeypatch):
+    """The picker child prints the path; it must run in UTF-8 mode or kanji names come back empty on Windows."""
+    seen = {}
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        class R: stdout = "E:\AUDIO-CD\我が掌で眠れ\n"
+        return R()
+    monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+    assert scanner.pick_folder() == os.path.normpath("E:\AUDIO-CD\我が掌で眠れ")
+    assert seen["cmd"][1:3] == ["-X", "utf8"]

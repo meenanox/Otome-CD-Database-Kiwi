@@ -948,8 +948,9 @@ def pick_folder():
     code = ("import tkinter, tkinter.filedialog as f; r = tkinter.Tk(); r.withdraw(); r.attributes('-topmost', True);"
             "p = f.askdirectory(title='Scan folder to add'); print(p or '', end='')")
     try:
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
-                             timeout=600)
+        # -X utf8: the child's stdout otherwise uses the Windows code page and fails on Japanese folder names
+        out = subprocess.run([sys.executable, "-X", "utf8", "-c", code], capture_output=True, text=True,
+                             encoding="utf-8", timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return os.path.normpath(out.stdout.strip()) if out.stdout.strip() else None

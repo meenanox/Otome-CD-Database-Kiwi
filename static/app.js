@@ -593,11 +593,10 @@ function renderSourcesSelect() {
     ${state.sources.map(s => `<tr><td><a href="${esc(s.homepage)}" target="_blank" rel="noopener">${esc(s.name)}</a></td>
       <td><span class="pill ${s.status}">${s.status === "ready" ? "Connected" : "Planned"}</span></td>
       <td>${s.supports.map(x => ({ series: "Series", url: "Links", search: "Search", catalog: "Local catalog" }[x])).filter(Boolean).join(", ") || "—"}</td>
-      <td class="muted">${esc(s.description)}${s.supports.includes("crawl") ? `<br><button class="btn" style="margin-top:8px" data-crawl="${esc(s.key)}">Import whole archive…</button>` : ""}</td></tr>`).join("")}</tbody></table>
+      <td class="muted">${esc(s.description)}</td></tr>`).join("")}</tbody></table>
     <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
     <div id="catalogBox"></div>
     <div id="toolsBox"></div>
-    <div id="crawlBox"></div>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
 }
 
@@ -634,57 +633,7 @@ function busy(out, text) {
   }, 1000);
 }
 
-// --- whole-archive crawl
-let crawlTimer = null, crawlLastAdded = -1;
-function fmtDur(sec) {
-  if (!isFinite(sec) || sec <= 0) return "";
-  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
-function renderCrawl(job) {
-  const box = $("#crawlBox"), pill = $("#crawlPill");
-  if (!job) { if (box) box.innerHTML = ""; pill.hidden = true; return; }
-  const running = job.state === "running";
-  const pct = job.total ? Math.round(100 * job.done / job.total) : 0;
-  const c = job.counts || {};
-  const eta = running && job.done > 3 ? fmtDur((Date.now() / 1000 - job.started) / job.done * (job.total - job.done)) : "";
-  pill.hidden = !running;
-  pill.textContent = running ? `Archive import ${job.total ? `${job.done}/${job.total}` : "starting…"}` : "";
-  if (!box) return;
-  box.innerHTML = `<div class="crawl">
-    <div class="crawl-h"><b>${running ? "Importing the otomex.net archive" : job.state === "done" ? "Archive import finished" :
-      job.state === "cancelled" ? "Archive import stopped" : "Archive import failed"}</b>
-      ${running ? `<button class="btn ghost" data-crawl-cancel>Stop</button>` : ""}</div>
-    <p class="hint">${esc(job.phase || "")}${job.error ? ` — ${esc(job.error)}` : ""}</p>
-    <div class="progress"><div style="width:${pct}%"></div></div>
-    <p class="hint">${job.done} of ${job.total || "?"} checked · ${c.added || 0} added · ${c.updated || 0} merged into existing CDs${c.error ? ` · ${c.error} unavailable` : ""}${eta ? ` · about ${eta} left` : ""}</p>
-    ${job.current ? `<p class="hint">Now: ${esc(job.current)}</p>` : ""}
-    ${(job.errors || []).length && !running ? `<details class="hint"><summary>Pages that couldn't be read</summary>${job.errors.map(e => `<div>${esc(e)}</div>`).join("")}</details>` : ""}
-  </div>`;
-}
-async function pollCrawl() {
-  clearTimeout(crawlTimer);
-  try {
-    const { job } = await api("/api/crawl");
-    renderCrawl(job);
-    if (job && (job.counts?.added || 0) !== crawlLastAdded) {
-      if (crawlLastAdded >= 0 && ((job.counts.added - crawlLastAdded) >= 10 || job.state !== "running")) { crawlLastAdded = job.counts.added; load(); }
-      else if (crawlLastAdded < 0) crawlLastAdded = job.counts?.added || 0;
-    }
-    if (job && job.state === "running") crawlTimer = setTimeout(pollCrawl, 4000);
-    else if (job && crawlLastAdded >= 0) load();
-  } catch { crawlTimer = setTimeout(pollCrawl, 10000); }
-}
 $("#sourcesOut").addEventListener("click", async e => {
-  const b = e.target.closest("[data-crawl]");
-  if (b) {
-    if (!confirm("Import every otomex.net CD into your library?\n\n" +
-      "With the local catalog built this only downloads covers (minutes). Without it, every page is read from the Wayback Machine (hours). " +
-      "It runs in the background, and if it's stopped it picks up where it left off.\n\n" +
-      "CDs already in your library are matched and only get missing details filled in. New ones are added as not owned.")) return;
-    try { await api("/api/crawl", { method: "POST", body: { source: b.dataset.crawl } }); crawlLastAdded = 0; pollCrawl(); }
-    catch (err) { toast(err.message, true); }
-  }
   if (e.target.closest("[data-check]")) {
     const msg = $("#checkMsg");
     msg.textContent = "Checking each site…";
@@ -695,9 +644,7 @@ $("#sourcesOut").addEventListener("click", async e => {
     } catch (err) { msg.textContent = err.message; }
     return;
   }
-  if (e.target.closest("[data-crawl-cancel]")) { await api("/api/crawl/cancel", { method: "POST", body: {} }); setTimeout(pollCrawl, 500); }
 });
-$("#crawlPill").addEventListener("click", () => openAdd("sources"));
 
 // --- local catalogs (scraped once, searched offline)
 let catTimer = null;
@@ -1536,7 +1483,7 @@ state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCrawl(); pollCatalogs(); });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); });
 load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // shared with player.js

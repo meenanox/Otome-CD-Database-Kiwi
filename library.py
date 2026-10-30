@@ -390,60 +390,6 @@ def start_catalog_build(srcs, details=False, fresh=False):
     return job
 
 
-def active_crawl():
-    return next((j for j in _jobs.values() if j.get("kind") == "crawl" and j["state"] == "running"), None)
-
-
-def start_crawl(src):
-    """Import every archived CD of a source in the background (resumable: skips ones already imported)."""
-    if active_crawl():
-        return active_crawl()
-    job_id = uuid.uuid4().hex[:12]
-    job = {"id": job_id, "kind": "crawl", "source": src.key, "state": "running", "phase": "Reading the archive index…",
-           "total": 0, "done": 0, "current": None, "counts": {"added": 0, "updated": 0, "skipped": 0, "error": 0},
-           "errors": [], "results": [], "cancel": False, "started": time.time()}
-    _jobs[job_id] = job
-
-    def run():
-        try:
-            ids = src.archived_ids()
-            have = {r[0] for r in db.db().execute("SELECT source_id FROM cds WHERE source = ?", (src.key,))}
-            # CDs merged into an entry from another source keep the otomex page as a link
-            for (links,) in db.db().execute("SELECT links FROM cds WHERE links LIKE '%otomex.net/cd/%'"):
-                have.update(re.findall(r"otomex\.net/cd/(\d+)", links))
-            todo = [i for i in ids if str(i) not in have]
-            src.stop_check = lambda: job["cancel"]
-            job.update(total=len(todo), phase=f"{len(ids)} CDs archived, {len(ids) - len(todo)} already imported")
-            for cd_id in todo:
-                if job["cancel"]:
-                    job["state"] = "cancelled"
-                    return
-                job["current"] = f"otomex #{cd_id}"
-                try:
-                    rec = src.fetch_cd(cd_id, delay=src.crawl_delay, patient=True)
-                    job["current"] = rec["title"]
-                    action, _ = save_record(rec, update_existing=True)
-                    job["counts"][action] += 1
-                    console(f"[crawl   ] {job['done'] + 1}/{job['total']}  {action}: 「{rec['title']}」 (otomex #{cd_id})")
-                except KeyboardInterrupt:
-                    job["state"] = "cancelled"
-                    return
-                except Exception as e:  # keep crawling
-                    job["counts"]["error"] += 1
-                    console(f"[crawl   ] {job['done'] + 1}/{job['total']}  ERROR otomex #{cd_id}: {e}")
-                    job["errors"] = (job["errors"] + [f"#{cd_id}: {e}"])[-20:]
-                job["done"] += 1
-            job["state"] = "done"
-        except Exception as e:
-            job.update(state="error", error=str(e))
-        finally:
-            job["current"] = None
-            src.__dict__.pop("stop_check", None)    # searches and previews must not see this job's Stop
-
-    threading.Thread(target=run, daemon=True).start()
-    return job
-
-
 def manual_record(payload):
     """Normalise the manual-entry form into a record."""
     rec = {k: payload.get(k) for k in db.EDITABLE_FIELDS if k in payload}

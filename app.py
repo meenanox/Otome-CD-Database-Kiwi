@@ -310,9 +310,6 @@ class Handler(BaseHTTPRequestHandler):
             job = library.active_catalog_job() or next(
                 (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
             return {"catalogs": out, "job": job}
-        if path == "/api/crawl":
-            return {"job": library.active_crawl() or next(
-                (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "crawl"), None)}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = library.get_job(m.group(1))
@@ -348,16 +345,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/catalog/cancel":
             job = library.active_catalog_job()
-            if job:
-                job["cancel"] = True
-            return {"ok": True}
-        if path == "/api/crawl":
-            src = get_source(data.get("source") or "otomex")
-            if "crawl" not in src.supports:
-                raise ApiError(f"{src.name} can't be crawled.")
-            return library.start_crawl(src)
-        if path == "/api/crawl/cancel":
-            job = library.active_crawl()
             if job:
                 job["cancel"] = True
             return {"ok": True}

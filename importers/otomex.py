@@ -215,11 +215,10 @@ class OtomexArchiveSource(Source):
     homepage = archived("/cd")
     description = "Closed CD catalogue (2011–2015), read through the Wayback Machine. " \
                   "Sorted by its own genres: Otome / BL / Women's."
-    supports = ("series", "url", "search", "crawl", "catalog")
+    supports = ("series", "url", "search", "catalog")
     quick_search = True
     catalog_only = True     # searches and imports read the local catalog only — never the website
     delay = 1.5             # seconds between archive.org requests
-    crawl_delay = 4.0       # slower for the whole-archive crawl (~15 pages/minute)
 
     def __init__(self):
         super().__init__()
@@ -393,7 +392,7 @@ class OtomexArchiveSource(Source):
         # always read every CD page: the catalog must hold tracks, story and cast, not just the list summary
         build_catalog(self, cat, details=True, log=log, should_stop=should_stop)
 
-    # --- whole-archive crawl ----------------------------------------------
+    # --- archive index ----------------------------------------------------
     def archived_ids(self, live=False):
         """Every otomex.net/cd/<n> page the Wayback Machine holds (CDX index).
         Uses the local catalog when there is one, unless live=True."""

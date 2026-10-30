@@ -24,7 +24,7 @@ Options: `python app.py --port 8770 --no-browser`
 | **From a link** | Paste a release link (rukoji `/posts/...`, TEAM `team-e.co.jp/kdsd-00881/`) for one CD, or a series link (rukoji `/tag/...`, TEAM `/titlelist/...`) for the whole series. |
 | **Scan folder** | Point it at a folder of rips on your PC. Every release inside is matched with your library and the local catalogs, and what you add is marked **owned** and linked to its folder. Files are only read, never imported or changed. |
 | **Manual entry** | Type a CD in by hand (cover upload or URL, voice actors, tracklist). |
-| **Sources** | Which repositories are connected, and **Import whole archive** for otomex.net. |
+| **Sources** | Which repositories are connected, and the local catalogs. |
 
 Every release in a preview gets a status:
 
@@ -245,7 +245,10 @@ next search.
 
 These sources are scraped **once** into a permanent database on your PC,
 `data/catalogs/catalogs.db`, and from then on searched and imported **without
-any connection** (only covers are downloaded, when you import a CD). These
+any connection** (only covers are downloaded, when you import a CD). A catalog
+is a search database only — building or loading one never adds anything to
+your library; a CD from it is added only when you import it (By series, From a
+link) or Scan folder matches it to your files. These
 sources never fall back to the website: a CD that isn't in the catalog says so.
 Saving only adds or updates CDs — nothing is ever deleted, so a stopped, failed
 or "start over" build never loses what was already saved.
@@ -326,10 +329,9 @@ reads the archived pages from web.archive.org:
 - **By series** searches otomex's series index (all sources are searched together).
 - **From a link** accepts `otomex.net/cd/1050`, `otomex.net/cd/series/176`, or the
   same pages as `web.archive.org/web/…` links.
-- **Sources → Import whole archive** walks every archived CD page in the
-  background (about 15 pages a minute so archive.org doesn't block you, so
-  roughly 2–3 hours). A badge in the header shows progress; you can stop it,
-  and starting again skips what's already imported.
+- The whole archive lives in the otomex **local catalog** (see above) and is
+  only searched: a CD enters your library when you import it, or when Scan
+  folder matches it to rips on your PC.
 
 Each CD is categorised with otomex's own genre: 乙女向け → **Otome**,
 BL → **BL**, 女性向け → **Women's**, plus **Adult** when the page marks it

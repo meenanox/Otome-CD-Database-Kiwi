@@ -30,7 +30,7 @@ window.SNAPSHOT = %(data)s;
 (function () {
   const S = window.SNAPSHOT;
   const json = (o, status) => new Response(JSON.stringify(o), {status: status || 200, headers: {"Content-Type": "application/json"}});
-  const empty = {"/api/sources": {sources: []}, "/api/catalog": {catalogs: [], job: null}, "/api/crawl": {job: null},
+  const empty = {"/api/sources": {sources: []}, "/api/catalog": {catalogs: [], job: null},
                  "/api/translate/engines": {web: [], presets: []}};
   window.fetch = async (path, init) => {
     const method = ((init && init.method) || "GET").toUpperCase();
@@ -55,7 +55,7 @@ window.SNAPSHOT = %(data)s;
 """
 
 STYLE = """
-#addBtn, #reloadBtn, #crawlPill, #catalogPill, .d-cover .cover-edit,
+#addBtn, #reloadBtn, #catalogPill, .d-cover .cover-edit,
 [data-act="check"], [data-act="delete"], [data-act="edit"], [data-mode="translate"], [data-act="tr-open"] { display: none !important; }
 .snapshot-note { margin: 2px 0 0; font-size: 12px; opacity: .75; }
 """

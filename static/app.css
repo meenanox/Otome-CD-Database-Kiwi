@@ -334,10 +334,43 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .a-name { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .a-name small { color: var(--muted); }
 .pill.missing { background: var(--cream); color: var(--cream-ink); }
-.player { width: 100%; margin-top: 14px; }
-.a-lines { max-height: 320px; overflow: auto; margin-top: 8px; }
-.a-line { display: flex; gap: 12px; padding: 5px 8px; border-radius: 8px; font-size: 16px; line-height: 1.55; }
+/* player: transport row, view switch, and the Listen / Read-along panels */
+.pl { margin-top: 14px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+.pl-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pl-title { flex: 1; min-width: 0; font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-seg { display: inline-flex; flex: none; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: #fff; }
+.pl-seg button { border: 0; background: none; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.pl-seg button.on { background: var(--rose); color: #fff; }
+.pl-ctrl { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.pl-play { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: var(--rose); color: #fff; font-size: 15px; cursor: pointer; }
+.pl-play:hover { background: var(--rose-ink); }
+.pl-skip, .pl-rate { border: 1px solid var(--line-strong); background: #fff; border-radius: 999px; padding: 6px 10px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; font-variant-numeric: tabular-nums; }
+.pl-skip:hover, .pl-rate:hover { border-color: var(--rose); color: var(--rose-ink); }
+.pl-time { min-width: 40px; font-size: 13px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.pl-seek { flex: 1; min-width: 120px; accent-color: var(--rose); }
+.pl-now { min-height: 96px; margin-top: 14px; padding: 8px 4px 0; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.pl-now .hint { margin: 0; }
+.pl-cur { margin: 0; font-family: var(--serif); font-size: 21px; line-height: 1.6; color: var(--ink); }
+.pl-next { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+.pl-scripthead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+.pl [hidden] { display: none !important; }
+.a-lines { position: relative; margin-top: 6px; }
+.pl:not(.is-read) .a-lines { display: none; }
+.pl.is-read .a-lines { max-height: min(54vh, 520px); overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
+.pl-read { display: flex; gap: 18px; align-items: flex-start; }
+.pl-read .a-lines { flex: 1; min-width: 0; }
+.pl-cover { flex: 0 0 130px; margin: 6px 0 0; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+.pl-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pl-cover svg { width: 100%; height: 100%; }
+.a-line { display: flex; gap: 12px; padding: 6px 10px; border-radius: 10px; font-size: 16px; line-height: 1.6; border-left: 3px solid transparent; transition: background .2s, color .2s; }
 .a-line[data-t] { cursor: pointer; }
 .a-line[data-t]:hover { background: var(--panel); }
-.a-line.on { background: var(--rose-soft); color: var(--rose-ink); }
-.a-ts { flex: none; width: 44px; color: var(--muted); font-size: 13px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.a-line.on { background: var(--rose-soft); color: var(--rose-ink); border-left-color: var(--rose); font-weight: 500; }
+.a-ts { flex: none; width: 44px; color: var(--muted); font-size: 13px; padding-top: 3px; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) {
+  .pl-seek { order: -1; flex-basis: 100%; }
+  .pl-time:last-of-type { margin-left: auto; }
+  .pl-cur { font-size: 18px; }
+  .pl-read { flex-direction: column-reverse; }
+  .pl-cover { flex: none; width: 120px; align-self: center; }
+}

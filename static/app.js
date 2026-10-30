@@ -278,8 +278,11 @@ function renderDetail() {
 // The <audio> element lives outside the drawer's HTML and is moved back in after
 // every re-render, so rating a CD or toggling a switch doesn't stop playback.
 const audioEl = document.createElement("audio");
-audioEl.controls = true; audioEl.preload = "metadata"; audioEl.className = "player";
-const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true };
+audioEl.preload = "metadata";   // controls are drawn by playerHTML(), not the browser
+const storedMode = () => { try { return localStorage.getItem("playerMode") === "read" ? "read" : "listen"; } catch (e) { return "listen"; } };
+const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true,
+  mode: storedMode(), autoScrollUntil: 0 };
+const RATES = [1, 1.25, 1.5, 0.75];
 const fmtClock = s => { if (s == null || !isFinite(s)) return ""; s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const jobRunning = j => j && (j.state === "running" || j.state === "queued");
 
@@ -322,6 +325,7 @@ function renderAudio() {
   if (!folder) { box.innerHTML = folderRow; return; }
   if (d.error) { box.innerHTML = folderRow + `<div class="err">${esc(d.error)}</div>`; return; }
 
+  const scrollKeep = $("#aLines") ? $("#aLines").scrollTop : 0;   // a poll re-render mustn't jerk the script
   const tracks = d.tracks || [], job = d.job, running = jobRunning(job);
   const missing = tracks.filter(t => !t.transcript && !t.alt_mix);
   const st = w ? w.settings : null, ws = w ? w.status : null;
@@ -368,13 +372,73 @@ function renderAudio() {
     </li>`;
   }).join("");
 
+  const now = aud.playing && tracks.find(t => t.path === aud.playing);
   box.innerHTML = folderRow + controls +
     (tracks.length ? `<ol class="a-tracks">${rows}</ol>` : `<p class="hint">No audio files found in this folder.</p>`) +
-    `<div id="playerSlot"></div><div class="a-lines" id="aLines"></div>`;
-  if (aud.playing) {
+    (now ? playerHTML(now) : "");
+  if (now) {
     $("#playerSlot").append(audioEl);
     renderLines();
+    if (scrollKeep && !aud.follow) $("#aLines").scrollTop = scrollKeep;
   }
+  updateProgress();
+}
+
+// Custom player: one row of transport controls, a mode switch, and either a
+// caption-style "now" line (Listen) or the whole script with the current line
+// highlighted and followed (Read along).
+function playerHTML(t) {
+  const read = aud.mode === "read", rate = audioEl.playbackRate || 1;
+  return `<div class="pl ${read ? "is-read" : ""}">
+    <div class="pl-top">
+      <div class="pl-title" title="${esc(t.path)}">${esc(t.name)}</div>
+      <div class="pl-seg" role="group" aria-label="Playback view">
+        <button data-pact="mode" data-mode="listen" class="${read ? "" : "on"}" aria-pressed="${!read}">Listen</button>
+        <button data-pact="mode" data-mode="read" class="${read ? "on" : ""}" aria-pressed="${read}">Read along</button>
+      </div>
+    </div>
+    <div class="pl-ctrl">
+      <button class="pl-skip" data-pact="skip" data-by="-10" aria-label="Back 10 seconds">−10</button>
+      <button class="pl-play" id="plPlay" data-pact="toggle" aria-label="Play or pause">${audioEl.paused ? "▶" : "❚❚"}</button>
+      <button class="pl-skip" data-pact="skip" data-by="10" aria-label="Forward 10 seconds">+10</button>
+      <span class="pl-time" id="plTime">0:00</span>
+      <input type="range" class="pl-seek" id="plSeek" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+      <span class="pl-time" id="plDur">0:00</span>
+      <button class="pl-rate" data-pact="rate" aria-label="Playback speed">${rate}×</button>
+    </div>
+    ${read ? `<div class="pl-scripthead"><span class="muted">Script</span>
+        <button class="link-btn" id="plFollow" data-pact="follow" ${aud.follow ? "hidden" : ""}>↓ Back to current line</button></div>
+      <div class="pl-read"><div class="a-lines" id="aLines"></div>${coverFigure()}</div>`
+      : `<div class="pl-now" id="plNow"></div>`}
+    <div id="playerSlot"></div>
+  </div>`;
+}
+// Static cover beside the script; the same image the CD's detail panel shows.
+function coverFigure() {
+  const src = current ? coverSrc(current) : "";
+  return `<figure class="pl-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</figure>`;
+}
+function updateProgress() {
+  const tEl = $("#plTime");
+  if (!tEl) return;
+  const seek = $("#plSeek");
+  $("#plDur").textContent = fmtClock(audioEl.duration) || "0:00";
+  tEl.textContent = fmtClock(audioEl.currentTime) || "0:00";
+  if (seek && document.activeElement !== seek) {
+    seek.max = isFinite(audioEl.duration) ? audioEl.duration : 0;
+    seek.value = audioEl.currentTime || 0;
+  }
+}
+function followLine(el) {
+  const box = $("#aLines");
+  if (!box || !aud.follow || aud.mode !== "read") return;
+  aud.autoScrollUntil = Date.now() + 900;   // our own scroll, not the reader's
+  box.scrollTo({ top: el.offsetTop - (box.clientHeight - el.offsetHeight) / 2, behavior: "smooth" });
+}
+function setFollow(on) {
+  aud.follow = on;
+  const b = $("#plFollow");
+  if (b) b.hidden = on;
 }
 
 function optionsHTML(st) {
@@ -403,18 +467,22 @@ async function showTranscript(path) {
   }
   if (aud.playing === path) renderLines();
 }
+function transcriptHint() {
+  const t = (aud.data.tracks || []).find(x => x.path === aud.playing);
+  return t && t.transcript ? "Loading transcript…" : "No transcript for this track yet.";
+}
 function renderLines() {
   const box = $("#aLines");
   if (!box) return;
-  const t = (aud.data.tracks || []).find(x => x.path === aud.playing);
-  if (!t) { box.innerHTML = ""; return; }
-  box.innerHTML = aud.lines.length ? aud.lines.map((l, i) =>
+  const read = aud.mode === "read";
+  box.innerHTML = !read ? "" : aud.lines.length ? aud.lines.map((l, i) =>
     `<div class="a-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="a-ts">${fmtClock(l.start)}</span><span>${esc(l.text)}</span></div>`).join("")
-    : `<p class="hint">${t.transcript ? "Loading transcript…" : "No transcript for this track yet."}</p>`;
+    : `<p class="hint">${transcriptHint()}</p>`;
   aud.lineIdx = -1; syncLine();
 }
 function syncLine() {
   const t = audioEl.currentTime;
+  updateProgress();
   let i = -1;
   for (let k = 0; k < aud.lines.length; k++) {
     if (aud.lines[k].start == null) continue;
@@ -423,14 +491,28 @@ function syncLine() {
   if (i >= 0 && aud.lines[i].end != null && t > aud.lines[i].end + 1.5) i = -1;   // in a gap between lines
   if (i === aud.lineIdx) return;
   aud.lineIdx = i;
+  if (aud.mode !== "read") return showNow();
   $$("#aLines .a-line.on").forEach(el => el.classList.remove("on"));
   const el = i >= 0 && $(`#aLines .a-line[data-i="${i}"]`);
-  if (el) { el.classList.add("on"); if (aud.follow) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+  if (el) { el.classList.add("on"); followLine(el); }
+}
+// Listen view: just the line being spoken, with the next one underneath.
+function showNow() {
+  const box = $("#plNow");
+  if (!box) return;
+  if (!aud.lines.length) { box.innerHTML = `<p class="hint">${transcriptHint()}</p>`; return; }
+  const cur = aud.lines[aud.lineIdx];
+  const next = aud.lines.slice(aud.lineIdx + 1).find(l => l.text);
+  box.innerHTML = `<p class="pl-cur">${cur ? esc(cur.text) : "♪"}</p>
+    ${next ? `<p class="pl-next">${esc(next.text)}</p>` : ""}`;
 }
 function renderAudioButtons() {
   $$("#audioBox .a-play").forEach(b => { b.textContent = b.dataset.path === aud.playing && !audioEl.paused ? "❚❚" : "▶"; });
+  const play = $("#plPlay");
+  if (play) play.textContent = audioEl.paused ? "▶" : "❚❚";
 }
 audioEl.addEventListener("timeupdate", syncLine);
+audioEl.addEventListener("loadedmetadata", updateProgress);
 audioEl.addEventListener("play", renderAudioButtons);
 audioEl.addEventListener("pause", renderAudioButtons);
 audioEl.addEventListener("ended", () => {   // carry on with the next track
@@ -464,6 +546,36 @@ async function setAudioDir(dir) {
 }
 
 $("#detail").addEventListener("click", async e => {
+  const p = e.target.closest("[data-pact]");
+  if (p) {
+    e.preventDefault();
+    switch (p.dataset.pact) {
+      case "toggle": return audioEl.paused ? audioEl.play() : audioEl.pause();
+      case "skip": {
+        const end = isFinite(audioEl.duration) ? audioEl.duration : Infinity;
+        audioEl.currentTime = Math.min(end, Math.max(0, audioEl.currentTime + +p.dataset.by));
+        return;
+      }
+      case "rate": {
+        const next = RATES[(RATES.indexOf(audioEl.playbackRate) + 1) % RATES.length];
+        audioEl.playbackRate = RATES.includes(next) ? next : 1;
+        p.textContent = `${audioEl.playbackRate}×`;
+        return;
+      }
+      case "mode": {
+        if (p.dataset.mode === aud.mode) return;
+        aud.mode = p.dataset.mode;
+        try { localStorage.setItem("playerMode", aud.mode); } catch (err) { /* private window: keep it for this visit only */ }
+        setFollow(true);
+        return renderAudio();
+      }
+      case "follow": {
+        setFollow(true);
+        const el = $(`#aLines .a-line[data-i="${aud.lineIdx}"]`);
+        return el && followLine(el);
+      }
+    }
+  }
   const b = e.target.closest("[data-aact]");
   if (b && current) {
     e.preventDefault();
@@ -491,7 +603,19 @@ $("#detail").addEventListener("click", async e => {
     }
   }
   const line = e.target.closest(".a-line[data-t]");
-  if (line) { audioEl.currentTime = +line.dataset.t; audioEl.play(); }
+  if (line) { setFollow(true); audioEl.currentTime = +line.dataset.t; audioEl.play(); }
+});
+// The reader scrolling the script by hand stops auto-follow (the "Back to current line" button brings it back).
+// Scroll events from our own smooth-scroll are ignored via autoScrollUntil.
+const readerScrolled = e => {
+  if (!e.target.closest || !e.target.closest("#aLines") || Date.now() < aud.autoScrollUntil) return;
+  if (aud.follow) setFollow(false);
+};
+$("#detail").addEventListener("wheel", readerScrolled, { passive: true });
+$("#detail").addEventListener("touchmove", readerScrolled, { passive: true });
+$("#detail").addEventListener("pointerdown", readerScrolled);
+$("#detail").addEventListener("input", e => {
+  if (e.target.id === "plSeek") audioEl.currentTime = +e.target.value;
 });
 $("#detail").addEventListener("submit", e => {
   const f = e.target.closest("[data-aact-form=paste]");

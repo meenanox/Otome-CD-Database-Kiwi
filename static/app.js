@@ -1269,7 +1269,8 @@ $("#list").addEventListener("keydown", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#coverOv").hidden) closeCoverFind();
+  if (!$("#delOv").hidden) closeDel();
+  else if (!$("#coverOv").hidden) closeCoverFind();
   else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
   else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
 });
@@ -1291,6 +1292,42 @@ $("#selBar").addEventListener("click", e => {
   if (act === "clear") clearSel();
   if (act === "all") { state.cds.filter(matches).forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar(); }
   if (act === "edit") openBulk();
+  if (act === "delete") openDel();
+});
+
+function openDel() {
+  const n = state.sel.size;
+  if (!n) return;
+  $("#delInfo").textContent = `${n} CD${n === 1 ? "" : "s"} will be deleted from your library. This can't be undone.`;
+  $("#delOv").hidden = false;
+  document.body.style.overflow = "hidden";
+  $('#delOv [data-del="no"]').focus();
+}
+function closeDel() { $("#delOv").hidden = true; document.body.style.overflow = ""; }
+$("#delOv").addEventListener("mousedown", e => { if (e.target.id === "delOv") closeDel(); });
+$("#delOv").addEventListener("click", async e => {
+  const ans = e.target.closest("[data-del]")?.dataset.del;
+  if (ans === "no") return closeDel();
+  if (ans !== "yes") return;
+  const btn = e.target.closest("button"), ids = [...state.sel];
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const id of ids) {
+      btn.textContent = `Deleting ${done + 1}/${ids.length}…`;
+      await api(`/api/cds/${id}`, { method: "DELETE" });
+      state.sel.delete(id);
+      done++;
+    }
+    toast(`Deleted ${done} CD${done === 1 ? "" : "s"}`);
+  } catch (err) {
+    toast(`${err.message} — ${done} of ${ids.length} deleted`, true);
+  }
+  const gone = new Set(ids.filter(id => !state.sel.has(id)));
+  state.cds = state.cds.filter(c => !gone.has(c.id));
+  state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
+  btn.disabled = false; btn.textContent = "Yes";
+  closeDel(); renderSelBar(); renderHead(); renderFacets(); renderList();
 });
 
 const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],

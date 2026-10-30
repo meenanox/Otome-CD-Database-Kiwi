@@ -87,6 +87,11 @@ a { color: inherit; }
 .btn.big { padding: 13px 24px; font-size: 17px; border-radius: 12px; }
 .btn.ghost { background: transparent; }
 .btn.danger:hover { border-color: #c0392b; color: #c0392b; }
+.btn.primary.del { background: #c0392b; box-shadow: 0 6px 16px rgba(192,57,43,.28); color: #fff; }
+.btn.primary.del:hover { color: #fff; }
+.modal.confirm { width: min(440px, 100%); }
+.modal.confirm h2 { margin: 0 0 8px; font-size: 19px; }
+.modal.confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .link-btn { background: none; border: 0; color: var(--muted); padding: 8px 12px; }
 .link-btn:hover { color: var(--rose); }
 

@@ -151,6 +151,19 @@
   <button class="link-btn" data-sel="all">Select all shown</button>
   <button class="link-btn" data-sel="clear">Clear</button>
   <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
+  <button class="btn primary del" data-sel="delete">🗑️ Delete</button>
+</div>
+<div class="overlay" id="delOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="delTitle">
+    <div class="mbody">
+      <h2 id="delTitle">Are you sure you wish to remove these entries?</h2>
+      <p class="hint" id="delInfo"></p>
+      <div class="actions">
+        <button type="button" class="btn" data-del="no">No</button>
+        <button type="button" class="btn primary del" data-del="yes">Yes</button>
+      </div>
+    </div>
+  </section>
 </div>
 <div class="overlay" id="bulkOv" hidden>
   <section class="modal" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">

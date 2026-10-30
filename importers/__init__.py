@@ -11,11 +11,13 @@ from .hibiki import HibikiForumSource
 from .myimport import MyImportSource
 from .dlsite import DLsiteSource, DLsiteGarumaniSource
 from .stellaplayer import StellaPlayerSource
+from .skitdolce import SkitDolceSource
 
 
 SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(),
                               RejetSource(), HibikiForumSource(), MyImportSource(),
-                              DLsiteSource(), DLsiteGarumaniSource(), StellaPlayerSource())}
+                              DLsiteSource(), DLsiteGarumaniSource(), StellaPlayerSource(),
+                              SkitDolceSource())}
 
 
 def get_source(key):
@@ -31,4 +33,4 @@ def source_for_url(url):
     for src in SOURCES.values():
         if src.status == "ready" and src.handles_url(url):
             return src
-    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp).")
+    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp, skitdolce.jp).")

@@ -891,8 +891,9 @@ function closeColl() { $("#collOv").hidden = true; document.body.style.overflow 
 function renderColl() {
   const body = $("#collBody");
   if (!body || !collData) return;
-  const { settings: s, job, metadata: md } = collData;
+  const { settings: s, job, metadata: md, bulk, meta_job: mj } = collData;
   const running = job && job.state === "running";
+  const metaRun = mj && mj.state === "running";
   const pill = $("#collectionPill");
   pill.hidden = !running;
   if (running) pill.textContent = `Scanning… ${job.added} added`;
@@ -928,19 +929,30 @@ function renderColl() {
         ${(job.errors || []).length ? `<details class="hint"><summary>${job.errors.length} folder(s) had problems</summary>${job.errors.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}` : ""}
     </div>
     <div class="crawl"><div class="crawl-h"><b>Metadata</b>
-      <button class="btn" data-coll="meta" ${md.with_code ? "" : "disabled"}>Fetch MetaData</button></div>
-      <p class="hint">${md.folder_imports ? `${md.with_code} of ${md.folder_imports} imported folders have a DLsite code (RJ / BJ / VJ) that can be used to match their store page.${md.without_code ? ` ${md.without_code} have none and would need matching by title.` : ""}` : "Imported folders with a DLsite code in their name can be matched to their store page."}</p>
-      <p class="hint" id="collMeta"></p></div>`;
+      ${metaRun ? `<button class="btn ghost" data-coll="meta-cancel">Stop</button>` :
+        `<button class="btn" data-coll="meta" ${md.folder_imports ? "" : "disabled"}>${bulk.pending ? "Fetch MetaData" : "Retry unmatched"}</button>`}</div>
+      <p class="hint">${md.folder_imports ? `${md.with_code} of ${md.folder_imports} imported folders have a DLsite code (RJ / BJ / VJ) that is matched to their store page first.${md.without_code ? ` The other ${md.without_code} (and any code DLsite doesn't list) are searched by title, 10 folders at a time, and only filled in automatically when the match is above 85%.` : ""} Titles, track lists and anything already filled in are kept.` : "Imported folders with a DLsite code in their name can be matched to their store page."}</p>
+      <p class="hint">Matched so far: ${bulk.dlsite} by DLsite code · ${bulk.title} by title · ${bulk.review} need a look (use <i>Search for metadata</i> on them) · ${bulk.none} not found · ${bulk.pending} not tried yet</p>
+      ${mj ? `${metaRun ? `<div class="progress"><div style="width:${mj.total ? Math.round(100 * mj.done / mj.total) : 100}%"></div></div>` : ""}
+        <p class="hint">${metaRun ? `${esc(mj.phase)} · batch ${mj.batch}` : mj.state === "done" ? "Finished" : mj.state === "cancelled" ? "Stopped" : "Failed"}:
+          ${mj.done} of ${mj.total} folders · ${mj.dlsite} by code · ${mj.title} by title · ${mj.review} to review · ${mj.none} not found</p>
+        ${metaRun && mj.current ? `<p class="hint">Now: ${esc(mj.current)}</p>` : ""}
+        ${mj.error ? `<p class="err">${esc(mj.error)}</p>` : ""}
+        ${(mj.errors || []).length ? `<details class="hint"><summary>${mj.errors.length} problem(s)</summary>${mj.errors.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}` : ""}
+    </div>`;
 }
 async function pollColl() {
   clearTimeout(collTimer);
   try {
     const was = collData && collData.job && collData.job.state === "running";
+    const wasMeta = collData && collData.meta_job && collData.meta_job.state === "running";
     collData = await api("/api/collection", { timeout: 20000 });
     renderColl();
     const running = collData.job && collData.job.state === "running";
-    if (running) collTimer = setTimeout(pollColl, 1500);
-    else if (was) { load(); toast(`Scan finished: ${collData.job.added} added`); }
+    const metaRunning = collData.meta_job && collData.meta_job.state === "running";
+    if (running || metaRunning) collTimer = setTimeout(pollColl, 1500);
+    if (!running && was) { load(); toast(`Scan finished: ${collData.job.added} added`); }
+    if (!metaRunning && wasMeta) { load(); toast(`Metadata fetch finished: ${collData.meta_job.dlsite + collData.meta_job.title} filled in`); }
   } catch { collTimer = setTimeout(pollColl, 10000); }
 }
 $("#collectionBtn").addEventListener("click", openColl);
@@ -953,11 +965,8 @@ $("#collOv").addEventListener("click", async e => {
   try {
     if (b.dataset.coll === "scan") { await api("/api/collection/scan", { method: "POST", body: {} }); pollColl(); }
     if (b.dataset.coll === "cancel") { await api("/api/collection/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
-    if (b.dataset.coll === "meta") {
-      const r = await api("/api/collection/metadata", { method: "POST", body: {} });
-      $("#collMeta").textContent = r.available ? "" :
-        `Fetching from DLsite isn't built yet — ${r.metadata.with_code} imported works already carry the code it will match on.`;
-    }
+    if (b.dataset.coll === "meta") { await api("/api/collection/metadata", { method: "POST", body: { retry: !collData.bulk.pending } }); pollColl(); }
+    if (b.dataset.coll === "meta-cancel") { await api("/api/collection/metadata/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
   } catch (err) { toast(err.message, true); }
 });
 

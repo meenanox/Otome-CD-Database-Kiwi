@@ -84,4 +84,12 @@ try:
     raise SystemExit("expired job accepted")
 except KeyError:
     pass
+
+# batch matching: shop decoration is ignored but a different subtitle is a different work
+import bulkmeta
+fake = lambda t: {"title": t, "catalog_no": None, "release_date": None, "voice_actors": []}
+folder = db.get_cd(db.insert_cd({"title": "BODY ESCAPE～紺碧のDIVA～"}))
+finfo = metadata.info_for(folder)
+assert bulkmeta.percent(finfo, fake("【特典付き】BODY ESCAPE～紺碧のDIVA～(CV：誰か)"), folder) > bulkmeta.AUTO_PERCENT
+assert bulkmeta.percent(finfo, fake("BODY ESCAPE～ゴーストバタフライ～"), folder) <= bulkmeta.AUTO_PERCENT
 print("ok")

@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import bulkmeta
 import collection
 import cover_search
 import db
@@ -332,7 +333,8 @@ class Handler(BaseHTTPRequestHandler):
                     "job": transcribe.active_job()}
         if path == "/api/collection":
             return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
-                    "metadata": collection.fetch_metadata_status()}
+                    "metadata": collection.fetch_metadata_status(), "bulk": bulkmeta.status(),
+                    "meta_job": bulkmeta.job_view()}
         if path == "/api/transcribe/jobs":
             return {"jobs": transcribe.jobs()}
         if path == "/api/transcription/overview":
@@ -527,7 +529,12 @@ class Handler(BaseHTTPRequestHandler):
                 job["cancel"] = True
             return {"ok": True}
         if path == "/api/collection/metadata":
-            return {"metadata": collection.fetch_metadata_status(), "available": False}
+            return bulkmeta.start(retry=bool(data.get("retry")))
+        if path == "/api/collection/metadata/cancel":
+            job = bulkmeta.active_job()
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))

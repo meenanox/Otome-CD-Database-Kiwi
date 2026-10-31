@@ -57,6 +57,7 @@ const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines:
   idx: -1, follow: true, mode: "read", lang: "both", size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null,
   saved: 0, tr: { open: false, models: null, modelsFor: "", err: "", engines: null, scope: "missing", force: false, job: null, timer: 0 } };
 // the vocabulary the translator is given: this CD's glossary + tone notes (mined by the LLM, editable) and a global glossary
+const S = { job: null, timer: 0 };      // track summaries (summarize.py), started from the English subs panel
 const V = { job: null, timer: 0, global: null, globalOpen: false, learn: store.get("otome.learnNames", true) !== false };
 
 function buildPlayer() {
@@ -91,6 +92,7 @@ function buildPlayer() {
       <div class="pl-job" id="plJob" hidden></div>
       <div class="pl-tr" id="plTr" hidden></div>
       <div class="pl-tr pl-voc" id="plVoc" hidden></div>
+      <details class="pl-sum" id="plSum" hidden open></details>
       <div class="pl-lines" id="plLines"></div>
       <div class="pl-listen" id="plListen" hidden></div>
       <footer class="pl-bar">
@@ -241,6 +243,7 @@ async function openPlayerCd(cdId) {
     audio.pause(); audio.removeAttribute("src");
     P.cdId = cdId; P.path = null; P.lines = []; P.starts = []; P.ja = []; P.en = []; P.twins = []; P.idx = -1; P.token++;
     P.tr.job = null; clearTimeout(P.tr.timer);
+    S.job = null; clearTimeout(S.timer);
     V.job = null; clearTimeout(V.timer);
   }
   $("#plCd", P.root).value = cdId;
@@ -255,10 +258,13 @@ async function openPlayerCd(cdId) {
   const tjob = (trackCache[cdId] || {}).tjob, vjob = (trackCache[cdId] || {}).vjob;
   if (live(tjob) && !live(P.tr.job)) { P.tr.job = tjob; pollTr(); }
   if (live(vjob) && !live(V.job)) { V.job = vjob; pollVoc(); }
+  const sjob = (trackCache[cdId] || {}).sjob;
+  if (live(sjob) && !live(S.job)) { S.job = sjob; pollSum(); }
   renderPlayerTracks();
   renderPlayerLines();
   renderPlayerJob();
   renderTr();
+  renderSummary();
 }
 
 function renderPlayerTracks() {
@@ -269,6 +275,7 @@ function renderPlayerTracks() {
   box.innerHTML = d.tracks.map(t => `<li data-path="${esc(t.path)}" class="${t.path === P.path ? "on" : ""}">
     <span class="pl-ix">${t.path === P.path && !audio.paused ? "❚❚" : "▶"}</span>
     <span class="pl-tn" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
+    ${t.summary ? `<span class="pill ready" title="${esc(t.summary.summary)}">Summary</span>` : ""}
     ${t.translation ? `<span class="pill ready" title="English subtitles">EN</span>` : ""}
     ${t.transcript ? `<span class="pill ready">SRT</span>` : ""}</li>`).join("");
 }
@@ -276,6 +283,18 @@ function renderPlayerNow() {
   const t = currentTrack();
   $("#plNow", P.root).textContent = t ? t.name : "Nothing playing";
   $("#plNowSub", P.root).textContent = t ? (cdById(P.cdId) || {}).title || "" : "Pick a track to start";
+  renderSummary();
+}
+function renderSummary() {
+  const box = $("#plSum", P.root), t = currentTrack(), s = t && t.summary;
+  if (!box) return;
+  box.hidden = !s;
+  if (!s) return;
+  const terms = Object.entries(s.terms || {});
+  box.innerHTML = `<summary>Track summary${s.mood ? ` · <i>${esc(s.mood)}</i>` : ""}</summary>
+    <p>${esc(s.summary)}</p>
+    ${(s.characters || []).length ? `<p class="muted">With ${esc(s.characters.join(", "))}</p>` : ""}
+    ${terms.length ? `<p class="muted">${terms.map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join(" · ")}</p>` : ""}`;
 }
 const currentTrack = () => ((trackCache[P.cdId] || {}).tracks || []).find(t => t.path === P.path);
 
@@ -436,9 +455,9 @@ audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("Co
 function renderTr() {
   const box = $("#plTr", P.root);
   if (!box) return;
-  const s = P.tr, c = trCfg, j = s.job, running = live(j);
-  $("#plTrBtn", P.root).classList.toggle("on", s.open || running);
-  box.hidden = !s.open && !running;
+  const s = P.tr, c = trCfg, j = s.job, running = live(j), summing = live(S.job);
+  $("#plTrBtn", P.root).classList.toggle("on", s.open || running || summing);
+  box.hidden = !s.open && !running && !summing;
   if (box.hidden) { renderVoc(); return; }
   const e = s.engines || { web: [], presets: [] };
   const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");
@@ -472,7 +491,14 @@ function renderTr() {
       ${running ? `<button class="btn ghost" data-act="tr-cancel">Stop</button>` : `<button class="link-btn" data-act="tr-close">Close</button>`}
     </div>
     ${status ? `<div class="pl-tr-status">${status}</div>` : ""}
-    <p class="pl-tr-note">Saved as <i>track.en.srt</i> next to the audio, with the same timing. A local model needs a minute or two per track.</p>`;
+    <p class="pl-tr-note">Saved as <i>track.en.srt</i> next to the audio, with the same timing. A local model needs a minute or two per track.</p>
+    ${c.kind === "llm" ? `<div class="pl-tr-row">
+      <span>Track summaries (same tracks and Redo setting as above)</span>
+      <button class="btn" data-act="sum-run" ${summing ? "disabled" : ""}>Summarize</button>
+      ${summing ? `<button class="btn ghost" data-act="sum-cancel">Stop</button>` : ""}
+    </div>
+    ${sumStatus() ? `<div class="pl-tr-status">${sumStatus()}</div>` : ""}
+    <p class="pl-tr-note">The model writes a short English summary of each transcribed track (shown above the subtitles, saved as <i>track.summary.json</i>). Translating afterwards gives the model that summary, so it knows the scene.</p>` : ""}`;
   renderVoc();
 }
 
@@ -611,6 +637,49 @@ function onTrClick(e) {
   else if (b.dataset.act === "tr-run") startTr();
   else if (b.dataset.act === "tr-close") { P.tr.open = false; renderTr(); }
   else if (b.dataset.act === "tr-cancel" && P.tr.job) api(`/api/subtranslate/${P.tr.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
+  else if (b.dataset.act === "sum-run") startSum();
+  else if (b.dataset.act === "sum-cancel" && S.job) api(`/api/summarize/${S.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
+}
+function sumStatus() {
+  const j = S.job;
+  if (!j) return "";
+  const bad = j.results.filter(r => !r.ok);
+  return live(j) ? `<span class="pl-pulse"></span><span>${j.state === "queued" ? "Queued…" : `Summarising ${esc(j.track || "")} · track ${Math.min(j.done + 1, j.total)}/${j.total}`}</span>`
+    : j.state === "error" ? `<span class="tr-err">${esc(j.error)}</span>`
+    : `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.results.length - bad.length} summarised${bad.length ? ` · ${bad.length} skipped (${esc(bad[0].error)})` : ""}</span>`;
+}
+async function startSum() {
+  const s = P.tr, c = trCfg, t = currentTrack();
+  if (!c.model || (s.models && !s.models.includes(c.model)))
+    return toast("Pick a model first — start your LLM server and press Refresh.", true);
+  const body = { base_url: c.base_url, model: c.model, force: s.force };
+  if (s.scope === "track") {
+    if (!t || !t.transcript) return toast("Pick a track that has a transcript first.", true);
+    body.paths = [t.path];
+  }
+  try {
+    S.job = await api(`/api/cds/${P.cdId}/summarize`, { method: "POST", body });
+    pollSum();
+  } catch (err) { toast(err.message, true); }
+  renderTr();
+}
+function pollSum() {
+  const before = S.job, cdId = P.cdId;
+  clearTimeout(S.timer);
+  if (!before) return;
+  S.timer = setTimeout(async () => {
+    let j;
+    try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
+    if (P.cdId !== cdId) return;
+    S.job = j;
+    if (j.results.length !== before.results.length || !live(j)) {
+      try { await fetchAudio(cdId); } catch { /* the list just stays as it was */ }
+      renderPlayerTracks(); renderSummary();
+    }
+    renderTr();
+    if (live(j)) pollSum();
+    else toast(j.state === "error" ? j.error : `Summaries: ${j.results.filter(r => r.ok).length} track${j.results.filter(r => r.ok).length === 1 ? "" : "s"} done`, j.state === "error");
+  }, 1500);
 }
 async function startTr() {
   const s = P.tr, c = trCfg, t = currentTrack();

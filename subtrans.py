@@ -7,6 +7,7 @@ Timing is never touched: every English cue keeps the start/end of the Japanese c
 Jobs queue up and run one at a time, like transcription.
 """
 import archives
+import summarize
 import os
 import re
 import threading
@@ -141,6 +142,10 @@ def start(cd, engine, opts, paths=None, force=False, learn=True):
                     track_opts = dict(opts)
                     if engine == "llm":      # re-read every track, so names learned from the last one are used on this one
                         track_opts["glossary"], track_opts["tone"] = vocab.for_cd(db.get_cd(cd["id"]) or cd)
+                        summ = summarize.read(audio_dir, rel)      # what happens in this track, if summarised
+                        if summ:
+                            track_opts["tone"] = "\n".join(x for x in (track_opts["tone"], "What happens in this track: "
+                                                                       + summ["summary"]) if x)
                     learned = []
                     try:
                         res = translate_track(audio_dir, tracks[rel], engine, track_opts,

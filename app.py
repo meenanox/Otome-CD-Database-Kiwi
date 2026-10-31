@@ -37,6 +37,7 @@ import optional_tools as tools
 import tokuten
 import translate
 import subtrans
+import summarize
 import vocab
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -365,11 +366,14 @@ class Handler(BaseHTTPRequestHandler):
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
                    "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
+                   "sjob": summarize.active_job(cd["id"]) or summarize.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
                     archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
                     out["tracks"] = transcribe.scan(cd["audio_dir"])
+                    for t in out["tracks"]:
+                        t["summary"] = summarize.read(cd["audio_dir"], t["path"]) if t["transcript"] else None
                 except FileNotFoundError as e:
                     out["error"] = str(e)
             return out
@@ -383,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)))
+                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -612,6 +616,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/glossary":
             return {"glossary": vocab.set_global(data.get("glossary"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/summarize", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            try:
+                return summarize.start(cd, {k: data.get(k) for k in ("base_url", "model") if data.get(k)},
+                                       data.get("paths"), bool(data.get("force")))
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/summarize/(\w+)/cancel", path)
+        if m:
+            job = summarize.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/vocab/mine", path)
         if m:
             cd = self.cd(m.group(1))

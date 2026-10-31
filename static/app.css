@@ -1065,3 +1065,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tk-link .btn { font-size: 13px; padding: 6px 10px; }
 .tk-free { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 @media (max-width: 760px) { .tk { padding: 14px 16px 30px; } .tk-row { grid-template-columns: 1fr; } }
+
+/* ---------- Player: track summary ---------- */
+.pl-sum { margin: 0 24px 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 14px; max-height: 30vh; overflow: auto; }
+.pl-sum summary { cursor: pointer; font-weight: 600; color: var(--rose-ink); }
+.pl-sum p { margin: 6px 0 0; }
+.pl-sum .muted { color: var(--muted); font-size: 13px; }

@@ -472,6 +472,17 @@ for every source automatically.
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
 
+## Track summaries (local LLM)
+
+In the Player, open **🌐 English subs**, choose **Local LLM** and press
+**Summarize**: the model reads each transcribed track and writes a short English
+summary (what happens, who is in it, the mood, nicknames and terms) as
+`track.summary.json` next to the audio (or under `data	ranscripts\`). Each track
+also sees the two before it, so the story carries over. The summary shows above
+the subtitles for the track you're on, and a **Summary** pill marks summarised
+tracks. Subtitle translation done afterwards passes the summary to the model, so
+it knows the scene. Based on dramacd-browser's track summarizer.
+
 ## Tokuten tab
 
 Every store bonus (特典) listed on your CDs, in one place: one row per bonus

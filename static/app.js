@@ -338,7 +338,7 @@ function renderAudio() {
         `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
       ${running ? `<button class="btn ghost" data-aact="cancel">Stop</button>` :
         `<button class="btn primary" data-aact="missing" ${missing.length && modelOk ? "" : "disabled"}>${missing.length ? `Transcribe ${missing.length} without transcript` : "All tracks have transcripts"}</button>`}
-      <button class="link-btn" data-aact="opts">${aud.opts ? "Hide options" : "Options"}</button>
+      <button class="btn opts-btn ${aud.opts ? "on" : ""}" data-aact="opts" aria-expanded="${!!aud.opts}">⚙ Options</button>
     </div>
     ${!haveModel ? `<div class="err">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` :
       !modelOk ? `<div class="err">${esc(modelName(st.model))} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}
@@ -380,7 +380,10 @@ function renderAudio() {
 function optionsHTML(st) {
   const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>
     <span><b>${label}</b><small>${note}</small></span></label>`;
-  return `<div class="a-opts">
+  const anim = aud.optsAnim; aud.optsAnim = false;   // slide in only when just opened, not on every setting change
+  return `<div class="a-scrim" data-aact="opts"></div>
+  <aside class="a-opts ${anim ? "slide" : ""}" role="dialog" aria-label="Transcription options">
+    <div class="a-opts-h"><b>Transcription options</b><button class="icon-btn" data-aact="opts" aria-label="Close options">✕</button></div>
     ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
     ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
     ${chk("condition_on_previous_text", "Condition on previous text", "Uses earlier lines as context. Smoother, but mistakes snowball and timings drift on long tracks. kotoba recommends off.")}
@@ -391,7 +394,7 @@ function optionsHTML(st) {
     ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
     ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
     ${chk("next_to_audio", "Save .srt next to the audio", "Otherwise transcripts are kept in the app's data\\transcripts folder.")}
-  </div>`;
+  </aside>`;
 }
 
 async function showTranscript(path) {
@@ -486,7 +489,7 @@ $("#detail").addEventListener("click", async e => {
       case "cancel":
         if (aud.data.job) await api(`/api/transcribe/${aud.data.job.id}/cancel`, { method: "POST", body: {} });
         return loadAudio(aud.cdId);
-      case "opts": aud.opts = !aud.opts; return renderAudio();
+      case "opts": aud.opts = !aud.opts; aud.optsAnim = aud.opts; return renderAudio();
       case "play": return playTrack(b.dataset.path);
     }
   }

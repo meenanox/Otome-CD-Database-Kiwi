@@ -25,6 +25,7 @@ import requests
 import db
 import library
 import transcribe
+import translate_llm
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -269,23 +270,33 @@ class Handler(BaseHTTPRequestHandler):
             cd = self.cd(m.group(1))
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "tjob": translate_llm.active_job(cd["id"]) or translate_llm.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
-                    out["tracks"] = transcribe.scan(cd["audio_dir"])
+                    out["tracks"] = translate_llm.scan(cd["audio_dir"])
                 except FileNotFoundError as e:
                     out["error"] = str(e)
             return out
+        if path == "/api/translation":
+            return {"settings": translate_llm.public_settings(),
+                    "providers": {k: v["name"] for k, v in translate_llm.PROVIDERS.items()},
+                    "default_urls": {k: v["base_url"] for k, v in translate_llm.PROVIDERS.items()}}
         m = re.fullmatch(r"/api/cds/(\d+)/transcript", path)
         if m:
             cd = self.cd(m.group(1))
             full = cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
             if not full:
                 raise ApiError("Transcript not found", 404)
-            return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
+            out = {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
+            tr = q.get("translation")
+            if tr and translate_llm.find_translation(cd["audio_dir"], q.get("path")) == tr:
+                out["translated"] = translate_llm.translated_lines(cd["audio_dir"], q["path"], tr)
+            return out
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1))
+            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) \
+                or translate_llm.get_job(m.group(1))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -382,6 +393,30 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e))
             except RuntimeError as e:
                 raise ApiError(str(e), 409)
+        if path == "/api/translation/settings":
+            try:
+                return {"settings": translate_llm.save_settings(data)}
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
+        m = re.fullmatch(r"/api/cds/(\d+)/translate-audio", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            try:
+                return translate_llm.start(cd, data.get("paths"), bool(data.get("force")))
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except ValueError as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/translate-audio/(\w+)/cancel", path)
+        if m:
+            job = translate_llm.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/transcribe/(\w+)/cancel", path)
         if m:
             job = transcribe.get_job(m.group(1))

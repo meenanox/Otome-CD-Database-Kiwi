@@ -349,3 +349,11 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .a-line[data-t]:hover { background: var(--panel); }
 .a-line.on { background: var(--rose-soft); color: var(--rose-ink); }
 .a-ts { flex: none; width: 44px; color: var(--muted); font-size: 13px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+
+/* LLM translation of transcripts */
+.a-tr { margin-top: 10px; }
+.a-tr-set { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); }
+.a-tr-set .field { display: grid; gap: 3px; }
+.a-tr-set input, .a-tr-set select, .a-tr-set textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; }
+.a-tl { display: block; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.a-trtoggle { display: block; font-size: 13px; color: var(--muted); margin: 4px 0; }

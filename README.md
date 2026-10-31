@@ -98,6 +98,21 @@ transcribes Japanese speech into Japanese subtitles with
   jumps there. Only one transcription runs at a time; others wait their turn,
   and a badge in the header shows progress.
 
+## Translating transcripts (LLM)
+
+Under **Audio & transcripts**, **⚙ Translation settings** connects a chat model
+(any OpenAI-compatible endpoint such as OpenRouter or LM Studio, Anthropic,
+Ollama, or Gemini). **Translate N tracks** then translates every transcript that
+has none yet; **Translate / Re-translate** on a row does one track. Each
+transcript is sent in chunks together with the CD's story, its characters and
+voice actors, your glossary (`日本語=English` per line) and the last few
+translated lines. The result is saved beside the transcript as `<track>.en.srt`
+(`.en.txt` for untimed scripts) with the original timings, and the player shows
+the English under each line (toggle **Show translation**). If a chunk fails, the
+rest is still saved and the failure is listed. Settings, including the API key,
+are stored in `data\llm.json`; transcript text leaves your PC for the provider
+you pick (use Ollama or LM Studio to keep it local).
+
 ## Where data lives
 
 ```

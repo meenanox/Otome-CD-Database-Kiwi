@@ -279,7 +279,8 @@ function renderDetail() {
 // every re-render, so rating a CD or toggling a switch doesn't stop playback.
 const audioEl = document.createElement("audio");
 audioEl.controls = true; audioEl.preload = "metadata"; audioEl.className = "player";
-const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true };
+const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true,
+  tr: null, trOpen: false, trLines: null, showTr: true };
 const fmtClock = s => { if (s == null || !isFinite(s)) return ""; s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const jobRunning = j => j && (j.state === "running" || j.state === "queued");
 
@@ -291,16 +292,24 @@ async function loadAudio(cdId, quiet = false) {
   clearTimeout(aud.timer);
   try {
     const wasRunning = jobRunning(aud.data && aud.data.job);
+    const trWasRunning = jobRunning(aud.data && aud.data.tjob);
     const data = await api(`/api/cds/${cdId}/audio`);
     if (aud.cdId !== cdId) return;
     aud.data = data;
+    const trFinished = trWasRunning && !jobRunning(data.tjob);
+    if (!aud.tr || trFinished) aud.tr = await api("/api/translation");
+    if (trFinished) {
+      const rs = data.tjob.results, ok = rs.filter(r => r.ok).length, bad = rs.length - ok;
+      toast(`Translated ${ok} track${ok === 1 ? "" : "s"}${bad ? ` · ${bad} had problems` : ""}`, !!bad);
+      if (aud.playing) showTranscript(aud.playing);
+    }
     const finished = wasRunning && !jobRunning(data.job);
     if (!aud.whisper || finished) aud.whisper = await api("/api/whisper", { timeout: 60000 });
     if (finished) {
       const ok = data.job.results.filter(r => r.ok).length, bad = data.job.results.length - ok;
       toast(`Transcribed ${ok} track${ok === 1 ? "" : "s"}${bad ? ` · ${bad} failed` : ""}`, !!bad);
     }
-    if (jobRunning(data.job)) aud.timer = setTimeout(() => current && current.id === cdId && loadAudio(cdId, true), 1500);
+    if (jobRunning(data.job) || jobRunning(data.tjob)) aud.timer = setTimeout(() => current && current.id === cdId && loadAudio(cdId, true), 1500);
     renderAudio();
     if (finished && aud.playing) showTranscript(aud.playing);
   } catch (e) { if (!quiet) toast(e.message, true); renderAudio(); }
@@ -322,7 +331,7 @@ function renderAudio() {
   if (!folder) { box.innerHTML = folderRow; return; }
   if (d.error) { box.innerHTML = folderRow + `<div class="err">${esc(d.error)}</div>`; return; }
 
-  const tracks = d.tracks || [], job = d.job, running = jobRunning(job);
+  const tracks = d.tracks || [], job = d.job, running = jobRunning(job), trRunning = jobRunning(d.tjob);
   const missing = tracks.filter(t => !t.transcript && !t.alt_mix);
   const st = w ? w.settings : null, ws = w ? w.status : null;
   const models = ws ? ws.models : [];
@@ -365,16 +374,59 @@ function renderAudio() {
       <span class="a-name" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
       ${busyHere ? `<span class="pill planned">${Math.round(100 * (job.track_progress || 0))}%</span>` : chip}
       ${ready && modelOk && !running ? `<button class="link-btn" data-aact="one" data-path="${esc(t.path)}">${t.transcript ? "Redo" : "Transcribe"}</button>` : ""}
+      ${t.translation ? `<span class="pill ready" title="${esc(t.translation)}">EN</span>` : ""}
+      ${t.transcript && !t.alt_mix && !trRunning ? `<button class="link-btn" data-aact="tone" data-path="${esc(t.path)}">${t.translation ? "Re-translate" : "Translate"}</button>` : ""}
     </li>`;
   }).join("");
 
-  box.innerHTML = folderRow + controls +
+  box.innerHTML = folderRow + controls + translationHTML(tracks) +
     (tracks.length ? `<ol class="a-tracks">${rows}</ol>` : `<p class="hint">No audio files found in this folder.</p>`) +
     `<div id="playerSlot"></div><div class="a-lines" id="aLines"></div>`;
   if (aud.playing) {
     $("#playerSlot").append(audioEl);
     renderLines();
   }
+}
+
+function translationHTML(tracks) {
+  const s = aud.tr && aud.tr.settings;
+  if (!s) return "";
+  const job = aud.data.tjob, running = jobRunning(job);
+  const todo = tracks.filter(t => t.transcript && !t.alt_mix && !t.translation);
+  const configured = !!s.model;
+  const pct = job && job.total ? Math.round(100 * (job.done + (job.track_progress || 0)) / job.total) : 0;
+  const fld = (k, label, type = "text", ph = "") => `<label class="field"><span>${label}</span>
+    <input type="${type}" data-lopt="${k}" value="${type === "password" ? "" : esc(s[k] ?? "")}" placeholder="${esc(ph)}"></label>`;
+  const urls = aud.tr.default_urls || {};
+  const panel = aud.trOpen ? `<div class="a-tr-set">
+      <label class="field"><span>Provider</span><select data-lopt="provider">${Object.entries(aud.tr.providers).map(([k, n]) =>
+        `<option value="${esc(k)}" ${k === s.provider ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      ${fld("base_url", "Base URL", "text", urls[s.provider] || "")}
+      ${fld("model", "Model", "text", "e.g. anthropic/claude-sonnet-4.5, qwen3:14b, gemini-2.5-flash")}
+      ${fld("api_key", "API key", "password", s.has_api_key ? "saved - leave blank to keep" : "none (fine for a local server)")}
+      ${fld("target_language", "Translate into")}
+      <label class="field"><span>Glossary (one rule per line, 日本語=English)</span>
+        <textarea data-lopt="glossary" rows="4">${esc(s.glossary || "")}</textarea></label>
+      <p class="hint">Settings (including the key) are saved in <b>data\\llm.json</b> on this PC. Transcript text, the story and character names are sent to the provider you choose.</p>
+    </div>` : "";
+  return `<div class="a-tr">
+    <div class="a-bar">
+      ${running ? `<button class="btn ghost" data-aact="tcancel">Stop translating</button>` :
+        `<button class="btn primary" data-aact="tmissing" ${todo.length && configured ? "" : "disabled"}>${todo.length ? `Translate ${todo.length} track${todo.length === 1 ? "" : "s"} to ${esc(s.target_language)}` : "Nothing to translate"}</button>`}
+      <button class="btn opts-btn ${aud.trOpen ? "on" : ""}" data-aact="tset" aria-expanded="${!!aud.trOpen}">⚙ Translation settings</button>
+    </div>
+    ${!configured ? `<p class="hint">Pick a provider and model in Translation settings to translate transcripts with an LLM.</p>` : ""}
+    ${panel}
+    ${job ? `<div class="crawl a-job">
+      <div class="crawl-h"><b>${running ? (job.state === "queued" ? "Waiting for another translation…" : `Translating with ${esc(job.model)}`) :
+        job.state === "done" ? "Translation finished" : job.state === "cancelled" ? "Translation stopped" : "Translation failed"}</b>
+        <span class="muted">${job.done}/${job.total}</span></div>
+      ${running ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
+      ${job.track ? `<p class="hint">Now: ${esc(job.track)} · ${Math.round(100 * (job.track_progress || 0))}%</p>` : ""}
+      ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}
+      ${job.results.filter(r => r.error).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}
+    </div>` : ""}
+  </div>`;
 }
 
 function optionsHTML(st) {
@@ -399,10 +451,13 @@ function optionsHTML(st) {
 
 async function showTranscript(path) {
   const t = (aud.data.tracks || []).find(x => x.path === path);
-  aud.lines = []; aud.lineIdx = -1;
+  aud.lines = []; aud.trLines = null; aud.lineIdx = -1;
   if (t && t.transcript) {
-    try { aud.lines = (await api(`/api/cds/${aud.cdId}/transcript?path=${encodeURIComponent(t.transcript)}`)).segments; }
-    catch (e) { toast(e.message, true); }
+    try {
+      const r = await api(`/api/cds/${aud.cdId}/transcript?path=${encodeURIComponent(t.transcript)}` +
+        (t.translation ? `&translation=${encodeURIComponent(t.translation)}` : ""));
+      aud.lines = r.segments; aud.trLines = r.translated || null;
+    } catch (e) { toast(e.message, true); }
   }
   if (aud.playing === path) renderLines();
 }
@@ -411,9 +466,11 @@ function renderLines() {
   if (!box) return;
   const t = (aud.data.tracks || []).find(x => x.path === aud.playing);
   if (!t) { box.innerHTML = ""; return; }
-  box.innerHTML = aud.lines.length ? aud.lines.map((l, i) =>
-    `<div class="a-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="a-ts">${fmtClock(l.start)}</span><span>${esc(l.text)}</span></div>`).join("")
-    : `<p class="hint">${t.transcript ? "Loading transcript…" : "No transcript for this track yet."}</p>`;
+  const tl = aud.showTr && aud.trLines;
+  const toggle = aud.trLines ? `<label class="a-trtoggle"><input type="checkbox" data-atoggle="tr" ${aud.showTr ? "checked" : ""}> Show translation</label>` : "";
+  box.innerHTML = toggle + (aud.lines.length ? aud.lines.map((l, i) =>
+    `<div class="a-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="a-ts">${fmtClock(l.start)}</span><span>${esc(l.text)}${tl && tl[i] ? `<span class="a-tl">${esc(tl[i])}</span>` : ""}</span></div>`).join("")
+    : `<p class="hint">${t.transcript ? "Loading transcript…" : "No transcript for this track yet."}</p>`);
   aud.lineIdx = -1; syncLine();
 }
 function syncLine() {
@@ -457,6 +514,13 @@ async function startTranscribe(paths) {
     loadAudio(aud.cdId);
   } catch (e) { toast(e.message, true); }
 }
+async function startTranslate(paths) {
+  try {
+    await api(`/api/cds/${aud.cdId}/translate-audio`, { method: "POST", body: paths ? { paths, force: true } : {} });
+    aud.data.tjob = { state: "queued", results: [] };   // so the finish is noticed
+    loadAudio(aud.cdId);
+  } catch (e) { toast(e.message, true); }
+}
 async function setAudioDir(dir) {
   try {
     const cd = await api(`/api/cds/${current.id}/audio`, { method: "POST", body: { audio_dir: dir } });
@@ -489,6 +553,16 @@ $("#detail").addEventListener("click", async e => {
       case "cancel":
         if (aud.data.job) await api(`/api/transcribe/${aud.data.job.id}/cancel`, { method: "POST", body: {} });
         return loadAudio(aud.cdId);
+      case "tmissing": return startTranslate(null);
+      case "tone": {
+        const t = aud.data.tracks.find(x => x.path === b.dataset.path);
+        if (t.translation && !confirm(`Translate “${t.name}” again? The existing translation is replaced.`)) return;
+        return startTranslate([b.dataset.path]);
+      }
+      case "tcancel":
+        if (aud.data.tjob) await api(`/api/translate-audio/${aud.data.tjob.id}/cancel`, { method: "POST", body: {} });
+        return loadAudio(aud.cdId);
+      case "tset": aud.trOpen = !aud.trOpen; return renderAudio();
       case "opts": aud.opts = !aud.opts; aud.optsAnim = aud.opts; return renderAudio();
       case "play": return playTrack(b.dataset.path);
     }
@@ -504,6 +578,18 @@ $("#detail").addEventListener("submit", e => {
   if (dir) setAudioDir(dir);
 });
 $("#detail").addEventListener("change", async e => {
+  if (e.target.dataset.atoggle === "tr") { aud.showTr = e.target.checked; return renderLines(); }
+  const lk = e.target.dataset.lopt;
+  if (lk) {
+    try {
+      const body = { [lk]: e.target.value };
+      if (lk === "provider") body.base_url = "";   // a URL typed for one provider is wrong for the next
+      const r = await api("/api/translation/settings", { method: "POST", body });
+      aud.tr.settings = r.settings;
+      if (lk === "model" || lk === "provider" || lk === "target_language") return loadAudio(aud.cdId, true);
+    } catch (err) { toast(err.message, true); }
+    return renderAudio();
+  }
   const k = e.target.dataset.wopt;
   if (!k) return;
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.tagName === "SELECT" ? e.target.value : +e.target.value;

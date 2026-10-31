@@ -12,8 +12,10 @@ import threading
 import time
 import uuid
 
+import db
 import transcribe
 import translate
+import vocab
 
 CHUNK = 20          # cues per request: small enough for a local model to keep count, big enough to share context
 CONTEXT = 4         # cues before a chunk shown to the model so pronouns and omitted subjects carry over
@@ -58,15 +60,18 @@ def translate_cues(cues, engine, opts, on_progress=lambda f: None, should_stop=l
     return [{"start": c["start"], "end": c["end"], "text": t} for c, t in zip(cues, out)]
 
 
-def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, should_stop=lambda: False):
-    """Translate one scanned track's transcript and write its .en.srt."""
+def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, should_stop=lambda: False,
+                    on_pairs=lambda pairs: None):
+    """Translate one scanned track's transcript and write its .en.srt. on_pairs gets [(japanese, english)] once done."""
     source = track["transcript"] and transcribe.resolve(audio_dir, track["transcript"])
     if not source:
         raise ValueError("no transcript to translate")
     cues = timed_cues(transcribe.read_subtitles(source))
     if not cues:
         raise ValueError("the transcript has no lines")
-    srt = transcribe.to_srt(translate_cues(cues, engine, opts, on_progress, should_stop))
+    english = translate_cues(cues, engine, opts, on_progress, should_stop)
+    on_pairs([(_line(c), e["text"]) for c, e in zip(cues, english)])
+    srt = transcribe.to_srt(english)
     audio = os.path.join(audio_dir, track["path"])
     for target in transcribe._transcript_paths(audio, audio_dir, transcribe.TRANSLATION_EXT):
         try:
@@ -94,8 +99,10 @@ def get_job(job_id):
     return _jobs.get(job_id)
 
 
-def start(cd, engine, opts, paths=None, force=False):
-    """Translate the given tracks (relative paths), or every track that has a transcript but no English yet."""
+def start(cd, engine, opts, paths=None, force=False, learn=True):
+    """Translate the given tracks (relative paths), or every track that has a transcript but no English yet.
+    With a local LLM, `learn` has it note the names it used after each track, for the CD's glossary."""
+    learn = learn and engine == "llm"
     if engine == "llm":
         translate.clean_base(opts.get("base_url"))
         if not opts.get("model"):
@@ -130,10 +137,16 @@ def start(cd, engine, opts, paths=None, force=False):
                     if job["cancel"]:
                         break
                     job.update(track=rel, track_progress=0)
+                    track_opts = dict(opts)
+                    if engine == "llm":      # re-read every track, so names learned from the last one are used on this one
+                        track_opts["glossary"], track_opts["tone"] = vocab.for_cd(db.get_cd(cd["id"]) or cd)
+                    learned = []
                     try:
-                        res = translate_track(audio_dir, tracks[rel], engine, opts,
+                        res = translate_track(audio_dir, tracks[rel], engine, track_opts,
                                               lambda f: job.update(track_progress=round(f, 3)),
-                                              lambda: job["cancel"])
+                                              lambda: job["cancel"], learned.extend)
+                        if learn and learned:
+                            res["learned"] = vocab.learn(cd["id"], learned, opts.get("base_url"), opts.get("model"))
                         job["results"].append({"path": rel, "ok": True, **res})
                     except InterruptedError:
                         break

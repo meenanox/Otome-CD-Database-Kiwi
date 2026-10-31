@@ -32,6 +32,7 @@ import scanner
 import optional_tools as tools
 import translate
 import subtrans
+import vocab
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -248,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/translate/engines":
             return {"web": [{"key": k, "name": v} for k, v in translate.WEB_ENGINES.items()],
                     "presets": translate.LLM_PRESETS}
+        if path == "/api/glossary":
+            return {"glossary": vocab.get_global()}
         if path == "/api/translate/detect":
             return {"servers": translate.detect_servers()}
         if path == "/api/translate/models":
@@ -334,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
+                   "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
@@ -350,7 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
+            job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
+                   or vocab.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -516,13 +521,32 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("Choose this CD's audio folder first.")
             opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
             try:
-                return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")))
+                return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
+                                      data.get("learn") is not False)
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except (ValueError, translate.TranslateError) as e:
                 raise ApiError(str(e))
             except RuntimeError as e:
                 raise ApiError(str(e), 409)
+        if path == "/api/glossary":
+            return {"glossary": vocab.set_global(data.get("glossary"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/vocab/mine", path)
+        if m:
+            cd = self.cd(m.group(1))
+            opts = {k: data.get(k) for k in ("base_url", "model") if data.get(k)}
+            try:
+                return vocab.start(cd, opts)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/vocab/(\w+)/cancel", path)
+        if m:
+            job = vocab.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/subtranslate/(\w+)/cancel", path)
         if m:
             job = subtrans.get_job(m.group(1))

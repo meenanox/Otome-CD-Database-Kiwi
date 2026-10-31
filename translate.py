@@ -234,12 +234,32 @@ def _parse_list(reply, n):
     return [x.strip() for x in items]
 
 
-def _llm(texts, base_url=None, model=None, style=None, context=None, **_):
-    """style="subtitles" switches to the dialogue prompt; context is the lines just before texts (not translated)."""
+def _brief(glossary, tone, texts):
+    """The CD's vocabulary as prompt text: only the rules whose Japanese term is in these lines, then the tone notes."""
+    blob = "\n".join(texts)
+    rules = []
+    for line in (glossary or "").splitlines():
+        left, sep, right = line.replace("＝", "=").partition("=")
+        if line.strip() and (not sep or left.strip() in blob):
+            rules.append(line.strip())
+    parts = []
+    if rules:
+        parts.append("Glossary: always translate these terms exactly as given.\n" + "\n".join(rules))
+    if (tone or "").strip():
+        parts.append("Notes on the cast, tone and theme, for register and word choice (never output them):\n" + tone.strip())
+    return "\n\n".join(parts)
+
+
+def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=None, tone=None, **_):
+    """style="subtitles" switches to the dialogue prompt; context is the lines just before texts (not translated).
+    glossary ("日本語=English" lines) and tone (free notes) are the CD's vocabulary, added to the system prompt."""
     base = clean_base(base_url)
     if not model:
         raise TranslateError("Pick a model for the local LLM first.")
     system = SUBTITLE_PROMPT if style == "subtitles" else SYSTEM_PROMPT
+    brief = _brief(glossary, tone, list(texts) + list(context or []))
+    if brief:
+        system += "\n\n" + brief
     ctx = ("Earlier lines, for context only (do not translate them):\n"
            + json.dumps(context, ensure_ascii=False) + "\n\n") if context else ""
     short = [t for t in texts if len(t) <= 200]

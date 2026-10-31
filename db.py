@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS cds (
     translations    TEXT DEFAULT '{}',
     local_path      TEXT,                   -- folder (or file) on this PC, from Scan folder to add
     audio_dir       TEXT,                   -- folder with this CD's audio files
-    source          TEXT,                   -- importer key, e.g. rukoji
+    glossary        TEXT,                   -- translator vocabulary, one 日本語=English per line
+    tone_notes      TEXT,                   -- cast, tone and theme notes for the translator
+    source         TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
     source_checked  TEXT,
@@ -94,7 +96,7 @@ CREATE TABLE IF NOT EXISTS cd_tags (
 ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
                  ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
                  ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
-                 ("cds", "local_path", "TEXT"))
+                 ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"))
 
 JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
 # Fields that come from an online source. User fields (owned, rating, notes,
@@ -105,7 +107,8 @@ SOURCE_FIELDS = (
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
-USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir")
+USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
+               "glossary", "tone_notes")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()

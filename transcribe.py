@@ -52,11 +52,37 @@ DEFAULTS = {
     "hotwords": True,                # bias towards the CD's title and character names
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
     "next_to_audio": True,           # write .srt beside the audio file
+    "concurrency": 1,                # tracks decoded at the same time (1-5); raise on a strong GPU / many cores
 }
+MAX_CONCURRENCY = 5
 
 _jobs = {}
 _queue_lock = threading.Lock()
-_gpu_lock = threading.Lock()         # one decode at a time; a GPU can't do two well
+
+
+class _Slots:
+    """Caps simultaneous decodes across all jobs. The cap is re-read from the settings on every
+    wake-up, so changing it takes effect for tracks still waiting, without a restart."""
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._busy = 0
+
+    def acquire(self, should_stop=lambda: False):
+        with self._cond:
+            while self._busy >= get_settings()["concurrency"]:
+                if should_stop():
+                    return False
+                self._cond.wait(1.0)
+            self._busy += 1
+            return True
+
+    def release(self):
+        with self._cond:
+            self._busy -= 1
+            self._cond.notify_all()
+
+
+_slots = _Slots()
 
 
 # ---------------------------------------------------------------- settings
@@ -70,6 +96,10 @@ def get_settings():
         pass
     if s["model"] not in MODELS:
         s["model"] = DEFAULTS["model"]
+    try:
+        s["concurrency"] = max(1, min(MAX_CONCURRENCY, int(s["concurrency"])))
+    except (TypeError, ValueError):
+        s["concurrency"] = DEFAULTS["concurrency"]
     return s
 
 
@@ -85,6 +115,8 @@ def save_settings(data):
             v = max(1, min(10, int(v)))
         elif k == "batch_size":
             v = max(0, min(32, int(v)))
+        elif k == "concurrency":
+            v = max(1, min(MAX_CONCURRENCY, int(v)))
         else:
             v = bool(v)
         s[k] = v
@@ -357,6 +389,7 @@ def read_subtitles(path):
 def _hotwords(cd):
     parts = [cd.get("title_jp"), cd.get("series_jp")]
     parts += [va.get("character") for va in cd.get("voice_actors") or []]
+    parts += [line.replace("＝", "=").partition("=")[0] for line in (cd.get("glossary") or "").splitlines() if "=" in line]
     seen, out = set(), []
     for p in parts:
         p = (p or "").strip()
@@ -501,7 +534,7 @@ def overview(cds):
 
 def start(cd, paths=None, overrides=None):
     """Transcribe the given tracks (relative paths), or every track without a
-    transcript. Jobs queue up and run one at a time."""
+    transcript. Up to `concurrency` tracks decode at once (default 1), across all jobs."""
     audio_dir = cd.get("audio_dir")
     settings = get_settings()
     settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})
@@ -527,34 +560,66 @@ def start(cd, paths=None, overrides=None):
         _jobs[job["id"]] = job
 
     def run():
-        with _gpu_lock:
-            if job["cancel"]:
-                job["state"] = "cancelled"
-                return
-            job["state"] = "running"
-            try:
-                job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
-                _get_model(settings["model"])
-                job["phase"] = None
-                for rel in todo:
+        job["state"] = "running"
+        pending = list(reversed(todo))          # workers pop from the end, so tracks start in order
+        active = {}                             # track -> progress, for the ones decoding right now
+        lock = threading.Lock()
+
+        def show():
+            first = next(iter(active), None)
+            job.update(track=first, track_progress=active.get(first, 0))
+
+        def worker():
+            while not job["cancel"]:
+                with lock:
+                    if not pending:
+                        return
+                    rel = pending.pop()
+                if not _slots.acquire(lambda: job["cancel"]):
+                    return
+                try:
                     if job["cancel"]:
-                        break
-                    job.update(track=rel, track_progress=0)
+                        return
+                    with lock:
+                        active[rel] = 0
+                        show()
+
+                    def progress(f, rel=rel):
+                        with lock:
+                            active[rel] = round(f, 3)
+                            show()
                     try:
                         res = transcribe_file(cd, os.path.join(audio_dir, rel), audio_dir, settings,
-                                              on_progress=lambda f: job.update(track_progress=round(f, 3)),
-                                              should_stop=lambda: job["cancel"])
-                        job["results"].append({"path": rel, "ok": True, **res})
+                                              on_progress=progress, should_stop=lambda: job["cancel"])
+                        result = {"path": rel, "ok": True, **res}
                     except InterruptedError:
-                        break
+                        return
                     except Exception as e:
-                        job["results"].append({"path": rel, "ok": False, "error": f"{type(e).__name__}: {e}"})
-                    job["done"] += 1
-                job["state"] = "cancelled" if job["cancel"] else "done"
-            except Exception as e:
-                job.update(state="error", error=f"{type(e).__name__}: {e}")
-            finally:
-                job.update(track=None, phase=None, finished=time.time())
+                        result = {"path": rel, "ok": False, "error": f"{type(e).__name__}: {e}"}
+                    with lock:
+                        job["results"].append(result)
+                        job["done"] += 1
+                finally:
+                    with lock:
+                        active.pop(rel, None)
+                        show()
+                    _slots.release()
+
+        try:
+            job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
+            _get_model(settings["model"])
+            job["phase"] = None
+            # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
+            threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as e:
+            job.update(state="error", error=f"{type(e).__name__}: {e}")
+        finally:
+            job.update(track=None, phase=None, finished=time.time())
 
     threading.Thread(target=run, daemon=True).start()
     return job

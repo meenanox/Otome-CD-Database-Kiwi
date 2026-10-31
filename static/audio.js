@@ -56,6 +56,8 @@ async function pollJobs() {
 const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines: [], starts: [], twins: [], ja: [], en: [],
   idx: -1, follow: true, mode: "read", lang: "both", size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null,
   saved: 0, tr: { open: false, models: null, modelsFor: "", err: "", engines: null, scope: "missing", force: false, job: null, timer: 0 } };
+// the vocabulary the translator is given: this CD's glossary + tone notes (mined by the LLM, editable) and a global glossary
+const V = { job: null, timer: 0, global: null, globalOpen: false, learn: store.get("otome.learnNames", true) !== false };
 
 function buildPlayer() {
   P.built = true;
@@ -88,6 +90,7 @@ function buildPlayer() {
       </div>
       <div class="pl-job" id="plJob" hidden></div>
       <div class="pl-tr" id="plTr" hidden></div>
+      <div class="pl-tr pl-voc" id="plVoc" hidden></div>
       <div class="pl-lines" id="plLines"></div>
       <div class="pl-listen" id="plListen" hidden></div>
       <footer class="pl-bar">
@@ -138,6 +141,9 @@ function buildPlayer() {
   q("#plTrBtn").addEventListener("click", () => { P.tr.open = !P.tr.open; renderTr(); if (P.tr.open) loadTrModels(); });
   q("#plTr").addEventListener("click", onTrClick);
   q("#plTr").addEventListener("change", onTrChange);
+  q("#plVoc").addEventListener("change", onVocChange);
+  q("#plVoc").addEventListener("click", onVocClick);
+  q("#plVoc").addEventListener("toggle", e => { if (e.target.matches("details")) V.globalOpen = e.target.open; }, true);
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   const lines = q("#plLines");
@@ -235,6 +241,7 @@ async function openPlayerCd(cdId) {
     audio.pause(); audio.removeAttribute("src");
     P.cdId = cdId; P.path = null; P.lines = []; P.starts = []; P.ja = []; P.en = []; P.twins = []; P.idx = -1; P.token++;
     P.tr.job = null; clearTimeout(P.tr.timer);
+    V.job = null; clearTimeout(V.timer);
   }
   $("#plCd", P.root).value = cdId;
   const src = coverSrc(cd);
@@ -245,8 +252,9 @@ async function openPlayerCd(cdId) {
   $("#plTracks", P.root).innerHTML = `<li class="hint">Loading tracks…</li>`;
   try { await fetchAudio(cdId); } catch (e) { toast(e.message, true); }
   if (P.cdId !== cdId) return;
-  const tjob = (trackCache[cdId] || {}).tjob;
+  const tjob = (trackCache[cdId] || {}).tjob, vjob = (trackCache[cdId] || {}).vjob;
   if (live(tjob) && !live(P.tr.job)) { P.tr.job = tjob; pollTr(); }
+  if (live(vjob) && !live(V.job)) { V.job = vjob; pollVoc(); }
   renderPlayerTracks();
   renderPlayerLines();
   renderPlayerJob();
@@ -431,7 +439,7 @@ function renderTr() {
   const s = P.tr, c = trCfg, j = s.job, running = live(j);
   $("#plTrBtn", P.root).classList.toggle("on", s.open || running);
   box.hidden = !s.open && !running;
-  if (box.hidden) return;
+  if (box.hidden) { renderVoc(); return; }
   const e = s.engines || { web: [], presets: [] };
   const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");
   const models = s.models === null ? `<option>Looking for models…</option>` : !s.models.length ? `<option value="">No models found</option>`
@@ -465,6 +473,97 @@ function renderTr() {
     </div>
     ${status ? `<div class="pl-tr-status">${status}</div>` : ""}
     <p class="pl-tr-note">Saved as <i>track.en.srt</i> next to the audio, with the same timing. A local model needs a minute or two per track.</p>`;
+  renderVoc();
+}
+
+// ---- vocabulary: glossary + tone notes for the translator
+function vocStatus(j) {
+  if (!j) return "";
+  if (live(j)) return `<span class="pl-pulse"></span><span>${j.state === "queued" ? "Queued…" : esc(j.phase || "Working…")} · step ${Math.min(j.done + 1, j.total)}/${j.total}</span>`;
+  if (j.state === "error") return `<span class="tr-err">${esc(j.error)}</span>`;
+  return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}</span>`;
+}
+function renderVoc() {
+  const box = $("#plVoc", P.root);
+  if (!box) return;
+  box.hidden = !P.tr.open || trCfg.kind !== "llm";
+  if (box.hidden || box.contains(document.activeElement)) return;     // never rebuild under someone who is typing
+  const cd = cdById(P.cdId) || {}, running = live(V.job);
+  if (V.global === null) loadGlobalGlossary();
+  box.innerHTML = `
+    <div class="pl-voc-grid">
+      <label>Glossary <small>日本語=English, one per line. Names and terms the translator must keep; mined for you, yours to edit.</small>
+        <textarea data-voc="glossary" rows="6" spellcheck="false" placeholder="例:  ヒロ=Hiro">${esc(cd.glossary || "")}</textarea></label>
+      <label>Tone and theme <small>Who speaks, how they talk to you, the mood. Mined from the details and script.</small>
+        <textarea data-voc="tone_notes" rows="6" spellcheck="false" placeholder="e.g. Hiro, your teasing older neighbour, speaks casually; warm, slow-burn romance.">${esc(cd.tone_notes || "")}</textarea></label>
+    </div>
+    <div class="pl-tr-row">
+      ${running ? `<button class="btn ghost" data-act="voc-stop">Stop</button>` : `<button class="btn" data-act="voc-mine" title="Reads this CD's catalogue details and its transcripts with the model chosen above">✦ Mine details + script</button>`}
+      <label><input type="checkbox" data-voc="learn" ${V.learn ? "checked" : ""}> Learn names as it translates</label>
+      <span class="pl-tr-status" id="plVocStatus">${vocStatus(V.job)}</span>
+    </div>
+    <details ${V.globalOpen ? "open" : ""}><summary>Global glossary <small>for every CD, ahead of this one's</small></summary>
+      <textarea data-voc="global" rows="4" spellcheck="false" placeholder="ロマーナ=Romana">${esc(V.global || "")}</textarea></details>
+    <p class="pl-tr-note">Sent to the local LLM with each batch of lines (only the rules that appear in them). The web services can't use it. What you type is never overwritten by mining.</p>`;
+}
+async function loadGlobalGlossary() {
+  V.global = "";
+  try { V.global = (await api("/api/glossary")).glossary; } catch { /* the box just stays empty */ }
+  const t = $('#plVoc [data-voc="global"]', P.root);
+  if (t && document.activeElement !== t) t.value = V.global;
+}
+async function onVocChange(e) {
+  const k = e.target.dataset.voc;
+  if (!k) return;
+  if (k === "learn") { V.learn = e.target.checked; store.set("otome.learnNames", V.learn); return; }
+  try {
+    if (k === "global") V.global = (await api("/api/glossary", { method: "POST", body: { glossary: e.target.value } })).glossary;
+    else {
+      const upd = await api(`/api/cds/${P.cdId}`, { method: "PATCH", body: { [k]: e.target.value } });
+      Object.assign(cdById(P.cdId) || {}, { glossary: upd.glossary, tone_notes: upd.tone_notes });
+    }
+  } catch (err) { toast(err.message, true); }
+}
+function onVocClick(e) {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  if (b.dataset.act === "voc-mine") mineVoc();
+  else if (b.dataset.act === "voc-stop" && V.job) api(`/api/vocab/${V.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
+}
+async function mineVoc() {
+  const c = trCfg;
+  if (!c.model || (P.tr.models && !P.tr.models.includes(c.model)))
+    return toast("Pick a model first — start your LLM server and press Refresh.", true);
+  try {
+    V.job = await api(`/api/cds/${P.cdId}/vocab/mine`, { method: "POST", body: { base_url: c.base_url, model: c.model } });
+    pollVoc();
+  } catch (err) { toast(err.message, true); }
+  renderVoc();
+}
+// pull the CD's saved glossary / tone back from the server (mining and name-learning change them behind the page)
+async function refreshVocCd() {
+  const cdId = P.cdId;
+  try {
+    const fresh = await api(`/api/cds/${cdId}`);
+    Object.assign(cdById(cdId) || {}, { glossary: fresh.glossary, tone_notes: fresh.tone_notes });
+  } catch { /* keep what we have */ }
+  if (P.cdId === cdId && !$("#plVoc textarea:focus", P.root)) renderVoc();
+}
+function pollVoc() {
+  const before = V.job, cdId = P.cdId;
+  clearTimeout(V.timer);
+  if (!before) return;
+  V.timer = setTimeout(async () => {
+    let j;
+    try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
+    if (P.cdId !== cdId) return;
+    V.job = j;
+    const st = $("#plVocStatus", P.root);
+    if (st) st.innerHTML = vocStatus(j);
+    if (j.done !== before.done || !live(j)) await refreshVocCd();
+    if (live(j)) pollVoc();
+    else { renderVoc(); toast(j.state === "error" ? j.error : `Vocabulary: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}`, j.state === "error"); }
+  }, 1500);
 }
 async function loadTrModels(force = false) {
   const s = P.tr;
@@ -520,6 +619,7 @@ async function startTr() {
   const body = c.kind === "web" ? { engine: c.web, api_key: c.web === "deepl" ? c.deepl_key : undefined }
     : { engine: "llm", base_url: c.base_url, model: c.model };
   body.force = s.force;
+  body.learn = V.learn;
   if (s.scope === "track") {
     if (!t || !t.transcript) return toast("Pick a track that has a transcript first.", true);
     body.paths = [t.path];
@@ -542,6 +642,7 @@ function pollTr() {
     const seen = new Set(before.results.filter(r => r.ok).map(r => r.path));
     const mine = j.results.some(r => r.ok && r.path === P.path && !seen.has(r.path));
     if (j.results.length !== before.results.length || !live(j)) {
+      refreshVocCd();      // names learned from the track just translated
       try { await fetchAudio(cdId); } catch { /* the list just stays as it was */ }
       renderPlayerTracks();
       if (mine) loadLines();      // the track being played just got its English
@@ -831,6 +932,8 @@ function optionsHTML(st) {
       <span><small>Higher can be more accurate but slower. Use 1–3 if output repeats itself. Default 5.</small></span></label>
     <label class="a-opt"><span class="a-num"><b>Batch size</b><input type="number" min="0" max="32" data-wopt="batch_size" value="${st.batch_size}"></span>
       <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
+    <label class="a-opt"><span class="a-num"><b>Concurrent tracks</b><input type="number" min="1" max="5" data-wopt="concurrency" value="${st.concurrency}"></span>
+      <span><small>Tracks transcribed at the same time, 1–5. Default 1; raise it only on a strong GPU with plenty of VRAM / RAM, since each extra track costs memory.</small></span></label>
     ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
     ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
   </aside>`;
@@ -1023,12 +1126,14 @@ function updateMini() {
   if (cv.dataset.src !== (src || "")) { cv.dataset.src = src || ""; cv.innerHTML = src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG; }
   mq(".mini-pp").textContent = audio.paused ? "▶" : "❚❚";
   mq(".mini-more").textContent = "≡" + miniN;
-  const first = Math.max(P.idx, 0), shown = (P.lines || []).slice(first, first + miniN);
-  const key = `${first}|${P.idx}|${miniN}|${shown.length}|${P.cdId}|${P.path}|${P.lang}|${P.twins.length}`;
+  // the Player's own tick (and so P.idx) only runs while its page is showing, so find the line from the playhead here
+  const cur = P.starts && P.starts.length ? lineAt(audio.currentTime) : P.idx;
+  const first = Math.max(cur, 0), shown = (P.lines || []).slice(first, first + miniN);
+  const key = `${first}|${cur}|${miniN}|${shown.length}|${P.cdId}|${P.path}|${P.lang}|${P.twins.length}`;
   if (key !== M.line) {
     M.line = key;
     mq(".mini-line").innerHTML = shown.map((l, i) =>
-      `<p class="${first + i === P.idx ? "now" : "next"}">${esc(l.text)}${P.twins[first + i] ? `<em>${esc(P.twins[first + i])}</em>` : ""}</p>`).join("");
+      `<p class="${first + i === cur ? "now" : "next"}">${esc(l.text)}${P.twins[first + i] ? `<em>${esc(P.twins[first + i])}</em>` : ""}</p>`).join("");
     keepMiniInView();
   }
   const d = audio.duration;

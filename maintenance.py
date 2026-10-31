@@ -1,0 +1,452 @@
+"""Library upkeep behind the Maintenance tab: integrity checks, cover and
+transcript cleanup, title/mojibake repair, CV-name dedupe and JSON backup.
+
+Every destructive action takes dry_run (default True) and returns a preview.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import unicodedata
+
+import db
+import transcribe
+
+CJK = re.compile(r"[぀-ヿ㐀-鿿]")
+SAMPLE = 25
+TITLE_FIELDS = ("title", "title_jp", "title_en", "series", "series_jp", "label")
+TEXT_FIELDS = TITLE_FIELDS + ("scenario", "illustrator", "synopsis", "characters", "catalog_no")
+
+
+def _is_latin(s):
+    return bool(s) and not CJK.search(s)
+
+
+# ---------------------------------------------------------------- integrity
+
+def _cover_files():
+    try:
+        return {n for n in os.listdir(db.COVERS_DIR) if os.path.isfile(os.path.join(db.COVERS_DIR, n))}
+    except OSError:
+        return set()
+
+
+def _key_dirs():
+    base = transcribe.TRANSCRIPTS_DIR
+    try:
+        return [n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n))]
+    except OSError:
+        return []
+
+
+def _orphan_transcript_dirs():
+    with db._lock:
+        keys = {transcribe._dir_key(r[0]) for r in db.db().execute(
+            "SELECT audio_dir FROM cds WHERE audio_dir IS NOT NULL AND audio_dir != ''")}
+    return [n for n in _key_dirs() if n not in keys]
+
+
+def integrity():
+    with db._lock:
+        con = db.db()
+        rows = con.execute("SELECT id, title, catalog_no, cover_path, audio_dir FROM cds").fetchall()
+        orphan_va = con.execute(
+            "SELECT COUNT(*) FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)").fetchone()[0]
+        orphan_tag = con.execute(
+            "SELECT COUNT(*) FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)").fetchone()[0]
+    by_cat = {}
+    for r in rows:
+        k = db.norm_catalog(r["catalog_no"])
+        if k:
+            by_cat.setdefault(k, []).append(r)
+    dup = [{"catalog_no": v[0]["catalog_no"], "ids": [x["id"] for x in v], "titles": [x["title"] for x in v]}
+           for v in by_cat.values() if len(v) > 1]
+    refs = {r["cover_path"] for r in rows if r["cover_path"]}
+    files = _cover_files()
+    missing = [{"id": r["id"], "title": r["title"], "cover_path": r["cover_path"]}
+               for r in rows if r["cover_path"] and r["cover_path"] not in files]
+    stale = sorted(files - refs)
+    bad_dirs = [{"id": r["id"], "title": r["title"], "audio_dir": r["audio_dir"]}
+                for r in rows if r["audio_dir"] and not os.path.isdir(r["audio_dir"])]
+    return {
+        "total": len(rows),
+        "duplicate_catalog": {"count": len(dup), "sample": dup[:SAMPLE]},
+        "missing_covers": {"count": len(missing), "sample": missing[:SAMPLE]},
+        "stale_covers": {"count": len(stale), "sample": stale[:SAMPLE]},
+        "missing_audio_dirs": {"count": len(bad_dirs), "sample": bad_dirs[:SAMPLE]},
+        "orphan_voice_actors": orphan_va,
+        "orphan_tags": orphan_tag,
+        "orphan_transcripts": len(_orphan_transcript_dirs()),
+        "cv_groups": len(suggest_groups()),
+        "mojibake": len(scan_mojibake()["items"]),
+    }
+
+
+def cleanup_covers(dry_run=True):
+    """Delete cover files nothing points at and forget cover refs whose file is gone
+    (cover_url stays, so a re-check can fetch them again)."""
+    with db._lock:
+        con = db.db()
+        rows = con.execute("SELECT id, title, cover_path FROM cds WHERE cover_path IS NOT NULL AND cover_path != ''").fetchall()
+        files = _cover_files()
+        refs = {r["cover_path"] for r in rows}
+        stale = sorted(files - refs)
+        missing = [r for r in rows if r["cover_path"] not in files]
+        if not dry_run:
+            for n in stale:
+                try:
+                    os.remove(os.path.join(db.COVERS_DIR, n))
+                except OSError:
+                    pass
+            for r in missing:
+                con.execute("UPDATE cds SET cover_path = NULL WHERE id = ?", (r["id"],))
+            con.commit()
+    return {"dry_run": dry_run, "stale_files": len(stale), "cleared_refs": len(missing),
+            "sample": stale[:SAMPLE], "sample_missing": [r["title"] for r in missing[:SAMPLE]]}
+
+
+def rebuild_indexes():
+    """Drop voice actors / tags nothing uses, rebuild indexes, refresh query stats."""
+    with db._lock:
+        con = db.db()
+        va = con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)").rowcount
+        tg = con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)").rowcount
+        con.commit()
+        con.execute("REINDEX")
+        con.execute("ANALYZE")
+        con.commit()
+    return {"removed_voice_actors": va, "removed_tags": tg}
+
+
+# ---------------------------------------------------- transcripts workspace
+
+def orphan_transcripts(dry_run=True):
+    """Transcript folders in data/transcripts whose audio folder no CD points at."""
+    orphans = _orphan_transcript_dirs()
+    out = []
+    for n in orphans:
+        p = os.path.join(transcribe.TRANSCRIPTS_DIR, n)
+        files = sum(len(f) for _, _, f in os.walk(p))
+        out.append({"key": n, "files": files})
+    if not dry_run:
+        for o in out:
+            shutil.rmtree(os.path.join(transcribe.TRANSCRIPTS_DIR, o["key"]), ignore_errors=True)
+    return {"dry_run": dry_run, "folders": out, "count": len(out)}
+
+
+# ------------------------------------------------------ titles and mojibake
+
+_ODD_SPACE = re.compile("[​‌‍﻿ ]")
+
+
+def _tidy(s):
+    s = _ODD_SPACE.sub(lambda m: " " if m.group(0) == " " else "", s)
+    s = unicodedata.normalize("NFC", s)
+    return re.sub(r"[ \t]{2,}", " ", s).strip()
+
+
+def fix_titles(dry_run=True):
+    """Strip stray/double spaces, zero-width characters and non-breaking spaces from titles."""
+    changes = []
+    with db._lock:
+        con = db.db()
+        for r in con.execute(f"SELECT id, {', '.join(TITLE_FIELDS)} FROM cds").fetchall():
+            fix = {f: _tidy(r[f]) for f in TITLE_FIELDS if r[f] and _tidy(r[f]) != r[f]}
+            if fix:
+                changes.append({"id": r["id"], "fields": {f: [r[f], v] for f, v in fix.items()}})
+                if not dry_run:
+                    sets = ", ".join(f"{f} = ?" for f in fix)
+                    con.execute(f"UPDATE cds SET {sets} WHERE id = ?", [*fix.values(), r["id"]])
+        if not dry_run:
+            con.commit()
+    return {"dry_run": dry_run, "count": len(changes), "sample": changes[:SAMPLE]}
+
+
+_MOJI_MARKS = re.compile(r"[縺繧繝郢驕蜿荳譁]")
+_MOJI_LATIN = re.compile("(?:Ã.|ã[-¿]|â€|�)")
+
+
+def _demojibake(s):
+    """Best guess at the original text, or None when s doesn't look garbled."""
+    if not s:
+        return None
+    looks = len(_MOJI_MARKS.findall(s)) >= 2 or bool(_MOJI_LATIN.search(s))
+    if not looks:
+        return None
+    for enc in ("cp932", "latin-1", "cp1252"):
+        try:
+            fixed = s.encode(enc).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        if "�" not in fixed and fixed != s and CJK.search(fixed):
+            return fixed
+    return None
+
+
+def scan_mojibake(apply=False):
+    """Fields that look like UTF-8 read as cp932/Latin-1 (縺ゅ＞… / ã‚ã„…), with the repair."""
+    items = []
+    with db._lock:
+        con = db.db()
+        for r in con.execute(f"SELECT id, title, {', '.join(TEXT_FIELDS[1:])} FROM cds").fetchall():
+            for f in TEXT_FIELDS:
+                fixed = _demojibake(r[f])
+                if fixed:
+                    items.append({"id": r["id"], "title": r["title"], "field": f, "before": r[f], "after": fixed})
+                    if apply:
+                        con.execute(f"UPDATE cds SET {f} = ? WHERE id = ?", (fixed, r["id"]))
+        for r in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
+            for f in ("name", "name_jp"):
+                fixed = _demojibake(r[f])
+                if fixed:
+                    items.append({"id": r["id"], "title": "voice actor", "field": f, "before": r[f], "after": fixed})
+                    if apply:
+                        try:
+                            con.execute(f"UPDATE voice_actors SET {f} = ? WHERE id = ?", (fixed, r["id"]))
+                        except Exception:
+                            pass            # the fixed spelling already exists; merge it in CV names instead
+        if apply:
+            con.commit()
+    return {"applied": apply, "items": items, "count": len(items)}
+
+
+# ---------------------------------------------------------------- CV names
+
+def _norm_name(name):
+    """Fold romanization variants so Tarou/Taro, Yūma/Yuma, Soma/Souma share a key."""
+    s = re.sub(r"[.'’\-]", "", (name or "").strip().lower())
+    for a, b in zip("āīūēō", "aiueo"):
+        s = s.replace(a, b)
+    toks = []
+    for t in s.split():
+        t = re.sub(r"oo|ou|oh", "o", t)
+        t = re.sub(r"uu", "u", t)
+        t = re.sub(r"ee|ei", "e", t)
+        t = re.sub(r"([bcdfghjklmnpqrstvwxz])\1", r"\1", t)
+        toks.append(t)
+    return " ".join(sorted(t for t in toks if t))
+
+
+def inventory():
+    with db._lock:
+        rows = db.db().execute(
+            """SELECT va.id, va.name, va.name_jp, COUNT(cva.cd_id) AS uses
+               FROM voice_actors va LEFT JOIN cd_voice_actors cva ON cva.va_id = va.id
+               GROUP BY va.id ORDER BY va.name COLLATE NOCASE""").fetchall()
+    return [{"id": r["id"], "name": r["name"], "name_jp": r["name_jp"], "uses": r["uses"]} for r in rows]
+
+
+def suggest_groups():
+    """Voice actors that look like one person: same JP name, or romanizations that fold together."""
+    vas = inventory()
+    parent = list(range(len(vas)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen = {}
+    for i, v in enumerate(vas):
+        keys = []
+        if v["name_jp"]:
+            keys.append("jp:" + v["name_jp"].replace(" ", ""))
+        if _is_latin(v["name"]):
+            k = _norm_name(v["name"])
+            if k:
+                keys.append("en:" + k)
+        for k in keys:
+            if k in seen:
+                parent[find(i)] = find(seen[k])
+            else:
+                seen[k] = i
+    buckets = {}
+    for i, v in enumerate(vas):
+        buckets.setdefault(find(i), []).append(v)
+    groups = []
+    for members in buckets.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda m: -m["uses"])
+        jps = sorted({m["name_jp"].replace(" ", "") for m in members if m["name_jp"]})
+        groups.append({"members": members, "total_uses": sum(m["uses"] for m in members),
+                       "jp_names": jps, "jp_consistent": len(jps) <= 1})
+    groups.sort(key=lambda g: (not g["jp_consistent"], -g["total_uses"]))
+    return groups
+
+
+def _links(con, va_ids):
+    marks = ",".join("?" * len(va_ids))
+    return con.execute(
+        f"""SELECT cva.cd_id, cva.va_id, cva.character, cva.position, cds.title
+            FROM cd_voice_actors cva JOIN cds ON cds.id = cva.cd_id
+            WHERE cva.va_id IN ({marks})""", list(va_ids)).fetchall()
+
+
+def _merge(con, canonical, aliases, canonical_jp, dry_run, record=True):
+    canonical = (canonical or "").strip()
+    if not canonical:
+        raise ValueError("Choose the spelling to keep.")
+    alias_names = {a.strip() for a in aliases if a and a.strip() and a.strip().lower() != canonical.lower()}
+    alias_rows = [con.execute("SELECT id, name, name_jp FROM voice_actors WHERE name = ?", (a,)).fetchone()
+                  for a in sorted(alias_names)]
+    alias_rows = [r for r in alias_rows if r]
+    canon = con.execute("SELECT id, name, name_jp FROM voice_actors WHERE name = ?", (canonical,)).fetchone()
+    if not alias_rows and not canon:
+        return {"dry_run": dry_run, "cds_changed": 0, "merged": 0, "preview": []}
+    links = _links(con, [r["id"] for r in alias_rows]) if alias_rows else []
+    preview = [{"cd_id": l["cd_id"], "title": l["title"],
+                "before": next(r["name"] for r in alias_rows if r["id"] == l["va_id"]), "after": canonical}
+               for l in links]
+    if not dry_run:
+        jp = (canonical_jp or "").replace(" ", "") or (canon and canon["name_jp"]) or next(
+            (r["name_jp"] for r in alias_rows if r["name_jp"]), None)
+        if canon:
+            canon_id = canon["id"]
+        elif alias_rows:           # nothing has the kept spelling yet: rename the most-used alias
+            canon_id = alias_rows[0]["id"]
+            con.execute("UPDATE voice_actors SET name = ? WHERE id = ?", (canonical, canon_id))
+            alias_rows = alias_rows[1:]
+        else:
+            canon_id = con.execute("INSERT INTO voice_actors(name, name_jp) VALUES (?, ?)", (canonical, jp)).lastrowid
+        for l in links:
+            if l["va_id"] == canon_id:
+                continue
+            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, position) VALUES (?,?,?,?)",
+                        (l["cd_id"], canon_id, l["character"], l["position"]))
+        for r in alias_rows:
+            con.execute("DELETE FROM voice_actors WHERE id = ?", (r["id"],))   # links cascade
+        if jp:
+            con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ? AND (name_jp IS NULL OR name_jp = '')",
+                        (jp, canon_id))
+        if record:
+            for a in alias_names:
+                con.execute("""INSERT INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)
+                               ON CONFLICT(alias) DO UPDATE SET canonical_en = excluded.canonical_en,
+                               canonical_jp = COALESCE(excluded.canonical_jp, va_aliases.canonical_jp)""",
+                            (a, canonical, jp))
+    return {"dry_run": dry_run, "canonical": canonical, "merged": len(alias_rows) + (0 if canon else 0),
+            "cds_changed": len({l["cd_id"] for l in links}), "preview": preview[:SAMPLE]}
+
+
+def merge(canonical, aliases, canonical_jp=None, dry_run=True):
+    with db._lock:
+        con = db.db()
+        out = _merge(con, canonical, aliases, canonical_jp, dry_run)
+        if not dry_run:
+            con.commit()
+        return out
+
+
+def _romaji_map(con):
+    """JP name → romanization: pins first, then the most-used Latin spelling in the library."""
+    m = {}
+    for r in con.execute("""SELECT va.name, va.name_jp, COUNT(cva.cd_id) AS n FROM voice_actors va
+                            LEFT JOIN cd_voice_actors cva ON cva.va_id = va.id
+                            WHERE va.name_jp IS NOT NULL AND va.name_jp != '' GROUP BY va.id ORDER BY n"""):
+        if _is_latin(r["name"]):
+            m[r["name_jp"].replace(" ", "")] = r["name"]     # ascending, so the most used wins
+    for r in con.execute("SELECT canonical_en, canonical_jp FROM va_aliases WHERE alias = canonical_en AND canonical_jp IS NOT NULL"):
+        m[r["canonical_jp"]] = r["canonical_en"]
+    return m
+
+
+def backfill_romanizations(dry_run=True):
+    """Voice actors saved under their Japanese name get the romanization the library already uses
+    for that exact name."""
+    with db._lock:
+        con = db.db()
+        rmap = _romaji_map(con)
+        plan = []
+        for r in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
+            if _is_latin(r["name"]):
+                continue
+            jp = (r["name_jp"] or r["name"]).replace(" ", "")
+            en = rmap.get(jp)
+            if en and en != r["name"]:
+                plan.append((r["name"], en, jp))
+        cds, preview = set(), []
+        for jp_name, en, jp in plan:
+            res = _merge(con, en, [jp_name], jp, dry_run)
+            cds.update(p["cd_id"] for p in res["preview"])
+            preview += res["preview"]
+        if not dry_run:
+            con.commit()
+        return {"dry_run": dry_run, "names": len(plan), "cds_changed": len(cds), "preview": preview[:SAMPLE]}
+
+
+def pin(canonical_jp, canonical_en):
+    """Lock a JP name to one romanization: used by imports from now on, and applied to what's there."""
+    jp = (canonical_jp or "").replace(" ", "").strip()
+    en = (canonical_en or "").strip()
+    if not jp or not en:
+        raise ValueError("Give both the Japanese name and the spelling to use.")
+    with db._lock:
+        con = db.db()
+        con.execute("""INSERT INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)
+                       ON CONFLICT(alias) DO UPDATE SET canonical_en = excluded.canonical_en,
+                       canonical_jp = excluded.canonical_jp""", (en, en, jp))
+        others = [r["name"] for r in con.execute(
+            "SELECT name FROM voice_actors WHERE (REPLACE(name_jp, ' ', '') = ? OR name = ?) AND name != ?",
+            (jp, jp, en))]
+        res = _merge(con, en, others, jp, False)
+        con.commit()
+        return {"canonical_jp": jp, "canonical_en": en, "cds_changed": res["cds_changed"]}
+
+
+def aliases():
+    with db._lock:
+        return [dict(r) for r in db.db().execute(
+            "SELECT alias, canonical_en, canonical_jp FROM va_aliases ORDER BY canonical_en COLLATE NOCASE, alias")]
+
+
+def delete_alias(alias):
+    with db._lock:
+        con = db.db()
+        n = con.execute("DELETE FROM va_aliases WHERE alias = ?", (alias,)).rowcount
+        con.commit()
+        return n > 0
+
+
+# ------------------------------------------------------------------ backup
+
+def export_library():
+    """Every CD with its cast, tags and your own fields (cover images stay in data/covers)."""
+    return {"app": "otome-cd", "version": 1, "exported_at": db.now(),
+            "cds": db.list_cds(), "va_aliases": aliases()}
+
+
+def import_library(data, replace=False):
+    """Restore a backup. Matching CDs are skipped, or overwritten with replace=True."""
+    if not isinstance(data, dict) or not isinstance(data.get("cds"), list):
+        raise ValueError("That isn't an Otome CD backup file.")
+    added = updated = skipped = 0
+    with db._lock:
+        con = db.db()
+        for a in data.get("va_aliases") or []:
+            if a.get("alias") and a.get("canonical_en"):
+                con.execute("""INSERT OR IGNORE INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)""",
+                            (a["alias"], a["canonical_en"], a.get("canonical_jp")))
+        con.commit()
+    for cd in data["cds"]:
+        if not isinstance(cd, dict) or not (cd.get("title") or "").strip():
+            skipped += 1
+            continue
+        rec = {k: v for k, v in cd.items() if k in db.EDITABLE_FIELDS or k in ("source", "source_id", "cover_path", "source_checked")}
+        rec["voice_actors"] = [{"name": v.get("name"), "name_jp": v.get("name_jp"), "character": v.get("character")}
+                               for v in cd.get("voice_actors") or [] if isinstance(v, dict)]
+        rec["tags"] = cd.get("tags") or []
+        if rec.get("cover_path") and not os.path.isfile(os.path.join(db.COVERS_DIR, os.path.basename(rec["cover_path"]))):
+            rec["cover_path"] = None
+        existing = db.find_existing(rec)
+        if existing and not replace:
+            skipped += 1
+        elif existing:
+            db.update_cd(existing, rec)
+            updated += 1
+        else:
+            db.insert_cd(rec)
+            added += 1
+    return {"added": added, "updated": updated, "skipped": skipped}

@@ -232,3 +232,11 @@ for every source automatically.
   pokedora, REJET)
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
+
+## Maintenance tab
+
+The **Maintenance** button (top right) opens three pages:
+
+- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags and orphan transcript folders. Cover cleanup, title tidy-up, mojibake repair and orphan-transcript removal all show a preview and wait for **Apply**.
+- **CV names** — suggests voice actors that are probably one person under different romanizations (Tarou/Taro, Soma/Souma). **Use** merges them and remembers the spelling, so later imports use it. **Fill missing romanizations** reuses romanizations already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
+- **Backup** — export/import the whole library as one JSON file (cover images stay in `data/covers`).

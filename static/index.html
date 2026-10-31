@@ -27,6 +27,7 @@
     <button class="crawl-pill" id="catalogPill" hidden></button>
     <button class="crawl-pill" id="whisperPill" hidden></button>
     <button class="icon-btn" id="reloadBtn" title="Reload library" aria-label="Reload library">↻</button>
+    <button class="btn big" id="maintBtn" title="Library health, CV names, backup">Maintenance</button>
     <button class="btn primary big" id="addBtn">+ Add CD</button>
   </div>
 </header>
@@ -117,6 +118,22 @@
       </div>
       <div data-pane="sources" hidden><div id="sourcesOut"></div></div>
     </div>
+  </section>
+</div>
+
+<!-- maintenance -->
+<div class="overlay" id="maintOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="maintTitle">
+    <header class="mhead">
+      <h2 id="maintTitle">Maintenance</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <nav class="mtabs">
+      <button data-mtab="health" class="on">Health &amp; fixes</button>
+      <button data-mtab="cv">CV names</button>
+      <button data-mtab="backup">Backup</button>
+    </nav>
+    <div class="mbody"><div id="maintOut"></div></div>
   </section>
 </div>
 

@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS cd_voice_actors (
     position  INTEGER DEFAULT 0,
     PRIMARY KEY (cd_id, va_id)
 );
+CREATE TABLE IF NOT EXISTS va_aliases (      -- merges and pins from Maintenance > CV names
+    alias        TEXT PRIMARY KEY COLLATE NOCASE,
+    canonical_en TEXT NOT NULL,
+    canonical_jp TEXT
+);
 CREATE TABLE IF NOT EXISTS tags (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
@@ -214,6 +219,20 @@ def find_existing(record):
 
 # ---------------------------------------------------------------- writing
 
+def canonical_va_name(con, name, name_jp=None):
+    """Spelling the user settled on for this voice actor (merges and pins)."""
+    row = con.execute("SELECT canonical_en FROM va_aliases WHERE alias = ?", (name,)).fetchone()
+    if row:
+        name = row[0]
+    jp = (name_jp or "").replace(" ", "")
+    if jp:      # a pin (alias == canonical) wins over whatever romanization the source used
+        row = con.execute("SELECT canonical_en FROM va_aliases WHERE canonical_jp = ? AND alias = canonical_en",
+                          (jp,)).fetchone()
+        if row:
+            name = row[0]
+    return name
+
+
 def _set_relations(con, cd_id, voice_actors=None, tags=None):
     if voice_actors is not None:
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
@@ -221,6 +240,7 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
             name = (va.get("name") or "").strip()
             if not name:
                 continue
+            name = canonical_va_name(con, name, va.get("name_jp"))
             row = con.execute("SELECT id, name_jp FROM voice_actors WHERE name = ?", (name,)).fetchone()
             if not row and va.get("name_jp"):
                 # same person spelled differently by another source (Ono Yuki / Ono Yuuki)

@@ -390,6 +390,11 @@ def apply_record(cd_id, rec, picks=None):
     if not cd:
         raise KeyError("That CD was deleted.")
     data, changes = plan(cd, rec, picks)
+    if cd.get("source") == "folder":        # a folder import is named after its folder: the official title replaces it
+        for f in ("title", "title_jp"):
+            if rec.get(f) and rec[f] != cd.get(f):
+                data[f] = rec[f]
+                changes.append(f"{'Title' if f == 'title' else 'Japanese title'}: {rec[f][:50]}")
     owner = _owner(rec)
     links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]}
     if not cd.get("source") and owner in (None, cd_id):

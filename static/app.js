@@ -900,26 +900,22 @@ function renderColl() {
   if (!body.dataset.ready) {
     body.dataset.ready = "1";
     body.innerHTML = `<p class="hint">Pick the folders your downloads live in (DLsite or anything else), one per line. Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
-      <form id="collForm" class="searchbar"><input id="collDir" type="text" placeholder="E:\\AUDIO-CD" autocomplete="off">
+      <form id="collForm" class="searchbar"><textarea id="collDir" rows="3" placeholder="E:\\AUDIO-CD" autocomplete="off" spellcheck="false"></textarea>
         <button class="btn" type="button" id="collPick">Browse…</button><button class="btn" type="submit">Save</button></form>
       <div id="collStatus"></div>`;
-    $("#collDir").value = (s.directories || []).join("
-");
+    $("#collDir").value = (s.directories || []).join("\n");
     $("#collForm").addEventListener("submit", async e => {
       e.preventDefault();
-      try { await api("/api/collection/directory", { method: "POST", body: { directories: $("#collDir").value.split("
-") } }); toast("Folder saved"); pollColl(); }
+      try { await api("/api/collection/directory", { method: "POST", body: { directories: $("#collDir").value.split("\n") } }); toast("Folder saved"); pollColl(); }
       catch (err) { toast(err.message, true); }
     });
     $("#collPick").addEventListener("click", async () => {
       try {
         const r = await api("/api/pick-folder", { method: "POST", body: { initial: "", title: "Add a Main Collection folder" }, timeout: 600000 });
         if (r.path) {
-          const cur = $("#collDir").value.split("
-").map(x => x.trim()).filter(Boolean);
+          const cur = $("#collDir").value.split("\n").map(x => x.trim()).filter(Boolean);
           if (!cur.includes(r.path)) cur.push(r.path);
-          $("#collDir").value = cur.join("
-");
+          $("#collDir").value = cur.join("\n");
           $("#collForm").requestSubmit();
         }
       } catch (err) { toast(err.message, true); }

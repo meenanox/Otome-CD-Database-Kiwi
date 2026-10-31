@@ -24,6 +24,7 @@ import requests
 
 import db
 import library
+import archives
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -272,8 +273,10 @@ class Handler(BaseHTTPRequestHandler):
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
+                    if archives.is_archive(cd["audio_dir"]):
+                        archives.extract(cd["audio_dir"])   # no-op while the unpacked copy exists
                     out["tracks"] = transcribe.scan(cd["audio_dir"])
-                except FileNotFoundError as e:
+                except (FileNotFoundError, archives.ArchiveError) as e:
                     out["error"] = str(e)
             return out
         m = re.fullmatch(r"/api/cds/(\d+)/transcript", path)
@@ -360,13 +363,18 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/pick-folder":
-            return {"path": pick_folder(data.get("initial"))}
+            return {"path": pick_folder(data.get("initial"), data.get("archive"))}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))
             folder = (data.get("audio_dir") or "").strip().strip('"') or None
-            if folder and not os.path.isdir(folder):
-                raise ApiError(f"Folder not found: {folder}")
+            if folder and archives.is_archive(folder):
+                try:
+                    archives.extract(folder, data.get("password"))
+                except archives.ArchiveError as e:
+                    raise ApiError(str(e))
+            elif folder and not os.path.isdir(folder):
+                raise ApiError(f"Folder or archive not found: {folder}")
             db.update_cd(cd["id"], {"audio_dir": os.path.abspath(folder) if folder else None})
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/transcribe", path)
@@ -452,7 +460,7 @@ def save_data_url(data_url):
     return name
 
 
-def pick_folder(initial=None):
+def pick_folder(initial=None, archive=False):
     """Open a folder chooser on this PC (the app runs locally)."""
     try:
         import tkinter
@@ -463,7 +471,13 @@ def pick_folder(initial=None):
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        path = filedialog.askdirectory(initialdir=initial or None, title="Choose the CD's audio folder")
+        if archive:
+            exts = " ".join("*" + e for e in sorted(archives.ARCHIVE_EXTS))
+            path = filedialog.askopenfilename(initialdir=os.path.dirname(initial or "") or None,
+                                              title="Choose the CD's archive",
+                                              filetypes=[("Archives", exts), ("All files", "*.*")])
+        else:
+            path = filedialog.askdirectory(initialdir=initial or None, title="Choose the CD's audio folder")
     finally:
         root.destroy()
     return os.path.normpath(path) if path else None

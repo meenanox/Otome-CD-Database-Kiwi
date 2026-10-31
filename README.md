@@ -54,6 +54,13 @@ app then lists every audio file in it, including subfolders, plays them, and
 transcribes Japanese speech into Japanese subtitles with
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
 
+- **Archives:** *Choose archive…* (or paste a path) links a `.zip`, `.7z` or
+  `.rar` instead of a folder. It is unpacked once into `datarchives\` (your
+  file is never changed) and then plays and transcribes like a folder; a
+  password-protected archive asks for its password. `.zip` needs nothing extra;
+  `.7z` / `.rar` need 7-Zip (or WinRAR) — double-click
+  **install-archive-tools.bat** to install 7-Zip with winget. Delete a folder in
+  `datarchives\` to reclaim space; it is unpacked again next time.
 - **Setup (optional):** Whisper isn't part of the normal install — run.bat
   never installs it or downloads a model. Double-click **install-whisper.bat**:
   it installs faster-whisper (~1 GB), then asks about each model (answer `y`

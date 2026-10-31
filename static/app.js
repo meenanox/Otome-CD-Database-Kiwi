@@ -314,10 +314,11 @@ function renderAudio() {
   if (!d) { box.innerHTML = `<p class="hint">Loading…</p>`; return; }
   const folder = d.audio_dir;
   const folderRow = `<div class="a-folder">
-      ${folder ? `<span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>` : `<span class="hint" style="margin:0">Link the folder with this CD's audio files to play and transcribe them.</span>`}
+      ${folder ? `<span class="a-path" title="${esc(folder)}">${/\.[a-z0-9]+$/i.test(folder) ? "🗜" : "📁"} ${esc(folder)}</span>` : `<span class="hint" style="margin:0">Link the folder — or a .zip / .7z archive — with this CD's audio files to play and transcribe them.</span>`}
       <span class="a-btns"><button class="btn" data-aact="pick">${folder ? "Change folder…" : "Choose folder…"}</button>
+      <button class="btn" data-aact="pickzip">Choose archive…</button>
       ${folder ? `<button class="btn ghost" data-aact="unlink">Unlink</button>` : ""}</span></div>
-    <form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04">
+    <form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder or archive path, e.g. D:\\Drama CDs\\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
   if (!folder) { box.innerHTML = folderRow; return; }
   if (d.error) { box.innerHTML = folderRow + `<div class="err">${esc(d.error)}</div>`; return; }
@@ -457,13 +458,20 @@ async function startTranscribe(paths) {
     loadAudio(aud.cdId);
   } catch (e) { toast(e.message, true); }
 }
-async function setAudioDir(dir) {
+async function setAudioDir(dir, password) {
   try {
-    const cd = await api(`/api/cds/${current.id}/audio`, { method: "POST", body: { audio_dir: dir } });
+    if (dir && /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i.test(dir)) toast("Unpacking the archive… this can take a minute for big files.");
+    const cd = await api(`/api/cds/${current.id}/audio`, { method: "POST", body: { audio_dir: dir, password }, timeout: 1800000 });
     current = cd; patchLocal(cd);
     aud.cdId = null;
     loadAudio(cd.id);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (/password/i.test(e.message) && !password) {
+      const pw = prompt("This archive is password-protected. Password:");
+      if (pw) return setAudioDir(dir, pw);
+    }
+    toast(e.message, true);
+  }
 }
 
 $("#detail").addEventListener("click", async e => {
@@ -471,15 +479,15 @@ $("#detail").addEventListener("click", async e => {
   if (b && current) {
     e.preventDefault();
     switch (b.dataset.aact) {
-      case "pick": {
+      case "pick": case "pickzip": {
         b.disabled = true; b.textContent = "Choose in the window that opened…";
         try {
-          const r = await api("/api/pick-folder", { method: "POST", body: { initial: current.audio_dir }, timeout: 600000 });
+          const r = await api("/api/pick-folder", { method: "POST", body: { initial: current.audio_dir, archive: b.dataset.aact === "pickzip" }, timeout: 600000 });
           if (r.path) return setAudioDir(r.path);
         } catch (err) { toast(err.message, true); }
         return renderAudio();
       }
-      case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) setAudioDir(null); return;
+      case "unlink": if (confirm("Unlink this? Your folder or archive and any transcripts are not deleted.")) setAudioDir(null); return;
       case "missing": return startTranscribe(null);
       case "one": {
         const t = aud.data.tracks.find(x => x.path === b.dataset.path);

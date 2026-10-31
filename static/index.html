@@ -49,6 +49,7 @@
     <button data-nav="library" class="on">Library</button>
     <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
     <button data-nav="transcribe">Transcription</button>
+    <button data-nav="maintenance">Maintenance</button>
   </nav>
   <div class="top-actions">
     <button class="crawl-pill" id="catalogPill" hidden></button>
@@ -135,6 +136,19 @@
 <!-- transcription: pick CDs from the library, run Whisper, write .srt beside the audio -->
 <div id="viewTranscribe" data-view-pane="transcribe" hidden></div>
 
+<!-- maintenance: library health, CV names, deleted CDs, backup -->
+<div id="viewMaintenance" data-view-pane="maintenance" hidden>
+  <div class="maint">
+    <nav class="mtabs">
+      <button data-mtab="health" class="on">Health &amp; fixes</button>
+      <button data-mtab="cv">CV names</button>
+      <button data-mtab="ignored">Deleted CDs</button>
+      <button data-mtab="backup">Backup</button>
+    </nav>
+    <div id="maintOut"></div>
+  </div>
+</div>
+
 <!-- detail drawer -->
 <div class="overlay" id="detailOv" hidden>
   <article class="detail" id="detail" role="dialog" aria-modal="true"></article>
@@ -215,6 +229,7 @@
     <div class="mbody">
       <h2 id="delTitle">Are you sure you wish to remove these entries?</h2>
       <p class="hint" id="delInfo"></p>
+      <label class="m-check"><input type="checkbox" id="delIgnore"> Don't bring these back when importing or rescanning folders</label>
       <div class="actions">
         <button type="button" class="btn" data-del="no">No</button>
         <button type="button" class="btn primary del" data-del="yes">Yes</button>

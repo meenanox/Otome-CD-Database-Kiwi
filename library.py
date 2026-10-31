@@ -68,7 +68,8 @@ def compare(record):
     """How does an online record relate to the library?"""
     existing_id = db.find_existing(record)
     if not existing_id:
-        return {"status": "new", "existing_id": None, "diff": []}
+        # deleted with "don't bring back": shown, but left unticked
+        return {"status": "ignored" if db.is_ignored(record) else "new", "existing_id": None, "diff": []}
     cd = db.get_cd(existing_id)
     cross = is_cross_source(cd, record)
     diff = []
@@ -107,7 +108,7 @@ def make_preview(series, records, kind="series"):
         _previews[pid] = {"series": series, "items": items, "created": time.time()}
         for k in [k for k, v in _previews.items() if time.time() - v["created"] > 3600]:
             _previews.pop(k, None)
-    counts = {s: sum(1 for i in items if i["status"] == s) for s in ("new", "changed", "in_library")}
+    counts = {s: sum(1 for i in items if i["status"] == s) for s in ("new", "changed", "in_library", "ignored")}
     return {"preview_id": pid, "kind": kind, "series": series, "items": items, "counts": counts}
 
 

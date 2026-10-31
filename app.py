@@ -28,6 +28,7 @@ import cover_search
 import db
 import dupes
 import library
+import maintenance
 import metadata
 import player
 import scanner
@@ -201,6 +202,18 @@ class Handler(BaseHTTPRequestHandler):
             if not cd:
                 raise ApiError("No such CD", 404)
             return cd
+        if path == "/api/maintenance/integrity":
+            return maintenance.integrity()
+        if path == "/api/maintenance/mojibake":
+            return maintenance.scan_mojibake()
+        if path == "/api/maintenance/orphan-transcripts":
+            return maintenance.orphan_transcripts()
+        if path == "/api/maintenance/export":
+            return maintenance.export_library()
+        if path == "/api/seiyuu/suggestions":
+            return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
+        if path == "/api/ignored":
+            return {"ignored": db.list_ignored()}
         if path == "/api/stats":
             return db.stats()
         if path == "/api/duplicates":
@@ -382,6 +395,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
+            return self.maintenance_post(path, data)
         if path == "/api/preview":
             if data.get("url"):
                 return self.preview_url(data["url"].strip())
@@ -655,11 +670,48 @@ class Handler(BaseHTTPRequestHandler):
         db.update_cd(cd_id, upd)
         return db.get_cd(cd_id)
 
+    def maintenance_post(self, path, data):
+        dry = data.get("dry_run", True)
+        try:
+            if path == "/api/maintenance/cleanup-covers":
+                return maintenance.cleanup_covers(dry)
+            if path == "/api/maintenance/rebuild-indexes":
+                return maintenance.rebuild_indexes()
+            if path == "/api/maintenance/fix-titles":
+                return maintenance.fix_titles(dry)
+            if path == "/api/maintenance/fix-mojibake":
+                return maintenance.scan_mojibake(apply=True)
+            if path == "/api/maintenance/orphan-transcripts":
+                return maintenance.orphan_transcripts(dry)
+            if path == "/api/maintenance/import":
+                return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
+            if path == "/api/seiyuu/merge":
+                return maintenance.merge(data.get("canonical"), data.get("aliases") or [],
+                                         data.get("canonical_jp"), dry)
+            if path == "/api/seiyuu/backfill-romanizations":
+                return maintenance.backfill_romanizations(dry)
+            if path == "/api/seiyuu/pin":
+                return maintenance.pin(data.get("canonical_jp"), data.get("canonical_en"))
+        except ValueError as e:
+            raise ApiError(str(e))
+        return None
+
     def api_delete(self, path, q):
+        from urllib.parse import unquote
+        m = re.fullmatch(r"/api/seiyuu/aliases/(.+)", path)
+        if m:
+            if not maintenance.delete_alias(unquote(m.group(1))):
+                raise ApiError("No such alias", 404)
+            return {"ok": True}
+        m = re.fullmatch(r"/api/ignored/(.+)", path)
+        if m:
+            if not db.unignore(unquote(m.group(1))):
+                raise ApiError("Not on the ignore list", 404)
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if not m:
             return None
-        db.delete_cd(int(m.group(1)))
+        db.delete_cd(int(m.group(1)), ignore=q.get("ignore") == "1")
         return {"ok": True}
 
 

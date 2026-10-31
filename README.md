@@ -447,6 +447,15 @@ for every source automatically.
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
 
+## Maintenance tab
+
+The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
+
+- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair and orphan-transcript removal show a preview and wait for **Apply**.
+- **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
+- **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
+- **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).
+
 ## Folder layout
 
 - `run.bat` starts the app; the Python app modules sit next to it.

@@ -82,6 +82,17 @@ CREATE TABLE IF NOT EXISTS cd_voice_actors (
     position  INTEGER DEFAULT 0,
     PRIMARY KEY (cd_id, va_id)
 );
+CREATE TABLE IF NOT EXISTS va_aliases (      -- merges and pins from Maintenance > CV names
+    alias        TEXT PRIMARY KEY COLLATE NOCASE,
+    canonical_en TEXT NOT NULL,
+    canonical_jp TEXT
+);
+CREATE TABLE IF NOT EXISTS ignored_codes (   -- deleted CDs that imports and scans must not bring back
+    code       TEXT PRIMARY KEY,
+    title      TEXT,
+    reason     TEXT,
+    created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS tags (
     id      INTEGER PRIMARY KEY,
     name    TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- what is shown when there is no name in the chosen language
@@ -286,6 +297,20 @@ def find_existing(record):
 
 # ---------------------------------------------------------------- writing
 
+def canonical_va_name(con, name, name_jp=None):
+    """Spelling the user settled on for this voice actor (Maintenance > CV names merges and pins)."""
+    row = con.execute("SELECT canonical_en FROM va_aliases WHERE alias = ?", (name,)).fetchone()
+    if row:
+        name = row[0]
+    jp = (name_jp or "").replace(" ", "")
+    if jp:      # a pin (alias == canonical) wins over whatever romanization the source used
+        row = con.execute("SELECT canonical_en FROM va_aliases WHERE canonical_jp = ? AND alias = canonical_en",
+                          (jp,)).fetchone()
+        if row:
+            name = row[0]
+    return name
+
+
 def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
     if voice_actors is not None:
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
@@ -296,6 +321,7 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
             name = (va.get("name") or "").strip()
             if not name:
                 continue
+            name = canonical_va_name(con, name, va.get("name_jp"))
             name_jp = (va.get("name_jp") or "").replace(" ", "") or None
             # someone else already has this Japanese name: only the same person (Ono Yuki / Ono Yuuki)
             # may join them; a mismatched pair from a source (Satou Takuya / 堀内賢雄) must not
@@ -440,9 +466,53 @@ def _remove_unused_covers(con, names):
                 pass
 
 
-def delete_cd(cd_id):
+# ---------------------------------------------------------------- ignored codes
+
+def ignore_keys(record):
+    """Ways an imported record or scanned folder can be recognised again after you delete it."""
+    keys = set()
+    if record.get("source") and record.get("source_id"):
+        keys.add(f"src:{record['source']}:{record['source_id']}")
+    if norm_catalog(record.get("catalog_no")):
+        keys.add("cat:" + norm_catalog(record.get("catalog_no")))
+    for f in ("local_path", "audio_dir"):
+        if record.get(f):
+            keys.add("path:" + os.path.normcase(os.path.abspath(record[f])))
+    return keys
+
+
+def is_ignored(record):
+    keys = ignore_keys(record)
+    if not keys:
+        return False
+    with _lock:
+        marks = ",".join("?" * len(keys))
+        return bool(db().execute(f"SELECT 1 FROM ignored_codes WHERE code IN ({marks})", list(keys)).fetchone())
+
+
+def list_ignored():
+    with _lock:
+        return [dict(r) for r in db().execute("SELECT * FROM ignored_codes ORDER BY created_at DESC")]
+
+
+def unignore(code):
     with _lock:
         con = db()
+        n = con.execute("DELETE FROM ignored_codes WHERE code = ?", (code,)).rowcount
+        con.commit()
+        return n > 0
+
+
+def delete_cd(cd_id, ignore=False):
+    """Delete a CD; with ignore=True imports and folder rescans won't bring it back."""
+    with _lock:
+        con = db()
+        if ignore:
+            cd = con.execute("SELECT * FROM cds WHERE id = ?", (cd_id,)).fetchone()
+            if cd:
+                ts = now()
+                con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)",
+                                [(k, cd["title"], "deleted", ts) for k in ignore_keys(dict(cd))])
         row = con.execute("SELECT cover_path FROM cds WHERE id = ?", (cd_id,)).fetchone()
         con.execute("DELETE FROM cds WHERE id = ?", (cd_id,))
         con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")

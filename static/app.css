@@ -1021,3 +1021,29 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pl-voc small { color: var(--muted); font-weight: 400; }
 .pl-voc details summary { cursor: pointer; color: var(--ink-2); margin-bottom: 6px; }
 @media (max-width: 720px) { .pl-tr { padding: 10px 14px; } .pl-voc-grid { grid-template-columns: 1fr; } }
+
+/* ---------- Maintenance ---------- */
+.st.ignored { background: var(--panel); color: var(--muted); }
+.maint { max-width: 1040px; margin: 0 auto; padding: 18px 32px 40px; }
+.mtabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.mtabs button { background: none; border: 0; padding: 10px 14px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+.mtabs button.on { color: var(--rose-ink); border-bottom-color: var(--rose); }
+.m-box { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; }
+.m-box h3 { margin: 0 0 4px; font-size: 16px; }
+.m-box .hint { margin: 2px 0 10px; }
+.m-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 18px; margin-bottom: 14px; }
+.m-stats div { color: var(--ink-2); }
+.m-stats b { color: var(--ink); }
+.m-stats b.bad { color: var(--rose); }
+.m-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.m-btns .btn, .m-box .btn, .m-group .btn { font-size: 14px; padding: 7px 13px; font-weight: 500; }
+.m-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.m-form input { flex: 1; min-width: 140px; height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.m-pre { margin-top: 10px; max-height: 260px; overflow: auto; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
+.m-group { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px dashed var(--line-strong); }
+.m-group > div { flex: 1; min-width: 0; }
+.m-group .jp { color: var(--rose-ink); font-size: 13px; }
+.m-group .x1 { color: var(--muted); font-size: 13px; }
+.m-group label { cursor: pointer; margin-right: 10px; display: inline-block; }
+.m-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink-2); font-size: 14px; }
+@media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }

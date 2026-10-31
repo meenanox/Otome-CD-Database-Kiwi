@@ -282,6 +282,11 @@ def plan(cd, rec, picks=None):
     if new_tags:
         data["tags"] = (cd.get("tags") or []) + new_tags
         changes.append("Tags: + " + ", ".join(new_tags))
+    have = {t["key"] for t in cd.get("tag_items") or [] if t.get("key")}
+    new_genres = [t for t in rec.get("genre_tags") or [] if t["key"] not in have]
+    if new_genres:
+        data["genre_tags"] = [t for t in cd.get("tag_items") or [] if t.get("origin") == "source" and t.get("key")] + new_genres
+        changes.append(f"Genre tags: + {len(new_genres)}")
     cover_missing = not cd.get("cover_path") or not os.path.exists(os.path.join(db.COVERS_DIR, cd["cover_path"]))
     if (cover_missing or picks.get("cover")) and (rec.get("cover_url") or rec.get("cover_file")):
         changes.append("Cover")

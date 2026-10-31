@@ -245,6 +245,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("No cover", 404)
             self.send_file(f)
             return False
+        if path == "/api/tags":
+            return {"tags": db.list_tags()}
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
         if path == "/api/translate/engines":

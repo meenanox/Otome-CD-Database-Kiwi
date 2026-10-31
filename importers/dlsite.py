@@ -25,11 +25,13 @@ from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 
+import genre_tags
 from .base import Source, SourceError
 from .rukoji import clean
 
 SITE = "https://www.dlsite.com"
 PID_RE = re.compile(r"\b([RBV]J\d{6,8})\b", re.I)
+GENRE_ID = re.compile(r"/genre/(\d+)")
 TITLE_RE = re.compile(r"title_id/(TITLE\d+)", re.I)
 HEADING_RE = re.compile(r"^\s*(?:[◆◇■□●○★☆▼▽◎♦♢]+|【.+】|〓|＜.+＞$|<.+>$|―+.+―+$|-{2,}|=+)")
 # "Track1(08:14)", "トラック02：title", "tr.3 title" — anywhere in the description
@@ -178,8 +180,11 @@ def parse_work(html_text, url, info=None):
                 if n:
                     rec["voice_actors"].append({"name": n, "name_jp": n, "character": None})
     if "ジャンル" in rows:
-        rec["genres"] = [g for g in (clean(a.get_text()) for a in rows["ジャンル"].find_all("a"))
-                         if g and g not in NOT_GENRES]
+        found = [(m.group(1) if (m := GENRE_ID.search(a.get("href") or "")) else None, clean(a.get_text()))
+                 for a in rows["ジャンル"].find_all("a")]
+        found = [(gid, g) for gid, g in found if g and g not in NOT_GENRES]
+        rec["genres"] = [g for _, g in found]
+        rec["genre_tags"] = [genre_tags.dlsite(gid, g) if gid else genre_tags.from_name(g) for gid, g in found]
     kind = clean(rows["作品形式"].get_text()) if "作品形式" in rows else ""
     rec["cd_type"] = "Music" if "音楽" in kind else "Situation CD"
 
@@ -299,7 +304,26 @@ class DLsiteSource(Source):
             info = self.product_info([pid]).get(pid)
         rec = parse_work(r.text, url, info)
         rec["source"] = self.key
+        self.add_english_genres(rec, url)
         return rec
+
+    def add_english_genres(self, rec, url):
+        """Genres DLsite's list doesn't know yet get their English name from the English page (same ids)."""
+        missing = [t for t in rec.get("genre_tags") or [] if t["key"].startswith("dlsite:") and not t["name_en"]]
+        if not missing:
+            return
+        try:
+            r = self.get(url, cookies={"adultchecked": "1", "locale": "en-us"})
+        except SourceError:
+            return                      # English is optional; the Japanese tags are already saved
+        soup = BeautifulSoup(r.text, "html.parser")
+        en = {m.group(1): clean(a.get_text()) for a in soup.select("#work_outline .main_genre a")
+              if (m := GENRE_ID.search(a.get("href") or ""))}
+        for t in missing:
+            gid = t["key"].split(":", 1)[1]
+            if en.get(gid):
+                t["name_en"] = en[gid]
+                genre_tags.learn(gid, t["name_jp"], en[gid])
 
     def fetch_many(self, ids, infos):
         """Work pages for ids, a few at a time (DLsite is a CDN; order is kept)."""

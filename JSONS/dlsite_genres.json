@@ -1,0 +1,1514 @@
+{
+"002": {
+"jp": "オフィス/職場",
+"en": "Office / Workplace"
+},
+"003": {
+"jp": "屋外",
+"en": "Outdoor"
+},
+"004": {
+"jp": "ラブラブ/あまあま",
+"en": "Lovey Dovey / Sweet Love"
+},
+"005": {
+"jp": "ギャグ",
+"en": "Gag / Joke"
+},
+"006": {
+"jp": "退廃/背徳/インモラル",
+"en": "Decadent / Immoral"
+},
+"007": {
+"jp": "コメディ",
+"en": "Comedy"
+},
+"008": {
+"jp": "日常/生活",
+"en": "Slice of Life / Daily Living"
+},
+"009": {
+"en": "Military",
+"jp": "ミリタリー"
+},
+"010": {
+"en": "SF",
+"jp": "SF"
+},
+"011": {
+"jp": "スポーツ",
+"en": "Sports"
+},
+"012": {
+"jp": "格闘",
+"en": "Fighting / Martial Arts"
+},
+"013": {
+"jp": "ほのぼの",
+"en": "Heartwarming"
+},
+"014": {
+"jp": "恋人同士",
+"en": "Lovers"
+},
+"015": {
+"jp": "シリアス",
+"en": "Serious"
+},
+"016": {
+"jp": "ファンタジー",
+"en": "Fantasy"
+},
+"017": {
+"jp": "歴史/時代物",
+"en": "Epic / Historical"
+},
+"019": {
+"jp": "ホラー",
+"en": "Horror"
+},
+"020": {
+"jp": "キャットファイト",
+"en": "Cat Fight"
+},
+"022": {
+"jp": "サスペンス",
+"en": "Suspense"
+},
+"024": {
+"jp": "バイオレンス",
+"en": "Violence"
+},
+"026": {
+"jp": "オカルト",
+"en": "Occult"
+},
+"027": {
+"en": "Teens Love"
+},
+"028": {
+"jp": "歳の差",
+"en": "Age Disparity"
+},
+"029": {
+"jp": "魔法",
+"en": "Magic"
+},
+"031": {
+"jp": "同居",
+"en": "Living Together"
+},
+"032": {
+"jp": "純愛",
+"en": "Pure Love"
+},
+"033": {
+"jp": "耽美",
+"en": "Ephebophilia / Shonen-ai"
+},
+"034": {
+"en": "War / Battlefield",
+"jp": "戦場"
+},
+"035": {
+"jp": "おもらし",
+"en": "Peeing Oneself"
+},
+"037": {
+"en": "Boys Love"
+},
+"040": {
+"jp": "襲い受",
+"en": "Aggressive (Submissive)"
+},
+"042": {
+"jp": "総攻",
+"en": "Totally (Dominant)"
+},
+"043": {
+"jp": "強気攻",
+"en": "Strong Willed (Dominant)"
+},
+"044": {
+"jp": "総受",
+"en": "Totally (Submissive)"
+},
+"046": {
+"jp": "ハーレム",
+"en": "Harem"
+},
+"047": {
+"jp": "やおい",
+"en": "Yaoi"
+},
+"048": {
+"jp": "寝取られ",
+"en": "Cuckoldry (Netorare)"
+},
+"049": {
+"jp": "着衣",
+"en": "Clothed"
+},
+"050": {
+"jp": "チラリズム",
+"en": "Chirarism (Peeping)"
+},
+"051": {
+"jp": "萌え",
+"en": "Moe"
+},
+"052": {
+"jp": "燃え",
+"en": "Hot / Burning"
+},
+"053": {
+"jp": "健全",
+"en": "Wholesome"
+},
+"055": {
+"jp": "感動",
+"en": "Emotional / Touching"
+},
+"056": {
+"jp": "癒し",
+"en": "Healing"
+},
+"057": {
+"jp": "淡白/あっさり",
+"en": "Plain / Nonpersisting"
+},
+"058": {
+"jp": "オールハッピー",
+"en": "Totally Happy"
+},
+"059": {
+"jp": "ツンデレ",
+"en": "Tsundere"
+},
+"060": {
+"jp": "女性視点",
+"en": "Woman's Viewpoint"
+},
+"061": {
+"jp": "鬱",
+"en": "Depression / Depressing"
+},
+"062": {
+"jp": "脚",
+"en": "Legs"
+},
+"063": {
+"jp": "お尻/ヒップ",
+"en": "Buttocks"
+},
+"064": {
+"jp": "フェチ",
+"en": "Fetish"
+},
+"065": {
+"jp": "おっぱい",
+"en": "Breasts"
+},
+"066": {
+"jp": "マニアック/変態",
+"en": "Abnormal / Perverted"
+},
+"068": {
+"jp": "淫語",
+"en": "Dirty Talk"
+},
+"069": {
+"jp": "汁/液大量",
+"en": "Lots of White Cream / Juices"
+},
+"070": {
+"jp": "連続絶頂",
+"en": "Successive Orgasms"
+},
+"071": {
+"jp": "断面図",
+"en": "Cross-section View"
+},
+"073": {
+"jp": "アニメ",
+"en": "Anime"
+},
+"075": {
+"jp": "セーラー服",
+"en": "Sailor-style Uniform"
+},
+"077": {
+"jp": "水着",
+"en": "Swimwear"
+},
+"078": {
+"jp": "メイド",
+"en": "Maid"
+},
+"079": {
+"jp": "ナース",
+"en": "Nurse"
+},
+"080": {
+"jp": "巫女",
+"en": "Shrine Maiden"
+},
+"081": {
+"jp": "軍服",
+"en": "Army Uniform"
+},
+"082": {
+"jp": "下着",
+"en": "Underwear"
+},
+"083": {
+"jp": "パンツ",
+"en": "Panties"
+},
+"085": {
+"jp": "ゴスロリ",
+"en": "Gothic Lolita"
+},
+"086": {
+"jp": "コスプレ",
+"en": "Cosplay"
+},
+"087": {
+"jp": "ボンデージ",
+"en": "Bondage"
+},
+"088": {
+"jp": "ブルマ",
+"en": "Bloomers / Buruma"
+},
+"090": {
+"jp": "ミニスカ",
+"en": "Short Skirt"
+},
+"091": {
+"jp": "着物/和服",
+"en": "Kimono / Japanese Clothes"
+},
+"092": {
+"jp": "エプロン",
+"en": "Apron"
+},
+"093": {
+"jp": "ラバー",
+"en": "Rubber"
+},
+"094": {
+"jp": "レオタード",
+"en": "Leotard"
+},
+"096": {
+"jp": "シスター",
+"en": "Sister / Nun"
+},
+"098": {
+"jp": "ウェイトレス",
+"en": "Waitress"
+},
+"099": {
+"jp": "バニーガール",
+"en": "Bunny Girl"
+},
+"100": {
+"jp": "スパッツ",
+"en": "Leggings"
+},
+"101": {
+"jp": "ニーソックス",
+"en": "Knee Socks"
+},
+"102": {
+"jp": "ストッキング",
+"en": "Stockings"
+},
+"104": {
+"jp": "スクール水着",
+"en": "School Swimwear"
+},
+"105": {
+"jp": "スーツ",
+"en": "Suit"
+},
+"107": {
+"jp": "ガーター",
+"en": "Garter"
+},
+"111": {
+"jp": "女装",
+"en": "Cross-dressing as a Woman"
+},
+"112": {
+"jp": "ノーマルプレイ",
+"en": "Vanilla Sex"
+},
+"116": {
+"jp": "複数プレイ/乱交",
+"en": "Orgy Sex"
+},
+"117": {
+"jp": "放置プレイ",
+"en": "Erotic Sexual Denial"
+},
+"118": {
+"jp": "レズ/女同士",
+"en": "Lesbian"
+},
+"119": {
+"jp": "ゲイ/男同士",
+"en": "Male Homosexuality"
+},
+"122": {
+"jp": "パイズリ",
+"en": "Breast Sex"
+},
+"123": {
+"jp": "和姦",
+"en": "Consensual Sex"
+},
+"124": {
+"jp": "手コキ",
+"en": "Hand Job"
+},
+"125": {
+"jp": "足コキ",
+"en": "Foot Job"
+},
+"126": {
+"jp": "ぶっかけ",
+"en": "Bukkake"
+},
+"127": {
+"jp": "顔射",
+"en": "Facial Cumshot"
+},
+"128": {
+"jp": "中出し",
+"en": "Internal Cumshot"
+},
+"129": {
+"jp": "妊娠/孕ませ",
+"en": "Pregnancy / Impregnation"
+},
+"130": {
+"jp": "母乳",
+"en": "Breast Milk"
+},
+"131": {
+"jp": "搾乳",
+"en": "Milking"
+},
+"132": {
+"jp": "出産",
+"en": "Childbirth"
+},
+"133": {
+"jp": "産卵",
+"en": "Egg Laying"
+},
+"135": {
+"jp": "オナニー",
+"en": "Masturbation"
+},
+"136": {
+"jp": "SM",
+"en": "SM"
+},
+"137": {
+"jp": "緊縛",
+"en": "Sexual Bondage"
+},
+"138": {
+"jp": "フェラチオ",
+"en": "Blowjob / Fellatio"
+},
+"142": {
+"jp": "淫乱",
+"en": "Naughty / Lewd"
+},
+"143": {
+"jp": "露出",
+"en": "Outdoor Exposure"
+},
+"144": {
+"jp": "言葉責め",
+"en": "Verbal Humiliation"
+},
+"145": {
+"jp": "青姦",
+"en": "Outdoor Sex"
+},
+"146": {
+"jp": "拘束",
+"en": "Restraint"
+},
+"148": {
+"jp": "浣腸",
+"en": "Enema"
+},
+"149": {
+"jp": "羞恥/恥辱",
+"en": "Shame / Humiliation"
+},
+"152": {
+"jp": "焦らし",
+"en": "Tease"
+},
+"153": {
+"jp": "くすぐり",
+"en": "Tickling"
+},
+"155": {
+"jp": "盗撮",
+"en": "Upskirt / Spy Photo"
+},
+"156": {
+"jp": "男性受け",
+"en": "Submissive Man"
+},
+"158": {
+"jp": "百合",
+"en": "Yuri / Girls Love"
+},
+"159": {
+"jp": "放尿/おしっこ",
+"en": "Urination / Peeing"
+},
+"160": {
+"jp": "アナル",
+"en": "Anal"
+},
+"161": {
+"jp": "スカトロ",
+"en": "Scatology"
+},
+"162": {
+"jp": "触手",
+"en": "Tentacle"
+},
+"165": {
+"jp": "拡張",
+"en": "Stretch / Expansion"
+},
+"166": {
+"jp": "ショートカット",
+"en": "Short Hair"
+},
+"167": {
+"jp": "ロングヘア",
+"en": "Long Hair"
+},
+"170": {
+"jp": "金髪",
+"en": "Blonde Hair"
+},
+"171": {
+"jp": "黒髪",
+"en": "Black Hair"
+},
+"173": {
+"jp": "ポニーテール",
+"en": "Ponytail"
+},
+"174": {
+"jp": "ツインテール",
+"en": "Twin Tail"
+},
+"175": {
+"jp": "ネコミミ",
+"en": "Nekomimi (Cat Ears)"
+},
+"176": {
+"jp": "獣耳",
+"en": "Animal Ears"
+},
+"177": {
+"jp": "長身",
+"en": "Tall Person"
+},
+"178": {
+"jp": "スレンダー",
+"en": "Slender"
+},
+"179": {
+"jp": "ムチムチ",
+"en": "Voluptuous / Plump"
+},
+"181": {
+"jp": "筋肉",
+"en": "Muscular"
+},
+"182": {
+"jp": "巨乳/爆乳",
+"en": "Big Breasts"
+},
+"183": {
+"jp": "貧乳/微乳",
+"en": "Tiny Breasts"
+},
+"184": {
+"jp": "複乳/怪乳/超乳",
+"en": "Multi / Monster / Mega Breasts"
+},
+"185": {
+"jp": "乳首/乳輪",
+"en": "Nipples / Areola"
+},
+"186": {
+"jp": "ぼて腹/妊婦",
+"en": "Pregnant Woman"
+},
+"187": {
+"jp": "ツルペタ",
+"en": "Tsurupeta"
+},
+"188": {
+"jp": "パイパン",
+"en": "No Pubic Hair"
+},
+"189": {
+"jp": "陰毛/腋毛",
+"en": "Pubic Hair / Armpit Hair"
+},
+"190": {
+"jp": "フタナリ",
+"en": "Futanari / Hermaphrodite"
+},
+"191": {
+"jp": "巨根",
+"en": "Large Cock"
+},
+"192": {
+"jp": "童貞",
+"en": "Virgin Male"
+},
+"193": {
+"jp": "処女",
+"en": "Virgin Female"
+},
+"194": {
+"jp": "巨大化",
+"en": "Supersize"
+},
+"196": {
+"jp": "方言",
+"en": "Dialect (Language)"
+},
+"197": {
+"jp": "ボクっ娘",
+"en": "Boyish Girl"
+},
+"198": {
+"jp": "無表情",
+"en": "Expressionless / Deadpan"
+},
+"199": {
+"jp": "猟奇",
+"en": "Bizarre / Eccentric"
+},
+"200": {
+"jp": "人体改造",
+"en": "Body Modification"
+},
+"202": {
+"jp": "フィストファック",
+"en": "Fisting / Fist Sex"
+},
+"203": {
+"jp": "ニプルファック",
+"en": "Nipple Penetration"
+},
+"204": {
+"jp": "血液/流血",
+"en": "Blood / Bleeding"
+},
+"205": {
+"jp": "狂気",
+"en": "Madness"
+},
+"206": {
+"jp": "少女",
+"en": "Girl"
+},
+"208": {
+"jp": "ぷに",
+"en": "Puni"
+},
+"209": {
+"jp": "年上",
+"en": "Senior"
+},
+"210": {
+"jp": "少年",
+"en": "Boy"
+},
+"211": {
+"jp": "ショタ",
+"en": "Shota"
+},
+"212": {
+"jp": "妹",
+"en": "Younger Sister"
+},
+"213": {
+"jp": "母親",
+"en": "Mother"
+},
+"214": {
+"jp": "義妹",
+"en": "Younger Stepsister"
+},
+"215": {
+"jp": "娘",
+"en": "Daughter"
+},
+"216": {
+"jp": "義母",
+"en": "Stepmother"
+},
+"217": {
+"jp": "義姉",
+"en": "Older Stepsister"
+},
+"218": {
+"jp": "熟女",
+"en": "Mature Woman / MILF"
+},
+"219": {
+"jp": "人妻",
+"en": "Married Woman"
+},
+"220": {
+"jp": "お姉さん",
+"en": "Oneesan / Older Girl / Older Sister"
+},
+"221": {
+"jp": "既婚者",
+"en": "Married Person"
+},
+"222": {
+"jp": "幼なじみ",
+"en": "Childhood Friend"
+},
+"223": {
+"jp": "双子",
+"en": "Twins"
+},
+"224": {
+"jp": "保健医",
+"en": "School Nurse"
+},
+"225": {
+"jp": "女医",
+"en": "Female Doctor"
+},
+"226": {
+"jp": "女教師",
+"en": "Female Teacher"
+},
+"227": {
+"jp": "教師",
+"en": "Teacher"
+},
+"230": {
+"jp": "サラリーマン",
+"en": "Salaried Worker"
+},
+"231": {
+"jp": "ホスト",
+"en": "Host"
+},
+"232": {
+"jp": "OL",
+"en": "Office Lady"
+},
+"233": {
+"en": "Warrior",
+"jp": "戦士"
+},
+"234": {
+"jp": "女王様/お姫様",
+"en": "Queen / Princess"
+},
+"235": {
+"jp": "エルフ/妖精",
+"en": "Elf / Fairy"
+},
+"237": {
+"jp": "天使/悪魔",
+"en": "Angel / Demon"
+},
+"239": {
+"jp": "幽霊",
+"en": "Ghost"
+},
+"240": {
+"jp": "魔法少女",
+"en": "Magical Girl"
+},
+"241": {
+"jp": "魔法使い/魔女",
+"en": "Magician / Witch"
+},
+"242": {
+"jp": "お嬢様",
+"en": "Upper-class Girl"
+},
+"243": {
+"jp": "妖怪",
+"en": "Youkai"
+},
+"244": {
+"jp": "ニューハーフ",
+"en": "Shemale"
+},
+"245": {
+"jp": "性転換(TS)",
+"en": "Sex Change / Transsexual"
+},
+"246": {
+"jp": "天然",
+"en": "Natural Airhead"
+},
+"248": {
+"jp": "インテリ",
+"en": "Intellectual"
+},
+"249": {
+"jp": "擬人化",
+"en": "Personification"
+},
+"250": {
+"jp": "女体化",
+"en": "Feminization"
+},
+"251": {
+"jp": "けもの/獣化",
+"en": "Kemo / Animalization / Transfur"
+},
+"254": {
+"jp": "ロボット/アンドロイド",
+"en": "Robot / Android"
+},
+"255": {
+"jp": "メガネ",
+"en": "Glasses"
+},
+"256": {
+"jp": "首輪/鎖/拘束具",
+"en": "Collar / Chain / Restraints"
+},
+"257": {
+"jp": "道具/異物",
+"en": "Foreign Objects"
+},
+"258": {
+"jp": "靴下",
+"en": "Socks"
+},
+"260": {
+"jp": "ピアス/装飾品",
+"en": "Piercings / Accessories"
+},
+"262": {
+"jp": "ムチ/縄/蝋燭",
+"en": "Whip / Rope / Candle"
+},
+"263": {
+"jp": "おもちゃ",
+"en": "Toys"
+},
+"265": {
+"jp": "薬物",
+"en": "Drugs"
+},
+"266": {
+"jp": "ローション",
+"en": "Lotion"
+},
+"268": {
+"jp": "姉妹",
+"en": "Sisters"
+},
+"269": {
+"jp": "変身ヒロイン",
+"en": "Transforming Girl"
+},
+"270": {
+"jp": "下克上",
+"en": "Gekokujo (the lower rules the higher)"
+},
+"271": {
+"jp": "リバ",
+"en": "Reversible"
+},
+"272": {
+"jp": "ヤクザ/裏社会",
+"en": "Crime / Gangster"
+},
+"274": {
+"jp": "兄",
+"en": "Older Brother"
+},
+"275": {
+"jp": "弟",
+"en": "Younger Brother"
+},
+"276": {
+"jp": "父",
+"en": "Father"
+},
+"278": {
+"jp": "健気受け",
+"en": "Diligent (Submissive)"
+},
+"279": {
+"jp": "年下攻め",
+"en": "Younger (Dominant)"
+},
+"281": {
+"jp": "同級生/同僚",
+"en": "Classmate / Colleague"
+},
+"282": {
+"jp": "強気受け",
+"en": "Strong Willed (Submissive)"
+},
+"283": {
+"jp": "俺様攻め",
+"en": "Lordly Manner (Dominant)"
+},
+"284": {
+"jp": "警察/刑事",
+"en": "Police / Detective"
+},
+"285": {
+"jp": "先輩/後輩",
+"en": "Junior / Senior (at work, school, etc)"
+},
+"286": {
+"jp": "やんちゃ受け",
+"en": "Mischievous (Submissive)"
+},
+"287": {
+"jp": "ヘタレ攻め",
+"en": "Weak Willed (Dominant)"
+},
+"288": {
+"jp": "主従",
+"en": "Master and Servant"
+},
+"289": {
+"jp": "誘い受け",
+"en": "Seductive (Submissive)"
+},
+"290": {
+"jp": "クール攻め",
+"en": "Cool Attitude (Dominant)"
+},
+"291": {
+"jp": "オヤジ受け",
+"en": "Middle Aged (Submissive)"
+},
+"292": {
+"jp": "クール受け",
+"en": "Cool Attitude (Submissive)"
+},
+"293": {
+"jp": "執事",
+"en": "Butler"
+},
+"295": {
+"jp": "ソフトエッチ",
+"en": "Softcore Eroticism"
+},
+"296": {
+"jp": "シリーズもの",
+"en": "Serial Product"
+},
+"298": {
+"jp": "ミステリー",
+"en": "Mystery"
+},
+"299": {
+"jp": "おむつ",
+"en": "Diaper"
+},
+"300": {
+"jp": "丸呑み",
+"en": "Vore"
+},
+"301": {
+"jp": "電車",
+"en": "Train"
+},
+"302": {
+"jp": "寝取り",
+"en": "Cuckoldry (Netori)"
+},
+"303": {
+"jp": "男の娘",
+"en": "Otoko no ko"
+},
+"304": {
+"jp": "おやじ"
+},
+"308": {
+"jp": "料理/グルメ",
+"en": "Cooking / Gourmet"
+},
+"309": {
+"jp": "アンソロジー",
+"en": "Anthology"
+},
+"310": {
+"jp": "評論",
+"en": "Critical Essay"
+},
+"311": {
+"jp": "おさわり",
+"en": "Touch / Feel"
+},
+"312": {
+"en": "Clothes Changing / Dress up",
+"jp": "きせかえ"
+},
+"313": {
+"jp": "リョナ",
+"en": "Ryona / Brutal"
+},
+"315": {
+"jp": "実姉",
+"en": "Real Elder Sister"
+},
+"316": {
+"jp": "ヤンデレ",
+"en": "Yandere"
+},
+"317": {
+"jp": "モンスター娘",
+"en": "Monster girls"
+},
+"318": {
+"jp": "社長",
+"en": "Company President"
+},
+"319": {
+"jp": "医者",
+"en": "Doctor"
+},
+"321": {
+"jp": "褐色/日焼け",
+"en": "Tanned Skin / Suntan"
+},
+"322": {
+"en": "Phimosis",
+"jp": "包茎"
+},
+"323": {
+"jp": "アヘ顔",
+"en": "Ahegao / Gapeface"
+},
+"325": {
+"jp": "悪堕ち",
+"en": "Corrupted Morals"
+},
+"327": {
+"en": "Ladies Comic"
+},
+"399": {
+"jp": "青年",
+"en": "Young Man"
+},
+"401": {
+"jp": "ガテン系",
+"en": "Blue-collar Worker"
+},
+"405": {
+"jp": "レスラー/格闘家",
+"en": "Wrestler / Fighter"
+},
+"409": {
+"jp": "芸能人/アイドル/モデル",
+"en": "Entertainer / Idol / Model"
+},
+"411": {
+"jp": "体育会系/スポーツ選手",
+"en": "Jock / Athlete / Sports"
+},
+"412": {
+"jp": "外国人",
+"en": "Foreigner"
+},
+"413": {
+"jp": "ヤリチン/プレイボーイ",
+"en": "Playboy"
+},
+"414": {
+"jp": "ゾンビ",
+"en": "Zombie"
+},
+"415": {
+"jp": "ギャル",
+"en": "Gal"
+},
+"416": {
+"jp": "ビッチ",
+"en": "Bitch / Slut"
+},
+"419": {
+"jp": "不良/ヤンキー",
+"en": "Delinquent / Hoodlum"
+},
+"420": {
+"jp": "逆ハーレム",
+"en": "Reverse Harem"
+},
+"422": {
+"jp": "俺様",
+"en": "Egocentric"
+},
+"423": {
+"jp": "叔父/義父",
+"en": "Uncle / Stepfather"
+},
+"424": {
+"jp": "上司",
+"en": "Boss"
+},
+"425": {
+"jp": "アラブ",
+"en": "Arab"
+},
+"426": {
+"jp": "男子妊娠/出産",
+"en": "Male Pregnancy / Delivery"
+},
+"427": {
+"jp": "王子様/王子系",
+"en": "Prince / Royalty"
+},
+"431": {
+"jp": "ドット",
+"en": "Dot / Pixel"
+},
+"432": {
+"jp": "女主人公",
+"en": "Female Protagonist"
+},
+"433": {
+"jp": "逆転無し",
+"en": "No Reverse"
+},
+"437": {
+"jp": "初体験",
+"en": "First Experience"
+},
+"438": {
+"jp": "同棲",
+"en": "Cohabitation"
+},
+"440": {
+"jp": "浮気",
+"en": "Cheating / Adultery"
+},
+"441": {
+"jp": "ノンフィクション/体験談",
+"en": "Non-fiction / Real Story"
+},
+"442": {
+"jp": "耳かき",
+"en": "Ear Cleaning"
+},
+"443": {
+"jp": "憑依",
+"en": "Possession"
+},
+"444": {
+"en": "Time Stopping",
+"jp": "時間停止"
+},
+"445": {
+"jp": "石化",
+"en": "Petrifaction"
+},
+"446": {
+"jp": "売春/援交",
+"en": "Prostitution / Paid Dating"
+},
+"447": {
+"jp": "風俗/ソープ",
+"en": "Sex Industry / Soapland"
+},
+"448": {
+"jp": "色仕掛け",
+"en": "Coquettish / Seduction"
+},
+"450": {
+"en": "Shonen Manga",
+"jp": "少年コミック"
+},
+"451": {
+"en": "Shojo Manga",
+"jp": "少女コミック"
+},
+"452": {
+"en": "Seinen Manga",
+"jp": "青年コミック"
+},
+"453": {
+"en": "Josei Manga",
+"jp": "女性コミック"
+},
+"455": {
+"jp": "ラブコメ",
+"en": "Love Comedy / Romcom"
+},
+"461": {
+"jp": "尿道",
+"en": "Urethra"
+},
+"462": {
+"jp": "ノンケ",
+"en": "Heterosexual / Nonke"
+},
+"463": {
+"jp": "バイ",
+"en": "Bisexual"
+},
+"464": {
+"jp": "スパンキング",
+"en": "Spanking"
+},
+"472": {
+"jp": "ガチムチ",
+"en": "Stout and Sturdy"
+},
+"473": {
+"jp": "太め/デブ",
+"en": "Chubby / Fat"
+},
+"478": {
+"jp": "短髪",
+"en": "Short Hair (Male)"
+},
+"484": {
+"jp": "腹パン",
+"en": "Gut Punch"
+},
+"486": {
+"jp": "未亡人",
+"en": "Widow"
+},
+"487": {
+"jp": "イラマチオ",
+"en": "Irrumatio"
+},
+"488": {
+"jp": "口内射精",
+"en": "Oral Cumshot"
+},
+"489": {
+"jp": "ごっくん/食ザー",
+"en": "Cum Swallowing"
+},
+"493": {
+"jp": "オメガバース",
+"en": "Omegaverse"
+},
+"494": {
+"jp": "ロマンス",
+"en": "Romance"
+},
+"496": {
+"jp": "バイノーラル/ダミヘ",
+"en": "Binaural"
+},
+"497": {
+"jp": "ASMR",
+"en": "ASMR"
+},
+"499": {
+"jp": "クンニ",
+"en": "Cunnilingus"
+},
+"500": {
+"jp": "耳舐め",
+"en": "Ear Licking"
+},
+"501": {
+"jp": "潮吹き",
+"en": "Squirting / Gushing"
+},
+"502": {
+"jp": "男主人公",
+"en": "Male Protagonist"
+},
+"503": {
+"jp": "ささやき",
+"en": "Whispering"
+},
+"504": {
+"jp": "おねショタ",
+"en": "Elder Girl x Younger Boy"
+},
+"505": {
+"jp": "くノ一",
+"en": "Kunoichi (Ninja Girl)"
+},
+"506": {
+"jp": "サキュバス/淫魔",
+"en": "Succubus / Incubus"
+},
+"507": {
+"jp": "技術書",
+"en": "Technical Book"
+},
+"508": {
+"jp": "TRPG",
+"en": "TRPG"
+},
+"509": {
+"jp": "3D作品",
+"en": "3D Works"
+},
+"510": {
+"jp": "ツクール",
+"en": "RPG Maker"
+},
+"512": {
+"jp": "東方Project",
+"en": "Touhou Project"
+},
+"513": {
+"jp": "VTuber",
+"en": "Vtuber"
+},
+"514": {
+"jp": "オナサポ",
+"en": "Guided Masturbation"
+},
+"515": {
+"jp": "総集編",
+"en": "Compilation"
+},
+"516": {
+"jp": "TRPGシナリオ",
+"en": "TRPG Scenario"
+},
+"517": {
+"jp": "TRPGリプレイ集",
+"en": "TRPG Session Recap"
+},
+"518": {
+"jp": "TRPGルールブック",
+"en": "TRPG Rulebook"
+},
+"519": {
+"jp": "異世界転生",
+"en": "Isekai Reincarnation"
+},
+"520": {
+"jp": "悪役令嬢",
+"en": "Villainous Daughter"
+},
+"521": {
+"jp": "執着攻め",
+"en": "Clingy (Dominant)"
+},
+"522": {
+"jp": "メス堕ち",
+"en": "Fem-corruption"
+},
+"523": {
+"jp": "乳首責め",
+"en": "Nipple Teasing"
+},
+"524": {
+"jp": "オホ声",
+"en": "Vulgar Moans"
+},
+"526": {
+"jp": "快楽堕ち",
+"en": "Pleasure Corruption"
+},
+"527": {
+"jp": "クリ責め",
+"en": "Clit Teasing"
+},
+"528": {
+"jp": "本番なし",
+"en": "No Penetrative Sex"
+},
+"529": {
+"jp": "寝取らせ",
+"en": "Cuckoldry (Netorase)"
+},
+"530": {
+"jp": "逆NTR",
+"en": "Reverse Cuckoldry"
+},
+"532": {
+"jp": "逆アナル",
+"en": "Reverse Anal"
+},
+"533": {
+"jp": "戦闘エロ",
+"en": "Battle Fuck"
+},
+"534": {
+"jp": "ショタおね",
+"en": "Younger Boy x Elder Girl"
+},
+"535": {
+"jp": "Dom/Subユニバース",
+"en": "Dom/Sub AU"
+},
+"536": {
+"jp": "女性優位",
+"en": "Femdom"
+},
+"537": {
+"jp": "雄っぱい",
+"en": "Pectorals / Man Boobs"
+},
+"538": {
+"jp": "ママ",
+"en": "Mommie"
+},
+"539": {
+"jp": "体格差",
+"en": "Body Size Disparity"
+},
+"540": {
+"jp": "赤ちゃんプレイ",
+"en": "Babyplay"
+},
+"541": {
+"jp": "獣人",
+"en": "Beastkin"
+},
+"635": {
+"jp": "カントボーイ",
+"en": "Cuntboy"
+},
+"636": {
+"jp": "添い寝",
+"en": "添い寝"
+},
+"637": {
+"jp": "キス",
+"en": "キス"
+},
+"638": {
+"jp": "耳ふー",
+"en": "耳ふー"
+},
+"639": {
+"jp": "睡眠導入",
+"en": "睡眠導入"
+},
+"640": {
+"jp": "RPGBakin",
+"en": "RPGBakin"
+},
+"641": {
+"jp": "ゲップ",
+"en": "ゲップ"
+},
+"642": {
+"jp": "感覚遮断",
+"en": "感覚遮断"
+},
+"643": {
+"jp": "人格排泄",
+"en": "人格排泄"
+},
+"644": {
+"jp": "BSS",
+"en": "BSS"
+},
+"645": {
+"jp": "スワッピング",
+"en": "スワッピング"
+},
+"646": {
+"jp": "亀頭責め",
+"en": "亀頭責め"
+},
+"647": {
+"jp": "膨乳",
+"en": "膨乳"
+},
+"648": {
+"jp": "淫紋",
+"en": "淫紋"
+},
+"649": {
+"jp": "喘ぎ真似",
+"en": "喘ぎ真似"
+},
+"650": {
+"jp": "実兄",
+"en": "実兄"
+},
+"651": {
+"jp": "敬語",
+"en": "敬語"
+},
+"652": {
+"jp": "溺愛",
+"en": "溺愛"
+},
+"653": {
+"jp": "両片思い",
+"en": "両片思い"
+},
+"654": {
+"jp": "寝バック",
+"en": "寝バック"
+},
+"655": {
+"jp": "ケーキバース",
+"en": "ケーキバース"
+},
+"656": {
+"jp": "メスお兄さん",
+"en": "メスお兄さん"
+},
+"657": {
+"jp": "結腸責め",
+"en": "結腸責め"
+},
+"658": {
+"jp": "受け優位",
+"en": "受け優位"
+},
+"659": {
+"jp": "マッサージ",
+"en": "マッサージ"
+},
+"660": {
+"jp": "ダウナー",
+"en": "ダウナー"
+},
+"661": {
+"jp": "常識改変",
+"en": "常識改変"
+},
+"662": {
+"jp": "人外",
+"en": "人外"
+},
+"663": {
+"jp": "男性間接触",
+"en": "男性間接触"
+},
+"664": {
+"jp": "女性間接触",
+"en": "女性間接触"
+}
+}

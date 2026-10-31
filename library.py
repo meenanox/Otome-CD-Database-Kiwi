@@ -235,6 +235,8 @@ def save_record(record, update_existing=True):
         data.update(source=record.get("source"), source_id=record.get("source_id"),
                     voice_actors=record.get("voice_actors") or [], tags=record.get("tags") or [],
                     source_checked=db.now())
+        if record.get("genre_tags"):
+            data["genre_tags"] = record["genre_tags"]
         data["cover_path"] = copy_local_cover(record.get("cover_file"), stem) or \
             download_cover(record.get("cover_url"), stem, record.get("cover_alt_urls") or ())
         if record.get("owned_hint"):
@@ -255,6 +257,8 @@ def save_record(record, update_existing=True):
         data.update(source=record.get("source"), source_id=record.get("source_id"))
     if record.get("voice_actors") and (not cross or not cd["voice_actors"]):
         data["voice_actors"] = record["voice_actors"]
+    if record.get("genre_tags") and (not cross or not any(t["kind"] == "genre" for t in cd["tag_items"])):
+        data["genre_tags"] = record["genre_tags"]
     if cross:   # remember the other source's page as an extra link
         known = {l.get("url") for l in cd.get("links") or []}
         if record.get("source_url") and record["source_url"] not in known:

@@ -82,21 +82,31 @@ CREATE TABLE IF NOT EXISTS cd_voice_actors (
     PRIMARY KEY (cd_id, va_id)
 );
 CREATE TABLE IF NOT EXISTS tags (
-    id   INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE COLLATE NOCASE,   -- what is shown when there is no name in the chosen language
+    key     TEXT,                                  -- language-free id: dlsite:070, genre:<text>; none for your own tags
+    name_jp TEXT,
+    name_en TEXT,
+    kind    TEXT DEFAULT 'custom'                  -- system (Adult, BL…) | genre (from a source) | custom (yours)
 );
 CREATE TABLE IF NOT EXISTS cd_tags (
     cd_id  INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
     tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    origin TEXT DEFAULT 'user',                    -- user | source (replaced when a source is re-imported)
     PRIMARY KEY (cd_id, tag_id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS ix_tags_key ON tags(key);
 """
 
 # Columns added after the first release; older databases get them on start-up.
 ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
                  ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
                  ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
-                 ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"))
+                 ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"),
+                 ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
+                 ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"))
+# tags that mark what a CD is rather than describe it; the Type filter and importers use them
+SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
 
 JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
 # Fields that come from an online source. User fields (owned, rating, notes,
@@ -141,6 +151,9 @@ def db():
                     _con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             _con.executescript(SCHEMA)
             _repair_va_names(_con)
+            _con.executemany("UPDATE tags SET kind = 'system' WHERE name = ? AND kind IS NOT 'genre'",
+                             [(t,) for t in SYSTEM_TAGS])
+            _backfill_genre_tags(_con)
             cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
             if "audio_dir" not in cols:      # libraries made before transcription
                 _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
@@ -204,7 +217,7 @@ def _attach(cds):
     con = db()
     ids = [c["id"] for c in cds]
     marks = ",".join("?" * len(ids))
-    vas, tags = {}, {}
+    vas, tags, items = {}, {}, {}
     for r in con.execute(
         f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character, cva.credited_as
             FROM cd_voice_actors cva JOIN voice_actors va ON va.id = cva.va_id
@@ -212,12 +225,17 @@ def _attach(cds):
         vas.setdefault(r[0], []).append(
             {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4], "credited_as": r[5]})
     for r in con.execute(
-        f"""SELECT ct.cd_id, t.name FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
+        f"""SELECT ct.cd_id, t.id, t.name, t.key, t.name_jp, t.name_en, t.kind, ct.origin
+            FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
             WHERE ct.cd_id IN ({marks}) ORDER BY t.name""", ids):
-        tags.setdefault(r[0], []).append(r[1])
+        items.setdefault(r[0], []).append({"id": r[1], "name": r[2], "key": r[3], "name_jp": r[4],
+                                           "name_en": r[5], "kind": r[6] or "custom", "origin": r[7] or "user"})
+        if r[6] != "genre":         # "tags" stays the plain list the Type filter and the edit form use
+            tags.setdefault(r[0], []).append(r[2])
     for c in cds:
         c["voice_actors"] = vas.get(c["id"], [])
         c["tags"] = tags.get(c["id"], [])
+        c["tag_items"] = items.get(c["id"], [])
     return cds
 
 
@@ -265,7 +283,7 @@ def find_existing(record):
 
 # ---------------------------------------------------------------- writing
 
-def _set_relations(con, cd_id, voice_actors=None, tags=None):
+def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
     if voice_actors is not None:
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
         for pos, va in enumerate(voice_actors):
@@ -294,15 +312,67 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
                                     (name, name_jp)).lastrowid
             con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
                         " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
-    if tags is not None:
-        con.execute("DELETE FROM cd_tags WHERE cd_id = ?", (cd_id,))
+    if tags is not None:                # your tags and the type marks; genre tags are managed below
+        con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id IN (SELECT id FROM tags WHERE kind IS NOT 'genre')",
+                    (cd_id,))
         for t in tags:
             t = (t or "").strip()
             if not t:
                 continue
             row = con.execute("SELECT id FROM tags WHERE name = ?", (t,)).fetchone()
-            tag_id = row[0] if row else con.execute("INSERT INTO tags(name) VALUES (?)", (t,)).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id) VALUES (?, ?)", (cd_id, tag_id))
+            tag_id = row[0] if row else con.execute(
+                "INSERT INTO tags(name, kind) VALUES (?, ?)", (t, "system" if t in SYSTEM_TAGS else "custom")).lastrowid
+            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'user')", (cd_id, tag_id))
+    if genre_tags is not None:
+        _set_genre_tags(con, cd_id, genre_tags)
+
+
+def _genre_items(data):
+    """Genre tag items to save with a CD: the source's own, else made from its genre text; None = leave as is."""
+    if data.get("genre_tags") is not None:
+        return data["genre_tags"]
+    if data.get("genres") is not None:
+        import genre_tags
+        return [genre_tags.from_name(g) for g in data["genres"] if isinstance(g, str) and g.strip()]
+    return None
+
+
+def _genre_tag_id(con, item):
+    """The tags row for a genre item {key, name_jp, name_en}, made or completed as needed."""
+    jp, en = item.get("name_jp") or None, item.get("name_en") or None
+    name = jp or en
+    row = con.execute("SELECT id FROM tags WHERE key = ?", (item["key"],)).fetchone() or         con.execute("SELECT id FROM tags WHERE name = ? AND key IS NULL", (name,)).fetchone()   # adopt a tag typed by hand
+    if row:
+        con.execute("""UPDATE tags SET key = ?, kind = 'genre', name_jp = COALESCE(?, name_jp),
+                       name_en = COALESCE(?, name_en) WHERE id = ?""", (item["key"], jp, en, row[0]))
+        return row[0]
+    clash = con.execute("SELECT 1 FROM tags WHERE name = ?", (name,)).fetchone()
+    return con.execute("INSERT INTO tags(name, key, name_jp, name_en, kind) VALUES (?,?,?,?, 'genre')",
+                       (f"{name} ({item['key']})" if clash else name, item["key"], jp, en)).lastrowid
+
+
+def _set_genre_tags(con, cd_id, items):
+    """Make a CD's source genre tags exactly `items`; ones you added yourself are left alone."""
+    con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND origin = 'source'", (cd_id,))
+    for item in items:
+        if item.get("key") and (item.get("name_jp") or item.get("name_en")):
+            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'source')",
+                        (cd_id, _genre_tag_id(con, item)))
+
+
+def _backfill_genre_tags(con):
+    """Libraries made before genre tags: turn each CD's saved genre text into tags."""
+    import genre_tags
+    todo = con.execute("""SELECT id, genres FROM cds WHERE genres IS NOT NULL AND genres != '[]'
+                          AND id NOT IN (SELECT cd_id FROM cd_tags WHERE origin = 'source')""").fetchall()
+    for cd_id, raw in todo:
+        try:
+            names = [g for g in json.loads(raw) if isinstance(g, str) and g.strip()]
+        except ValueError:
+            continue
+        _set_genre_tags(con, cd_id, [genre_tags.from_name(g) for g in names])
+    if todo:
+        con.commit()
 
 
 def _repair_va_names(con):
@@ -337,7 +407,7 @@ def insert_cd(data):
         vals = [_encode(f, data[f]) for f in fields] + [ts, ts]
         cd_id = con.execute(
             f"INSERT INTO cds({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals).lastrowid
-        _set_relations(con, cd_id, data.get("voice_actors") or [], data.get("tags") or [])
+        _set_relations(con, cd_id, data.get("voice_actors") or [], data.get("tags") or [], _genre_items(data))
         con.commit()
         return cd_id
 
@@ -351,7 +421,7 @@ def update_cd(cd_id, data):
             sets = ", ".join(f"{f} = ?" for f in fields)
             con.execute(f"UPDATE cds SET {sets}, updated_at = ? WHERE id = ?",
                         [_encode(f, data[f]) for f in fields] + [now(), cd_id])
-        _set_relations(con, cd_id, data.get("voice_actors"), data.get("tags"))
+        _set_relations(con, cd_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
         con.commit()
 
 
@@ -392,7 +462,7 @@ def merge_cds(keep_id, remove_ids, data):
             fields = list(dict.fromkeys(fields))
             con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
                         [_encode(f, data[f]) for f in fields] + [now(), keep_id])
-            _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"))
+            _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
             con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
             con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
             con.commit()
@@ -400,3 +470,12 @@ def merge_cds(keep_id, remove_ids, data):
             con.rollback()
             raise
         _remove_unused_covers(con, covers)
+
+
+def list_tags():
+    """Every tag with how many CDs use it, for the tag picker and filters."""
+    with _lock:
+        rows = db().execute("""SELECT t.id, t.name, t.key, t.name_jp, t.name_en, t.kind, COUNT(ct.cd_id)
+                               FROM tags t JOIN cd_tags ct ON ct.tag_id = t.id GROUP BY t.id ORDER BY t.name""").fetchall()
+        return [{"id": r[0], "name": r[1], "key": r[2], "name_jp": r[3], "name_en": r[4],
+                 "kind": r[5] or "custom", "count": r[6]} for r in rows]

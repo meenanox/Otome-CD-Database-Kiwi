@@ -98,6 +98,12 @@
     <label class="field"><span>Series</span><select id="fSeries"></select></label>
     <label class="field"><span>Voice actor</span><select id="fVa"></select></label>
     <label class="field"><span>Type</span><select id="fType"></select></label>
+    <div class="field tagfield"><span>Tag</span>
+      <button type="button" id="fTag" class="tag-btn" aria-haspopup="listbox" aria-expanded="false">All tags</button>
+      <div id="tagPop" class="tag-pop" hidden>
+        <input id="tagPopQ" type="search" placeholder="Find a tag…" autocomplete="off">
+        <div id="tagPopList" class="tag-pop-list" role="listbox"></div>
+      </div></div>
     <label class="field"><span>Owned</span>
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
     <div class="spacer"></div>

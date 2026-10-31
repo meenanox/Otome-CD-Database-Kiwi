@@ -10,7 +10,8 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false,
-  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", owned: "" },
+  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "" },
+  tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
 
 // ------------------------------------------------------------ utils
@@ -63,6 +64,40 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
+// ------------------------------------------------------------ tags
+// A tag is shown in the chosen language (EN/JP), falling back to whichever name it has.
+const tagLabel = t => (state.tagLang === "jp" ? t.name_jp || t.name || t.name_en : t.name_en || t.name || t.name_jp) || "";
+const TAG_PLACES = ["both", "rating", "notes"];
+const TAG_PLACE_LABEL = { both: "under Rating and Notes", rating: "under Rating", notes: "under Notes" };
+function tagIndex() {
+  const m = new Map();
+  for (const cd of state.cds) for (const t of cd.tag_items || []) {
+    const e = m.get(t.id) || { ...t, count: 0 };
+    e.count++; m.set(t.id, e);
+  }
+  return [...m.values()];
+}
+function tagsHTML(cd, where) {
+  if (state.tagPlace !== "both" && state.tagPlace !== where) return "";
+  const jp = state.tagLang === "jp";
+  const chips = (cd.tag_items || []).map(t => {
+    const mine = t.kind === "custom" || (t.origin === "user" && t.kind !== "system");
+    return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}"><a data-tagid="${t.id}" title="Show every CD with this tag">${esc(tagLabel(t))}</a>${
+      t.kind === "custom" ? `<button class="tag-x" data-act="tag-del" data-name="${esc(t.name)}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>` : ""}</span>`;
+  }).join("");
+  const mineNames = [...new Set(state.tagList.filter(t => t.kind === "custom").map(t => t.name))];
+  const adder = state.tagAdding
+    ? `<input class="tag-in" data-act="tag-add" list="tagNames-${where}" placeholder="New tag…" maxlength="60" autocomplete="off">
+       <datalist id="tagNames-${where}">${mineNames.map(n => `<option value="${esc(n)}">`).join("")}</datalist>`
+    : `<button class="tag add" data-act="tag-adding">+ Add tag</button>`;
+  return `<div class="tags tags-${where}">
+    <div class="tags-h"><span class="tags-t">${jp ? "タグ" : "Tags"}</span>
+      <span class="segm" role="group" aria-label="Tag language">
+        <button data-act="tag-lang" data-lang="en" class="${jp ? "" : "on"}">EN</button><button data-act="tag-lang" data-lang="jp" class="${jp ? "on" : ""}">JP</button></span>
+      <button class="link-btn" data-act="tag-place" title="Move the tags between the Rating and Notes spots">⇄ ${TAG_PLACE_LABEL[state.tagPlace]}</button></div>
+    <div class="tag-row">${chips}${adder}</div></div>`;
+}
+
 function sourceName(key) { return (state.sources.find(s => s.key === key) || {}).name || key; }
 
 // ------------------------------------------------------------ data
@@ -109,7 +144,36 @@ function renderFacets() {
   if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
   fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
+  state.tagList = tagIndex();
+  if (f.tag && !state.tagList.some(t => t.id === f.tag)) f.tag = 0;   // a tag nothing uses any more
+  const picked = state.tagList.find(t => t.id === f.tag);
+  $("#fTag").textContent = picked ? tagLabel(picked) : "All tags";
+  $("#fTag").classList.toggle("active", !!picked);
+  if (!$("#tagPop").hidden) renderTagPop();
 }
+function renderTagPop() {
+  const q = $("#tagPopQ").value.trim().toLowerCase();
+  const list = state.tagList
+    .filter(t => !q || [t.name, t.name_jp, t.name_en].some(n => (n || "").toLowerCase().includes(q)))
+    .sort((a, b) => b.count - a.count || cmpStr(tagLabel(a), tagLabel(b)));
+  $("#tagPopList").innerHTML = `<button role="option" class="tag-opt${state.f.tag ? "" : " on"}" data-tagid="0"><span>All tags</span></button>` +
+    list.map(t => `<button role="option" class="tag-opt${state.f.tag === t.id ? " on" : ""}" data-tagid="${t.id}"><span>${esc(tagLabel(t))}</span><small>${t.count}</small></button>`).join("") +
+    (list.length ? "" : `<p class="hint">No tag matches.</p>`);
+}
+function pickTag(id) {
+  state.f.tag = +id || 0;
+  saveFilters(); closeTagPop(); renderFacets(); renderList();
+}
+function closeTagPop() { $("#tagPop").hidden = true; $("#fTag").setAttribute("aria-expanded", "false"); }
+$("#fTag").addEventListener("click", () => {
+  if (!$("#tagPop").hidden) return closeTagPop();
+  $("#tagPop").hidden = false; $("#fTag").setAttribute("aria-expanded", "true");
+  $("#tagPopQ").value = ""; renderTagPop(); $("#tagPopQ").focus();
+});
+$("#tagPopQ").addEventListener("input", renderTagPop);
+$("#tagPopList").addEventListener("click", e => { const b = e.target.closest("[data-tagid]"); if (b) pickTag(b.dataset.tagid); });
+document.addEventListener("mousedown", e => { if (!$("#tagPop").hidden && !e.target.closest(".tagfield")) closeTagPop(); });
+$("#tagPop").addEventListener("keydown", e => { if (e.key === "Escape") { closeTagPop(); $("#fTag").focus(); } });
 
 // ------------------------------------------------------------ filtering
 function matches(cd) {
@@ -119,10 +183,12 @@ function matches(cd) {
   if (f.series && (f.series === NO_SERIES ? !!cd.series : cd.series !== f.series)) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
   if (f.type && !(cd.tags || []).includes(f.type)) return false;
+  if (f.tag && !(cd.tag_items || []).some(t => t.id === f.tag)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
+      ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
       ...(cd.credits || []).map(c => c.name),
       ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as])].join(" ").toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
@@ -225,7 +291,7 @@ async function openDetail(id) {
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
 }
-function closeDetail() { $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
+function closeDetail() { state.tagAdding = false; $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
 
 function renderDetail() {
   const cd = current, tr = cd.translations || {}, translated = mode === "translate";
@@ -256,6 +322,7 @@ function renderDetail() {
       <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB<br>RIP</button>
     </div>
     <div class="rating">Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
+    ${tagsHTML(cd, "rating")}
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
@@ -283,9 +350,8 @@ function renderDetail() {
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
       ${fact("Label", filterLink("label", cd.label))}
       ${fact("Series", filterLink("series", cd.series))}
-      ${fact("Tags", (cd.tags || []).map(t => filterLink("type", t)).join(", "))}
       ${fact("Runtime", esc(cd.runtime || ""))}
-      ${fact("Genre", esc((cd.genres || []).join(", ")))}
+      ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
       ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
       ${fact("Scenario", esc(cd.scenario || ""))}
       ${fact("Illustrator", esc(cd.illustrator || ""))}
@@ -295,6 +361,7 @@ function renderDetail() {
       ${fact("Updated", esc(fmtDate((cd.updated_at || "").slice(0, 10))))}
       <dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>
     </dl>
+    ${tagsHTML(cd, "notes")}
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
       `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
@@ -306,6 +373,8 @@ function renderDetail() {
     <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
   </section>`;
   renderAudioBox();
+  const adding = $("#detail .tag-in");
+  if (adding) adding.focus();
 }
 
 // ------------------------------------------------------------ translate options
@@ -483,8 +552,9 @@ function readFile(file) {
 }
 
 $("#detail").addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-filter]");
+  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-filter],[data-tagid]");
   if (!t || !current) return;
+  if (t.dataset.tagid) { state.f.tag = +t.dataset.tagid; saveFilters(); closeDetail(); renderFacets(); renderList(); return; }
   if (t.dataset.filter) {
     const key = t.dataset.filter;
     state.f[key] = t.dataset.val;
@@ -509,6 +579,12 @@ $("#detail").addEventListener("click", async e => {
     return renderDetail();
   }
   switch (t.dataset.act) {
+    case "tag-lang": state.tagLang = t.dataset.lang; store.set("otome.tagLang", state.tagLang); renderDetail(); return renderFacets();
+    case "tag-place":
+      state.tagPlace = TAG_PLACES[(TAG_PLACES.indexOf(state.tagPlace) + 1) % TAG_PLACES.length];
+      store.set("otome.tagPlace", state.tagPlace); return renderDetail();
+    case "tag-adding": state.tagAdding = true; return renderDetail();
+    case "tag-del": return savePatch({ tags: (current.tags || []).filter(n => n !== t.dataset.name) });
     case "tr-open": return trUi.open && !trUi.busy ? (trUi.open = false, renderDetail()) : openTr();
     case "tr-close": trUi.open = false; return renderDetail();
     case "tr-models": return loadModels(true);
@@ -540,6 +616,9 @@ $("#detail").addEventListener("input", e => {
   const k = e.target.dataset.tr;
   if (k === "deepl_key" || k === "base_url") { trCfg[k] = e.target.value.trim(); saveTr(); }
 });
+$("#detail").addEventListener("keydown", e => {
+  if (e.key === "Escape" && e.target.classList.contains("tag-in")) { e.stopPropagation(); state.tagAdding = false; renderDetail(); }
+});
 $("#detail").addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.tr) {
@@ -557,6 +636,13 @@ $("#detail").addEventListener("change", async e => {
   }
   if (t.dataset.act === "owned") return savePatch({ owned: t.checked });
   if (t.dataset.act === "notes") return savePatch({ notes: t.value });
+  if (t.dataset.act === "tag-add") {
+    const name = t.value.trim();
+    if (!name) return;
+    const have = (current.tag_items || []).some(x => [x.name, x.name_jp, x.name_en].some(n => (n || "").toLowerCase() === name.toLowerCase()));
+    if (have) { t.value = ""; return toast("This CD already has that tag"); }
+    return savePatch({ tags: [...(current.tags || []), name] });   // stays open for the next one
+  }
   if (t.dataset.act === "cover" && t.files[0]) {
     try {
       const cd = await api(`/api/cds/${current.id}/cover`, { method: "POST", body: { cover_data: await readFile(t.files[0]) } });
@@ -1364,7 +1450,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", owned: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
@@ -1900,6 +1986,8 @@ window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fm
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
+state.tagLang = store.get("otome.tagLang", "en") === "jp" ? "jp" : "en";
+state.tagPlace = TAG_PLACES.includes(store.get("otome.tagPlace", "both")) ? store.get("otome.tagPlace", "both") : "both";
 state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));

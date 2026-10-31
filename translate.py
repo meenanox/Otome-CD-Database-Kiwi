@@ -31,6 +31,12 @@ SYSTEM_PROMPT = (
     "You translate Japanese drama CD metadata (titles, track names, story blurbs) into natural English. "
     "Keep character names in romaji, keep honorifics like -kun/-san, and keep any numbering. "
     "Reply with the translation only — no notes, quotes or explanations.")
+SUBTITLE_PROMPT = (
+    "You translate Japanese drama CD dialogue subtitles into natural, speakable English. "
+    "Each string is one subtitle line, in order; the lines belong to one scene, so use the neighbouring lines to "
+    "resolve who is speaking and what is left unsaid. Keep the speaker's tone, keep honorifics like -kun/-san, "
+    "keep character names in romaji, and keep breaths, laughs and sound cues short, e.g. (laughs). "
+    "Never merge, split, skip or add lines. Reply with the translation only — no notes or explanations.")
 
 
 class TranslateError(Exception):
@@ -201,10 +207,10 @@ def _strip_reasoning(text):
     return text.strip().strip('"“”').strip()
 
 
-def _chat(base, model, user, max_tokens=2048):
+def _chat(base, model, user, max_tokens=2048, system=SYSTEM_PROMPT):
     r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json={
         "model": model, "temperature": 0.2, "max_tokens": max_tokens, "stream": False,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]})
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     if r.status_code >= 400:
         try:
             msg = r.json().get("error")
@@ -228,23 +234,27 @@ def _parse_list(reply, n):
     return [x.strip() for x in items]
 
 
-def _llm(texts, base_url=None, model=None, **_):
+def _llm(texts, base_url=None, model=None, style=None, context=None, **_):
+    """style="subtitles" switches to the dialogue prompt; context is the lines just before texts (not translated)."""
     base = clean_base(base_url)
     if not model:
         raise TranslateError("Pick a model for the local LLM first.")
+    system = SUBTITLE_PROMPT if style == "subtitles" else SYSTEM_PROMPT
+    ctx = ("Earlier lines, for context only (do not translate them):\n"
+           + json.dumps(context, ensure_ascii=False) + "\n\n") if context else ""
     short = [t for t in texts if len(t) <= 200]
     done = {}
     # Titles and track names go in one request; small models sometimes miscount, so fall back to one at a time.
     if len(short) > 1:
-        reply = _chat(base, model, "Translate each string in this JSON array into English. "
-                                   "Reply with only a JSON array of the same length, in the same order.\n"
-                      + json.dumps(short, ensure_ascii=False))
+        reply = _chat(base, model, ctx + "Translate each string in this JSON array into English. "
+                                         "Reply with only a JSON array of the same length, in the same order.\n"
+                      + json.dumps(short, ensure_ascii=False), system=system)
         items = _parse_list(reply, len(short))
         if items:
             done = dict(zip(short, items))
     out = []
     for t in texts:
         if t not in done:
-            done[t] = _chat(base, model, "Translate into English:\n" + t)
+            done[t] = _chat(base, model, ctx + "Translate into English:\n" + t, system=system)
         out.append(done[t])
     return out

@@ -27,6 +27,7 @@ SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
 
 AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
 SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
+TRANSLATION_EXT = ".en.srt"     # English subtitles made by subtrans.py, kept beside the Japanese ones
 
 MODELS = {
     "large-v2": {"name": "Whisper large-v2", "repo": "large-v2", "size": "~3 GB",
@@ -253,8 +254,15 @@ def scan(audio_dir, settings=None):
             transcript = os.path.relpath(stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
+        en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)
+        translation = None
+        if os.path.isfile(en_beside):
+            translation = os.path.relpath(en_beside, audio_dir)
+        elif os.path.isfile(en_stored):
+            translation = os.path.relpath(en_stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
         tracks.append({"path": rel, "name": os.path.basename(path), "folder": os.path.dirname(rel),
-                       "nosfx": _is_nosfx(rel), "transcript": transcript, "alt_mix": False})
+                       "nosfx": _is_nosfx(rel), "transcript": transcript, "translation": translation,
+                       "alt_mix": False})
     # When a track exists both with and without sound effects (in the file or
     # folder name), the copy we don't prefer is marked so "transcribe missing"
     # skips it.
@@ -269,12 +277,13 @@ def scan(audio_dir, settings=None):
     return tracks
 
 
-def _transcript_paths(audio_path, audio_dir):
-    """Where our .srt for this audio file lives: beside it, or in data/transcripts."""
+def _transcript_paths(audio_path, audio_dir, ext=".srt"):
+    """Where our .srt (or, with ext=TRANSLATION_EXT, the English .en.srt) for this audio file lives:
+    beside it, or in data/transcripts."""
     stem = os.path.splitext(os.path.basename(audio_path))[0]
     rel = os.path.relpath(os.path.dirname(audio_path), audio_dir)
-    return [os.path.join(os.path.dirname(audio_path), stem + ".srt"),
-            os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), rel, stem + ".srt")]
+    return [os.path.join(os.path.dirname(audio_path), stem + ext),
+            os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), rel, stem + ext)]
 
 
 def _dir_key(audio_dir):

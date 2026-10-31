@@ -31,6 +31,7 @@ import player
 import scanner
 import optional_tools as tools
 import translate
+import subtrans
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -332,6 +333,7 @@ class Handler(BaseHTTPRequestHandler):
             cd = self.cd(m.group(1))
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
@@ -348,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1))
+            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -504,6 +506,26 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/transcribe/(\w+)/cancel", path)
         if m:
             job = transcribe.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        m = re.fullmatch(r"/api/cds/(\d+)/subtranslate", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
+            try:
+                return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")))
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/subtranslate/(\w+)/cancel", path)
+        if m:
+            job = subtrans.get_job(m.group(1))
             if job:
                 job["cancel"] = True
             return {"ok": True}

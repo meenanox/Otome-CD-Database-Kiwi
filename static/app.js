@@ -1793,7 +1793,7 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
-  openDetail, linkFolder, pickAndLink, loadOverview, fitTop };
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

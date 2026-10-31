@@ -49,7 +49,11 @@ def info_for(cd):
     title = dupes.clean_title(cd.get("title")) or cd.get("title") or ""
     title_jp = dupes.clean_title(cd.get("title_jp")) if cd.get("title_jp") else None
     texts = [cd.get("title") or "", cd.get("title_jp") or "", cd.get("catalog_no") or ""]
-    catnos = sorted({m for t in texts for m in scanner.CATNO.findall(unicodedata.normalize("NFKC", t).upper())})
+    catnos = {m for t in texts for m in scanner.CATNO.findall(unicodedata.normalize("NFKC", t).upper())}
+    own = (cd.get("catalog_no") or "").strip().upper()     # a DLsite id (RJ01666112) has no hyphen, so CATNO misses it
+    if re.fullmatch(r"[A-Z]{2}\d{6,8}", own):
+        catnos.add(own)
+    catnos = sorted(catnos)
     vol = cd.get("series_order")
     vol = int(vol) if isinstance(vol, (int, float)) and vol == int(vol) else \
         scanner.volume(title, leading=False) or scanner.volume(title_jp or "", leading=False)
@@ -118,7 +122,9 @@ def online_queries(cd, info):
     cores = [core_title(cd.get("title_jp")), core_title(cd.get("title"))]
     # a trailing character name ("その距離、10歳 日下部凛也") can make a site find nothing: drop up to two words
     shorter = [" ".join(c.split()[:-n]) for c in cores for n in (1, 2) if len(c.split()) > n]
-    raw = [*cores, *shorter, (info["catalog_nos"] or [None])[0],
+    own = (cd.get("catalog_no") or "").strip().upper()      # the CD's own code is the most precise query
+    exact = own if re.fullmatch(r"[A-Z]{2}\d{6,8}", own) else None
+    raw = [exact, *cores, *shorter, (info["catalog_nos"] or [None])[0],
            info["tags"]["album"], info["title"],
            *[core_title(n) for n in nicknames(cd.get("title_jp")) + nicknames(cd.get("title"))],
            info["circle"]]         # last: it lists the circle's other works, but date and label then pick the right one

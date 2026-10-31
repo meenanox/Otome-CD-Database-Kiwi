@@ -758,6 +758,14 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: 1
 .pl-job small { opacity: .8; } .pl-job .link-btn { margin-left: auto; padding: 2px 8px; color: var(--cream-ink); text-decoration: underline; }
 .pl-pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--rose); animation: pulse 1.4s ease-in-out infinite; flex: none; }
 
+.pl-seg { display: inline-flex; padding: 3px; border: 1px solid var(--line-strong); border-radius: 999px; background: #fff; }
+.pl-tools .pl-seg button { border: 0; background: none; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; }
+.pl-tools .pl-seg button.on { background: var(--rose); color: #fff; }
+#viewPlayer.is-listen #plFollow { display: none; }
+.pl-listen { --pl-size: 30px; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 clamp(20px, 8vw, 140px); overflow-y: auto; }
+.pl-listen[hidden] { display: none; }
+.pl-cur { margin: 0; font: 600 calc(var(--pl-size) * 1.25)/1.5 var(--sans); color: var(--ink); }
+.pl-next { margin: .8em 0 0; font: 400 calc(var(--pl-size) * .7)/1.5 var(--sans); color: var(--muted); }
 .pl-lines { --pl-size: 30px; flex: 1; min-height: 0; overflow-y: auto; position: relative; padding: 0 clamp(20px, 6vw, 110px); }
 .pl-pad { height: 42%; }
 .pl-line { display: flex; gap: 16px; margin: 0; padding: .32em 14px; border-radius: 14px; font: 400 var(--pl-size)/1.5 var(--sans); color: #b9aab0;

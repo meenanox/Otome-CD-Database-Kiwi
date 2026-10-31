@@ -52,7 +52,7 @@ async function pollJobs() {
 
 // ================================================================== PLAYER
 const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines: [], starts: [], idx: -1,
-  follow: true, size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null, saved: 0 };
+  follow: true, mode: "read", size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null, saved: 0 };
 
 function buildPlayer() {
   P.built = true;
@@ -67,6 +67,10 @@ function buildPlayer() {
       <div class="pl-top">
         <div class="pl-now"><b id="plNow">Nothing playing</b><small id="plNowSub"></small></div>
         <div class="pl-tools">
+          <span class="pl-seg" role="group" aria-label="View">
+            <button id="plModeListen" data-mode="listen" title="One large line at a time">Listen</button>
+            <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
+          </span>
           <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
           <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button>
           <button id="plFollow" title="Keep the current line centred" class="on">Follow</button>
@@ -75,6 +79,7 @@ function buildPlayer() {
       </div>
       <div class="pl-job" id="plJob" hidden></div>
       <div class="pl-lines" id="plLines"></div>
+      <div class="pl-listen" id="plListen" hidden></div>
       <footer class="pl-bar">
         <div class="pl-ctl">
           <button id="plPrev" title="Previous track (P)" aria-label="Previous track">⏮</button>
@@ -114,6 +119,8 @@ function buildPlayer() {
   q("#plSmaller").addEventListener("click", () => setSize(P.size - 4));
   q("#plBigger").addEventListener("click", () => setSize(P.size + 4));
   q("#plFollow").addEventListener("click", () => setFollow(!P.follow));
+  for (const b of $$("[data-mode]", P.root)) b.addEventListener("click", () => setMode(b.dataset.mode));
+  q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   const lines = q("#plLines");
   lines.addEventListener("click", e => {
@@ -133,17 +140,19 @@ function buildPlayer() {
   P.size = saved.size || 30; P.follow = saved.follow !== false;
   audio.playbackRate = saved.rate || 1; audio.volume = saved.vol ?? 1;
   q("#plRate").value = String(audio.playbackRate); q("#plVol").value = audio.volume;
-  setSize(P.size); setFollow(P.follow);
+  P.mode = saved.mode === "listen" ? "listen" : "read";
+  setSize(P.size); setFollow(P.follow); setMode(P.mode);
   P.resume = saved.cd ? saved : null;
 }
 
 function savePlayer() {
   store.set("otome.player", { cd: P.cdId, path: P.path, t: audio.currentTime || 0, rate: audio.playbackRate,
-    vol: audio.volume, size: P.size, follow: P.follow });
+    vol: audio.volume, size: P.size, follow: P.follow, mode: P.mode });
 }
 function setSize(n) {
   P.size = Math.max(16, Math.min(72, n));
   $("#plLines", P.root).style.setProperty("--pl-size", P.size + "px");
+  $("#plListen", P.root).style.setProperty("--pl-size", P.size + "px");
   savePlayer();
 }
 function setFollow(on) {
@@ -151,6 +160,31 @@ function setFollow(on) {
   $("#plFollow", P.root).classList.toggle("on", on);
   if (on) { P.userScroll = 0; scrollToLine(P.idx, true); }
   savePlayer();
+}
+function setMode(m) {
+  P.mode = m === "listen" ? "listen" : "read";
+  P.root.classList.toggle("is-listen", P.mode === "listen");
+  $("#plLines", P.root).hidden = P.mode === "listen";
+  $("#plListen", P.root).hidden = P.mode !== "listen";
+  for (const b of $$("[data-mode]", P.root)) b.classList.toggle("on", b.dataset.mode === P.mode);
+  renderListen();
+  if (P.mode === "read") scrollToLine(P.idx, true);
+  savePlayer();
+}
+// Listen view: the current line large, the next one underneath
+function renderListen() {
+  const box = $("#plListen", P.root);
+  if (!box || P.mode !== "listen") return;
+  const t = currentTrack();
+  if (!t) { box.innerHTML = `<p class="pl-hint">${P.cdId ? "Pick a track on the left." : ""}</p>`; return; }
+  if (!P.lines.length) {
+    box.innerHTML = t.transcript ? `<p class="pl-hint">Loading transcript…</p>` :
+      `<div class="pl-hint"><p>No transcript for this track yet.</p><button class="btn primary" data-go>Transcribe it…</button></div>`;
+    return;
+  }
+  const cur = P.lines[P.idx], next = P.lines[P.idx + 1];
+  box.innerHTML = cur ? `<p class="pl-cur">${esc(cur.text)}</p>${next ? `<p class="pl-next">${esc(next.text)}</p>` : ""}`
+    : `<p class="pl-hint">${audio.paused ? "Press play — the lines appear here as they are spoken." : ""}</p>`;
 }
 function toggleFull() {
   if (document.fullscreenElement) document.exitFullscreen();
@@ -225,6 +259,7 @@ function renderPlayerLines() {
     `<p class="pl-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="pl-ts">${l.start != null ? fmtClock(l.start) : ""}</span><span class="pl-tx">${esc(l.text)}</span></p>`).join("") + `<div class="pl-pad"></div>`;
   P.idx = -1;
   syncLine(true);
+  renderListen();
 }
 async function loadLines() {
   const t = currentTrack(), token = ++P.token;
@@ -286,6 +321,7 @@ function syncLine(force = false) {
   const i = lineAt(audio.currentTime);
   if (i === P.idx && !force) return;
   P.idx = i;
+  renderListen();
   const box = $("#plLines", P.root);
   for (const el of $$(".pl-line.on, .pl-line.near", box)) el.classList.remove("on", "near");
   if (i < 0) return;

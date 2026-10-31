@@ -6,11 +6,12 @@ name, anywhere under the folder) can be transcribed. The result is written as
 ``<track>.srt`` next to the audio, or under data/transcripts/<cd id>/ if that
 folder can't be written to.
 
-Models: Whisper large-v2, large-v3 and kotoba-whisper v2.0 (a Japanese
+Models: Whisper large-v2, large-v3 and kotoba-whisper v2.2 (a Japanese
 distillation of large-v3, ~6x faster). None are installed by default: pick
 them in install-whisper.bat (``python transcribe.py``), which downloads them
-from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). The app only
-uses models that are already on disk.
+from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). kotoba v2.2 has
+no faster-whisper build, so the installer converts the official weights to
+CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
 import json
 import os
@@ -32,7 +33,9 @@ MODELS = {
                  "note": "Most reliable on whispered / breathy drama CD speech."},
     "large-v3": {"name": "Whisper large-v3", "repo": "large-v3", "size": "~3 GB",
                  "note": "Newer, but hallucinates more on quiet or breathy lines."},
-    "kotoba-v2": {"name": "kotoba-whisper v2.0", "repo": "kotoba-tech/kotoba-whisper-v2.0-faster", "size": "~1.5 GB",
+    "kotoba-v2": {"name": "kotoba-whisper v2.2", "repo": os.path.join(db.DATA_DIR, "models", "kotoba-whisper-v2.2-ct2"),
+                  "source": "kotoba-tech/kotoba-whisper-v2.2",   # transformers format; converted at install
+                  "size": "~1.5 GB",
                   "note": "Japanese-trained distillation of large-v3, about 6x faster.",
                   # what kotoba-tech recommends for this model in faster-whisper
                   "chunk_length": 15},
@@ -137,6 +140,8 @@ def status():
 
 
 def _is_downloaded(repo):
+    if os.path.isabs(repo):
+        return os.path.isfile(os.path.join(repo, "model.bin"))
     if "/" not in repo:
         repo = "Systran/faster-whisper-" + repo
     try:
@@ -152,8 +157,33 @@ def is_installed(key):
 
 def download(key):
     """Fetch a model into the Hugging Face cache (install-time only)."""
+    m = MODELS[key]
+    if "source" in m:
+        return _convert(m["source"], m["repo"])
     from faster_whisper.utils import download_model
-    return download_model(MODELS[key]["repo"])
+    return download_model(m["repo"])
+
+
+def _convert(source, out_dir):
+    """Download a transformers-format Whisper and convert it to CTranslate2."""
+    import subprocess
+    import sys
+    try:
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
+    except ImportError:
+        print("Installing the converter (transformers + torch, one-time)...", flush=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "transformers", "torch"], check=True)
+    os.makedirs(os.path.dirname(out_dir), exist_ok=True)
+    tmp = out_dir + ".partial"
+    subprocess.run([sys.executable, "-c", "from ctranslate2.converters.transformers import main; main()",
+                    "--model", source, "--output_dir", tmp, "--quantization", "float16",
+                    "--copy_files", "tokenizer.json", "preprocessor_config.json", "--force"], check=True)
+    if os.path.isdir(out_dir):
+        import shutil
+        shutil.rmtree(out_dir)
+    os.replace(tmp, out_dir)
+    return out_dir
 
 
 _model_lock = threading.Lock()
@@ -433,6 +463,31 @@ def latest_job(cd_id):
 
 def get_job(job_id):
     return _jobs.get(job_id)
+
+
+def jobs(limit=12):
+    """Every queued/running job first, then the most recent finished ones."""
+    live = [j for j in _jobs.values() if j["state"] in ("queued", "running")]
+    done = [j for j in reversed(list(_jobs.values())) if j["state"] not in ("queued", "running")]
+    return live + done[:limit]
+
+
+def overview(cds):
+    """Per-CD track / transcript counts for every CD with a linked audio folder."""
+    out = {}
+    settings = get_settings()
+    for cd in cds:
+        if not cd.get("audio_dir"):
+            continue
+        try:
+            tracks = scan(cd["audio_dir"], settings)
+        except FileNotFoundError:
+            out[cd["id"]] = {"tracks": 0, "done": 0, "missing": 0, "error": "Folder not found"}
+            continue
+        wanted = [t for t in tracks if not t["alt_mix"]]
+        done = sum(1 for t in wanted if t["transcript"])
+        out[cd["id"]] = {"tracks": len(wanted), "done": done, "missing": len(wanted) - done, "error": None}
+    return out
 
 
 def start(cd, paths=None, overrides=None):

@@ -81,6 +81,18 @@ def test_model_not_installed():
     assert transcribe._install_menu(["tiny"]) == 2
 
 
+def test_overview_and_jobs():
+    cds = [{"id": 1, "audio_dir": AUDIO}, {"id": 2, "audio_dir": None}, {"id": 3, "audio_dir": AUDIO + "-gone"}]
+    ov = transcribe.overview(cds)
+    assert set(ov) == {1, 3}
+    assert ov[1]["tracks"] == ov[1]["done"] + ov[1]["missing"] and ov[1]["error"] is None
+    assert ov[3]["error"] == "Folder not found"
+    transcribe._jobs.clear()
+    transcribe._jobs.update({"a": {"id": "a", "state": "done"}, "b": {"id": "b", "state": "running"}, "c": {"id": "c", "state": "queued"}})
+    assert [j["id"] for j in transcribe.jobs()] == ["b", "c", "a"]    # live first, then recent
+    transcribe._jobs.clear()
+
+
 if __name__ == "__main__":
-    test_scan(); test_subtitles_and_paths(); test_settings(); test_model_not_installed()
+    test_scan(); test_subtitles_and_paths(); test_settings(); test_model_not_installed(); test_overview_and_jobs()
     print("ok")

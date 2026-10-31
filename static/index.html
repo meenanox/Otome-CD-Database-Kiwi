@@ -22,6 +22,11 @@
       <p class="sub" id="headStats"><b>0</b> owned · <b>0</b> in library</p>
     </div>
   </div>
+  <nav class="nav" id="mainNav" aria-label="Sections">
+    <button data-nav="library" class="on">Library</button>
+    <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
+    <button data-nav="transcribe">Transcription</button>
+  </nav>
   <div class="top-actions">
     <button class="crawl-pill" id="crawlPill" hidden></button>
     <button class="crawl-pill" id="catalogPill" hidden></button>
@@ -31,6 +36,7 @@
   </div>
 </header>
 
+<div id="viewLibrary" data-view-pane="library">
 <section class="filters">
   <div class="frow">
     <input id="q" class="search" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
@@ -76,6 +82,13 @@
   <div class="rhead"><h2 id="count">0 CDs</h2><span id="countSub" class="muted"></span></div>
   <div id="list"></div>
 </main>
+</div>
+
+<!-- player: full-height listening view with the transcript following the audio -->
+<div id="viewPlayer" data-view-pane="player" hidden></div>
+
+<!-- transcription: pick CDs from the library, run Whisper, write .srt beside the audio -->
+<div id="viewTranscribe" data-view-pane="transcribe" hidden></div>
 
 <!-- detail drawer -->
 <div class="overlay" id="detailOv" hidden>
@@ -122,5 +135,6 @@
 
 <div id="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
+<script src="/static/audio.js"></script>
 </body>
 </html>

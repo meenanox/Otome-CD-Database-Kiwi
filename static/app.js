@@ -66,12 +66,14 @@ async function load() {
   renderHead();
   renderFacets();
   renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 function patchLocal(cd) {
   const i = state.cds.findIndex(c => c.id === cd.id);
   if (i >= 0) state.cds[i] = cd; else state.cds.push(cd);
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   renderHead(); renderFacets(); renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 
 // ------------------------------------------------------------ header / facets
@@ -144,7 +146,8 @@ function cardHTML(cd) {
   const src = coverSrc(cd);
   return `<article class="card" tabindex="0" data-id="${cd.id}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
-      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}</div>
+      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
+      ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
       ${altTitle(cd) ? `<div class="card-jp">${esc(altTitle(cd))}</div>` : ""}
@@ -163,7 +166,7 @@ function tableHTML(list) {
     <td class="va">${esc(vaNames(cd))}</td>
     <td>${esc(cd.label || "")}</td><td>${esc(cd.series || "")}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
-    <td>${cd.owned ? "✓" : ""}</td></tr>`).join("")}</tbody></table>`;
+    <td>${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 function renderList() {
   const list = sorted(state.cds.filter(matches));
@@ -204,7 +207,7 @@ async function openDetail(id) {
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
 }
-function closeDetail() { $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; audioEl.pause(); }
+function closeDetail() { $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
 
 function renderDetail() {
   const cd = current, tr = cd.translations || {}, translated = mode === "translate";
@@ -270,246 +273,72 @@ function renderDetail() {
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
     <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
   </section>`;
-  renderAudio();
-  if (aud.cdId !== cd.id) loadAudio(cd.id);
+  renderAudioBox();
 }
 
-// ------------------------------------------------------------ audio + transcription
-// The <audio> element lives outside the drawer's HTML and is moved back in after
-// every re-render, so rating a CD or toggling a switch doesn't stop playback.
-const audioEl = document.createElement("audio");
-audioEl.controls = true; audioEl.preload = "metadata"; audioEl.className = "player";
-const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true };
-const fmtClock = s => { if (s == null || !isFinite(s)) return ""; s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-const jobRunning = j => j && (j.state === "running" || j.state === "queued");
-
-async function loadAudio(cdId, quiet = false) {
-  if (aud.cdId !== cdId) {
-    Object.assign(aud, { cdId, data: null, playing: null, lines: [], lineIdx: -1 });
-    audioEl.pause(); audioEl.removeAttribute("src");
-  }
-  clearTimeout(aud.timer);
+// ------------------------------------------------------------ audio folder (drawer)
+// Playing and transcribing live in the Player / Transcription tabs (audio.js).
+// The drawer only links a CD to its audio folder and jumps to those tabs.
+state.overview = {};     // cd id -> { tracks, done, missing, error }
+async function loadOverview() {
+  try { state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds; }
+  catch { /* folders on a drive that's offline; the tabs report it themselves */ }
+  document.dispatchEvent(new CustomEvent("otome:overview"));
+  if (current) renderAudioBox();
+}
+async function linkFolder(cdId, dir) {
+  const cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir } });
+  patchLocal(cd);
+  if (current && current.id === cd.id) { current = cd; renderDetail(); }
+  loadOverview();
+  return cd;
+}
+async function pickAndLink(cd, btn) {
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Choose in the window that opened…"; }
   try {
-    const wasRunning = jobRunning(aud.data && aud.data.job);
-    const data = await api(`/api/cds/${cdId}/audio`);
-    if (aud.cdId !== cdId) return;
-    aud.data = data;
-    const finished = wasRunning && !jobRunning(data.job);
-    if (!aud.whisper || finished) aud.whisper = await api("/api/whisper", { timeout: 60000 });
-    if (finished) {
-      const ok = data.job.results.filter(r => r.ok).length, bad = data.job.results.length - ok;
-      toast(`Transcribed ${ok} track${ok === 1 ? "" : "s"}${bad ? ` · ${bad} failed` : ""}`, !!bad);
-    }
-    if (jobRunning(data.job)) aud.timer = setTimeout(() => current && current.id === cdId && loadAudio(cdId, true), 1500);
-    renderAudio();
-    if (finished && aud.playing) showTranscript(aud.playing);
-  } catch (e) { if (!quiet) toast(e.message, true); renderAudio(); }
-  pollWhisperPill();
+    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir }, timeout: 600000 });
+    if (r.path) return await linkFolder(cd.id, r.path);
+  } catch (err) { toast(err.message, true); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+  return null;
 }
-
-function renderAudio() {
+function renderAudioBox() {
   const box = $("#audioBox");
-  if (!box || !current || aud.cdId !== current.id) return;
-  const d = aud.data, w = aud.whisper;
-  if (!d) { box.innerHTML = `<p class="hint">Loading…</p>`; return; }
-  const folder = d.audio_dir;
-  const folderRow = `<div class="a-folder">
-      ${folder ? `<span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>` : `<span class="hint" style="margin:0">Link the folder with this CD's audio files to play and transcribe them.</span>`}
-      <span class="a-btns"><button class="btn" data-aact="pick">${folder ? "Change folder…" : "Choose folder…"}</button>
-      ${folder ? `<button class="btn ghost" data-aact="unlink">Unlink</button>` : ""}</span></div>
-    <form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04">
+  if (!box || !current) return;
+  const folder = current.audio_dir, ov = state.overview[current.id];
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\Drama CDs\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
-  if (!folder) { box.innerHTML = folderRow; return; }
-  if (d.error) { box.innerHTML = folderRow + `<div class="err">${esc(d.error)}</div>`; return; }
-
-  const tracks = d.tracks || [], job = d.job, running = jobRunning(job);
-  const missing = tracks.filter(t => !t.transcript && !t.alt_mix);
-  const st = w ? w.settings : null, ws = w ? w.status : null;
-  const models = ws ? ws.models : [];
-  const modelName = key => (models.find(m => m.key === key) || {}).name || key;
-  const curModel = models.find(m => m.key === (st && st.model));
-  const pct = job && job.total ? Math.round(100 * (job.done + (job.track_progress || 0)) / job.total) : 0;
-  const ready = ws && ws.installed;
-  const haveModel = models.some(m => m.downloaded), modelOk = curModel && curModel.downloaded;
-
-  const controls = !ws ? "" : !ready ? `<div class="err">faster-whisper isn't installed${ws.error ? ` (${esc(ws.error)})` : ""}. Run <b>install-whisper.bat</b> once, then restart the app.</div>` : `
-    <div class="a-bar">
-      <label class="field"><span>Model</span><select data-wopt="model" ${running ? "disabled" : ""}>${models.map(m =>
-        `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
-      ${running ? `<button class="btn ghost" data-aact="cancel">Stop</button>` :
-        `<button class="btn primary" data-aact="missing" ${missing.length && modelOk ? "" : "disabled"}>${missing.length ? `Transcribe ${missing.length} without transcript` : "All tracks have transcripts"}</button>`}
-      <button class="link-btn" data-aact="opts">${aud.opts ? "Hide options" : "Options"}</button>
-    </div>
-    ${!haveModel ? `<div class="err">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` :
-      !modelOk ? `<div class="err">${esc(modelName(st.model))} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}
-    <p class="hint">${esc(curModel ? curModel.note : "")} Runs on ${ws.device === "cuda" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese.</p>
-    ${aud.opts ? optionsHTML(st) : ""}
-    ${job ? `<div class="crawl a-job">
-      <div class="crawl-h"><b>${running ? (job.state === "queued" ? "Waiting for another transcription to finish…" : `Transcribing with ${esc(modelName(job.model))}`) :
-        job.state === "done" ? "Transcription finished" : job.state === "cancelled" ? "Transcription stopped" : "Transcription failed"}</b>
-        <span class="muted">${job.done}/${job.total}</span></div>
-      ${running ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
-      ${job.phase ? `<p class="hint">${esc(job.phase)}</p>` : job.track ? `<p class="hint">Now: ${esc(job.track)} · ${Math.round(100 * (job.track_progress || 0))}%</p>` : ""}
-      ${!running && job.results.length ? `<p class="hint">${job.results.filter(r => r.ok).map(r => `${esc(r.path)}: ${r.segments} lines in ${r.seconds} s`).join("<br>")}</p>` : ""}
-      ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}
-      ${job.results.filter(r => !r.ok).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}
-    </div>` : ""}`;
-
-  const rows = tracks.map(t => {
-    const isPlaying = aud.playing === t.path, busyHere = running && job.track === t.path;
-    const chip = t.transcript ? `<span class="pill ready" title="${esc(t.transcript)}">Transcript</span>` :
-      t.alt_mix ? `<span class="pill planned" title="The other mix of this track is the one transcribed (Options → Prefer the no-SFX mix)">${t.nosfx ? "No-SFX copy" : "SFX copy"}</span>` :
-      `<span class="pill missing">No transcript</span>`;
-    return `<li class="${isPlaying ? "on" : ""}">
-      <button class="a-play" data-aact="play" data-path="${esc(t.path)}" aria-label="Play ${esc(t.name)}">${isPlaying && !audioEl.paused ? "❚❚" : "▶"}</button>
-      <span class="a-name" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
-      ${busyHere ? `<span class="pill planned">${Math.round(100 * (job.track_progress || 0))}%</span>` : chip}
-      ${ready && modelOk && !running ? `<button class="link-btn" data-aact="one" data-path="${esc(t.path)}">${t.transcript ? "Redo" : "Transcribe"}</button>` : ""}
-    </li>`;
-  }).join("");
-
-  box.innerHTML = folderRow + controls +
-    (tracks.length ? `<ol class="a-tracks">${rows}</ol>` : `<p class="hint">No audio files found in this folder.</p>`) +
-    `<div id="playerSlot"></div><div class="a-lines" id="aLines"></div>`;
-  if (aud.playing) {
-    $("#playerSlot").append(audioEl);
-    renderLines();
+  if (!folder) {
+    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder with this CD's audio files to play and transcribe them.</p>
+      <button class="btn" data-aact="pick">Choose folder…</button>${pasteForm}`;
+    return;
   }
+  const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
+    `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
+  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
+      <span class="a-btns"><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+    <p class="hint">${sum}</p>
+    <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
+      <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
 }
-
-function optionsHTML(st) {
-  const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>
-    <span><b>${label}</b><small>${note}</small></span></label>`;
-  return `<div class="a-opts">
-    ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
-    ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
-    ${chk("condition_on_previous_text", "Condition on previous text", "Uses earlier lines as context. Smoother, but mistakes snowball and timings drift on long tracks. kotoba recommends off.")}
-    <label class="a-opt"><span class="a-num"><b>Beam size: ${st.beam_size}</b><input type="range" min="1" max="10" data-wopt="beam_size" value="${st.beam_size}"></span>
-      <span><small>Higher can be more accurate but slower. Use 1–3 if output repeats itself. Default 5.</small></span></label>
-    <label class="a-opt"><span class="a-num"><b>Batch size</b><input type="number" min="0" max="32" data-wopt="batch_size" value="${st.batch_size}"></span>
-      <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
-    ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
-    ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
-    ${chk("next_to_audio", "Save .srt next to the audio", "Otherwise transcripts are kept in the app's data\\transcripts folder.")}
-  </div>`;
-}
-
-async function showTranscript(path) {
-  const t = (aud.data.tracks || []).find(x => x.path === path);
-  aud.lines = []; aud.lineIdx = -1;
-  if (t && t.transcript) {
-    try { aud.lines = (await api(`/api/cds/${aud.cdId}/transcript?path=${encodeURIComponent(t.transcript)}`)).segments; }
-    catch (e) { toast(e.message, true); }
-  }
-  if (aud.playing === path) renderLines();
-}
-function renderLines() {
-  const box = $("#aLines");
-  if (!box) return;
-  const t = (aud.data.tracks || []).find(x => x.path === aud.playing);
-  if (!t) { box.innerHTML = ""; return; }
-  box.innerHTML = aud.lines.length ? aud.lines.map((l, i) =>
-    `<div class="a-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="a-ts">${fmtClock(l.start)}</span><span>${esc(l.text)}</span></div>`).join("")
-    : `<p class="hint">${t.transcript ? "Loading transcript…" : "No transcript for this track yet."}</p>`;
-  aud.lineIdx = -1; syncLine();
-}
-function syncLine() {
-  const t = audioEl.currentTime;
-  let i = -1;
-  for (let k = 0; k < aud.lines.length; k++) {
-    if (aud.lines[k].start == null) continue;
-    if (aud.lines[k].start <= t + 0.05) i = k; else break;
-  }
-  if (i >= 0 && aud.lines[i].end != null && t > aud.lines[i].end + 1.5) i = -1;   // in a gap between lines
-  if (i === aud.lineIdx) return;
-  aud.lineIdx = i;
-  $$("#aLines .a-line.on").forEach(el => el.classList.remove("on"));
-  const el = i >= 0 && $(`#aLines .a-line[data-i="${i}"]`);
-  if (el) { el.classList.add("on"); if (aud.follow) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
-}
-function renderAudioButtons() {
-  $$("#audioBox .a-play").forEach(b => { b.textContent = b.dataset.path === aud.playing && !audioEl.paused ? "❚❚" : "▶"; });
-}
-audioEl.addEventListener("timeupdate", syncLine);
-audioEl.addEventListener("play", renderAudioButtons);
-audioEl.addEventListener("pause", renderAudioButtons);
-audioEl.addEventListener("ended", () => {   // carry on with the next track
-  const list = (aud.data && aud.data.tracks) || [];
-  const i = list.findIndex(t => t.path === aud.playing);
-  if (i >= 0 && list[i + 1]) playTrack(list[i + 1].path);
-});
-function playTrack(path) {
-  if (aud.playing === path) { audioEl.paused ? audioEl.play() : audioEl.pause(); return; }
-  aud.playing = path; aud.lines = [];
-  audioEl.src = `/media/${aud.cdId}?path=${encodeURIComponent(path)}`;
-  renderAudio();
-  audioEl.play().catch(() => toast("Your browser can't play this file type.", true));
-  showTranscript(path);
-}
-
-async function startTranscribe(paths) {
-  try {
-    await api(`/api/cds/${aud.cdId}/transcribe`, { method: "POST", body: paths ? { paths } : {} });
-    aud.data.job = { state: "queued", results: [] };   // so the finish is noticed
-    loadAudio(aud.cdId);
-  } catch (e) { toast(e.message, true); }
-}
-async function setAudioDir(dir) {
-  try {
-    const cd = await api(`/api/cds/${current.id}/audio`, { method: "POST", body: { audio_dir: dir } });
-    current = cd; patchLocal(cd);
-    aud.cdId = null;
-    loadAudio(cd.id);
-  } catch (e) { toast(e.message, true); }
-}
-
 $("#detail").addEventListener("click", async e => {
   const b = e.target.closest("[data-aact]");
-  if (b && current) {
-    e.preventDefault();
-    switch (b.dataset.aact) {
-      case "pick": {
-        b.disabled = true; b.textContent = "Choose in the window that opened…";
-        try {
-          const r = await api("/api/pick-folder", { method: "POST", body: { initial: current.audio_dir }, timeout: 600000 });
-          if (r.path) return setAudioDir(r.path);
-        } catch (err) { toast(err.message, true); }
-        return renderAudio();
-      }
-      case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) setAudioDir(null); return;
-      case "missing": return startTranscribe(null);
-      case "one": {
-        const t = aud.data.tracks.find(x => x.path === b.dataset.path);
-        if (t.transcript && !confirm(`Transcribe “${t.name}” again? A new .srt is written next to it (or in the app's transcripts folder).`)) return;
-        return startTranscribe([b.dataset.path]);
-      }
-      case "cancel":
-        if (aud.data.job) await api(`/api/transcribe/${aud.data.job.id}/cancel`, { method: "POST", body: {} });
-        return loadAudio(aud.cdId);
-      case "opts": aud.opts = !aud.opts; return renderAudio();
-      case "play": return playTrack(b.dataset.path);
-    }
+  if (!b || !current) return;
+  e.preventDefault();
+  switch (b.dataset.aact) {
+    case "pick": return void pickAndLink(current, b);
+    case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
+    case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
+    case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
   }
-  const line = e.target.closest(".a-line[data-t]");
-  if (line) { audioEl.currentTime = +line.dataset.t; audioEl.play(); }
 });
 $("#detail").addEventListener("submit", e => {
   const f = e.target.closest("[data-aact-form=paste]");
   if (!f) return;
   e.preventDefault();
   const dir = f.dir.value.trim();
-  if (dir) setAudioDir(dir);
-});
-$("#detail").addEventListener("change", async e => {
-  const k = e.target.dataset.wopt;
-  if (!k) return;
-  const v = e.target.type === "checkbox" ? e.target.checked : e.target.tagName === "SELECT" ? e.target.value : +e.target.value;
-  try {
-    const r = await api("/api/whisper/settings", { method: "POST", body: { [k]: v } });
-    aud.whisper.settings = r.settings;
-    if (k === "prefer_nosfx") return loadAudio(aud.cdId);
-  } catch (err) { toast(err.message, true); }
-  renderAudio();
+  if (dir) linkFolder(current.id, dir).catch(err => toast(err.message, true));
 });
 
 // header badge while any CD is being transcribed
@@ -519,15 +348,16 @@ async function pollWhisperPill() {
   try {
     const { job } = await api("/api/whisper", { timeout: 60000 });
     const pill = $("#whisperPill");
-    pill.hidden = !jobRunning(job);
-    if (jobRunning(job)) {
+    const live = job && (job.state === "running" || job.state === "queued");
+    pill.hidden = !live;
+    if (live) {
       pill.textContent = `Transcribing ${job.done}/${job.total}`;
       pill.title = job.title; pill.dataset.cd = job.cd_id;
       whisperPillTimer = setTimeout(pollWhisperPill, 4000);
     }
   } catch { /* app not reachable; the next action retries */ }
 }
-$("#whisperPill").addEventListener("click", e => openDetail(+e.currentTarget.dataset.cd));
+$("#whisperPill").addEventListener("click", e => showView("transcribe", { cd: +e.currentTarget.dataset.cd }));
 
 async function savePatch(patch) {
   try {
@@ -975,6 +805,8 @@ $("#resetBtn").addEventListener("click", resetFilters);
 $("#addBtn").addEventListener("click", () => openAdd("series"));
 $("#reloadBtn").addEventListener("click", () => load().then(() => toast("Library reloaded")).catch(e => toast(e.message, true)));
 $("#list").addEventListener("click", e => {
+  const pl = e.target.closest("[data-play]");
+  if (pl) return showView("player", { cd: +pl.dataset.play });
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
@@ -989,10 +821,46 @@ document.addEventListener("keydown", e => {
   if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
 });
 
+// ------------------------------------------------------------ views: Library / Player / Transcription
+const VIEWS = ["library", "player", "transcribe"];
+const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
+let view = null;
+function showView(name, opts = {}) {
+  if (!VIEWS.includes(name)) name = "library";
+  if (!$("#detailOv").hidden) closeDetail();
+  const was = view;
+  view = name;
+  $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
+  document.body.dataset.view = name;
+  $("#addBtn").hidden = name !== "library";
+  const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (was && was !== name && views[was] && views[was].hide) views[was].hide();
+  fitTop();
+  if (views[name]) views[name].show(opts);
+}
+// the full-height tabs size themselves to what's left under the header
+function fitTop() { document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px"); }
+window.addEventListener("resize", fitTop);
+$("#mainNav").addEventListener("click", e => { const b = e.target.closest("[data-nav]"); if (b) showView(b.dataset.nav); });
+function routeFromHash() {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
+}
+window.addEventListener("hashchange", () => {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  if (m && m[1] !== view) routeFromHash();
+});
+document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
+
+window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop };
+
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.view = store.get("otome.view", "grid");
 syncControls();
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); pollWhisperPill(); });
-load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 })();

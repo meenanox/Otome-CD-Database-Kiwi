@@ -264,6 +264,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/whisper":
             return {"status": transcribe.status(), "settings": transcribe.get_settings(),
                     "job": transcribe.active_job()}
+        if path == "/api/transcribe/jobs":
+            return {"jobs": transcribe.jobs()}
+        if path == "/api/transcription/overview":
+            return {"cds": transcribe.overview(db.list_cds())}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))

@@ -67,7 +67,7 @@ transcribes Japanese speech into Japanese subtitles with
   | --- | --- | --- |
   | Whisper large-v2 | ~3 GB | Most reliable on whispered / breathy drama CD speech. Default. |
   | Whisper large-v3 | ~3 GB | Newer, but makes up more lines on quiet passages. |
-  | kotoba-whisper v2.0 | ~1.5 GB | [kotoba-tech](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0)'s Japanese-trained distillation of large-v3, about 6x faster. Uses their recommended 15 s windows. |
+  | kotoba-whisper v2.2 | ~1.5 GB | [kotoba-tech](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.2)'s Japanese-trained distillation of large-v3, about 6x faster. Uses their recommended 15 s windows. Has no faster-whisper build, so the installer downloads the official weights and converts them (one-time; installs transformers + torch) into `data/models/`. |
 
   Models come from Hugging Face and live in its cache
   (`%USERPROFILE%\.cache\huggingface\hub`); delete a model's folder there to

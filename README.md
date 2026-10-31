@@ -472,6 +472,16 @@ for every source automatically.
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
 
+## Tokuten tab
+
+Every store bonus (特典) listed on your CDs, in one place: one row per bonus
+item from each CD's **Bonuses** (filled by imports such as rukoji, Stellaworth,
+animate and Gamers, or by Edit). Mark each **Have** or **Want**, filter by store
+or status, group by CD or by store. If the bonus is itself a CD in your library
+(typed "Tokuten (特典)", or with 特典 / tokuten in its title), link it from the
+row and **▶ Play** opens it in the Player. Marks are kept in their own table, so
+re-importing a CD doesn't reset them.
+
 ## Maintenance tab
 
 The **Maintenance** tab (beside Library / Player / Transcription) has four pages:

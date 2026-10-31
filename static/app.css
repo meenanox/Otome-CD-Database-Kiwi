@@ -1047,3 +1047,21 @@ body.mini-pip { margin: 0; background: var(--card); }
 .m-group label { cursor: pointer; margin-right: 10px; display: inline-block; }
 .m-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink-2); font-size: 14px; }
 @media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }
+
+/* ---------- Tokuten ---------- */
+.tk { max-width: 1040px; margin: 0 auto; padding: 18px 32px 40px; }
+.tk-top { display: grid; gap: 12px; margin-bottom: 14px; }
+.tk-group { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 12px 16px; margin-bottom: 12px; }
+.tk-cd { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.tk-cd img, .tk-noimg { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: var(--panel); flex: none; }
+.tk-cd a, .tk-free a, .tk-row a { cursor: pointer; color: var(--ink); font-weight: 600; }
+.tk-cd a:hover, .tk-free a:hover { color: var(--rose); }
+.tk-gh { margin: 4px 0 8px; font-size: 16px; }
+.tk-row { display: grid; grid-template-columns: 1fr auto minmax(180px, 300px); gap: 12px; align-items: center; padding: 8px 0; border-top: 1px dashed var(--line-strong); }
+.tk-item b { font-weight: 500; }
+.tk-store { display: inline-block; margin-left: 8px; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--rose-soft); color: var(--rose-ink); }
+.tk-link { display: flex; gap: 8px; align-items: center; }
+.tk-link select { flex: 1; min-width: 0; }
+.tk-link .btn { font-size: 13px; padding: 6px 10px; }
+.tk-free { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+@media (max-width: 760px) { .tk { padding: 14px 16px 30px; } .tk-row { grid-template-columns: 1fr; } }

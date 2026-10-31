@@ -1993,7 +1993,7 @@ function applyTheme(t) {
 $$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "player", "transcribe", "maintenance"];
+const VIEWS = ["library", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {

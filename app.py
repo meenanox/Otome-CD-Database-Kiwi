@@ -34,6 +34,7 @@ import metadata
 import player
 import scanner
 import optional_tools as tools
+import tokuten
 import translate
 import subtrans
 import vocab
@@ -215,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.export_library()
         if path == "/api/seiyuu/suggestions":
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
+        if path == "/api/tokuten":
+            return tokuten.listing()
         if path == "/api/ignored":
             return {"ignored": db.list_ignored()}
         if path == "/api/stats":
@@ -401,6 +404,12 @@ class Handler(BaseHTTPRequestHandler):
         data = self.body()
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path == "/api/tokuten/mark":
+            try:
+                return tokuten.set_mark(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
+                                        data.get("status"), data.get("tokuten_cd_id", False), data.get("note"))
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
         if path == "/api/preview":
             if data.get("url"):
                 return self.preview_url(data["url"].strip())

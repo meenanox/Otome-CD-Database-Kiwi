@@ -433,7 +433,7 @@ titles, voice actor spellings and other existing data are kept.
 A CD's audio can be a `.zip`, `.7z` or `.rar` (also `.cbz/.cb7/.cbr/.tar/.gz`)
 instead of a folder: **Choose archive…** in the CD's drawer, paste the archive's
 path, or let Main Collection / Scan folder to add link an archive it found. The
-archive is unpacked once into `datarchives\` the first time you open, play or
+archive is unpacked once into `data\archives\` the first time you open, play or
 transcribe that CD (your file is never changed), then works like a folder.
 Password-protected archives ask for the password. `.zip` needs nothing extra;
 `.7z` / `.rar` need 7-Zip or WinRAR: run `bats\install\install-archive-tools.bat`.

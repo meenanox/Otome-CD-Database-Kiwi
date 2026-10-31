@@ -19,7 +19,7 @@ import db
 import dupes
 import library
 import scanner
-from importers import SOURCES
+from importers import SOURCES, source_for_url
 
 FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",
                "cd_type", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
@@ -178,7 +178,8 @@ def candidates_for(cd, pool, online, notes):
 def manual_info(cd, query):
     """info_for(cd), but searching for what the user typed instead of what the CD says about itself."""
     info = info_for(cd)
-    catnos = scanner.CATNO.findall(unicodedata.normalize("NFKC", query).upper())
+    q = unicodedata.normalize("NFKC", query).upper()
+    catnos = scanner.CATNO.findall(q) + re.findall(r"(?<![A-Z0-9])[RBV]J\d{6,8}(?!\d)", q)     # incl. DLsite ids / links
     return dict(info, title=query, catalog_nos=catnos, variants=[], name=f"{query} {info['name']}",
                 tags=dict(info["tags"], album=None, catalog_no=None))
 
@@ -198,9 +199,16 @@ def search_manual(job_id, cd_id, query, online=True):
         raise KeyError("That CD was deleted.")
     pool = _pools.get(job_id) or _pools.setdefault(job_id, scanner.Pool())
     info = manual_info(cd, query)
-    cands = [c for c in pool.search_candidates(info, limit=30) if c["kind"] == "catalog"]
+    by_link = re.match(r"https?://", query, re.I) is not None
     notes = {}
-    if online:
+    if by_link:     # a pasted page link: read that page instead of searching
+        try:
+            cands = [scanner.catalog_candidate(r) for r in source_for_url(query).fetch_url(query).get("releases") or []]
+        except Exception as e:
+            raise ValueError(str(e))
+    else:
+        cands = [c for c in pool.search_candidates(info, limit=30) if c["kind"] == "catalog"]
+    if online and not by_link:
         found, errs = scanner.online_candidates(scanner.online_sources(pool), query)
         cands += found
         for e in errs:
@@ -211,13 +219,15 @@ def search_manual(job_id, cd_id, query, online=True):
         rec = c.get("record")
         if not rec or (rec.get("source"), str(rec.get("source_id"))) == (cd.get("source"), str(cd.get("source_id"))):
             continue
-        if rec.get("source_url") in links:
+        if rec.get("source_url") in links and not by_link:
             continue
         c["existing_id"] = db.find_existing(rec)
         if c["existing_id"] not in (None, cd["id"]):
             continue
         keep.append(c)
     ranked, _ = scanner.match(info, keep, None, in_series=False)
+    if by_link:     # the user named the page, so it is a candidate whatever the title says
+        ranked = [r if r[0] > 0 else [1, ["link you gave"], r[2]] for r in ranked]
     ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
     store[cd["id"]] = [c["record"] for _, _, c in ranked]
     # the user picked these by hand: show them as possible matches, never pre-ticked as "sure"

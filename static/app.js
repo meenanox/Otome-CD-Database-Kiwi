@@ -1219,7 +1219,7 @@ $("#scanOut").addEventListener("click", async e => {
   if (t.dataset.find) {
     if (t.disabled) return;
     const id = +t.dataset.find, it = scanItem(id);
-    const q = prompt("Search the catalogs and online sources for (title, series or catalogue no.):", it.info.tags.album || it.info.title);
+    const q = prompt("Search the catalogs and online sources for (title, series, catalogue no. or a page link):", it.info.tags.album || it.info.title);
     if (!q) return;
     const label = t.textContent;
     t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
@@ -1730,7 +1730,7 @@ $("#metaOv").addEventListener("change", e => {
 // typed search for one CD when the automatic match found nothing or the wrong thing
 async function findMeta(id, btn) {
   const r = meta.job.results.find(x => x.cd_id === id);
-  const q = prompt("Search the catalogs and online sources for (title, series or catalogue no.):", r.manual || r.title_jp || r.title);
+  const q = prompt("Search the catalogs and online sources for (title, series, catalogue no. or a page link):", r.manual || r.title_jp || r.title);
   if (!q || !q.trim()) return;
   const label = btn.textContent;
   btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`;

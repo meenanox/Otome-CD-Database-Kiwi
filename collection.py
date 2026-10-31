@@ -37,9 +37,15 @@ def settings_path():
 def get_settings():
     try:
         with open(settings_path(), encoding="utf-8") as f:
-            return {"directory": None, "last_scan": None, **json.load(f)}
+            s = {"directory": None, "last_scan": None, **json.load(f)}
     except (OSError, ValueError):
-        return {"directory": None, "last_scan": None}
+        s = {"directory": None, "last_scan": None}
+    dirs = s.get("directories")
+    if not isinstance(dirs, list):
+        dirs = [s["directory"]] if s.get("directory") else []     # saved before there could be several
+    s["directories"] = dirs
+    s["directory"] = dirs[0] if dirs else None
+    return s
 
 
 def save_settings(**kw):
@@ -50,11 +56,25 @@ def save_settings(**kw):
     return s
 
 
-def set_directory(path):
-    path = (path or "").strip().strip('"')
-    if path and not os.path.isdir(path):
-        raise ValueError(f"Folder not found: {path}")
-    return save_settings(directory=os.path.abspath(path) if path else None)
+def set_directories(paths):
+    """Save the Main Collection folders: a list, or text with one folder per line."""
+    if isinstance(paths, str):
+        paths = paths.splitlines()
+    out, seen = [], set()
+    for p in paths or []:
+        p = (p or "").strip().strip('"')
+        if not p:
+            continue
+        if not os.path.isdir(p):
+            raise ValueError(f"Folder not found: {p}")
+        p = os.path.abspath(p)
+        if os.path.normcase(p) not in seen:
+            seen.add(os.path.normcase(p))
+            out.append(p)
+    return save_settings(directories=out, directory=out[0] if out else None)
+
+
+set_directory = set_directories
 
 
 # ---------------------------------------------------------------- walking
@@ -137,7 +157,7 @@ def clean_title(name, code):
     return t or code or name
 
 
-def build_record(path, entries, root):
+def build_record(path, entries, root, primary=True):
     name = os.path.basename(path)
     code = find_code(name)
     if not code:    # code in a parent folder name, below the root
@@ -145,10 +165,11 @@ def build_record(path, entries, root):
         code = next((c for c in map(find_code, reversed(rel_parts)) if c), None)
     audio = _audio_files(path)
     rel = os.path.relpath(path, root)
-    stem = f"folder-{code or uuid.uuid5(uuid.NAMESPACE_URL, rel.lower()).hex[:10]}"
+    sid = rel.replace(os.sep, "/") if primary else os.path.abspath(path).replace(os.sep, "/")
+    stem = f"folder-{code or uuid.uuid5(uuid.NAMESPACE_URL, sid.lower()).hex[:10]}"
     title = clean_title(name, code)
     rec = {"title": title, "title_jp": title if re.search(r"[぀-ヿ㐀-鿿]", title) else None,
-           "catalog_no": code, "source": "folder", "source_id": rel.replace(os.sep, "/"),
+           "catalog_no": code, "source": "folder", "source_id": sid,
            "audio_dir": os.path.abspath(path), "owned": True, "formats": ["WEB RIP"],
            "tags": ["Folder import"],
            "tracks": [{"no": i + 1, "title": os.path.splitext(os.path.basename(p))[0], "duration": None}
@@ -176,14 +197,15 @@ def active_job():
 
 
 def start_scan():
-    root = get_settings()["directory"]
-    if not root:
-        raise ValueError("Choose the Main Collection folder first.")
-    if not os.path.isdir(root):
-        raise ValueError(f"Can't find {root} — is the drive connected?")
+    roots = get_settings()["directories"]
+    if not roots:
+        raise ValueError("Choose a Main Collection folder first.")
+    missing = [r for r in roots if not os.path.isdir(r)]
+    if len(missing) == len(roots):
+        raise ValueError(f"Can't find {missing[0]} — is the drive connected?")
     if active_job():
         return active_job()
-    job = {"id": uuid.uuid4().hex[:12], "kind": "collection", "state": "running", "root": root,
+    job = {"id": uuid.uuid4().hex[:12], "kind": "collection", "state": "running", "roots": roots,
            "found": 0, "added": 0, "skipped_known": 0, "no_audio": 0, "errors": [], "current": None,
            "titles": [], "started": time.time(), "cancel": False}
     _state["job"] = job
@@ -192,18 +214,25 @@ def start_scan():
     def run():
         try:
             known = known_dirs()
-            for path, entries in walk_works(root, known, lambda: job["cancel"]):
-                job["found"] += 1
-                job["current"] = os.path.basename(path)
-                try:
-                    rec, n_audio = build_record(path, entries, root)
-                    if not n_audio:
-                        job["no_audio"] += 1        # still imported: images/PDFs only works exist too
-                    db.insert_cd(rec)
-                    job["added"] += 1
-                    job["titles"] = (job["titles"] + [rec["title"]])[-8:]
-                except Exception as e:
-                    job["errors"] = (job["errors"] + [f"{os.path.basename(path)}: {e}"])[-20:]
+            for i, root in enumerate(roots):
+                if job["cancel"]:
+                    break
+                if root in missing:
+                    job["errors"] = (job["errors"] + [f"{root}: folder not found (drive disconnected?)"])[-20:]
+                    continue
+                for path, entries in walk_works(root, known, lambda: job["cancel"]):
+                    job["found"] += 1
+                    job["current"] = os.path.basename(path)
+                    try:
+                        rec, n_audio = build_record(path, entries, root, primary=(i == 0))
+                        if not n_audio:
+                            job["no_audio"] += 1        # still imported: images/PDFs only works exist too
+                        db.insert_cd(rec)
+                        known.add(os.path.normcase(rec["audio_dir"]))
+                        job["added"] += 1
+                        job["titles"] = (job["titles"] + [rec["title"]])[-8:]
+                    except Exception as e:
+                        job["errors"] = (job["errors"] + [f"{os.path.basename(path)}: {e}"])[-20:]
             job["skipped_known"] = len(known)
             job["state"] = "cancelled" if job["cancel"] else "done"
             save_settings(last_scan=db.now(), last_result={"added": job["added"], "errors": len(job["errors"])})

@@ -515,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": pick_folder(data.get("initial"), data.get("title"))}
         if path == "/api/collection/directory":
             try:
-                return {"settings": collection.set_directory(data.get("directory"))}
+                return {"settings": collection.set_directories(data.get("directories", data.get("directory")))}
             except ValueError as e:
                 raise ApiError(str(e))
         if path == "/api/collection/scan":

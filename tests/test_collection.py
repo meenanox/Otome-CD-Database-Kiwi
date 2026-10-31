@@ -42,6 +42,19 @@ class CollectionScan(unittest.TestCase):
             time.sleep(0.02)
         return job
 
+    def test_multiple_roots_one_per_line(self):
+        other = os.path.join(self.tmp.name, "other")
+        touch(os.path.join(self.root, "Work A", "a.mp3"))
+        touch(os.path.join(other, "Work B", "b.mp3"))
+        st = collection.set_directories("\n".join([self.root, "", other, self.root]))
+        self.assertEqual(st["directories"], [os.path.abspath(self.root), os.path.abspath(other)])
+        with self.assertRaises(ValueError):
+            collection.set_directories(os.path.join(self.tmp.name, "nope"))
+        os.makedirs(other, exist_ok=True)
+        job = self.scan()
+        self.assertEqual(job["added"], 2)
+        self.assertEqual(self.scan()["added"], 0)
+
     def test_nested_works_codes_and_rescan(self):
         r = self.root
         touch(os.path.join(r, "[RJ01188323] Title A", "01.mp3"))

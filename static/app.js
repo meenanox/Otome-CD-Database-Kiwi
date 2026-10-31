@@ -899,27 +899,36 @@ function renderColl() {
   if (running) pill.textContent = `Scanning… ${job.added} added`;
   if (!body.dataset.ready) {
     body.dataset.ready = "1";
-    body.innerHTML = `<p class="hint">Pick the folder your downloads live in (DLsite or anything else). Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
+    body.innerHTML = `<p class="hint">Pick the folders your downloads live in (DLsite or anything else), one per line. Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
       <form id="collForm" class="searchbar"><input id="collDir" type="text" placeholder="E:\\AUDIO-CD" autocomplete="off">
         <button class="btn" type="button" id="collPick">Browse…</button><button class="btn" type="submit">Save</button></form>
       <div id="collStatus"></div>`;
-    $("#collDir").value = s.directory || "";
+    $("#collDir").value = (s.directories || []).join("
+");
     $("#collForm").addEventListener("submit", async e => {
       e.preventDefault();
-      try { await api("/api/collection/directory", { method: "POST", body: { directory: $("#collDir").value } }); toast("Folder saved"); pollColl(); }
+      try { await api("/api/collection/directory", { method: "POST", body: { directories: $("#collDir").value.split("
+") } }); toast("Folder saved"); pollColl(); }
       catch (err) { toast(err.message, true); }
     });
     $("#collPick").addEventListener("click", async () => {
       try {
-        const r = await api("/api/pick-folder", { method: "POST", body: { initial: $("#collDir").value, title: "Choose your Main Collection folder" }, timeout: 600000 });
-        if (r.path) { $("#collDir").value = r.path; $("#collForm").requestSubmit(); }
+        const r = await api("/api/pick-folder", { method: "POST", body: { initial: "", title: "Add a Main Collection folder" }, timeout: 600000 });
+        if (r.path) {
+          const cur = $("#collDir").value.split("
+").map(x => x.trim()).filter(Boolean);
+          if (!cur.includes(r.path)) cur.push(r.path);
+          $("#collDir").value = cur.join("
+");
+          $("#collForm").requestSubmit();
+        }
       } catch (err) { toast(err.message, true); }
     });
   }
   $("#collStatus").innerHTML = `
     <div class="crawl"><div class="crawl-h"><b>Scan</b>
       ${running ? `<button class="btn ghost" data-coll="cancel">Stop</button>` :
-        `<button class="btn primary" data-coll="scan" ${s.directory ? "" : "disabled"}>${s.last_scan ? "Scan for new folders" : "Scan now"}</button>`}</div>
+        `<button class="btn primary" data-coll="scan" ${(s.directories || []).length ? "" : "disabled"}>${s.last_scan ? "Scan for new folders" : "Scan now"}</button>`}</div>
       <p class="hint">${s.last_scan ? `Last scan ${esc(s.last_scan.replace("T", " ").slice(0, 16))} UTC` + (s.last_result ? ` — ${s.last_result.added} added` : "") + "." : "Not scanned yet."} Re-scans only add folders that aren't in the library yet; already-imported folders aren't opened again.</p>
       ${job ? `<div class="progress"><div style="width:${running ? 60 : 100}%"></div></div>
         <p class="hint">${running ? "Scanning" : job.state === "done" ? "Finished" : job.state === "cancelled" ? "Stopped" : "Failed"}:

@@ -479,7 +479,10 @@ function buildTranscribe() {
   q("#txBatch").addEventListener("click", runBatch);
   q("#txBar").addEventListener("change", onTxSetting);
   q("#txOpts").addEventListener("change", onTxSetting);
-  q("#txBar").addEventListener("click", e => { if (e.target.closest("[data-opts]")) { T.opts = !T.opts; renderTxBar(); } });
+  const toggleOpts = e => { if (e.target.closest("[data-opts]")) { T.opts = !T.opts; T.optsAnim = T.opts; renderTxBar(); } };
+  q("#txBar").addEventListener("click", toggleOpts);
+  q("#txOpts").addEventListener("click", toggleOpts);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
   q("#txWork").addEventListener("click", onWorkClick);
   q("#txWork").addEventListener("change", e => {
     const t = e.target;
@@ -622,7 +625,7 @@ function renderTxBar() {
   bar.innerHTML = `<label class="field"><span>Model</span><select data-wopt="model" ${busy ? "disabled" : ""}>${models.map(m =>
       `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
     <p class="tx-note">${esc(cur ? cur.note : "")}<br>Runs on ${ws.device === "cuda" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt files are ${st.next_to_audio ? "saved next to each audio file" : "kept in the app's data\\transcripts folder"}</b></p>
-    <button class="link-btn" data-opts>${T.opts ? "Hide options" : "Options"}</button>
+    <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
     ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
     ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}`;
   $("#txOpts", T.root).innerHTML = T.opts ? optionsHTML(st) : "";
@@ -630,7 +633,10 @@ function renderTxBar() {
 function optionsHTML(st) {
   const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>
     <span><b>${label}</b><small>${note}</small></span></label>`;
-  return `<div class="a-opts">
+  const anim = T.optsAnim; T.optsAnim = false;   // slide in only when just opened, not on every setting change
+  return `<div class="a-scrim" data-opts></div>
+  <aside class="a-opts ${anim ? "slide" : ""}" role="dialog" aria-label="Transcription options">
+    <div class="a-opts-h"><b>Transcription options</b><button class="icon-btn" data-opts aria-label="Close options">✕</button></div>
     ${chk("next_to_audio", "Save .srt next to the audio (recommended)", "Writes <i>track.srt</i> beside <i>track.mp3</i> in the CD's own folder. Off keeps them in the app's data\\transcripts folder instead.")}
     ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
     ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
@@ -641,7 +647,7 @@ function optionsHTML(st) {
       <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
     ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
     ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
-  </div>`;
+  </aside>`;
 }
 
 function renderTxWork() {

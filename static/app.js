@@ -265,6 +265,7 @@ function renderDetail() {
   </aside>
   <section class="d-right">
     <div class="d-tools">
+      <button class="btn ghost" data-act="meta-search" title="Look this CD up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
       <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="alt-ico">👻</span> Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
@@ -521,6 +522,7 @@ $("#detail").addEventListener("click", async e => {
       closeDetail(); renderHead(); renderFacets(); renderList(); toast("Deleted");
       return;
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
+    case "meta-search": { const id = current.id; closeDetail(); return openMeta([id]); }
     case "cover-find": return openCoverFind(current);
     case "open-folder":
       try { await api(`/api/cds/${current.id}/open-folder`, { method: "POST", body: {} }); }

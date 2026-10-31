@@ -65,8 +65,49 @@ def info_for(cd):
                      "catalog_no": cd.get("catalog_no"), "date": cd.get("release_date")}}
 
 
-def _online_query(cd, info):
-    return (info["catalog_nos"] or [None])[0] or info["tags"]["album"] or info["title"]
+_DASHES = "-–—−~〜～"
+_SUBTITLE = re.compile(rf"\s[{_DASHES}][^{_DASHES}]+[{_DASHES}]\s*$")
+
+
+_WAVE_SUBTITLE = re.compile(r"[~〜～][^~〜～]+[~〜～]\s*$")      # 本題〜サブタイトル〜 needs no space
+_DECOR = re.compile(r"[~〜～★☆♪♫♡♥♦◆◇●○■□▲△▽▼※]")      # marks shops put in titles that catalogs don't
+
+
+def core_title(title):
+    """The part of a shop-style title that names the work:
+    "[01619909]〈配信限定・共通特典付き〉甘く熟した発情 -婚約者×上司-【出演：土門熱】" -> "甘く熟した発情"."""
+    t = unicodedata.normalize("NFKC", title or "")
+    t = re.sub(r"^(\s*\[[^\]]*\])+", " ", t)       # [circle][date] prefixes
+    t = re.sub(r"【[^】]*】|〈[^〉]*〉|《[^》]*》", " ", t)
+    t = re.sub(r"\([^)]*\)", " ", t)        # a series nickname like "(ラスパレ)" isn't the main title
+    t = re.sub(r"\s+", " ", t).strip()
+    t = _SUBTITLE.sub("", t)
+    t = _WAVE_SUBTITLE.sub("", t)
+    t = " ".join(w for w in t.split() if "×" not in w)      # taglines like 元教え子×一途×執着
+    t = t.replace("○", "").replace("●", "")                 # censoring marks inside a word
+    return re.sub(r"\s+", " ", _DECOR.sub(" ", t)).strip()
+
+
+def nicknames(title):
+    """Bracketed short names, e.g. "Lúst pəˈrād (ラスパレ)" -> ["ラスパレ"]; only tried after the main title."""
+    found = re.findall(r"\(([^)]+)\)", unicodedata.normalize("NFKC", title or ""))
+    return [n.strip() for n in found if not re.match(r"\s*CV\b", n, re.I)]
+
+
+def online_queries(cd, info):
+    """Online search terms, main title first: the core title and shorter forms of it, then catalogue no.,
+    the full title, and last any bracketed nickname."""
+    cores = [core_title(cd.get("title_jp")), core_title(cd.get("title"))]
+    # a trailing character name ("その距離、10歳 日下部凛也") can make a site find nothing: drop up to two words
+    shorter = [" ".join(c.split()[:-n]) for c in cores for n in (1, 2) if len(c.split()) > n]
+    raw = [*cores, *shorter, (info["catalog_nos"] or [None])[0],
+           info["tags"]["album"], info["title"],
+           *[core_title(n) for n in nicknames(cd.get("title_jp")) + nicknames(cd.get("title"))]]
+    out = []
+    for q in raw:
+        if q and len(q) >= 2 and q not in out:
+            out.append(q)
+    return out
 
 
 def candidates_for(cd, pool, online, notes):
@@ -80,10 +121,13 @@ def candidates_for(cd, pool, online, notes):
             cands += pool.series_candidates(hits)
     cands += [c for c in pool.search_candidates(info, limit=20) if c["kind"] == "catalog"]
     if online:
-        found, errs = scanner.online_candidates(scanner.online_sources(pool), _online_query(cd, info))
-        cands += found
-        for e in errs:
-            notes[e.split(":")[0]] = e
+        for q in online_queries(cd, info):      # the first term that finds anything wins
+            found, errs = scanner.online_candidates(scanner.online_sources(pool), q)
+            for e in errs:
+                notes[e.split(":")[0]] = e
+            if found:
+                cands += found
+                break
     # dropped before ranking, so the scanner's "sure" is about what's left
     links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]} - {None}
     keep = []

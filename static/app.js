@@ -767,6 +767,83 @@ $("#sourcesOut").addEventListener("click", async e => {
 });
 $("#catalogPill").addEventListener("click", () => openAdd("sources"));
 
+// ------------------------------------------------------------ main collection (folder scan)
+let collTimer = null, collData = null;
+function openColl() { $("#collOv").hidden = false; document.body.style.overflow = "hidden"; pollColl(); }
+function closeColl() { $("#collOv").hidden = true; document.body.style.overflow = ""; }
+function renderColl() {
+  const body = $("#collBody");
+  if (!body || !collData) return;
+  const { settings: s, job, metadata: md } = collData;
+  const running = job && job.state === "running";
+  const pill = $("#collectionPill");
+  pill.hidden = !running;
+  if (running) pill.textContent = `Scanning… ${job.added} added`;
+  if (!body.dataset.ready) {
+    body.dataset.ready = "1";
+    body.innerHTML = `<p class="hint">Pick the folder your downloads live in (DLsite or anything else). Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
+      <form id="collForm" class="searchbar"><input id="collDir" type="text" placeholder="E:\\AUDIO-CD" autocomplete="off">
+        <button class="btn" type="button" id="collPick">Browse…</button><button class="btn" type="submit">Save</button></form>
+      <div id="collStatus"></div>`;
+    $("#collDir").value = s.directory || "";
+    $("#collForm").addEventListener("submit", async e => {
+      e.preventDefault();
+      try { await api("/api/collection/directory", { method: "POST", body: { directory: $("#collDir").value } }); toast("Folder saved"); pollColl(); }
+      catch (err) { toast(err.message, true); }
+    });
+    $("#collPick").addEventListener("click", async () => {
+      try {
+        const r = await api("/api/pick-folder", { method: "POST", body: { initial: $("#collDir").value, title: "Choose your Main Collection folder" }, timeout: 600000 });
+        if (r.path) { $("#collDir").value = r.path; $("#collForm").requestSubmit(); }
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  $("#collStatus").innerHTML = `
+    <div class="crawl"><div class="crawl-h"><b>Scan</b>
+      ${running ? `<button class="btn ghost" data-coll="cancel">Stop</button>` :
+        `<button class="btn primary" data-coll="scan" ${s.directory ? "" : "disabled"}>${s.last_scan ? "Scan for new folders" : "Scan now"}</button>`}</div>
+      <p class="hint">${s.last_scan ? `Last scan ${esc(s.last_scan.replace("T", " ").slice(0, 16))} UTC` + (s.last_result ? ` — ${s.last_result.added} added` : "") + "." : "Not scanned yet."} Re-scans only add folders that aren't in the library yet; already-imported folders aren't opened again.</p>
+      ${job ? `<div class="progress"><div style="width:${running ? 60 : 100}%"></div></div>
+        <p class="hint">${running ? "Scanning" : job.state === "done" ? "Finished" : job.state === "cancelled" ? "Stopped" : "Failed"}:
+          ${job.added} new CD${job.added === 1 ? "" : "s"} added${job.skipped_known ? ` · ${job.skipped_known} already in the library` : ""}${job.no_audio ? ` · ${job.no_audio} without audio files` : ""}</p>
+        ${running && job.current ? `<p class="hint">Now: ${esc(job.current)}</p>` : ""}
+        ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}
+        ${(job.errors || []).length ? `<details class="hint"><summary>${job.errors.length} folder(s) had problems</summary>${job.errors.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}` : ""}
+    </div>
+    <div class="crawl"><div class="crawl-h"><b>Metadata</b>
+      <button class="btn" data-coll="meta" ${md.with_code ? "" : "disabled"}>Fetch MetaData</button></div>
+      <p class="hint">${md.folder_imports ? `${md.with_code} of ${md.folder_imports} imported folders have a DLsite code (RJ / BJ / VJ) that can be used to match their store page.${md.without_code ? ` ${md.without_code} have none and would need matching by title.` : ""}` : "Imported folders with a DLsite code in their name can be matched to their store page."}</p>
+      <p class="hint" id="collMeta"></p></div>`;
+}
+async function pollColl() {
+  clearTimeout(collTimer);
+  try {
+    const was = collData && collData.job && collData.job.state === "running";
+    collData = await api("/api/collection", { timeout: 20000 });
+    renderColl();
+    const running = collData.job && collData.job.state === "running";
+    if (running) collTimer = setTimeout(pollColl, 1500);
+    else if (was) { load(); toast(`Scan finished: ${collData.job.added} added`); }
+  } catch { collTimer = setTimeout(pollColl, 10000); }
+}
+$("#collectionBtn").addEventListener("click", openColl);
+$("#collectionPill").addEventListener("click", openColl);
+$("#collOv").addEventListener("mousedown", e => { if (e.target.id === "collOv") closeColl(); });
+$("#collOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeColl();
+  const b = e.target.closest("[data-coll]");
+  if (!b) return;
+  try {
+    if (b.dataset.coll === "scan") { await api("/api/collection/scan", { method: "POST", body: {} }); pollColl(); }
+    if (b.dataset.coll === "cancel") { await api("/api/collection/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
+    if (b.dataset.coll === "meta") {
+      const r = await api("/api/collection/metadata", { method: "POST", body: {} });
+      $("#collMeta").textContent = r.available ? "" :
+        `Fetching from DLsite isn't built yet — ${r.metadata.with_code} imported works already carry the code it will match on.`;
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
 // --- series search
 $("#seriesForm").addEventListener("submit", async e => {
   e.preventDefault();

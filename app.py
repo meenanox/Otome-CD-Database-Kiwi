@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import collection
 import db
 import library
 import transcribe
@@ -264,6 +265,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/whisper":
             return {"status": transcribe.status(), "settings": transcribe.get_settings(),
                     "job": transcribe.active_job()}
+        if path == "/api/collection":
+            return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
+                    "metadata": collection.fetch_metadata_status()}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))
@@ -360,7 +364,24 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/pick-folder":
-            return {"path": pick_folder(data.get("initial"))}
+            return {"path": pick_folder(data.get("initial"), data.get("title"))}
+        if path == "/api/collection/directory":
+            try:
+                return {"settings": collection.set_directory(data.get("directory"))}
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/collection/scan":
+            try:
+                return collection.start_scan()
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/collection/cancel":
+            job = collection.active_job()
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        if path == "/api/collection/metadata":
+            return {"metadata": collection.fetch_metadata_status(), "available": False}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))
@@ -452,7 +473,7 @@ def save_data_url(data_url):
     return name
 
 
-def pick_folder(initial=None):
+def pick_folder(initial=None, title=None):
     """Open a folder chooser on this PC (the app runs locally)."""
     try:
         import tkinter
@@ -463,7 +484,7 @@ def pick_folder(initial=None):
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        path = filedialog.askdirectory(initialdir=initial or None, title="Choose the CD's audio folder")
+        path = filedialog.askdirectory(initialdir=initial or None, title=title or "Choose the CD's audio folder")
     finally:
         root.destroy()
     return os.path.normpath(path) if path else None

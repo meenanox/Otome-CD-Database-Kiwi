@@ -10,7 +10,7 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false,
-  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "" },
+  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "" },
   tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
 
@@ -144,6 +144,7 @@ function renderFacets() {
   if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
   fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
+  $("#fFav").classList.toggle("active", !!f.fav);
   state.tagList = tagIndex();
   if (f.tag && !state.tagList.some(t => t.id === f.tag)) f.tag = 0;   // a tag nothing uses any more
   const picked = state.tagList.find(t => t.id === f.tag);
@@ -185,6 +186,7 @@ function matches(cd) {
   if (f.type && !(cd.tags || []).includes(f.type)) return false;
   if (f.tag && !(cd.tag_items || []).some(t => t.id === f.tag)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;
+  if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
@@ -221,11 +223,13 @@ function groupKeys(cd) {
 }
 
 // ------------------------------------------------------------ list rendering
+const heartBtn = (cd, cls = "") => `<button class="heart${cd.favorite ? " on" : ""} ${cls}" data-fav="${cd.id}" aria-pressed="${!!cd.favorite}" title="${cd.favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${cd.favorite ? "Remove from favorites" : "Add to favorites"}">${cd.favorite ? "♥" : "♡"}</button>`;
 function cardHTML(cd) {
   const src = coverSrc(cd);
   return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
       ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
+      ${heartBtn(cd, "cover-heart")}
       ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
@@ -245,7 +249,7 @@ function tableHTML(list) {
     <td class="va">${esc(vaNames(cd))}</td>
     <td>${esc(cd.label || "")}</td><td>${esc(cd.series || "")}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
-    <td>${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+    <td>${heartBtn(cd, "row-heart")}${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 function renderList() {
   const list = sorted(state.cds.filter(matches));
@@ -312,6 +316,7 @@ function renderDetail() {
         <label class="btn">${src ? "Change" : "Upload"}<input type="file" accept="image/*" hidden data-act="cover"></label></div></div>
     <div class="badges">
       ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
+      ${cd.favorite ? `<span class="badge fav">♥ Favorite</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
       ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
     </div>
@@ -321,7 +326,7 @@ function renderDetail() {
       <button class="fmt ${formats.includes("CD") ? "on" : ""}" data-fmt="CD">CD</button>
       <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB<br>RIP</button>
     </div>
-    <div class="rating">Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
+    <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
     ${tagsHTML(cd, "rating")}
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
     <div class="d-actions">
@@ -1421,12 +1426,12 @@ $("#manualForm").addEventListener("submit", async e => {
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
-  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned;
+  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fFav").value = state.f.fav || "";
   $$(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fFav", "fav");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $(".seg").addEventListener("click", e => {
@@ -1450,13 +1455,26 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
 $("#addBtn").addEventListener("click", () => openAdd("series"));
 $("#reloadBtn").addEventListener("click", () => load().then(() => toast("Library reloaded")).catch(e => toast(e.message, true)));
+async function toggleFavorite(id) {
+  const cd = state.cds.find(c => c.id === id);
+  if (!cd) return;
+  try {
+    const saved = await api(`/api/cds/${id}`, { method: "PATCH", body: { favorite: !cd.favorite } });
+    if (current && current.id === id) current = saved;
+    patchLocal(saved);
+    if (current && current.id === id && !$("#detailOv").hidden) renderDetail();
+  } catch (err) { toast(err.message, true); }
+}
+$("#detail").addEventListener("click", e => { const h = e.target.closest("[data-fav]"); if (h) toggleFavorite(+h.dataset.fav); });
 $("#list").addEventListener("click", e => {
+  const hb = e.target.closest("[data-fav]");
+  if (hb) return toggleFavorite(+hb.dataset.fav);
   const pl = e.target.closest("[data-play]");
   if (pl) return showView("player", { cd: +pl.dataset.play });
   const a = e.target.closest("[data-act]");

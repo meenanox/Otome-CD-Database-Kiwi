@@ -156,6 +156,15 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
   position: absolute; top: 10px; left: 10px; background: var(--dot-bg); color: var(--green);
   border-radius: 999px; padding: 3px 10px 3px 8px; font-size: 12.5px; font-weight: 600; box-shadow: 0 1px 4px rgba(0,0,0,.12);
 }
+.heart { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.heart.on { color: var(--rose); }
+.heart:hover { color: var(--rose); transform: scale(1.12); }
+.cover-heart { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%;
+  background: rgba(255,255,255,.94); box-shadow: 0 1px 6px rgba(0,0,0,.18); font-size: 19px; padding: 0; opacity: .85; transition: opacity .15s, transform .15s; }
+.cover-heart.on, .card:hover .cover-heart, .cover-heart:focus-visible { opacity: 1; }
+.labels-off .cover-heart { top: 6px; right: 6px; width: 28px; height: 28px; font-size: 16px; }
+.detail-heart { font-size: 22px; vertical-align: middle; margin-right: 6px; }
+.badge.fav { background: var(--rose-soft, #fbe4ea); color: var(--rose); }
 .card-body { padding: 14px 16px 16px; display: grid; gap: 4px; }
 .card-title { margin: 0; font: 400 17.5px/1.32 var(--serif); color: var(--title-ink);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

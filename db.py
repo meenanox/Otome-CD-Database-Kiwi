@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS cds (
     cover_url       TEXT,
     cover_path      TEXT,                   -- file name inside data/covers
     owned           INTEGER DEFAULT 0,
-    formats         TEXT DEFAULT '[]',      -- ["CD","WEB RIP"]
+    favorite        INTEGER DEFAULT 0,      -- 1 = hearted
+    formats        TEXT DEFAULT '[]',      -- ["CD","WEB RIP"]
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
     translations    TEXT DEFAULT '{}',
@@ -104,7 +105,8 @@ ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]
                  ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
                  ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"),
                  ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
-                 ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"))
+                 ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
+                 ("cds", "favorite", "INTEGER DEFAULT 0"))
 # tags that mark what a CD is rather than describe it; the Type filter and importers use them
 SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
 
@@ -117,7 +119,7 @@ SOURCE_FIELDS = (
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
-USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
+USER_FIELDS = ("owned", "favorite", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
                "glossary", "tone_notes")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
@@ -208,6 +210,7 @@ def _row_to_cd(row):
         except ValueError:
             d[f] = {} if f == "translations" else []
     d["owned"] = bool(d.get("owned"))
+    d["favorite"] = bool(d.get("favorite"))
     return d
 
 
@@ -389,7 +392,7 @@ def _encode(field, value):
     if field in JSON_FIELDS:
         return json.dumps(value if value is not None else ([] if field != "translations" else {}),
                           ensure_ascii=False)
-    if field == "owned":
+    if field in ("owned", "favorite"):
         return 1 if value else 0
     if field == "dummy_head":
         return 1 if value else None

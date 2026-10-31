@@ -419,6 +419,7 @@ def merge(ids, keep_id=None, choices=None):
     for field in ("links", "bonuses", "genres", "tags", "credits", "formats"):
         data[field] = _merged_list(group, field)
     data["owned"] = any(cd.get("owned") for cd in group)
+    data["favorite"] = any(cd.get("favorite") for cd in group)
     data["rating"] = max(cd.get("rating") or 0 for cd in group)
     notes = []
     for cd in group:

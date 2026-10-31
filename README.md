@@ -163,7 +163,6 @@ Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
   Jan, text-generation-webui or any OpenAI-compatible server. Start the
   server, pick a model from the list, press Translate.
 
-<<<<<<< HEAD
 ## Audio and transcripts (Whisper)
 
 Every CD can be linked to the folder holding its audio files (**Audio &
@@ -215,7 +214,7 @@ transcribes Japanese speech into Japanese subtitles with
 - Click ▶ to play a track; its transcript scrolls along and clicking a line
   jumps there. Only one transcription runs at a time; others wait their turn,
   and a badge in the header shows progress.
-=======
+
 ## Search for metadata (selected CDs)
 
 Shift+click a CD to start a selection, then **Select unmatched** adds every CD
@@ -241,7 +240,6 @@ sites' entries for the same CD*, every site listing the same CD (same catalogue
 no., or same title and volume) fills what the picked one lacks: e.g. the
 catalogue no. from SKiT Dolce and the illustrator from otomex. Entries another
 library CD already uses are left out; use **Scan for duplicates** for those.
->>>>>>> claude/multi-select-metadata-search-cc48a4
 
 ## Where data lives
 

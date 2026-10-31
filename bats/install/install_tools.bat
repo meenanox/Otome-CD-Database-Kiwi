@@ -1,0 +1,15 @@
+@echo off
+rem Optional tools for Otome CD Collection (FFmpeg, ...). Nothing here is required.
+rem   install_tools.bat          shows each tool and asks before installing the missing ones
+rem   install_tools.bat ffmpeg   just that tool
+cd /d "%~dp0..\.."
+chcp 65001 >nul
+where python >nul 2>nul
+if errorlevel 1 (
+  echo Python wasn't found. Install it from https://www.python.org/downloads/ ^(tick "Add python.exe to PATH"^).
+  pause
+  exit /b 1
+)
+python optional_tools.py %*
+echo.
+pause

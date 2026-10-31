@@ -73,11 +73,17 @@ def split_tag(name):
 
 
 def jp_from_description(desc):
-    """Tag descriptions start with the Japanese name: '中井和哉\\r\\n<a ...' or '山田シロ / <a ...'"""
+    """Tag descriptions start with the Japanese name: '中井和哉\\r\\n<a ...' or '山田シロ / <a ...'
+
+    Some VA tags add other names: '小野友樹 | Aliases: Hiiragi Santa (柊三太)', or carry only
+    'Also known as: …' with no Japanese name at all.
+    """
     if not desc:
         return None
     first = re.split(r"\r?\n|<", html.unescape(desc), 1)[0]
-    first = first.split(" / ")[0].strip()
+    first = re.split(r"\s*\|\s*", first.split(" / ")[0])[0].strip()
+    if re.match(r"(also known as|aliases?)\s*:", first, re.I):
+        return None
     first = re.sub(r"\s*シリーズ$", "", first)
     return first or None
 

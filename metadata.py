@@ -1,0 +1,312 @@
+"""Search for metadata: fill in library CDs that never matched a source (manual entries,
+import-file rows, CDs made from a scanned folder).
+
+Each chosen CD is looked up the way "Scan folder to add" looks up a folder — its
+series' releases in the local catalogs, the catalogs by catalogue no. and title,
+and (optionally) every online source — and ranked with the scanner's scoring
+(catalogue no., title, volume, character and VA names). The user reviews the best
+match per CD; applying one only fills fields that are still empty, so nothing
+typed by hand is replaced.
+"""
+import os
+import re
+import threading
+import time
+import unicodedata
+import uuid
+
+import db
+import dupes
+import library
+import scanner
+from importers import SOURCES
+
+FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",
+               "cd_type", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
+               "genres", "original_work", "original_author", "dummy_head", "credits")
+FILL_LABELS = dict(library.FIELD_LABELS, jan="JAN", series_jp="Japanese series", series_order="Series no.",
+                   synopsis="Story", characters="Characters", bonuses="Bonuses")
+MAX_CANDIDATES = 6
+# fields shown side by side when the CD and the match both have a value and they differ;
+# the CD's own value stays unless the user picks the found one
+PICKABLE = tuple(f for f in dupes.LABELS if f not in ("title_en",))
+
+_records = {}       # job id -> {cd_id: [full candidate records]}; kept out of the polled job
+
+
+def _empty(v):
+    return v in (None, "", [], {})
+
+
+def source_name(key):
+    return SOURCES[key].name if key in SOURCES else library.SOURCE_NAMES.get(key, key)
+
+
+def info_for(cd):
+    """A library CD described like a scanned folder, so scanner.match() can rank candidates for it."""
+    title = dupes.clean_title(cd.get("title")) or cd.get("title") or ""
+    title_jp = dupes.clean_title(cd.get("title_jp")) if cd.get("title_jp") else None
+    texts = [cd.get("title") or "", cd.get("title_jp") or "", cd.get("catalog_no") or ""]
+    catnos = sorted({m for t in texts for m in scanner.CATNO.findall(unicodedata.normalize("NFKC", t).upper())})
+    vol = cd.get("series_order")
+    vol = int(vol) if isinstance(vol, (int, float)) and vol == int(vol) else \
+        scanner.volume(title, leading=False) or scanner.volume(title_jp or "", leading=False)
+    # name: everything the CD says about itself, searched for character and VA names
+    name = " ".join(filter(None, [cd.get("title"), cd.get("title_jp"),
+                                  *[v.get("name_jp") or v.get("name") for v in cd.get("voice_actors") or []],
+                                  *[v.get("character") for v in cd.get("voice_actors") or []]]))
+    # "Dance with Devils -Charming Book- Vol.1" names a sub-series: EverSweet's Vol.1 isn't it
+    latin = re.sub(r"\s+", " ", scanner.JAPANESE.sub(" ", title)).strip()     # without "レム" etc.
+    sub = scanner.variant(latin, cd["series"]) if cd.get("series") and latin else None
+    return {"name": name, "title": title, "volume": vol, "catalog_nos": catnos,
+            "tracks": len(cd.get("tracks") or []), "subfolders": [], "variants": [sub] if sub else [], "extra": False,
+            "tags": {"album": title_jp if title_jp and title_jp != title else None, "titles": [],
+                     "catalog_no": cd.get("catalog_no"), "date": cd.get("release_date")}}
+
+
+def _online_query(cd, info):
+    return (info["catalog_nos"] or [None])[0] or info["tags"]["album"] or info["title"]
+
+
+def candidates_for(cd, pool, online, notes):
+    """[(points, reasons, candidate)] best first, and the scanner's confidence ("sure" / "maybe" / None)."""
+    info = info_for(cd)
+    cands, series_name = [], None
+    if cd.get("series"):
+        hits = [h for h in pool.find_series(cd["series"]) if h["source"] != "library" and h["score"] >= 0.8]
+        if hits:
+            series_name = hits[0]["name"]
+            cands += pool.series_candidates(hits)
+    cands += [c for c in pool.search_candidates(info, limit=20) if c["kind"] == "catalog"]
+    if online:
+        found, errs = scanner.online_candidates(scanner.online_sources(pool), _online_query(cd, info))
+        cands += found
+        for e in errs:
+            notes[e.split(":")[0]] = e
+    # dropped before ranking, so the scanner's "sure" is about what's left
+    links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]} - {None}
+    keep = []
+    for c in cands:
+        rec = c.get("record")
+        if c["kind"] != "catalog" or not rec:
+            continue        # other library CDs are duplicates, not metadata (see Scan for duplicates)
+        if (rec.get("source"), str(rec.get("source_id"))) == (cd.get("source"), str(cd.get("source_id"))):
+            continue        # the CD's own entry (e.g. its import-file row)
+        if rec.get("source_url") in links:
+            continue        # already linked to this one
+        c["existing_id"] = db.find_existing(rec)
+        if c["existing_id"] not in (None, cd["id"]):
+            continue        # another library CD already is this entry
+        keep.append(c)
+    ranked, conf = scanner.match(info, keep, series_name, in_series=bool(series_name))
+    ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
+    return ranked, conf if ranked else None
+
+
+def conflicts(cd, rec):
+    """[{field, label, ours, theirs}] where both have a value and they differ."""
+    out = []
+    for f in PICKABLE:
+        if f == "cover":
+            ours = cd.get("cover_path") if cd.get("cover_path") and                 os.path.exists(os.path.join(db.COVERS_DIR, cd["cover_path"])) else None
+            theirs = rec.get("cover_url") if rec.get("cover_url") and re.match(r"^https?://", rec["cover_url"]) else None
+            same = False        # a downloaded copy can't be compared without fetching it
+        else:
+            ours = dupes._value(cd, f)
+            theirs = [{k: v.get(k) for k in ("name", "name_jp", "character")} for v in rec.get(f) or []]                 if f == "voice_actors" else rec.get(f)
+            same = not _empty(ours) and not _empty(theirs) and dupes._same(f, ours, theirs)
+        if not _empty(ours) and not _empty(theirs) and not same:
+            out.append({"field": f, "label": dupes.LABELS[f], "ours": ours, "theirs": theirs})
+    return out
+
+
+def plan(cd, rec, picks=None):
+    """What applying rec to cd would change: (update dict, [human-readable change]).
+    Empty fields are filled; a field that already has a value only changes when picks[field] == "theirs"."""
+    data, changes = {}, []
+    picks = {f: v for f, v in (picks or {}).items() if v == "theirs"}
+    for f in FILL_FIELDS:
+        if _empty(cd.get(f)) and not _empty(rec.get(f)):
+            data[f] = v = rec[f]
+            label = FILL_LABELS.get(f, f)
+            if f == "tracks":
+                changes.append(f"{len(v)} tracks")
+            elif isinstance(v, bool):
+                changes.append(label)
+            elif isinstance(v, list):
+                changes.append(f"{label} ({len(v)})")
+            elif f in ("synopsis", "characters"):
+                changes.append(label)
+            else:
+                changes.append(f"{label}: {str(v)[:50]}")
+    if rec.get("voice_actors"):
+        if not cd.get("voice_actors"):
+            data["voice_actors"] = rec["voice_actors"]
+            changes.append("Cast: " + ", ".join(v.get("name") or "" for v in rec["voice_actors"])[:70])
+        elif "voice_actors" not in picks:   # keep our cast, add Japanese names / characters the source knows
+            by_key = {db.norm(k): v for v in rec["voice_actors"] for k in (v.get("name"), v.get("name_jp")) if k}
+            merged, added = [], 0
+            for v in cd["voice_actors"]:
+                hit = by_key.get(db.norm(v.get("name"))) or by_key.get(db.norm(v.get("name_jp")))
+                nv = {"name": v["name"], "name_jp": v.get("name_jp"), "character": v.get("character")}
+                for k in ("name_jp", "character"):
+                    if hit and not nv.get(k) and hit.get(k):
+                        nv[k] = hit[k]
+                        added += 1
+                merged.append(nv)
+            if added:
+                data["voice_actors"] = merged
+                changes.append(f"{added} cast detail{'s' if added != 1 else ''} (Japanese names / characters)")
+    new_tags = [t for t in rec.get("tags") or [] if t.lower() not in {x.lower() for x in cd.get("tags") or []}]
+    if new_tags:
+        data["tags"] = (cd.get("tags") or []) + new_tags
+        changes.append("Tags: + " + ", ".join(new_tags))
+    cover_missing = not cd.get("cover_path") or not os.path.exists(os.path.join(db.COVERS_DIR, cd["cover_path"]))
+    if (cover_missing or picks.get("cover")) and (rec.get("cover_url") or rec.get("cover_file")):
+        changes.append("Cover")
+    for c in conflicts(cd, rec):
+        f = c["field"]
+        if f in picks and f != "cover":
+            data[f] = rec[f]
+            changes.append(f"{c['label']} → found version")
+    return data, changes
+
+
+def _summary(cd, pts, why, c, sure):
+    rec = c["record"]
+    return {"source": rec.get("source"), "source_name": source_name(rec.get("source")),
+            "source_url": rec.get("source_url"), "title": rec.get("title"), "title_jp": rec.get("title_jp"),
+            "series": rec.get("series"), "release_date": rec.get("release_date"), "catalog_no": rec.get("catalog_no"),
+            "label": rec.get("label"), "cover_url": rec.get("cover_url"),
+            "voice_actors": [v.get("name") for v in rec.get("voice_actors") or []],
+            "points": pts, "why": why, "sure": sure, "changes": plan(cd, rec)[1], "conflicts": conflicts(cd, rec)}
+
+
+def start_search(cd_ids, online=True):
+    cd_ids = [int(i) for i in cd_ids]
+    job = {"id": uuid.uuid4().hex[:12], "kind": "metadata", "state": "running", "total": len(cd_ids), "done": 0,
+           "phase": "Loading the catalogs…", "current": None, "results": [], "notes": {}, "cancel": False,
+           "started": time.time(), "online": online, "sources": []}
+    library._jobs[job["id"]] = job
+    for old in [k for k in _records if time.time() - library._jobs.get(k, {}).get("started", 0) > 6 * 3600]:
+        _records.pop(old, None)
+    store = _records[job["id"]] = {}
+
+    def run():
+        try:
+            pool = scanner.Pool()
+            job["sources"] = [s.name for s, _, _ in pool.sources] + \
+                ([s.name for s in scanner.online_sources(pool)] if online else [])
+            job["phase"] = None
+            for cd_id in cd_ids:
+                if job["cancel"]:
+                    job["state"] = "cancelled"
+                    return
+                cd = db.get_cd(cd_id)
+                if not cd:
+                    job["done"] += 1
+                    continue
+                job["current"] = cd["title"]
+                row = {"cd_id": cd_id, "title": cd["title"], "title_jp": cd.get("title_jp"),
+                       "cover_path": cd.get("cover_path"), "candidates": []}
+                try:
+                    ranked, conf = candidates_for(cd, pool, online, job["notes"])
+                    store[cd_id] = [c["record"] for _, _, c in ranked]
+                    row["confidence"] = conf
+                    row["candidates"] = [_summary(cd, pts, why, c, conf == "sure" and n == 0)
+                                         for n, (pts, why, c) in enumerate(ranked)]
+                except Exception as e:      # keep going; report per CD
+                    row["error"] = str(e)
+                job["results"].append(row)
+                job["done"] += 1
+            job["state"] = "done"
+        except Exception as e:
+            job.update(state="error", error=str(e))
+        finally:
+            job["current"] = None
+            library.console(f"[metadata] searched {job['done']} CD(s): "
+                            f"{sum(1 for r in job['results'] if r['candidates'])} with a match")
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def _owner(rec):
+    """Library CD that already is this record (same source + id), if any."""
+    if not (rec.get("source") and rec.get("source_id")):
+        return None
+    row = db.db().execute("SELECT id FROM cds WHERE source = ? AND source_id = ?",
+                          (rec["source"], str(rec["source_id"]))).fetchone()
+    return row[0] if row else None
+
+
+def apply_record(cd_id, rec, picks=None):
+    """Fill the CD's empty fields from rec, and replace the fields picked as "theirs".
+    Returns the list of changes made."""
+    cd = db.get_cd(cd_id)
+    if not cd:
+        raise KeyError("That CD was deleted.")
+    data, changes = plan(cd, rec, picks)
+    owner = _owner(rec)
+    links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]}
+    if not cd.get("source") and owner in (None, cd_id):
+        # the CD becomes this source's entry, so "Compare with source" works from now on
+        data.update(source=rec.get("source"), source_id=str(rec.get("source_id")),
+                    source_url=rec.get("source_url"), source_checked=db.now())
+        changes.append(f"Linked to {source_name(rec.get('source'))}")
+    elif rec.get("source_url") and rec["source_url"] not in links:
+        data["links"] = (cd.get("links") or []) + [
+            {"label": f"{source_name(rec.get('source'))} entry", "url": rec["source_url"], "note": None}]
+        changes.append(f"Link to {source_name(rec.get('source'))}")
+    if "Cover" in changes:
+        stem = f"{rec.get('source') or 'match'}-{rec.get('source_id') or uuid.uuid4().hex[:8]}"
+        name = library.copy_local_cover(rec.get("cover_file"), stem) or \
+            library.download_cover(rec.get("cover_url"), stem, rec.get("cover_alt_urls") or ())
+        if name:
+            data["cover_path"] = name
+            if _empty(cd.get("cover_url")) and rec.get("cover_url"):
+                data["cover_url"] = rec["cover_url"]
+        else:
+            changes.remove("Cover")
+    if data:
+        db.update_cd(cd_id, data)
+    return changes
+
+
+def start_apply(search_job_id, choices, merge_same=True):
+    """choices: [{"cd_id", "index", "fields"}] — index into that CD's candidates; fields maps a field that
+    differs to "ours" (default) or "theirs". With merge_same, other sites'
+    entries for the same CD (same catalogue no., or same title and volume) fill whatever is still empty."""
+    store = _records.get(search_job_id)
+    if store is None:
+        raise KeyError("Those search results expired — search again.")
+    picks = []
+    for c in choices:
+        recs = store.get(int(c["cd_id"])) or []
+        i = int(c.get("index", 0))
+        if 0 <= i < len(recs):
+            same = [r for n, r in enumerate(recs) if n != i and merge_same and r.get("source") != recs[i].get("source")
+                    and scanner._same_cd(r, recs[i], recs[i].get("series"))]
+            picks.append((int(c["cd_id"]), recs[i], same, c.get("fields") or {}))
+    job = {"id": uuid.uuid4().hex[:12], "kind": "metadata-apply", "state": "running", "total": len(picks),
+           "done": 0, "current": None, "results": []}
+    library._jobs[job["id"]] = job
+
+    def run():
+        for cd_id, rec, same, fields in picks:
+            job["current"] = rec.get("title")
+            try:
+                changes = apply_record(cd_id, rec, fields)
+                for other in same:
+                    changes += [c for c in apply_record(cd_id, other) if c not in changes]
+                job["results"].append({"cd_id": cd_id, "action": "updated" if changes else "skipped",
+                                       "changes": changes})
+            except Exception as e:
+                job["results"].append({"cd_id": cd_id, "action": "error", "error": str(e)})
+            job["done"] += 1
+        job["current"] = None
+        job["state"] = "done"
+        library.console(f"[metadata] filled in {sum(1 for r in job['results'] if r['action'] == 'updated')} CD(s)")
+
+    threading.Thread(target=run, daemon=True).start()
+    return job

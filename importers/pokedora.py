@@ -15,9 +15,19 @@ it comes back. Product pages: /products/detail.php?product_id=<n>
                                          関連ワード
     /get_image.php?product_id=<n>&thumb=large   cover
 
+Track lengths, scenario / illustrator / other staff come from the 内容紹介 text
+("Track01.ただいま～(03:04)", "Illustration : カズアキ"). Pages carry no release date.
+
+Product list (archive): the Wayback index (CDX, read page by page and resumed —
+it is often "Temporarily Offline"), plus links on archived home / genre /
+ranking pages, plus every series page of a kept work. Raw product pages are
+kept permanently in data/archive/pokedora/<id>.html.gz.
+
 Categorisation: BLCD → "BL"; シチュエーションCD / 配信限定シチュエーション /
 女性向けドラマCD → "Otome" or "Women's"; R18 markers → "Adult".
 """
+import gzip
+import os
 import re
 import time
 from urllib.parse import urlparse, parse_qs, unquote
@@ -31,6 +41,17 @@ from .team_e import kanji_order
 
 SITE = "https://pokedora.com"
 WAYBACK = "https://web.archive.org"
+WAYBACK_TS = "20261004063215"      # last full snapshot before maintenance; the nearest copy is served
+
+# archived pages whose links seed the product list when the archive index is offline
+SEED_PAGES = [
+    "/", "/?store=bl",
+    "/products/list.php?order=3&pageno=&mode=search&name=&xfp=0&genre_tag_id=2&order=3",
+    "/products/list.php?order=3&pageno=&mode=search&name=&xfp=0&genre_tag_id=3&order=3",
+    "/products/list.php?order=3&pageno=&mode=search&name=&xfp=0&genre_tag_id=6&order=2",
+    "/products/list.php?rfg=2", "/products/list.php?rfg=4", "/products/list.php?icon[]=1",
+    "/ranking/", "/products/new.php",
+]
 
 # genre → (cd_type, audience tag); genres not listed are skipped by the catalog
 GENRES = {
@@ -67,11 +88,66 @@ def _text_block(sec):
     if not sec:
         return None
     inner = sec.select_one(".item_detail_content_inner") or sec
+    # html.parser nests the text after an unclosed <br> inside it, so keep the children
     for br in inner.find_all("br"):
-        br.replace_with("\n")
-    lines = [clean(l) for l in inner.get_text().split("\n")]
+        br.insert_before("\x00")
+        br.unwrap()
+    lines = [clean(l) for l in inner.get_text().replace("\n", "").split("\x00")]
     text = "\n".join(lines).strip()
-    return re.sub(r"\n{3,}", "\n\n", text) or None
+    text = re.sub(r"^-{5,}$", "", text, flags=re.M)
+    return re.sub(r"\n{3,}", "\n\n", text).strip() or None
+
+
+TRACK_NO_RE = re.compile(r"^(?:(?:track|tr|t)\s*\.?\s*)?(\d{1,3})(?:[\s_.．:：、]+|(?=[^\d\s]))", re.I)
+DURATION_RE = re.compile(r"[（(]\s*(\d{1,3}[:：]\d{2}(?:[:：]\d{2})?)\s*[)）]\s*$")
+STAFF_RE = re.compile(r"^(Illustration|Illust|イラスト(?:レーション)?|Scenario|シナリオ|脚本|原作|BGM|音楽|Music|"
+                      r"Cast|Character\s*Design|キャラクターデザイン|Director|音響監督|ディレクター)\s*[:：/／]\s*(.+)$", re.I | re.M)
+STAFF_ROLES = {"illustration": "illustrator", "illust": "illustrator", "イラスト": "illustrator",
+               "イラストレーション": "illustrator", "scenario": "scenario", "シナリオ": "scenario",
+               "脚本": "scenario", "原作": "original_author"}
+
+
+def _track_title(t):
+    t = clean(t)
+    m = TRACK_NO_RE.match(t)
+    return (t[m.end():] if m and t[m.end():].strip() else t).strip()
+
+
+def _track_durations(text):
+    """'Track01.ただいま～(03:04)' lines in the description → {track no: '03:04'}."""
+    out = {}
+    for line in (text or "").split("\n"):
+        line = clean(line)
+        m, d = TRACK_NO_RE.match(line), DURATION_RE.search(line)
+        if m and d and re.match(r"(?i)t", line):
+            out.setdefault(int(m.group(1)), d.group(1).replace("：", ":"))
+    return out
+
+
+def _runtime(durations):
+    secs = 0
+    for d in durations:
+        parts = [int(p) for p in d.split(":")]
+        secs += parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
+    h, rest = divmod(secs, 3600)
+    return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
+
+
+def _characters(text):
+    """'名前(CV:声優)' on one line, or '名前(よみ)' followed by a 'CV.声優' line → [(character, va)]."""
+    pairs, prev = [], None
+    for line in (text or "").split("\n"):
+        line = clean(line)
+        m = re.match(r"^(.+?)\s*[（(]\s*(?:CV|ＣＶ)\s*[.:：．]?\s*([^)）]+)[)）]", line)
+        if m:
+            pairs.append((m.group(1).strip(), m.group(2).strip()))
+        else:
+            m = re.match(r"^(?:CV|ＣＶ)\s*[.:：．]?\s*(.+)$", line)
+            if m and prev:
+                pairs.append((re.sub(r"\s*[（(][^)）]*[)）]\s*$", "", prev).strip(), m.group(1).strip()))
+        if line:
+            prev = line
+    return pairs
 
 
 def parse_product(html_text, pid, source_url=None):
@@ -95,9 +171,7 @@ def parse_product(html_text, pid, source_url=None):
     # whole works list their tracks; single-track products don't
     child_ids = []
     for n, a in enumerate(soup.select("#set .item_records .record_title_char"), 1):
-        t = clean(a.get_text())
-        m = re.match(r"^(?:T?\d{1,3})[\s_.．:：]+(.*)$", t)
-        rec["tracks"].append({"no": n, "title": (m.group(1) if m else t).strip(), "duration": None})
+        rec["tracks"].append({"no": n, "title": _track_title(a.get_text()), "duration": None})
         if a.get("href"):
             cid = product_id(a["href"])
             if cid and cid != str(pid):
@@ -128,15 +202,39 @@ def parse_product(html_text, pid, source_url=None):
     if keywords:
         rec["keywords"] = keywords
 
-    # characters "名前(CV:声優)" → fill character names
     chars = _text_block(_section(soup, "ストーリー・キャラクター紹介"))
-    if chars:
-        rec["characters"] = chars
-        for m in re.finditer(r"^(.+?)[（(]\s*CV[.:：]?\s*([^)）]+)[)）]", chars, re.M):
-            for va in rec["voice_actors"]:
-                if va["name"] == m.group(2).strip() and not va["character"]:
-                    va["character"] = m.group(1).strip()
+    rec["characters"] = chars
     rec["synopsis"] = _text_block(_section(soup, "内容紹介"))
+    both = "\n".join(filter(None, [rec["synopsis"], chars]))
+
+    # characters → fill character names on the cast
+    for character, name in _characters(both):
+        for va in rec["voice_actors"]:
+            if va["name"].replace(" ", "") == name.replace(" ", "") and not va["character"]:
+                va["character"] = character
+
+    # track lengths are only given in the description: "Track01.ただいま～(03:04)"
+    durations = _track_durations(both)
+    for t in rec["tracks"]:
+        t["duration"] = durations.get(t["no"])
+    if rec["tracks"] and all(t["duration"] for t in rec["tracks"]):
+        rec["runtime"] = _runtime([t["duration"] for t in rec["tracks"]])
+
+    # staff lines: "Illustration : カズアキ", "Scenario：…", "BGM : …"
+    credits = []
+    for m in STAFF_RE.finditer(both):
+        role, name = m.group(1).strip(), clean(m.group(2))
+        field = STAFF_ROLES.get(role.lower()) or STAFF_ROLES.get(role)
+        if field and not rec.get(field):
+            rec[field] = name
+        elif not field and {"role": role, "name": name} not in credits:
+            credits.append({"role": role, "name": name})
+    if credits:
+        rec["credits"] = credits
+
+    price = soup.select_one(".product_price")
+    if price and re.search(r"\d", price.get_text()):
+        rec["price_jpy"] = int(re.sub(r"\D", "", price.get_text()))
 
     for box in soup.select(".item_privilege_content"):
         store = clean((box.select_one(".privilege_type_label") or box).get_text()) if box.select_one(".privilege_type_label") else None
@@ -170,10 +268,28 @@ def _trailing_number(title):
     return None
 
 
+def describe(rec):
+    """One-line name of a work for progress logs: #id 「title」 genre · cast · tracks."""
+    cast = "、".join(v["name"] for v in rec.get("voice_actors", [])[:4])
+    bits = [f"#{rec.get('source_id')} 「{rec.get('title')}」", rec.get("genre") or "",
+            f"CV {cast}" if cast else "", f"{len(rec['tracks'])} tracks" if rec.get("tracks") else ""]
+    return " · ".join(b for b in bits if b)
+
+
+def skip_reason(rec):
+    if not rec.get("tracks"):
+        return "single track or no track list"
+    return f"genre {rec.get('genre') or 'unknown'} not collected"
+
+
 def is_wanted(rec, genres=None):
     """Default catalog filter: women's genres only."""
     genres = genres or set(GENRES)
     return bool(rec) and rec.get("genre") in genres and len(rec.get("tracks", [])) > 0
+
+
+class RateLimited(SourceError):
+    """The archive or site is refusing for now; not the same as a missing page."""
 
 
 class PokedoraSource(Source):
@@ -185,7 +301,9 @@ class PokedoraSource(Source):
     supports = ("search", "url", "series", "catalog")
     quick_search = True
     catalog_only = True     # searches need the local catalog
-    delay = 1.2
+    delay = 4.5         # the Wayback Machine blocks for a while above ~15 requests a minute
+    cooldown = 120      # seconds, times the strike count, when the archive rate-limits
+    max_wait = 900      # never wait longer than 15 min between tries
 
     def __init__(self):
         super().__init__()
@@ -195,7 +313,7 @@ class PokedoraSource(Source):
     def _pause(self, delay):
         wait = (self.delay if delay is None else delay) - (time.time() - self._last)
         if wait > 0:
-            time.sleep(wait)
+            self.sleep(wait)
         self._last = time.time()
 
     def live_up(self):
@@ -206,28 +324,52 @@ class PokedoraSource(Source):
             return False
 
     def page(self, path, live, delay=None, patient=True):
-        """Fetch a pokedora page from the live site or the Wayback Machine."""
-        url = SITE + path if live else f"{WAYBACK}/web/2026id_/{SITE}{path}"
+        """Fetch a pokedora page from the live site or the Wayback Machine.
+
+        Raises RateLimited when the site keeps refusing (try again later) and a
+        plain SourceError when the page simply isn't there."""
+        url = SITE + path if live else f"{WAYBACK}/web/{WAYBACK_TS}id_/{SITE}{path}"
         backoff = [10, 30, 90] if patient else [4]
+        where = "pokedora" if live else "the Wayback Machine"
         for attempt in range(len(backoff) + 1):
             self._pause(delay)
             try:
                 r = self.http.get(url, timeout=(12, 60))
             except requests.RequestException as e:
                 if attempt == len(backoff):
-                    raise SourceError(f"Couldn't reach {'pokedora' if live else 'the Wayback Machine'}: {e}") from e
-                time.sleep(backoff[attempt])
+                    raise RateLimited(f"Couldn't reach {where}: {e}") from e
+                self.sleep(backoff[attempt])
                 continue
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < len(backoff):
-                time.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
-                continue
+            if r.status_code in (429, 500, 502, 503, 504):
+                if attempt < len(backoff):
+                    self.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
+                    continue
+                raise RateLimited(f"{where} answered {r.status_code}.")
             if r.status_code == 404:
                 raise SourceError(f"No copy of pokedora{path}")
             if r.status_code >= 400:
-                raise SourceError(f"{'pokedora' if live else 'Wayback'} answered {r.status_code} for {path}")
+                raise SourceError(f"{where} answered {r.status_code} for {path}")
             r.encoding = "utf-8"
             return r.text
-        raise SourceError("Rate-limited — try again later.")
+        raise RateLimited("Rate-limited.")
+
+    # --- permanent archive of the raw product pages: a parser fix never needs a re-download
+    @staticmethod
+    def _cache_path(pid):
+        import db
+        return os.path.join(db.DATA_DIR, "archive", "pokedora", f"{pid}.html.gz")
+
+    def product_page(self, pid, live):
+        p = self._cache_path(pid)
+        if os.path.exists(p):
+            with gzip.open(p, "rt", encoding="utf-8") as f:
+                return f.read()
+        html = self.page(f"/products/detail.php?product_id={pid}", live=live)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with gzip.open(p + ".tmp", "wt", encoding="utf-8") as f:
+            f.write(html)
+        os.replace(p + ".tmp", p)
+        return html
 
     # --- catalog --------------------------------------------------------------
     @staticmethod
@@ -244,39 +386,83 @@ class PokedoraSource(Source):
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]
         return out
 
-    def archived_product_ids(self, log=print):
-        """Every product page the Wayback Machine holds (CDX index, paged)."""
-        ids, page, pages = set(), 0, None
+    def archived_product_ids(self, prog, log=print):
+        """Product pages in the Wayback Machine's index (CDX), read page by page.
+
+        The index often answers "Temporarily Offline", so every finished page is
+        kept in prog and a failure returns what was found so far."""
+        ids = set(prog.get("cdx_ids", []))
         base = {"url": "pokedora.com/products/detail.php", "matchType": "prefix", "fl": "original",
                 "collapse": "urlkey", "filter": "statuscode:200"}
-        for attempt in range(6):
-            try:
-                r = self.http.get(f"{WAYBACK}/cdx/search/cdx", params=dict(base, showNumPages="true"), timeout=90)
-                r.raise_for_status()
-                pages = int(r.text.strip() or 0)
-                break
-            except (requests.RequestException, ValueError):
-                time.sleep(20 * (attempt + 1))
-        if pages is None:
-            raise SourceError("The Wayback Machine's index is offline right now — try again later.")
+
+        def ask(params, timeout):
+            for attempt in range(6):
+                try:
+                    r = self.http.get(f"{WAYBACK}/cdx/search/cdx", params=params, timeout=timeout)
+                    if r.status_code == 200:
+                        return r.text
+                except requests.RequestException:
+                    pass
+                log("index", 0, 0, f"archive index not answering, retry {attempt + 1}/6")
+                self.sleep(20 * (attempt + 1))
+            return None
+
+        if not prog.get("cdx_pages"):
+            text = ask(dict(base, showNumPages="true"), 90)
+            if text is None or not text.strip().isdigit():
+                log("index", 0, 0, "archive index offline; continuing with the other product lists")
+                return ids
+            prog["cdx_pages"] = int(text.strip())
+        pages, page = prog["cdx_pages"], prog.get("cdx_next", 0)
         while page < pages:
             log("index", page + 1, pages, f"archive index page {page + 1} of {pages}")
-            for attempt in range(5):
-                try:
-                    r = self.http.get(f"{WAYBACK}/cdx/search/cdx", params=dict(base, page=page), timeout=120)
-                    r.raise_for_status()
-                    break
-                except requests.RequestException:
-                    time.sleep(20 * (attempt + 1))
-            else:
-                raise SourceError("The Wayback Machine's index stopped answering — run again to resume.")
-            for line in r.text.split("\n"):
+            text = ask(dict(base, page=page), 180)
+            if text is None:
+                log("index", page, pages, "archive index stopped answering; continuing (run again to finish it)")
+                return ids
+            for line in text.split("\n"):
                 pid = product_id(line.strip())
                 if pid and pid.isdigit():
                     ids.add(int(pid))
             page += 1
-            time.sleep(2)
-        return sorted(ids, reverse=True)
+            prog["cdx_next"], prog["cdx_ids"] = page, sorted(ids)
+            self.sleep(2)
+        prog["cdx_complete"] = True
+        return ids
+
+    def seed_ids(self, log=print):
+        """Product and series ids linked from archived home, genre and ranking pages."""
+        pids, series = set(), set()
+        for n, path in enumerate(SEED_PAGES, 1):
+            strike = 0
+            while True:         # a block is waited out, however long it lasts (Stop ends it)
+                log("seeds", n, len(SEED_PAGES), f"reading {path}")
+                try:
+                    html = self.page(path, live=False, patient=False)
+                except RateLimited as e:
+                    strike += 1
+                    wait = min(self.cooldown * strike, self.max_wait)
+                    log("waiting", 0, 0, f"{e} Waiting {wait // 60} min (try {strike})")
+                    self.sleep(wait)
+                    continue
+                except SourceError:
+                    break
+                pids |= {int(p) for p in re.findall(r"product_id=(\d+)", html)}
+                series |= set(re.findall(r"tag_type=2(?:&amp;|&)tag_id=(\d+)", html))
+                break
+        return pids, series
+
+    def series_page_ids(self, sid, live):
+        """Every product id on a series page (all of its pages)."""
+        found = set()
+        for pageno in range(1, 30):
+            html = self.page(f"/tags/?tag_type=2&tag_id={sid}" + (f"&pageno={pageno}" if pageno > 1 else ""),
+                             live=live, patient=False)
+            new = {int(p) for p in re.findall(r"product_id=(\d+)", html)} - found
+            found |= new
+            if not new or f"pageno={pageno + 1}" not in html:
+                break
+        return found
 
     def live_product_ids(self, log=print):
         """Enumerate products from the live site's genre listings."""
@@ -294,50 +480,125 @@ class PokedoraSource(Source):
                 seen_before = len(ids)
         return sorted(ids, reverse=True)
 
+    def _wait_out(self, err, strikes, cat, save, log):
+        """The archive is refusing: save, then wait it out — longer each time, at most max_wait —
+        for as long as the block lasts. Stop (or Ctrl+C) ends the wait; progress is saved."""
+        save()
+        wait = min(self.cooldown * strikes, self.max_wait)
+        log("waiting", 0, 0, f"{err} Waiting {wait // 60} min (try {strikes}, "
+                             f"{len(cat.records)} CDs saved so far)")
+        self.sleep(wait)
+
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
         prog = cat.progress
         live = self.live_up()
-        log("start", 0, 0, "pokedora is online — reading the live site" if live
-            else "pokedora is offline — reading the Wayback Machine copy")
-        if not prog.get("ids") or (live and not prog.get("ids_live")):
-            ids = self.live_product_ids(log) if live else self.archived_product_ids(log)
-            prog["ids"], prog["ids_live"] = ids, live
-            cat.save()
-        ids = prog["ids"]
+        log("start", 0, 0, "pokedora is online, reading the live site" if live
+            else "pokedora is offline, reading the Wayback Machine copy")
+        ids = set(prog.get("ids", []))
+        if live and not prog.get("ids_live"):
+            ids |= set(self.live_product_ids(log))
+            prog["ids_live"] = True
+        if not live and not prog.get("cdx_complete"):
+            ids |= self.archived_product_ids(prog, log)
+        if not live and not prog.get("seeded"):
+            pids, sids = self.seed_ids(log)
+            ids |= pids
+            prog["series_todo"] = sorted(set(prog.get("series_todo", [])) | sids)
+            prog["seeded"] = True
+        prog["ids"] = sorted(ids)
+        cat.save()
+
         done = set(prog.setdefault("done", []))
         children = set(prog.setdefault("children", []))
+        series_done = set(prog.setdefault("series_done", []))
+        series_todo = set(prog.get("series_todo", [])) - series_done
         skipped = prog.setdefault("skipped", 0)
-        for n, pid in enumerate(ids, 1):
-            if str(pid) in done or str(pid) in children or str(pid) in cat.records:
+
+        def save():
+            prog["ids"], prog["done"], prog["children"] = sorted(ids), sorted(done), sorted(children)
+            prog["skipped"], prog["series_done"], prog["series_todo"] = skipped, sorted(series_done), sorted(series_todo)
+            cat.save()
+
+        def pending():
+            return sorted((p for p in ids if str(p) not in done and str(p) not in children
+                           and str(p) not in cat.records), reverse=True)
+
+        strikes, n, index_tries = 0, 0, 0
+        while True:
+            # newest first, so a work's own tracks (lower ids) are known before we reach them
+            todo = pending()
+            if not todo and not series_todo:
+                # the archive index may have come back while we worked through the other lists
+                if live or prog.get("cdx_complete") or index_tries >= 3:
+                    break
+                index_tries += 1
+                ids |= self.archived_product_ids(prog, log)
                 continue
-            if should_stop():
-                prog["done"], prog["children"], prog["skipped"] = sorted(done), sorted(children), skipped
-                cat.save()
-                raise KeyboardInterrupt
-            log("products", n, len(ids), f"product {pid} · {len(cat.records)} kept, {skipped} skipped")
-            try:
-                rec = parse_product(self.page(f"/products/detail.php?product_id={pid}", live=live), pid)
-            except SourceError:
-                rec = None
-            done.add(str(pid))
-            if rec:
-                children.update(rec.pop("_children", []))
-                if is_wanted(rec):
-                    if rec.get("series_id"):
-                        cat.series.setdefault(rec["series_id"], {"id": rec["series_id"], "name": rec["series"],
-                                                                 "url": f"{SITE}/tags/?tag_type=2&tag_id={rec['series_id']}"})
-                    cat.put(pid, rec)
+            total = len(done) + len(todo)
+            for pid in todo[:200]:
+                if str(pid) in children:
+                    continue
+                if should_stop():
+                    save()
+                    raise KeyboardInterrupt
+                n += 1
+                try:
+                    rec = parse_product(self.product_page(pid, live), pid)
+                    strikes = 0
+                    missing = None
+                except RateLimited as e:
+                    strikes += 1
+                    self._wait_out(str(e), strikes, cat, save, log)
+                    continue
+                except SourceError as e:
+                    rec, missing = None, str(e)
+                done.add(str(pid))
+                if rec:
+                    children.update(rec.pop("_children", []))
+                    if is_wanted(rec):
+                        if rec.get("series_id"):
+                            cat.series.setdefault(rec["series_id"], {"id": rec["series_id"], "name": rec["series"],
+                                                                     "url": f"{SITE}/tags/?tag_type=2&tag_id={rec['series_id']}"})
+                            if rec["series_id"] not in series_done:
+                                series_todo.add(rec["series_id"])
+                        cat.put(pid, rec)
+                        what = f"KEPT    {describe(rec)}"
+                    else:
+                        skipped += 1
+                        what = f"skipped {describe(rec)} ({skip_reason(rec)})"
                 else:
                     skipped += 1
-            else:
-                skipped += 1
-            if n % 15 == 0:
-                prog["done"], prog["children"], prog["skipped"] = sorted(done), sorted(children), skipped
-                cat.save()
-        prog["done"], prog["children"], prog["skipped"] = sorted(done), sorted(children), skipped
-        cat.data["complete"] = True
-        cat.save()
-        log("done", 1, 1, f"{len(cat.records)} works kept, {skipped} skipped (tracks, music, other genres)")
+                    what = f"skipped #{pid}: " + ("no archived copy" if missing else "not a product page")
+                log("products", len(done), total,
+                    f"{what} · {len(cat.records)} kept, {skipped} skipped")
+                if n % 15 == 0:
+                    save()
+            # series pages list works the archive index may have missed
+            for sid in sorted(series_todo)[:20]:
+                if should_stop():
+                    save()
+                    raise KeyboardInterrupt
+                name = (cat.series.get(sid) or {}).get("name") or ""
+                try:
+                    found = self.series_page_ids(sid, live)
+                    strikes = 0
+                    new = found - ids
+                    ids |= found
+                    log("series", len(series_done) + 1, len(series_done) + len(series_todo),
+                        f"series #{sid} {name}: {len(found)} works listed, {len(new)} new to check")
+                except RateLimited as e:
+                    strikes += 1
+                    self._wait_out(str(e), strikes, cat, save, log)
+                    continue
+                except SourceError:
+                    pass
+                series_done.add(sid)
+                series_todo.discard(sid)
+            save()
+        cat.data["complete"] = bool(live or prog.get("cdx_complete"))
+        save()
+        log("done", 1, 1, f"{len(cat.records)} works kept, {skipped} skipped (tracks, music, other genres)"
+            + ("" if cat.data["complete"] else "; the archive index wasn't fully read, run again later to add more"))
 
     # --- source API ------------------------------------------------------------
     def handles_url(self, url):
@@ -371,12 +632,11 @@ class PokedoraSource(Source):
         pid = product_id(url)
         if not pid:
             raise SourceError("Paste a pokedora product link (…/products/detail.php?product_id=…).")
+        # offline only: everything comes from the local catalog, never the website
         cat = self.catalog()
-        if cat and cat.get(pid):
-            return {"kind": "release", "series": None, "releases": [self._out(cat.get(pid))]}
-        live = self.live_up()
-        rec = parse_product(self.page(f"/products/detail.php?product_id={pid}", live=live, delay=0, patient=False), pid)
-        if not rec:
-            raise SourceError("That pokedora page isn't a drama CD (it may be a single track).")
-        rec.pop("_children", None)
-        return {"kind": "release", "series": None, "releases": [rec]}
+        if not cat:
+            raise SourceError("pokedora has no local catalog yet — build it under Add CD → Sources.")
+        if not cat.get(pid):
+            raise SourceError(f"pokedora #{pid} isn't in the local catalog (not archived, a single track, "
+                              f"or a genre that isn't collected).")
+        return {"kind": "release", "series": None, "releases": [self._out(cat.get(pid))]}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<path d="M120 118 C120 25 280 25 280 118" fill="none" stroke="#6656b0" stroke-width="12" stroke-linecap="round"/>
+<path d="M0 60 C-90 0 -60 -70 0 -35 C60 -70 90 0 0 60Z" transform="translate(200 125) scale(1.05)" fill="#f4a9bd" stroke="#c04f6d" stroke-width="5" stroke-linejoin="round"/>
+<rect x="100" y="100" width="32" height="56" rx="15" fill="#6656b0"/><rect x="106" y="108" width="12" height="40" rx="6" fill="#ede8fb"/>
+<rect x="268" y="100" width="32" height="56" rx="15" fill="#6656b0"/><rect x="282" y="108" width="12" height="40" rx="6" fill="#ede8fb"/>
+<path d="M170 118 Q178 108 186 118 M214 118 Q222 108 230 118" fill="none" stroke="#2f2228" stroke-width="4" stroke-linecap="round"/>
+<ellipse cx="163" cy="134" rx="11" ry="6" fill="#c04f6d" opacity=".35"/><ellipse cx="237" cy="134" rx="11" ry="6" fill="#c04f6d" opacity=".35"/>
+<path d="M192 134 Q200 144 208 134" fill="none" stroke="#2f2228" stroke-width="4" stroke-linecap="round"/>
+<path d="M80 70 v-26 l18 -5 v26" fill="none" stroke="#9d6aa0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="76" cy="72" r="5" fill="#9d6aa0"/><circle cx="94" cy="67" r="5" fill="#9d6aa0"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(320 62)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(300 195) scale(.6)" fill="#9d6aa0"/>
+<text x="200" y="245" text-anchor="middle" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="38" font-weight="800" fill="#c04f6d">乙女・マイCD</text>
+<text x="200" y="283" text-anchor="middle" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="23" font-weight="700" fill="#6656b0" letter-spacing="2">乙女・MyCD</text>
+</svg>

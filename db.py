@@ -10,9 +10,13 @@ import threading
 import unicodedata
 from datetime import datetime, timezone
 
+import va_names
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
+JSON_DIR = os.path.join(ROOT, "JSONS")                         # scraped/raw JSON files
+SCRAPE_COVERS_DIR = os.path.join(DATA_DIR, "scrape_covers")    # otomex_covers/, pokedora_covers/
 DB_PATH = os.path.join(DATA_DIR, "collection.db")
 
 SCHEMA = """
@@ -33,7 +37,13 @@ CREATE TABLE IF NOT EXISTS cds (
     illustrator     TEXT,
     synopsis        TEXT,
     characters      TEXT,
-    tracks          TEXT DEFAULT '[]',      -- [{no,title,duration}]
+    runtime         TEXT,                   -- "64:12"
+    genres          TEXT DEFAULT '[]',      -- ["Comedy","Romance"]
+    original_work   TEXT,                   -- what it's based on: Manga, Novel, Game…
+    original_author TEXT,
+    dummy_head      INTEGER,                -- 1 = recorded with a dummy-head mic
+    credits         TEXT DEFAULT '[]',      -- other staff: [{role,name}]
+    tracks         TEXT DEFAULT '[]',      -- [{no,title,duration}]
     bonuses         TEXT DEFAULT '[]',      -- [{store,items:[..]}]
     links           TEXT DEFAULT '[]',      -- [{label,url,note}]
     cover_url       TEXT,
@@ -43,8 +53,11 @@ CREATE TABLE IF NOT EXISTS cds (
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
     translations    TEXT DEFAULT '{}',
+    local_path      TEXT,                   -- folder (or file) on this PC, from Scan folder to add
     audio_dir       TEXT,                   -- folder with this CD's audio files
-    source          TEXT,                   -- importer key, e.g. rukoji
+    glossary        TEXT,                   -- translator vocabulary, one 日本語=English per line
+    tone_notes      TEXT,                   -- cast, tone and theme notes for the translator
+    source         TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
     source_checked  TEXT,
@@ -64,6 +77,7 @@ CREATE TABLE IF NOT EXISTS cd_voice_actors (
     cd_id     INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
     va_id     INTEGER NOT NULL REFERENCES voice_actors(id) ON DELETE CASCADE,
     character TEXT,
+    credited_as TEXT,                       -- other name used on this CD (often R18), e.g. Hiiragi Santa
     position  INTEGER DEFAULT 0,
     PRIMARY KEY (cd_id, va_id)
 );
@@ -78,16 +92,23 @@ CREATE TABLE IF NOT EXISTS cd_tags (
 );
 """
 
-JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations")
+# Columns added after the first release; older databases get them on start-up.
+ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
+                 ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
+                 ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
+                 ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"))
+
+JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
 # Fields that come from an online source. User fields (owned, rating, notes,
 # formats, translations) are never overwritten by an import.
 SOURCE_FIELDS = (
     "title", "title_jp", "release_date", "catalog_no", "jan", "label",
     "series", "series_jp", "series_order", "cd_type", "scenario", "illustrator",
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
-    "source_url",
+    "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
-USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir")
+USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
+               "glossary", "tone_notes")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()
@@ -114,10 +135,17 @@ def db():
     with _lock:
         if _con is None:
             _con = connect()
+            for table, col, typ in ADDED_COLUMNS:
+                have = {r[1] for r in _con.execute(f"PRAGMA table_info({table})")}
+                if have and col not in have:
+                    _con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             _con.executescript(SCHEMA)
+            _repair_va_names(_con)
             cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
             if "audio_dir" not in cols:      # libraries made before transcription
                 _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
+            # folders linked by Scan folder to add also feed the Player / Transcription tabs
+            _con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
             _con.commit()
         return _con
 
@@ -128,6 +156,29 @@ def norm(s):
         return ""
     s = unicodedata.normalize("NFKC", s).lower()
     return re.sub(r"[\s\-_・·.,:;!?~〜～\"'()\[\]【】「」『』/]+", "", s)
+
+
+JAPANESE = re.compile(r"[぀-ヿ㐀-鿿]")
+
+
+def romaji_key(name):
+    """Spelling-proof key for a romaji name: Kimura Ryohei = Kimura Ryouhei = Ryouhei Kimura."""
+    words = []
+    for w in unicodedata.normalize("NFKC", name or "").lower().split():
+        w = re.sub(r"[^a-z]", "", w)
+        w = re.sub(r"ou|oh(?![aeiou])|oo", "o", w)
+        w = re.sub(r"uu", "u", w).replace("aa", "a").replace("ii", "i").replace("ee", "e")
+        w = re.sub(r"m(?=[bp])", "n", w)
+        if w:
+            words.append(w)
+    return " ".join(sorted(words))
+
+
+def same_person(a, b):
+    """Could two VA names be one person? A Japanese-only name can't be checked, so it's trusted."""
+    if not a or not b or JAPANESE.search(a) or JAPANESE.search(b):
+        return True
+    return romaji_key(a) == romaji_key(b)
 
 
 def norm_catalog(s):
@@ -155,11 +206,11 @@ def _attach(cds):
     marks = ",".join("?" * len(ids))
     vas, tags = {}, {}
     for r in con.execute(
-        f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character
+        f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character, cva.credited_as
             FROM cd_voice_actors cva JOIN voice_actors va ON va.id = cva.va_id
             WHERE cva.cd_id IN ({marks}) ORDER BY cva.position""", ids):
         vas.setdefault(r[0], []).append(
-            {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4]})
+            {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4], "credited_as": r[5]})
     for r in con.execute(
         f"""SELECT ct.cd_id, t.name FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
             WHERE ct.cd_id IN ({marks}) ORDER BY t.name""", ids):
@@ -218,23 +269,31 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
     if voice_actors is not None:
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
         for pos, va in enumerate(voice_actors):
+            resolved = va_names.resolve(va)         # aliases and known Japanese names
+            known = resolved is not va
+            va = resolved
             name = (va.get("name") or "").strip()
             if not name:
                 continue
+            name_jp = (va.get("name_jp") or "").replace(" ", "") or None
+            # someone else already has this Japanese name: only the same person (Ono Yuki / Ono Yuuki)
+            # may join them; a mismatched pair from a source (Satou Takuya / 堀内賢雄) must not
+            owner = con.execute("SELECT id, name FROM voice_actors WHERE name_jp = ?",
+                                (name_jp,)).fetchone() if name_jp else None
+            if owner and not same_person(name, owner[1]):
+                name_jp, owner = None, None
             row = con.execute("SELECT id, name_jp FROM voice_actors WHERE name = ?", (name,)).fetchone()
-            if not row and va.get("name_jp"):
-                # same person spelled differently by another source (Ono Yuki / Ono Yuuki)
-                row = con.execute("SELECT id, name_jp FROM voice_actors WHERE name_jp = ?",
-                                  (va["name_jp"].replace(" ", ""),)).fetchone()
+            if not row and owner:
+                row = (owner[0], name_jp)
             if row:
                 va_id = row[0]
-                if va.get("name_jp") and not row[1]:
-                    con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (va["name_jp"], va_id))
+                if name_jp and (not row[1] or (known and row[1] != name_jp)):
+                    con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (name_jp, va_id))
             else:
                 va_id = con.execute("INSERT INTO voice_actors(name, name_jp) VALUES (?, ?)",
-                                    (name, (va.get("name_jp") or "").replace(" ", "") or None)).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, position) VALUES (?,?,?,?)",
-                        (cd_id, va_id, va.get("character"), pos))
+                                    (name, name_jp)).lastrowid
+            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
+                        " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
     if tags is not None:
         con.execute("DELETE FROM cd_tags WHERE cd_id = ?", (cd_id,))
         for t in tags:
@@ -246,12 +305,24 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None):
             con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id) VALUES (?, ?)", (cd_id, tag_id))
 
 
+def _repair_va_names(con):
+    """Give voice actors the directory's Japanese name (fixes junk like '小野友樹|Aliases:…')."""
+    if not va_names.directory():
+        return
+    for va_id, name, name_jp in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
+        fixed = va_names.resolve({"name": name, "name_jp": name_jp})
+        if fixed.get("name") == name and fixed.get("name_jp") != name_jp:
+            con.execute("UPDATE voice_actors SET name_jp = ? WHERE id = ?", (fixed["name_jp"], va_id))
+
+
 def _encode(field, value):
     if field in JSON_FIELDS:
         return json.dumps(value if value is not None else ([] if field != "translations" else {}),
                           ensure_ascii=False)
     if field == "owned":
         return 1 if value else 0
+    if field == "dummy_head":
+        return 1 if value else None
     return value
 
 
@@ -259,7 +330,7 @@ def insert_cd(data):
     with _lock:
         con = db()
         fields = [f for f in EDITABLE_FIELDS if f in data]
-        extra = ["source", "source_id", "cover_path", "source_checked"]
+        extra = ["source", "source_id", "cover_path", "source_checked", "local_path"]
         fields += [f for f in extra if f in data]
         ts = now()
         cols = fields + ["added_at", "updated_at"]
@@ -274,7 +345,7 @@ def insert_cd(data):
 def update_cd(cd_id, data):
     with _lock:
         con = db()
-        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked")
+        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked", "local_path")
                   if f in data]
         if fields:
             sets = ", ".join(f"{f} = ?" for f in fields)
@@ -282,6 +353,18 @@ def update_cd(cd_id, data):
                         [_encode(f, data[f]) for f in fields] + [now(), cd_id])
         _set_relations(con, cd_id, data.get("voice_actors"), data.get("tags"))
         con.commit()
+
+
+def _remove_unused_covers(con, names):
+    for name in names:
+        if not name or con.execute("SELECT 1 FROM cds WHERE cover_path = ?", (name,)).fetchone():
+            continue
+        p = os.path.join(COVERS_DIR, name)
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
 
 
 def delete_cd(cd_id):
@@ -292,10 +375,28 @@ def delete_cd(cd_id):
         con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
         con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
         con.commit()
-        if row and row[0]:
-            p = os.path.join(COVERS_DIR, row[0])
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        _remove_unused_covers(con, [row and row[0]])
+
+
+def merge_cds(keep_id, remove_ids, data):
+    """Save the merged CD and remove the other copies, in one transaction."""
+    with _lock:
+        con = db()
+        covers = [r[0] for r in con.execute(
+            f"SELECT cover_path FROM cds WHERE id IN ({','.join('?' * (len(remove_ids) + 1))})",
+            [keep_id, *remove_ids])]
+        try:
+            # first, so the kept CD can take over a removed copy's (source, source_id)
+            con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
+            fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]
+            fields = list(dict.fromkeys(fields))
+            con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
+                        [_encode(f, data[f]) for f in fields] + [now(), keep_id])
+            _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"))
+            con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
+            con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        _remove_unused_covers(con, covers)

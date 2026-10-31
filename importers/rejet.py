@@ -18,6 +18,8 @@ Kept: type CD or 配信. Tags: "Otome" (REJET is a women's label), "Adult" when
 the title/blurb says R18.
 """
 import hashlib
+import json
+import os
 import re
 import time
 from urllib.parse import urlparse, parse_qs, unquote
@@ -31,9 +33,16 @@ from .team_e import kanji_order
 
 SITE = "https://rejet.jp"
 WAYBACK = "https://web.archive.org"
+# A friend's scrape of rejet.jp's search (title, date, type, series — no covers or blurbs)
+SCRAPE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "JSONS", "rejet_unshared_catalog.json")
 KEEP_TYPES = re.compile(r"^\s*(CD|配信)", re.I)
 ADULT_RE = re.compile(r"R-?18|18禁|成人向け|18歳以上")
 CV_RE = re.compile(r"(?:CV|ＣＶ|cv)\s*[.:：．]?\s*([^\s、,／/）)」』【】]+(?:\s[^\s、,／/）)」』【】A-Za-z]+)?)")
+
+
+class RateLimited(SourceError):
+    """The site or archive keeps refusing (429 / 5xx / no connection) — stop and try again later."""
 
 
 def work_id(series_id, title):
@@ -111,6 +120,64 @@ def parse_works_page(html_text, series_id=None, series_name=None):
     return total, recs, len(articles)
 
 
+def same_key(rec):
+    """Series + date + title with punctuation ignored: the same CD read from two pages."""
+    from tools.rejet_validate import norm
+    return rec.get("series_id"), rec.get("release_date"), norm(rec.get("title"))
+
+
+def scrape_records(raw, series_list):
+    """The friend's search scrape → catalog records. series_list ({cat id: name}) gives each
+    official series its rejet.jp id, so the records line up with the ones read from the site."""
+    from tools import rejet_validate as rv
+    ids = {rv.norm(name): sid for sid, name in (series_list or {}).items()}
+    out = []
+    for m in rv.merge_listings(raw):        # one record per CD, in its official series
+        e, sname = m["entry"], m["series"]
+        sid = ids.get(rv.norm(sname)) or "name:" + rv.norm(sname)
+        title = clean(e.get("title") or "")
+        kind = rv.kind_of(title)
+        rec = {"source": "rejet", "source_id": work_id(sid, title), "title": title, "title_jp": title,
+               "label": "Rejet", "series": sname, "series_id": sid, "tags": ["Otome"],
+               "voice_actors": [{"name": n, "name_jp": n, "character": None} for n in rv.parse_cv(title)],
+               "tracks": [], "bonuses": [], "links": [], "format": clean(e.get("productType") or "") or None,
+               "release_date": rv.jp_date(e.get("release")), "cd_type": rv.cd_type_of(title, kind),
+               "source_url": f"{SITE}/works/?cat={sid}" if sid.isdigit() else e.get("source"),
+               "series_order": kanji_order(title)}
+        if ADULT_RE.search(title):
+            rec["tags"].append("Adult")
+        out.append({k: v for k, v in rec.items() if v not in (None, "")})
+    return out
+
+
+def seed_from_scrape(cat, path=None, log=None):
+    """Add the friend's scrape to the catalog. A CD already read from the site keeps its
+    record (and cover); the scrape only fills in what it has. → number of CDs added."""
+    path = path or SCRAPE_FILE
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8-sig") as f:
+        raw = json.load(f)
+    have = {same_key(r): rid for rid, r in cat.records.items()}
+    added = 0
+    for rec in scrape_records(raw, cat.progress.get("series_list")):
+        rid = have.get(same_key(rec), rec["source_id"])
+        old = cat.get(rid)
+        if old:
+            for k, v in rec.items():
+                old.setdefault(k, v)
+        else:
+            cat.put(rid, rec)
+            added += 1
+        sid = rec["series_id"]
+        cat.series.setdefault(sid, {"id": sid, "name": rec["series"],
+                                    "url": f"{SITE}/works/?cat={sid}" if sid.isdigit() else None})
+    cat.save()
+    if log:
+        log("scrape", 1, 1, f"{added} CDs added from {os.path.basename(path)}")
+    return added
+
+
 def series_pages(fetch, sid, name, log=None):
     """All CD works of one series, following ?paged= until the pages run out.
     An unarchived page in the middle is skipped; two missing pages in a row end the series."""
@@ -119,6 +186,8 @@ def series_pages(fetch, sid, name, log=None):
         path = f"/works/?cat={sid}" + (f"&paged={page}" if page > 1 else "")
         try:
             _, recs, n = parse_works_page(fetch(path), sid, name)
+        except RateLimited:
+            raise           # not a missing page: the series isn't finished
         except SourceError:
             if page == 1:
                 raise
@@ -148,6 +217,7 @@ class RejetSource(Source):
     quick_search = True
     catalog_only = True     # searches need the local catalog
     delay = 1.2
+    wayback_delay = 4.0     # archive.org allows ~15 requests a minute
 
     def __init__(self):
         super().__init__()
@@ -156,7 +226,7 @@ class RejetSource(Source):
     def _pause(self, delay):
         wait = (self.delay if delay is None else delay) - (time.time() - self._last)
         if wait > 0:
-            time.sleep(wait)
+            self.sleep(wait)
         self._last = time.time()
 
     def live_up(self):
@@ -168,6 +238,9 @@ class RejetSource(Source):
 
     def page(self, path, live, delay=None):
         url = SITE + path if live else f"{WAYBACK}/web/2026id_/{SITE}{path}"
+        where = "rejet.jp" if live else "the Wayback Machine"
+        if delay is None and not live:
+            delay = self.wayback_delay
         backoff = [10, 30, 90]
         for attempt in range(len(backoff) + 1):
             self._pause(delay)
@@ -175,17 +248,19 @@ class RejetSource(Source):
                 r = self.http.get(url, timeout=(12, 60))
             except requests.RequestException as e:
                 if attempt == len(backoff):
-                    raise SourceError(f"Couldn't reach {'rejet.jp' if live else 'the Wayback Machine'}: {e}") from e
-                time.sleep(backoff[attempt])
+                    raise RateLimited(f"Couldn't reach {where}: {e}") from e
+                self.sleep(backoff[attempt])
                 continue
-            if r.status_code in (429, 500, 502, 503, 504) and attempt < len(backoff):
-                time.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
+            if r.status_code in (429, 500, 502, 503, 504):
+                if attempt == len(backoff):
+                    raise RateLimited(f"{where} keeps answering {r.status_code} — try again later.")
+                self.sleep(int(r.headers.get("Retry-After") or backoff[attempt]))
                 continue
             if r.status_code >= 400:
                 raise SourceError(f"No copy of rejet.jp{path} ({r.status_code})")
             r.encoding = "utf-8"
             return r.text
-        raise SourceError("Rate-limited — try again later.")
+        raise RateLimited(f"{where} is rate-limiting — try again later.")
 
     # --- catalog --------------------------------------------------------------
     @staticmethod
@@ -202,8 +277,13 @@ class RejetSource(Source):
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]
         return out
 
-    def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
+    def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False, offline=False):
+        """offline=True only adds the friend's scrape (JSONS/rejet_unshared_catalog.json)."""
         prog = cat.progress
+        seed_from_scrape(cat, log=log)
+        if offline:
+            log("done", 1, 1, f"{len(cat.records)} CD works (offline: from the scrape only, no covers)")
+            return
         live = self.live_up()
         log("start", 0, 0, "rejet.jp works is online" if live else "rejet.jp works is down — reading the Wayback Machine copy")
         if not prog.get("series_list"):
@@ -212,10 +292,14 @@ class RejetSource(Source):
                 raise SourceError("Couldn't read REJET's series list.")
             cat.save()
         done = prog.setdefault("series_done", {})
+        empty = prog.setdefault("series_empty", [])     # read fine (or never archived) and had no CDs
         items = list(prog["series_list"].items())
-        for n, (sid, name) in enumerate(items, 1):
-            if sid in done:
-                continue
+        # A series counts as finished when it gave CDs or is known to have none. A 0 in
+        # series_done without series_empty is from older builds that saved failed fetches
+        # as empty, so it is read again.
+        todo = [(n, sid, name) for n, (sid, name) in enumerate(items, 1)
+                if not done.get(sid) and sid not in empty]
+        for n, sid, name in todo:
             if should_stop():
                 cat.save()
                 raise KeyboardInterrupt
@@ -224,11 +308,18 @@ class RejetSource(Source):
             try:
                 recs = series_pages(lambda path: self.page(path, live), sid, name,
                                     log=lambda pg: log("series", n, len(items), f"{name} — page {pg}"))
+            except RateLimited as e:
+                cat.save()
+                left = sum(1 for _, s, _ in todo if not done.get(s) and s not in empty)
+                raise SourceError(f"{e} Stopped at {name}; {left} series still to read — run again later.") from e
             except SourceError:
-                recs = []
-            for r in recs:
-                cat.put(r["source_id"], r)
+                recs = []       # page 1 was never archived
+            have = {same_key(r): rid for rid, r in cat.records.items()}
+            for r in recs:      # the site's copy wins over a scrape record of the same CD
+                cat.put(have.get(same_key(r), r["source_id"]), r)
             done[sid] = len(recs)
+            if not recs and sid not in empty:
+                empty.append(sid)
             cat.save()
         cat.data["complete"] = True
         cat.save()
@@ -267,13 +358,6 @@ class RejetSource(Source):
         sid = (q.get("cat") or [None])[0]
         if not sid:
             raise SourceError("Paste a REJET series link (rejet.jp/works/?cat=…).")
-        if self.catalog() and str(sid) in self.catalog().series:
-            info, recs = self.series_releases(sid)
-            return {"kind": "series", "series": info, "releases": recs}
-        live = self.live_up()
-        html = self.page(f"/works/?cat={sid}", live, delay=0)
-        name = parse_series_options(html).get(str(sid), f"REJET series {sid}")
-        recs = series_pages(lambda path: self.page(path, live), sid, name)
-        recs.sort(key=lambda r: (r.get("release_date") or "", r["title"]))
-        return {"kind": "series", "series": {"id": sid, "name": name, "count": len(recs), "source": self.key},
-                "releases": recs}
+        # offline only: everything comes from the local catalog, never the website
+        info, recs = self.series_releases(sid)
+        return {"kind": "series", "series": info, "releases": recs}

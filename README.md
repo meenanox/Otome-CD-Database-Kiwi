@@ -3,8 +3,8 @@
 A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
 repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
-catalogue, pokedora (ポケドラ), REJET's works list and HIBIKIFORUM (from your own
-scraped JSON file).
+catalogue, REJET's works list, HIBIKIFORUM (from your own
+scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 
 ## Start
 
@@ -22,8 +22,9 @@ Options: `python app.py --port 8770 --no-browser`
 | --- | --- |
 | **By series** | Search a series name across all sources (or pick one), choose the series, and see every release. Each one is compared with your library first. |
 | **From a link** | Paste a release link (rukoji `/posts/...`, TEAM `team-e.co.jp/kdsd-00881/`) for one CD, or a series link (rukoji `/tag/...`, TEAM `/titlelist/...`) for the whole series. |
+| **Scan folder** | Point it at a folder of rips on your PC. Every release inside is matched with your library and the local catalogs, and what you add is marked **owned** and linked to its folder. Files are only read, never imported or changed. |
 | **Manual entry** | Type a CD in by hand (cover upload or URL, voice actors, tracklist). |
-| **Sources** | Which repositories are connected, and **Import whole archive** for otomex.net. |
+| **Sources** | Which repositories are connected, and the local catalogs. |
 
 Every release in a preview gets a status:
 
@@ -35,6 +36,118 @@ Every release in a preview gets a status:
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 
+## Scan folder to add
+
+**+ Add CD → Scan folder**, then **Browse…** (or paste a path) and **Scan**. Nothing
+on disk is copied, moved or changed.
+
+How the folder tree is read:
+
+```
+Corpse Hearts\                     series folder: its name picks the series
+  AUDIO\                           generic names (AUDIO, MP3, FLAC…) are skipped
+    1stNight NIGHT PRINCE リジィ\   release: a folder with audio in it
+      Sample Voice\                extras inside a release stay part of it
+    特典CD「…」.wav                  a loose file is a release of its own
+  Covers\vol1.jpg                  volN.jpg anywhere in the series folder = that volume's cover
+BRIDE of PRINCE\Vol.02\Disc 1\ Disc 2\   disc folders belong to their release
+```
+
+- **Series.** The nearest folder above a release whose name fits a series in your
+  library or a local catalog. It ignores symbols, a plural "s", list numbers
+  (`01 Criminale!`) and dates (`[2019.09.25] …`), and also finds a Japanese series
+  name inside a longer folder name (`1st Season 新撰組 黙秘録 勿忘草` → 勿忘草). It
+  looks up to two folders above the one you scanned, so scanning `Corpse Hearts\AUDIO`
+  still knows the series. Each folder has a series dropdown if the guess is wrong.
+- **Releases** are then matched inside that series only, by:
+  - volume (`Vol.2`, `2nd Night`, `第二巻`, `#02`, `Ch.1`, `Vol.Ⅲ`)
+  - character or voice actor name (`リジィ`, `CV.木村良平`)
+  - catalogue number (`KDSD-00881`)
+  - title, from the folder name or the album tag
+
+  A sub-series folder (`Dance with Devils -Charming Book-`, `MOTTO LIP ON MY PRINCE`,
+  `Criminale! F`) has to match the CD's title too. Without a series folder, a release is
+  looked up by catalogue number and title across everything.
+- **Statuses:**
+  - **Add as owned** / **Mark owned:** sure matches, ticked.
+  - **Check match:** a likely CD that you confirm by ticking it, or with **Accept
+    suggestions** for the whole folder.
+  - **No match:** use **Search…** to look it up, or **➕ New entry from the files**,
+    for store bonuses no catalog lists.
+  - Bonus, PV, sample and song folders are only matched by title or catalogue number.
+- **Compare ▾** puts your files next to the matched CD: volume, catalogue no., track
+  count, length, release date, format, track titles and cover. Embedded tags need
+  `mutagen` (installed by run.bat). Without it the scan still works from folder and
+  file names.
+- **Adding** marks every CD **owned**, saves its folder (rescans show it as
+  **Linked**, and the CD gets a **📁 Open folder** button), and ticks **CD** for
+  lossless rips (WAV/FLAC) or **WEB RIP** for MP3/AAC. A missing cover comes from the
+  folder. Nothing is ever marked not-owned, even when a folder disappears.
+
+## Playing from your folders
+
+Every CD added with **Scan folder** can play right in the app. Its page gets a
+**Play from your folder** list:
+- every audio and video file in the folder, in order, with disc folders shown as
+  headings
+- the catalog's track titles, when the file count matches the tracklist
+- a **CC** badge for subtitles
+- a bar showing how far you got on each track
+
+- **Where you paused** is saved for every track (every few seconds, on pause, and
+  when you close the page). **▶ Resume** on the CD page picks up the last track at
+  that spot; a finished track moves you on to the next one.
+- **The player bar** stays at the bottom while you browse. It has previous/next,
+  ±10 s, a seek bar and the current subtitle line. Click the cover to go back to the
+  CD. Media keys and the Windows media overlay work too.
+- **💬 Subtitles:**
+  - the whole transcript scrolls along with the audio; click a line to jump there
+  - **Timing − / +** shifts the subtitles by 0.5 s, saved per CD
+  - speaker labels (`[SPEAKER_00]:`, `ネス：`, `<v Name>`) are hidden unless you tick
+    **Show speakers**
+  - when a track has two languages (`.ja.srt` + `.en.srt`), both lines show; pick
+    which comes first
+- **Subtitle files** are matched by name, with an optional language part:
+  `01.srt`, `01.ja.srt`, `01.English.srt`, `01.wav.vtt`, or the same name without a
+  `00.` list number. SRT and WebVTT are read, in UTF-8, UTF-16 or Shift-JIS.
+- **⧉ Pop out**: a mini player that stays on top of other windows.
+  - **Chrome / Edge / Opera:** a small themed window with the cover, the current
+    line, the controls and a progress bar.
+  - **Safari:** a picture-in-picture video of the cover, the current line and the
+    progress bar. Its play/pause button controls the track.
+  - **Firefox:** the same video appears in the 💬 panel. Firefox only lets *you*
+    start picture-in-picture, so click its PiP button on the video (or right-click →
+    *Watch in Picture-in-Picture*).
+  - Video files (PVs) pop out as the video itself, with subtitles.
+- **Formats:** MP3, M4A/AAC/M4B, WAV, FLAC, OGG/Opus and MP4 play in current
+  browsers (older Safari versions can't play OGG). With **FFmpeg** installed (see
+  below), APE, WMA, WavPack, TTA and DSF play too: the first play makes a FLAC copy
+  (MP3 for lossy sources) in `data\cache\converted`, and later plays use that copy.
+  Without FFmpeg they're marked *can't play in this browser*. Videos in MKV/AVI/WMV
+  aren't converted. Archives need unpacking first.
+
+## Optional tools
+
+Some features use extra programs when they're installed. Nothing needs them. Their
+status is under **+ Add CD → Sources → Optional tools**.
+
+| Tool | Adds |
+| --- | --- |
+| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
+
+To install one, click **Install…** there, or double-click **bats\install\install_tools.bat** in the
+app folder. It opens in its own window and:
+- lists each tool and whether it's installed
+- asks before installing anything, using **winget** (Windows' own package manager),
+  which shows the package's licence terms for you to accept
+- tells you where it put the tool
+
+Restart the app afterwards. Without winget, it prints a download link instead. You
+can also put the program (e.g. `ffmpeg.exe`) in a `tools\bin` folder inside the app
+folder by hand. The app also finds tools on your PATH and in winget's own folders.
+
+Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
+
 ## Browsing
 
 - Search matches title, Japanese title, VA (romaji or Japanese), label, series,
@@ -44,7 +157,11 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
   label, voice actor, year or type. Grid or list view.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
   click label/series/tag/VA to filter, **Translate** machine-translates the
-  Japanese title, tracklist and story (cached after the first time).
+  Japanese title, tracklist and story (cached after the first time). The ⚙
+  next to it picks how: a web service (Auto, Google, MyMemory, or DeepL with
+  your own free API key) or a **local LLM** — LM Studio, Ollama, KoboldCpp,
+  Jan, text-generation-webui or any OpenAI-compatible server. Start the
+  server, pick a model from the list, press Translate.
 
 ## Audio and transcripts (Whisper)
 
@@ -67,7 +184,7 @@ transcribes Japanese speech into Japanese subtitles with
   | --- | --- | --- |
   | Whisper large-v2 | ~3 GB | Most reliable on whispered / breathy drama CD speech. Default. |
   | Whisper large-v3 | ~3 GB | Newer, but makes up more lines on quiet passages. |
-  | kotoba-whisper v2.0 | ~1.5 GB | [kotoba-tech](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0)'s Japanese-trained distillation of large-v3, about 6x faster. Uses their recommended 15 s windows. |
+  | kotoba-whisper v2.2 | ~1.5 GB | [kotoba-tech](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.2)'s Japanese-trained distillation of large-v3, about 6x faster. Uses their recommended 15 s windows. Has no faster-whisper build, so the installer downloads the official weights and converts them (one-time; installs transformers + torch) into `data/models/`. |
 
   Models come from Hugging Face and live in its cache
   (`%USERPROFILE%\.cache\huggingface\hub`); delete a model's folder there to
@@ -98,15 +215,46 @@ transcribes Japanese speech into Japanese subtitles with
   jumps there. Only one transcription runs at a time; others wait their turn,
   and a badge in the header shows progress.
 
+## Search for metadata (selected CDs)
+
+Shift+click a CD to start a selection, then **Select unmatched** adds every CD
+shown that isn't linked to a source yet: manual entries, rows from your import
+file and CDs made by *Scan folder to add*. **🔎 Search for metadata** looks each
+selected CD up in the local catalogs and, if ticked, every online source,
+and ranks the hits the way *Scan folder to add* ranks folders: catalogue no.,
+title, series volume, character and voice actor names. A sub-series in the
+title (Dance with Devils *-Charming Book-*) rules out the other sub-series.
+
+The review list shows the best match next to each CD, what it would fill in,
+and a menu with the other matches. **Match** rows that add something are ticked;
+**Possible match** rows aren't. Where your CD already has a value and the
+match has a different one (title, release date, label, tracklist, cast, cover…),
+**N fields differ** opens both versions side by side: yours is selected, so
+nothing you entered changes unless you pick the found version (or **Use all
+found**). Picking one ticks the row. **Apply** fills fields that are empty
+(notes, ownership and anything you didn't switch stay as they are), adds
+missing tags, Japanese VA names, characters and the cover, and links the CD to
+the matched entry. A CD with no source becomes that site's entry, so
+**Compare with source** works for it afterwards. With *Also fill gaps from other
+sites' entries for the same CD*, every site listing the same CD (same catalogue
+no., or same title and volume) fills what the picked one lacks: e.g. the
+catalogue no. from SKiT Dolce and the illustrator from otomex. Entries another
+library CD already uses are left out; use **Scan for duplicates** for those.
+
 ## Where data lives
 
 ```
+data/collection.db            your library: all CDs, voice actors, tags
+data/covers/                  downloaded / uploaded cover images
+data/catalogs/catalogs.db     the offline catalogs (every source's CDs, permanent)
+data/archive/                 raw pages downloaded while building catalogs
 data/collection.db   all CDs, voice actors, tags
 data/covers/         downloaded / uploaded cover images
 data/transcripts/    transcripts that couldn't be saved next to the audio
 data/whisper.json    transcription settings
 ```
-Back up those two and you've backed up your library.
+Back up the first two and you've backed up your library; back up `catalogs.db`
+and `archive/` too to keep the offline catalogs without ever re-downloading.
 
 ## How the rukoji importer works
 
@@ -130,23 +278,80 @@ song albums etc.) are shown but left unticked.
 Voice actors are matched across sources by their Japanese name, so
 "Kimura Ryohei" (TEAM) and "Kimura Ryouhei" (rukoji) become one person.
 
-## Local catalogs (otomex, pokedora, REJET)
+## How the DLsite importer works
 
-Three sources are scraped **once** into files on your PC and then searched
-offline, so imports from them are instant:
+Two sources, searched live: **DLsite Girls** (`/girls/`, doujin voice works,
+`RJ…`) and **DLsite がるまに** (`/girls-drama/`, commercial drama / situation
+CDs as downloads, `BJ…`). `importers/dlsite.py` uses the same JSON calls the
+site's own pages make: `/fsr/ajax/` for search and series (only audio works,
+so manga and games never show up), `/product/info/ajax` for series (title id,
+volume), age rating and BL flag, then each work page for date, circle/brand,
+voice actors, scenario, illustrator, genres, cover, story and tracklist.
+Tracklists come from DLsite's own track block when there is one, otherwise
+from the description text (`Track1(08:14)`, `◆トラックリスト` sections), so a
+few works whose tracklist is only an image come in without one.
 
-| Catalog | File | What's read | Kept |
-| --- | --- | --- | --- |
-| otomex.net | `data/catalogs/otomex.json` | archived list pages 乙女向け / BL / 女性向け, series pages, gaps | all ~3,100 CDs |
-| pokedora | `data/catalogs/pokedora.json` | every product page (live site, or the Wayback copy while it's in maintenance) | BLCD, シチュエーションCD, 配信限定シチュエーション, 女性向けドラマCD — single tracks, music and other genres skipped |
-| REJET | `data/catalogs/rejet.json` | every series on rejet.jp/works (Wayback copy while /works is down) | CD and 配信 releases — games, DVDs, books skipped |
+Paste a work link (`…/work/=/product_id/RJ….html`) or a series link
+(`…/fsr/=/title_id/TITLE…/`) under **From a link**. English editions are
+separate series on DLsite and are marked "(English edition)".
 
-Build them with **build_catalog.bat** (all three; or `build_catalog.bat otomex`
+## How the ステラプレイヤー importer works
+
+stellaplayer.jp (Stellaworth's download store) is an empty page shell that
+loads everything from a public GraphQL API (`https://api.stellaplayer.jp/graphql`,
+no login), so `importers/stellaplayer.py` asks it directly, the way the
+rukoji importer uses WordPress's API. One call returns every field, cast
+included (voice actors, scenario and illustrator are tagged separately by the
+site), so search, links and series are quick. "Adult" comes from the
+description (18歳以上推奨 …), because the site's own adult flag is never set.
+Track lengths aren't published.
+
+The site has no series pages, so without a local catalog the first series
+import reads the whole list once (~15 s) to find each series' works.
+
+To save the whole store (~2,300 works, 23 requests, ~13 MB) as raw JSON and
+turn it into an offline catalog:
+
+    python -m importers.stellaplayer             → JSONS\stellaplayer_all_cds.json
+    python -m importers.stellaplayer --fresh     start over instead of resuming
+    python tools\build_catalog.py stellaplayer         that file → data/catalogs/catalogs.db
+
+`tools\build_catalog.py stellaplayer` (or **Build** in the app) only converts the
+file — it downloads first when the file is missing or unfinished, or on
+"start over". Once built, search, links and series come from the catalog
+with no connection; a product newer than the catalog is still found by its
+link. Re-running the dump updates the file, and the catalog picks it up on the
+next search.
+
+## Local catalogs (otomex, REJET)
+
+These sources are scraped **once** into a permanent database on your PC,
+`data/catalogs/catalogs.db`, and from then on searched and imported **without
+any connection** (only covers are downloaded, when you import a CD). A catalog
+is a search database only — building or loading one never adds anything to
+your library; a CD from it is added only when you import it (By series, From a
+link) or Scan folder matches it to your files. These
+sources never fall back to the website: a CD that isn't in the catalog says so.
+Saving only adds or updates CDs — nothing is ever deleted, so a stopped, failed
+or "start over" build never loses what was already saved.
+
+| Catalog | What's read | Kept |
+| --- | --- | --- |
+| otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
+| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus the friend's scrape in `JSONS/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). `tools\build_catalog.py rejet --offline` loads only the scrape (no covers, no web) |
+
+pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
+importer is kept in `importers/pokedora.py` to switch back on later.
+
+The Sources tab shows, for each catalog, how many CDs it holds and what share of
+them have cast, synopsis, tracks, series, label and a cover link stored.
+
+Build them with **bats\metadata\build_catalog.bat** (all of them; or `bats\metadata\build_catalog.bat otomex`
 for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
 page: stop any time and run again to resume. Rough times: REJET minutes,
-otomex 30–60 min, pokedora several hours (it has many product pages).
-`build_catalog.bat otomex --details` additionally reads every otomex CD page for
-character names and illustrators.
+otomex several hours (every CD page is read). The Wayback
+Machine blocks for a while when asked too often (HTTP 429); builds wait it out
+and the console shows each wait and each CD as it is saved.
 
 Covers aren't downloaded while building — only when you import a CD. Missing or
 placeholder covers ("no image" pictures, or the same picture showing up for
@@ -155,9 +360,9 @@ several different CDs) are left blank so you can add your own with
 
 ### HIBIKIFORUM from a scraped file
 
-Put `hibikiforum_all_cds.json` (shape `{"source", "scraped_at", "cds": [...]}`)
+Put `hibikiforum_all_cds.json` in the `JSONS` folder (shape `{"source", "scraped_at", "cds": [...]}`)
 in the app folder or in `data\catalogs\`. The app converts it automatically
-into `data\catalogs\hibiki.json` the first time you search, and again whenever
+into the offline catalog database the first time you search, and again whenever
 you drop in a newer file. Tags: BLCD → BL, Situation CD → Otome, R-18 → Adult;
 series are rebuilt from the wiki's Prev CD / Next CD links. Only the
 `_all_cds` file is needed — `hibikiforum_cds.json` is a subset of it.
@@ -173,6 +378,31 @@ CDs you marked wanted get a **Wanted** tag, owned ones switch on
 only if the image exists under the app folder (`covers\…`). `tools\build_db.py`
 from the zip only rebuilds that snapshot and never touches `collection.db`.
 
+Rebuild the snapshot (after changing anything in `raw\`) with:
+
+```
+python tools\build_db.py raw raw\dl_catalog.json data data\catalogs\catalogs.db
+```
+
+It also writes `data\import_report.md`, which lists every row a check flagged.
+The scraped data isn't trusted as-is:
+
+- **Rejet scrape** (`raw\rejet_unshared_catalog.json`, checks in
+  `tools\rejet_validate.py`): a CD found under several series searches appears
+  once, in its official series, and its owned / wanted status becomes *unclear*
+  when the listings disagree or it was found under another series. Singles,
+  albums, OSTs and BEST discs are typed **Music**. "Tokutens only" series keep
+  their Wanted mark, but their rows are regular releases, not Bonus CDs. Each row
+  is compared with HIBIKIFORUM: matching pages add their link, type and cast (when
+  the cast agrees), a different date is noted (the official date is kept), and
+  series the scrape found empty are filled from it.
+- **Spotify catalogues** (`raw\spotify\hypmic.csv`, `paralive.csv`, optional
+  `*_recheck.csv`; checks in `tools\spotify_import.py`): one CD per Spotify
+  release, tagged **All-Ages**. Releases with a Drama Track / Voice Drama part
+  are typed Drama CD, the rest Music. Every release is checked for being part of
+  the franchise, a complete tracklist, a single plausible release date, and
+  presence in the recheck (missing ones are kept with a note).
+
 ## otomex.net through the Wayback Machine
 
 otomex.net (closed) listed ~2,000 drama CDs from 2011–2015. `importers/otomex.py`
@@ -181,10 +411,9 @@ reads the archived pages from web.archive.org:
 - **By series** searches otomex's series index (all sources are searched together).
 - **From a link** accepts `otomex.net/cd/1050`, `otomex.net/cd/series/176`, or the
   same pages as `web.archive.org/web/…` links.
-- **Sources → Import whole archive** walks every archived CD page in the
-  background (about 15 pages a minute so archive.org doesn't block you, so
-  roughly 2–3 hours). A badge in the header shows progress; you can stop it,
-  and starting again skips what's already imported.
+- The whole archive lives in the otomex **local catalog** (see above) and is
+  only searched: a CD enters your library when you import it, or when Scan
+  folder matches it to rips on your PC.
 
 Each CD is categorised with otomex's own genre: 乙女向け → **Otome**,
 BL → **BL**, 女性向け → **Women's**, plus **Adult** when the page marks it
@@ -217,3 +446,11 @@ for every source automatically.
   pokedora, REJET)
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
+
+## Folder layout
+
+- `run.bat` starts the app; the Python app modules sit next to it.
+- `bats\install\` optional tools (FFmpeg…), `bats\scrape\` otomex/pokedora scrapers, `bats\metadata\` catalog builder, `bats\tests\` test runner.
+- `JSONS\` scraped/raw JSON files (`*_all_cds.json`, Rejet scrape, Spotify CSVs, `exports\`).
+- `LOGS\` scrape and build logs. `data\scrape_covers\` holds the scraped otomex/pokedora covers.
+- `docs\sessions\` session notes. `data\archive\cleanup-2026-10-30.zip` holds files removed in the tidy-up.

@@ -5,11 +5,11 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const NOTE_SVG = `<svg class="ph" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
+const NOTE_SVG = `<span class="ph alt-ico">🎃</span><svg class="ph def-ico" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
-  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [],
+  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false,
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", owned: "" },
 };
 
@@ -51,6 +51,13 @@ function fmtDate(d) {
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+// the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
+const TYPE_TAGS = ["All-Ages", "Adult", "Music"];
+const NO_SERIES = "__none__";  // series filter value for CDs with no series
+const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
+// store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
+const TOKUTEN_RE = /特典|tokuten/i;
+const isTokuten = cd => [cd.cd_type, cd.title, cd.title_jp, cd.title_en, ...(cd.tags || [])].some(s => TOKUTEN_RE.test(s || ""));
 const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -66,12 +73,14 @@ async function load() {
   renderHead();
   renderFacets();
   renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 function patchLocal(cd) {
   const i = state.cds.findIndex(c => c.id === cd.id);
   if (i >= 0) state.cds[i] = cd; else state.cds.push(cd);
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   renderHead(); renderFacets(); renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 
 // ------------------------------------------------------------ header / facets
@@ -83,33 +92,39 @@ function facetCounts(getter) {
   for (const cd of state.cds) for (const v of getter(cd)) if (v) m.set(v, (m.get(v) || 0) + 1);
   return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "ja"));
 }
-function fillSelect(sel, allLabel, entries, value) {
+// extra: [value, text, count] options listed straight after "All …", e.g. "No series"
+function fillSelect(sel, allLabel, entries, value, extra = []) {
   sel.innerHTML = `<option value="">${esc(allLabel)}</option>` +
+    extra.map(([v, t, n]) => `<option value="${esc(v)}">${esc(t)} (${n})</option>`).join("") +
     entries.map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join("");
-  sel.value = entries.some(([v]) => v === value) ? value : "";
+  sel.value = [...extra, ...entries].some(([v]) => v === value) ? value : "";
   sel.classList.toggle("active", !!sel.value);
 }
 function renderFacets() {
   const f = state.f;
   fillSelect($("#fLabel"), "All labels", facetCounts(c => [c.label]), f.label);
-  fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series);
+  fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series,
+    [[NO_SERIES, "No series", state.cds.filter(c => !c.series).length]]);
   fillSelect($("#fVa"), "All voice actors", facetCounts(c => (c.voice_actors || []).map(v => v.name)), f.va);
-  fillSelect($("#fType"), "All types", facetCounts(c => c.tags || []), f.type);
+  if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
+  fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
 }
 
 // ------------------------------------------------------------ filtering
 function matches(cd) {
   const f = state.f;
+  if (state.hideTokuten && isTokuten(cd)) return false;
   if (f.label && cd.label !== f.label) return false;
-  if (f.series && cd.series !== f.series) return false;
+  if (f.series && (f.series === NO_SERIES ? !!cd.series : cd.series !== f.series)) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
   if (f.type && !(cd.tags || []).includes(f.type)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
-      cd.scenario, cd.illustrator, cd.notes, ...(cd.tags || []),
-      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character])].join(" ").toLowerCase();
+      cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
+      ...(cd.credits || []).map(c => c.name),
+      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as])].join(" ").toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
   }
   return true;
@@ -134,7 +149,7 @@ function groupKeys(cd) {
     case "label": return [cd.label || "No label"];
     case "va": return (cd.voice_actors || []).length ? cd.voice_actors.map(v => v.name) : ["Unknown"];
     case "year": return [(cd.release_date || "").slice(0, 4) || "Unknown"];
-    case "type": return (cd.tags || []).length ? cd.tags : ["Untagged"];
+    case "type": { const t = (cd.tags || []).filter(x => TYPE_TAGS.includes(x)); return t.length ? t : ["No type"]; }
     default: return [""];
   }
 }
@@ -142,9 +157,10 @@ function groupKeys(cd) {
 // ------------------------------------------------------------ list rendering
 function cardHTML(cd) {
   const src = coverSrc(cd);
-  return `<article class="card" tabindex="0" data-id="${cd.id}">
+  return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
-      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}</div>
+      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
+      ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
       ${altTitle(cd) ? `<div class="card-jp">${esc(altTitle(cd))}</div>` : ""}
@@ -157,19 +173,20 @@ function cardHTML(cd) {
 }
 function tableHTML(list) {
   return `<table class="table"><thead><tr><th></th><th>Title</th><th>Voice actors</th><th>Label</th><th>Series</th><th>Release</th><th>Owned</th></tr></thead><tbody>
-  ${list.map(cd => `<tr data-id="${cd.id}">
+  ${list.map(cd => `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
     <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverSrc(cd))}" alt="">` : `<div class="thumb"></div>`}</td>
     <td><div class="t">${esc(cd.title)}</div><div class="tj">${esc(altTitle(cd))}</div></td>
     <td class="va">${esc(vaNames(cd))}</td>
     <td>${esc(cd.label || "")}</td><td>${esc(cd.series || "")}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
-    <td>${cd.owned ? "✓" : ""}</td></tr>`).join("")}</tbody></table>`;
+    <td>${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 function renderList() {
   const list = sorted(state.cds.filter(matches));
   const owned = list.filter(c => c.owned).length;
   $("#count").textContent = `${list.length} CD${list.length === 1 ? "" : "s"}`;
-  $("#countSub").textContent = `${owned} owned · ${list.length - owned} to find`;
+  const hidden = state.hideTokuten ? state.cds.filter(isTokuten).length : 0;
+  $("#countSub").textContent = `${owned} owned · ${list.length - owned} to find${hidden ? ` · ${hidden} tokuten hidden` : ""}`;
   const out = $("#list");
   if (!state.cds.length) {
     out.innerHTML = `<div class="empty"><h3>Your library is empty</h3>
@@ -197,14 +214,18 @@ function renderList() {
 
 // ------------------------------------------------------------ detail drawer
 let current = null, mode = "original";
+// Translate options: a web service or a local LLM server; remembered on this PC.
+const trCfg = Object.assign({ kind: "web", web: "auto", deepl_key: "", preset: "lmstudio", base_url: "http://127.0.0.1:1234/v1", model: "" },
+  store.get("translate", {}));
+const trUi = { open: false, busy: false, engines: null, models: null, modelsFor: "", modelsErr: "" };
 async function openDetail(id) {
   current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
-  mode = "original";
+  mode = "original"; trUi.open = false;
   renderDetail();
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
 }
-function closeDetail() { $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; audioEl.pause(); }
+function closeDetail() { $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
 
 function renderDetail() {
   const cd = current, tr = cd.translations || {}, translated = mode === "translate";
@@ -220,7 +241,9 @@ function renderDetail() {
   $("#detail").innerHTML = `
   <aside class="d-left">
     <div class="d-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}
-      <label class="btn cover-edit">Change cover<input type="file" accept="image/*" hidden data-act="cover"></label></div>
+      <div class="cover-edit ${src ? "" : "show"}">
+        <button class="btn" data-act="cover-find">🔍 Find online</button>
+        <label class="btn">${src ? "Change" : "Upload"}<input type="file" accept="image/*" hidden data-act="cover"></label></div></div>
     <div class="badges">
       ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
@@ -236,16 +259,22 @@ function renderDetail() {
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
-      <button class="btn ghost" data-act="edit">Edit details</button>
+      ${cd.local_path ? `<button class="btn ghost" data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
       <button class="btn ghost danger" data-act="delete">Delete</button>
     </div>
   </aside>
   <section class="d-right">
-    <button class="d-close" data-act="close" aria-label="Close">×</button>
+    <div class="d-tools">
+      <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="alt-ico">👻</span> Edit details</button>
+      <button class="d-close" data-act="close" aria-label="Close">×</button>
+    </div>
     <div class="mode">
       <button class="${translated ? "" : "on"}" data-mode="original">Original</button>
       <button class="${translated ? "on" : ""}" data-mode="translate"><span class="globe">🌐</span>Translate</button>
+      <button class="tr-gear ${trUi.open ? "on" : ""}" data-act="tr-open" title="Translation options" aria-label="Translation options">⚙</button>
     </div>
+    ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
+    ${translated ? `<p class="tr-via">Translated${tr.engine ? ` with ${esc(tr.engine)}` : ""} · <a data-act="tr-open">Re-translate</a></p>` : ""}
     <h2 class="d-title">${esc(cd.title)}</h2>
     ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}
     <dl class="facts">
@@ -254,14 +283,19 @@ function renderDetail() {
       ${fact("Label", filterLink("label", cd.label))}
       ${fact("Series", filterLink("series", cd.series))}
       ${fact("Tags", (cd.tags || []).map(t => filterLink("type", t)).join(", "))}
+      ${fact("Runtime", esc(cd.runtime || ""))}
+      ${fact("Genre", esc((cd.genres || []).join(", ")))}
+      ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
       ${fact("Scenario", esc(cd.scenario || ""))}
       ${fact("Illustrator", esc(cd.illustrator || ""))}
+      ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
+      ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
       ${fact("Added", esc(fmtDate((cd.added_at || "").slice(0, 10))))}
       ${fact("Updated", esc(fmtDate((cd.updated_at || "").slice(0, 10))))}
       <dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>
     </dl>
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}</span>`).join("")}</div>` : ""}
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -270,249 +304,152 @@ function renderDetail() {
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
     <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
   </section>`;
-  renderAudio();
-  if (aud.cdId !== cd.id) loadAudio(cd.id);
+  renderAudioBox();
 }
 
-// ------------------------------------------------------------ audio + transcription
-// The <audio> element lives outside the drawer's HTML and is moved back in after
-// every re-render, so rating a CD or toggling a switch doesn't stop playback.
-const audioEl = document.createElement("audio");
-audioEl.controls = true; audioEl.preload = "metadata"; audioEl.className = "player";
-const aud = { cdId: null, data: null, whisper: null, playing: null, lines: [], lineIdx: -1, opts: false, timer: null, follow: true };
-const fmtClock = s => { if (s == null || !isFinite(s)) return ""; s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-const jobRunning = j => j && (j.state === "running" || j.state === "queued");
-
-async function loadAudio(cdId, quiet = false) {
-  if (aud.cdId !== cdId) {
-    Object.assign(aud, { cdId, data: null, playing: null, lines: [], lineIdx: -1 });
-    audioEl.pause(); audioEl.removeAttribute("src");
+// ------------------------------------------------------------ translate options
+function trPanelHtml() {
+  const c = trCfg, e = trUi.engines || { web: [], presets: [] };
+  const kind = (k, title, hint) => `<label class="tr-kind ${c.kind === k ? "on" : ""}">
+      <input type="radio" name="trkind" value="${k}" data-tr="kind" ${c.kind === k ? "checked" : ""}><b>${title}</b><small>${hint}</small></label>`;
+  const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");
+  return `
+  <div class="tr-kinds">
+    ${kind("web", "Web translation", "Google, MyMemory or DeepL — needs internet")}
+    ${kind("llm", "Local LLM", "LM Studio, Ollama… — runs on your PC")}
+  </div>
+  ${c.kind === "web" ? `
+  <div class="tr-row">
+    <label class="field"><span>Service</span><select data-tr="web">${opts(e.web, c.web)}</select></label>
+    ${c.web === "deepl" ? `<label class="field grow"><span>DeepL API key <a href="https://www.deepl.com/pro-api" target="_blank" rel="noopener noreferrer">get a free key ↗</a></span>
+      <input type="password" data-tr="deepl_key" value="${esc(c.deepl_key)}" placeholder="xxxxxxxx-xxxx-…:fx" autocomplete="off"></label>` : ""}
+  </div>` : `
+  <div class="tr-row">
+    <label class="field"><span>Server</span><select data-tr="preset">${opts(e.presets, c.preset)}<option value="custom" ${e.presets.some(p => p.key === c.preset) ? "" : "selected"}>Other…</option></select></label>
+    <label class="field grow"><span>Address</span><input data-tr="base_url" value="${esc(c.base_url)}" spellcheck="false"></label>
+  </div>
+  <div class="tr-models">${trModelsHtml()}</div>`}
+  <div class="tr-actions">
+    <button class="btn primary" data-act="tr-run" ${trUi.busy ? "disabled" : ""}>${trUi.busy ? "Translating…" : "Translate"}</button>
+    <button class="btn ghost" data-act="tr-close">Cancel</button>
+    ${trUi.busy && c.kind === "llm" ? `<span class="hint">A local model can take a minute or two.</span>` : ""}
+  </div>`;
+}
+function trModelsHtml() {
+  const list = trUi.models;
+  const options = list === null ? `<option>Looking for models…</option>`
+    : !list.length ? `<option value="">No models found</option>`
+    : list.map(m => `<option value="${esc(m)}" ${m === trCfg.model ? "selected" : ""}>${esc(m)}</option>`).join("");
+  return `<div class="tr-row">
+    <label class="field grow"><span>Model</span><select data-tr="model" ${list && list.length ? "" : "disabled"}>${options}</select></label>
+    <button class="btn ghost" data-act="tr-models">↻ Refresh</button>
+  </div>
+  ${trUi.modelsErr ? `<p class="tr-err">${esc(trUi.modelsErr)} Start the server (in LM Studio: Developer → Start Server) and press Refresh.</p>` : ""}`;
+}
+const saveTr = () => store.set("translate", trCfg);
+function redrawTr() { const p = $("#detail .tr-panel"); if (p) p.innerHTML = trPanelHtml(); }
+async function loadModels(force = false) {
+  if (trCfg.kind !== "llm" || (!force && trUi.models && trUi.modelsFor === trCfg.base_url)) return;
+  const url = trUi.modelsFor = trCfg.base_url;
+  trUi.models = null; trUi.modelsErr = "";
+  const box = () => $("#detail .tr-models");
+  if (box()) box().innerHTML = trModelsHtml();
+  let models = [], err = "";
+  try { models = (await api(`/api/translate/models?url=${encodeURIComponent(url)}`, { timeout: 15000 })).models; }
+  catch (e) { err = e.message; }
+  if (trUi.modelsFor !== url) return;   // the address changed while we were asking
+  trUi.models = models; trUi.modelsErr = err;
+  if (models.length && !models.includes(trCfg.model)) { trCfg.model = models[0]; saveTr(); }
+  if (box()) box().innerHTML = trModelsHtml();
+}
+async function openTr() {
+  trUi.open = true; renderDetail();
+  if (!trUi.engines) {
+    try { trUi.engines = await api("/api/translate/engines"); }
+    catch { trUi.engines = { web: [{ key: "auto", name: "Auto" }], presets: [] }; }
+    redrawTr();
   }
-  clearTimeout(aud.timer);
+  loadModels();
+}
+async function runTr() {
+  const c = trCfg;
+  if (c.kind === "llm" && (!c.model || (trUi.models && !trUi.models.includes(c.model)))) return toast("Pick a model first — start your LLM server and press Refresh.", true);
+  const body = c.kind === "web" ? { engine: c.web, api_key: c.web === "deepl" ? c.deepl_key : undefined }
+    : { engine: "llm", base_url: c.base_url, model: c.model };
+  body.force = true;
+  const id = current.id;
+  trUi.busy = true; redrawTr();
   try {
-    const wasRunning = jobRunning(aud.data && aud.data.job);
-    const data = await api(`/api/cds/${cdId}/audio`);
-    if (aud.cdId !== cdId) return;
-    aud.data = data;
-    const finished = wasRunning && !jobRunning(data.job);
-    if (!aud.whisper || finished) aud.whisper = await api("/api/whisper", { timeout: 60000 });
-    if (finished) {
-      const ok = data.job.results.filter(r => r.ok).length, bad = data.job.results.length - ok;
-      toast(`Transcribed ${ok} track${ok === 1 ? "" : "s"}${bad ? ` · ${bad} failed` : ""}`, !!bad);
-    }
-    if (jobRunning(data.job)) aud.timer = setTimeout(() => current && current.id === cdId && loadAudio(cdId, true), 1500);
-    renderAudio();
-    if (finished && aud.playing) showTranscript(aud.playing);
-  } catch (e) { if (!quiet) toast(e.message, true); renderAudio(); }
-  pollWhisperPill();
+    const cd = await api(`/api/cds/${id}/translate`, { method: "POST", body, timeout: 900000 });
+    patchLocal(cd);
+    if (current && current.id === id) { current = cd; mode = "translate"; trUi.open = false; }
+  } catch (e) { toast(e.message, true); }
+  finally { trUi.busy = false; if (current && current.id === id) renderDetail(); }
 }
 
-function renderAudio() {
+// ------------------------------------------------------------ audio folder (drawer)
+// Playing and transcribing live in the Player / Transcription tabs (audio.js).
+// The drawer only links a CD to its audio folder and jumps to those tabs.
+state.overview = {};     // cd id -> { tracks, done, missing, error }
+async function loadOverview() {
+  try { state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds; }
+  catch { /* folders on a drive that's offline; the tabs report it themselves */ }
+  document.dispatchEvent(new CustomEvent("otome:overview"));
+  if (current) renderAudioBox();
+}
+async function linkFolder(cdId, dir) {
+  const cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir } });
+  patchLocal(cd);
+  if (current && current.id === cd.id) { current = cd; renderDetail(); }
+  loadOverview();
+  return cd;
+}
+async function pickAndLink(cd, btn) {
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Choose in the window that opened…"; }
+  try {
+    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir }, timeout: 600000 });
+    if (r.path) return await linkFolder(cd.id, r.path);
+  } catch (err) { toast(err.message, true); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+  return null;
+}
+function renderAudioBox() {
   const box = $("#audioBox");
-  if (!box || !current || aud.cdId !== current.id) return;
-  const d = aud.data, w = aud.whisper;
-  if (!d) { box.innerHTML = `<p class="hint">Loading…</p>`; return; }
-  const folder = d.audio_dir;
-  const folderRow = `<div class="a-folder">
-      ${folder ? `<span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>` : `<span class="hint" style="margin:0">Link the folder with this CD's audio files to play and transcribe them.</span>`}
-      <span class="a-btns"><button class="btn" data-aact="pick">${folder ? "Change folder…" : "Choose folder…"}</button>
-      ${folder ? `<button class="btn ghost" data-aact="unlink">Unlink</button>` : ""}</span></div>
-    <form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04">
+  if (!box || !current) return;
+  const folder = current.audio_dir, ov = state.overview[current.id];
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\Drama CDs\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
-  if (!folder) { box.innerHTML = folderRow; return; }
-  if (d.error) { box.innerHTML = folderRow + `<div class="err">${esc(d.error)}</div>`; return; }
-
-  const tracks = d.tracks || [], job = d.job, running = jobRunning(job);
-  const missing = tracks.filter(t => !t.transcript && !t.alt_mix);
-  const st = w ? w.settings : null, ws = w ? w.status : null;
-  const models = ws ? ws.models : [];
-  const modelName = key => (models.find(m => m.key === key) || {}).name || key;
-  const curModel = models.find(m => m.key === (st && st.model));
-  const pct = job && job.total ? Math.round(100 * (job.done + (job.track_progress || 0)) / job.total) : 0;
-  const ready = ws && ws.installed;
-  const haveModel = models.some(m => m.downloaded), modelOk = curModel && curModel.downloaded;
-
-  const controls = !ws ? "" : !ready ? `<div class="err">faster-whisper isn't installed${ws.error ? ` (${esc(ws.error)})` : ""}. Run <b>install-whisper.bat</b> once, then restart the app.</div>` : `
-    <div class="a-bar">
-      <label class="field"><span>Model</span><select data-wopt="model" ${running ? "disabled" : ""}>${models.map(m =>
-        `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
-      ${running ? `<button class="btn ghost" data-aact="cancel">Stop</button>` :
-        `<button class="btn primary" data-aact="missing" ${missing.length && modelOk ? "" : "disabled"}>${missing.length ? `Transcribe ${missing.length} without transcript` : "All tracks have transcripts"}</button>`}
-      <button class="btn opts-btn ${aud.opts ? "on" : ""}" data-aact="opts" aria-expanded="${!!aud.opts}">⚙ Options</button>
-    </div>
-    ${!haveModel ? `<div class="err">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` :
-      !modelOk ? `<div class="err">${esc(modelName(st.model))} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}
-    <p class="hint">${esc(curModel ? curModel.note : "")} Runs on ${ws.device === "cuda" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese.</p>
-    ${aud.opts ? optionsHTML(st) : ""}
-    ${job ? `<div class="crawl a-job">
-      <div class="crawl-h"><b>${running ? (job.state === "queued" ? "Waiting for another transcription to finish…" : `Transcribing with ${esc(modelName(job.model))}`) :
-        job.state === "done" ? "Transcription finished" : job.state === "cancelled" ? "Transcription stopped" : "Transcription failed"}</b>
-        <span class="muted">${job.done}/${job.total}</span></div>
-      ${running ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
-      ${job.phase ? `<p class="hint">${esc(job.phase)}</p>` : job.track ? `<p class="hint">Now: ${esc(job.track)} · ${Math.round(100 * (job.track_progress || 0))}%</p>` : ""}
-      ${!running && job.results.length ? `<p class="hint">${job.results.filter(r => r.ok).map(r => `${esc(r.path)}: ${r.segments} lines in ${r.seconds} s`).join("<br>")}</p>` : ""}
-      ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}
-      ${job.results.filter(r => !r.ok).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}
-    </div>` : ""}`;
-
-  const rows = tracks.map(t => {
-    const isPlaying = aud.playing === t.path, busyHere = running && job.track === t.path;
-    const chip = t.transcript ? `<span class="pill ready" title="${esc(t.transcript)}">Transcript</span>` :
-      t.alt_mix ? `<span class="pill planned" title="The other mix of this track is the one transcribed (Options → Prefer the no-SFX mix)">${t.nosfx ? "No-SFX copy" : "SFX copy"}</span>` :
-      `<span class="pill missing">No transcript</span>`;
-    return `<li class="${isPlaying ? "on" : ""}">
-      <button class="a-play" data-aact="play" data-path="${esc(t.path)}" aria-label="Play ${esc(t.name)}">${isPlaying && !audioEl.paused ? "❚❚" : "▶"}</button>
-      <span class="a-name" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
-      ${busyHere ? `<span class="pill planned">${Math.round(100 * (job.track_progress || 0))}%</span>` : chip}
-      ${ready && modelOk && !running ? `<button class="link-btn" data-aact="one" data-path="${esc(t.path)}">${t.transcript ? "Redo" : "Transcribe"}</button>` : ""}
-    </li>`;
-  }).join("");
-
-  box.innerHTML = folderRow + controls +
-    (tracks.length ? `<ol class="a-tracks">${rows}</ol>` : `<p class="hint">No audio files found in this folder.</p>`) +
-    `<div id="playerSlot"></div><div class="a-lines" id="aLines"></div>`;
-  if (aud.playing) {
-    $("#playerSlot").append(audioEl);
-    renderLines();
+  if (!folder) {
+    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder with this CD's audio files to play and transcribe them.</p>
+      <button class="btn" data-aact="pick">Choose folder…</button>${pasteForm}`;
+    return;
   }
+  const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
+    `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
+  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
+      <span class="a-btns"><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+    <p class="hint">${sum}</p>
+    <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
+      <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
 }
-
-function optionsHTML(st) {
-  const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>
-    <span><b>${label}</b><small>${note}</small></span></label>`;
-  const anim = aud.optsAnim; aud.optsAnim = false;   // slide in only when just opened, not on every setting change
-  return `<div class="a-scrim" data-aact="opts"></div>
-  <aside class="a-opts ${anim ? "slide" : ""}" role="dialog" aria-label="Transcription options">
-    <div class="a-opts-h"><b>Transcription options</b><button class="icon-btn" data-aact="opts" aria-label="Close options">✕</button></div>
-    ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
-    ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
-    ${chk("condition_on_previous_text", "Condition on previous text", "Uses earlier lines as context. Smoother, but mistakes snowball and timings drift on long tracks. kotoba recommends off.")}
-    <label class="a-opt"><span class="a-num"><b>Beam size: ${st.beam_size}</b><input type="range" min="1" max="10" data-wopt="beam_size" value="${st.beam_size}"></span>
-      <span><small>Higher can be more accurate but slower. Use 1–3 if output repeats itself. Default 5.</small></span></label>
-    <label class="a-opt"><span class="a-num"><b>Batch size</b><input type="number" min="0" max="32" data-wopt="batch_size" value="${st.batch_size}"></span>
-      <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
-    ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
-    ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
-    ${chk("next_to_audio", "Save .srt next to the audio", "Otherwise transcripts are kept in the app's data\\transcripts folder.")}
-  </aside>`;
-}
-
-async function showTranscript(path) {
-  const t = (aud.data.tracks || []).find(x => x.path === path);
-  aud.lines = []; aud.lineIdx = -1;
-  if (t && t.transcript) {
-    try { aud.lines = (await api(`/api/cds/${aud.cdId}/transcript?path=${encodeURIComponent(t.transcript)}`)).segments; }
-    catch (e) { toast(e.message, true); }
-  }
-  if (aud.playing === path) renderLines();
-}
-function renderLines() {
-  const box = $("#aLines");
-  if (!box) return;
-  const t = (aud.data.tracks || []).find(x => x.path === aud.playing);
-  if (!t) { box.innerHTML = ""; return; }
-  box.innerHTML = aud.lines.length ? aud.lines.map((l, i) =>
-    `<div class="a-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="a-ts">${fmtClock(l.start)}</span><span>${esc(l.text)}</span></div>`).join("")
-    : `<p class="hint">${t.transcript ? "Loading transcript…" : "No transcript for this track yet."}</p>`;
-  aud.lineIdx = -1; syncLine();
-}
-function syncLine() {
-  const t = audioEl.currentTime;
-  let i = -1;
-  for (let k = 0; k < aud.lines.length; k++) {
-    if (aud.lines[k].start == null) continue;
-    if (aud.lines[k].start <= t + 0.05) i = k; else break;
-  }
-  if (i >= 0 && aud.lines[i].end != null && t > aud.lines[i].end + 1.5) i = -1;   // in a gap between lines
-  if (i === aud.lineIdx) return;
-  aud.lineIdx = i;
-  $$("#aLines .a-line.on").forEach(el => el.classList.remove("on"));
-  const el = i >= 0 && $(`#aLines .a-line[data-i="${i}"]`);
-  if (el) { el.classList.add("on"); if (aud.follow) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
-}
-function renderAudioButtons() {
-  $$("#audioBox .a-play").forEach(b => { b.textContent = b.dataset.path === aud.playing && !audioEl.paused ? "❚❚" : "▶"; });
-}
-audioEl.addEventListener("timeupdate", syncLine);
-audioEl.addEventListener("play", renderAudioButtons);
-audioEl.addEventListener("pause", renderAudioButtons);
-audioEl.addEventListener("ended", () => {   // carry on with the next track
-  const list = (aud.data && aud.data.tracks) || [];
-  const i = list.findIndex(t => t.path === aud.playing);
-  if (i >= 0 && list[i + 1]) playTrack(list[i + 1].path);
-});
-function playTrack(path) {
-  if (aud.playing === path) { audioEl.paused ? audioEl.play() : audioEl.pause(); return; }
-  aud.playing = path; aud.lines = [];
-  audioEl.src = `/media/${aud.cdId}?path=${encodeURIComponent(path)}`;
-  renderAudio();
-  audioEl.play().catch(() => toast("Your browser can't play this file type.", true));
-  showTranscript(path);
-}
-
-async function startTranscribe(paths) {
-  try {
-    await api(`/api/cds/${aud.cdId}/transcribe`, { method: "POST", body: paths ? { paths } : {} });
-    aud.data.job = { state: "queued", results: [] };   // so the finish is noticed
-    loadAudio(aud.cdId);
-  } catch (e) { toast(e.message, true); }
-}
-async function setAudioDir(dir) {
-  try {
-    const cd = await api(`/api/cds/${current.id}/audio`, { method: "POST", body: { audio_dir: dir } });
-    current = cd; patchLocal(cd);
-    aud.cdId = null;
-    loadAudio(cd.id);
-  } catch (e) { toast(e.message, true); }
-}
-
 $("#detail").addEventListener("click", async e => {
   const b = e.target.closest("[data-aact]");
-  if (b && current) {
-    e.preventDefault();
-    switch (b.dataset.aact) {
-      case "pick": {
-        b.disabled = true; b.textContent = "Choose in the window that opened…";
-        try {
-          const r = await api("/api/pick-folder", { method: "POST", body: { initial: current.audio_dir }, timeout: 600000 });
-          if (r.path) return setAudioDir(r.path);
-        } catch (err) { toast(err.message, true); }
-        return renderAudio();
-      }
-      case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) setAudioDir(null); return;
-      case "missing": return startTranscribe(null);
-      case "one": {
-        const t = aud.data.tracks.find(x => x.path === b.dataset.path);
-        if (t.transcript && !confirm(`Transcribe “${t.name}” again? A new .srt is written next to it (or in the app's transcripts folder).`)) return;
-        return startTranscribe([b.dataset.path]);
-      }
-      case "cancel":
-        if (aud.data.job) await api(`/api/transcribe/${aud.data.job.id}/cancel`, { method: "POST", body: {} });
-        return loadAudio(aud.cdId);
-      case "opts": aud.opts = !aud.opts; aud.optsAnim = aud.opts; return renderAudio();
-      case "play": return playTrack(b.dataset.path);
-    }
+  if (!b || !current) return;
+  e.preventDefault();
+  switch (b.dataset.aact) {
+    case "pick": return void pickAndLink(current, b);
+    case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
+    case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
+    case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
   }
-  const line = e.target.closest(".a-line[data-t]");
-  if (line) { audioEl.currentTime = +line.dataset.t; audioEl.play(); }
 });
 $("#detail").addEventListener("submit", e => {
   const f = e.target.closest("[data-aact-form=paste]");
   if (!f) return;
   e.preventDefault();
   const dir = f.dir.value.trim();
-  if (dir) setAudioDir(dir);
-});
-$("#detail").addEventListener("change", async e => {
-  const k = e.target.dataset.wopt;
-  if (!k) return;
-  const v = e.target.type === "checkbox" ? e.target.checked : e.target.tagName === "SELECT" ? e.target.value : +e.target.value;
-  try {
-    const r = await api("/api/whisper/settings", { method: "POST", body: { [k]: v } });
-    aud.whisper.settings = r.settings;
-    if (k === "prefer_nosfx") return loadAudio(aud.cdId);
-  } catch (err) { toast(err.message, true); }
-  renderAudio();
+  if (dir) linkFolder(current.id, dir).catch(err => toast(err.message, true));
 });
 
 // header badge while any CD is being transcribed
@@ -522,15 +459,16 @@ async function pollWhisperPill() {
   try {
     const { job } = await api("/api/whisper", { timeout: 60000 });
     const pill = $("#whisperPill");
-    pill.hidden = !jobRunning(job);
-    if (jobRunning(job)) {
+    const live = job && (job.state === "running" || job.state === "queued");
+    pill.hidden = !live;
+    if (live) {
       pill.textContent = `Transcribing ${job.done}/${job.total}`;
       pill.title = job.title; pill.dataset.cd = job.cd_id;
       whisperPillTimer = setTimeout(pollWhisperPill, 4000);
     }
   } catch { /* app not reachable; the next action retries */ }
 }
-$("#whisperPill").addEventListener("click", e => openDetail(+e.currentTarget.dataset.cd));
+$("#whisperPill").addEventListener("click", e => showView("transcribe", { cd: +e.currentTarget.dataset.cd }));
 
 async function savePatch(patch) {
   try {
@@ -564,15 +502,16 @@ $("#detail").addEventListener("click", async e => {
     return savePatch({ rating: n === current.rating ? 0 : n });
   }
   if (t.dataset.mode) {
+    // no saved translation yet: ask how to translate first
+    if (t.dataset.mode === "translate" && !Object.keys(current.translations || {}).length) return openTr();
     mode = t.dataset.mode;
-    if (mode === "translate" && !(current.translations || {}).tracks) {
-      t.textContent = "Translating…";
-      try { current = await api(`/api/cds/${current.id}/translate`, { method: "POST", body: {} }); patchLocal(current); }
-      catch (err) { toast(err.message, true); mode = "original"; }
-    }
     return renderDetail();
   }
   switch (t.dataset.act) {
+    case "tr-open": return trUi.open && !trUi.busy ? (trUi.open = false, renderDetail()) : openTr();
+    case "tr-close": trUi.open = false; return renderDetail();
+    case "tr-models": return loadModels(true);
+    case "tr-run": return trUi.busy ? undefined : runTr();
     case "close": return closeDetail();
     case "delete":
       if (!confirm(`Delete “${current.title}” from your library?`)) return;
@@ -582,6 +521,11 @@ $("#detail").addEventListener("click", async e => {
       closeDetail(); renderHead(); renderFacets(); renderList(); toast("Deleted");
       return;
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
+    case "cover-find": return openCoverFind(current);
+    case "open-folder":
+      try { await api(`/api/cds/${current.id}/open-folder`, { method: "POST", body: {} }); }
+      catch (err) { toast(err.message, true); }
+      return;
     case "check": {
       const cd = current; closeDetail(); openAdd("link");
       $("#linkQ").value = cd.source_url;
@@ -589,8 +533,26 @@ $("#detail").addEventListener("click", async e => {
     }
   }
 });
+// text boxes save as you type, without redrawing (a redraw would swallow a click on Translate)
+$("#detail").addEventListener("input", e => {
+  const k = e.target.dataset.tr;
+  if (k === "deepl_key" || k === "base_url") { trCfg[k] = e.target.value.trim(); saveTr(); }
+});
 $("#detail").addEventListener("change", async e => {
   const t = e.target;
+  if (t.dataset.tr) {
+    const k = t.dataset.tr, presets = (trUi.engines || {}).presets || [];
+    trCfg[k] = t.value.trim();
+    if (k === "preset") { const p = presets.find(p => p.key === t.value); if (p) trCfg.base_url = p.url; }
+    if (k === "base_url") {
+      trCfg.preset = (presets.find(p => p.url === trCfg.base_url) || { key: "custom" }).key;
+      const sel = $("#detail [data-tr=preset]"); if (sel) sel.value = trCfg.preset;
+    }
+    saveTr();
+    if (k === "kind" || k === "web" || k === "preset") redrawTr();
+    if (k === "kind" || k === "preset" || k === "base_url") loadModels();
+    return;
+  }
   if (t.dataset.act === "owned") return savePatch({ owned: t.checked });
   if (t.dataset.act === "notes") return savePatch({ notes: t.value });
   if (t.dataset.act === "cover" && t.files[0]) {
@@ -601,6 +563,96 @@ $("#detail").addEventListener("change", async e => {
   }
 });
 $("#detailOv").addEventListener("mousedown", e => { if (e.target.id === "detailOv") closeDetail(); });
+
+// ------------------------------------------------------------ find cover online
+// Search shops (Amazon JP, BOOKOFF, Suruga-ya, SKITDOLCE) and Yahoo! JAPAN images,
+// let the user pick one, then the server downloads it.
+const coverFind = { cd: null, q: "", page: 0, results: [], pick: -1, busy: false, done: false };
+function openCoverFind(cd) {
+  Object.assign(coverFind, { cd, results: [], pick: -1 });
+  $("#coverQ").value = cd.title_jp || cd.title || "";   // Japanese titles find the shop listings
+  $("#coverSrc").value = store.get("coverSrc", "all");
+  $("#coverPick").innerHTML = ""; $("#coverOut").innerHTML = "";
+  $("#coverOv").hidden = false;
+  runCoverFind();
+}
+function closeCoverFind() { $("#coverOv").hidden = true; }
+async function runCoverFind(more = false) {
+  if (coverFind.busy) return;
+  const q = $("#coverQ").value.trim();
+  if (!q) return;
+  if (!more) {
+    Object.assign(coverFind, { q, src: $("#coverSrc").value, page: 0, results: [], pick: -1, done: false });
+    renderCoverPick();
+    $("#coverOut").innerHTML = `<p class="hint">Searching…</p>`;
+  }
+  coverFind.busy = true;
+  try {
+    const res = await api(`/api/cover-search?q=${encodeURIComponent(coverFind.q)}&source=${coverFind.src}&page=${coverFind.page + 1}`, { timeout: 60000 });
+    if (res.errors.length) toast(res.errors.join(" "), true);   // one shop failing doesn't stop the rest
+    const seen = new Set(coverFind.results.map(r => r.image));
+    const fresh = res.results.filter(r => !seen.has(r.image));
+    coverFind.results.push(...fresh);
+    coverFind.page++;
+    coverFind.done = !fresh.length;
+  } catch (err) { toast(err.message, true); }
+  coverFind.busy = false;
+  renderCoverOut();
+}
+const cvImg = (src, fallback) => `<img src="${esc(safeUrl(src))}" alt="" referrerpolicy="no-referrer" data-fallback="${esc(safeUrl(fallback || ""))}">`;
+function renderCoverOut() {
+  const rs = coverFind.results;
+  $("#coverOut").innerHTML = !rs.length ? `<p class="hint">No images found. Try a shorter title, the series name plus volume, or the catalogue number.</p>` :
+    `<div class="cv-grid">${rs.map((r, i) => `<button class="cv-tile ${i === coverFind.pick ? "on" : ""}" data-pick="${i}" title="${esc(r.title)}">
+      ${cvImg(r.thumb, r.image)}<span class="cv-site">${esc(r.site)}</span>${r.width ? `<span class="cv-dim">${r.width}×${r.height}</span>` : ""}</button>`).join("")}</div>
+    ${coverFind.done ? "" : `<div class="cv-more"><button class="btn ghost" data-act="cv-more">More results</button></div>`}`;
+}
+function renderCoverPick() {
+  const r = coverFind.results[coverFind.pick];
+  $("#coverPick").innerHTML = !r ? "" : `<div class="cv-pick">
+    ${cvImg(r.image, r.thumb)}
+    <div class="cv-info">
+      <b>${esc(r.title)}</b>
+      <span class="muted">${esc(r.site)}${r.width ? ` · ${r.width}×${r.height}` : ""}</span>
+      ${safeUrl(r.page) ? `<a href="${esc(safeUrl(r.page))}" target="_blank" rel="noopener noreferrer">Open the page to check ↗</a>` : ""}
+      <button class="btn primary" data-act="cv-use">Use this cover</button>
+    </div></div>`;
+}
+// an image that won't load tries its other size once, then its tile is hidden
+$("#coverOv").addEventListener("error", e => {
+  const img = e.target;
+  if (img.tagName !== "IMG") return;
+  if (img.dataset.fallback) { img.src = img.dataset.fallback; img.dataset.fallback = ""; }
+  else { const tile = img.closest(".cv-tile"); if (tile) tile.hidden = true; }
+}, true);
+$("#coverForm").addEventListener("submit", e => { e.preventDefault(); runCoverFind(); });
+$("#coverSrc").addEventListener("change", e => { store.set("coverSrc", e.target.value); runCoverFind(); });
+$("#coverOv").addEventListener("mousedown", e => { if (e.target.id === "coverOv") closeCoverFind(); });
+$("#coverOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeCoverFind();
+  const tile = e.target.closest("[data-pick]");
+  if (tile) {
+    coverFind.pick = +tile.dataset.pick;
+    $$(".cv-tile", $("#coverOut")).forEach(t => t.classList.toggle("on", t === tile));
+    renderCoverPick();
+    $("#coverOv .mbody").scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  if (btn.dataset.act === "cv-more") { btn.disabled = true; btn.textContent = "Loading…"; return runCoverFind(true); }
+  if (btn.dataset.act === "cv-use") {
+    const r = coverFind.results[coverFind.pick];
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const cd = await api(`/api/cds/${coverFind.cd.id}/cover`, { method: "POST", body: { cover_url: r.image, cover_alt: r.thumb } });
+      patchLocal(cd);
+      if (current && current.id === cd.id) { current = cd; renderDetail(); }
+      renderList();
+      closeCoverFind(); toast("Cover saved");
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = "Use this cover"; }
+  }
+});
 
 // ------------------------------------------------------------ add modal
 function openAdd(tab = "series", editCd = null) {
@@ -627,12 +679,33 @@ function renderSourcesSelect() {
     ${state.sources.map(s => `<tr><td><a href="${esc(s.homepage)}" target="_blank" rel="noopener">${esc(s.name)}</a></td>
       <td><span class="pill ${s.status}">${s.status === "ready" ? "Connected" : "Planned"}</span></td>
       <td>${s.supports.map(x => ({ series: "Series", url: "Links", search: "Search", catalog: "Local catalog" }[x])).filter(Boolean).join(", ") || "—"}</td>
-      <td class="muted">${esc(s.description)}${s.supports.includes("crawl") ? `<br><button class="btn" style="margin-top:8px" data-crawl="${esc(s.key)}">Import whole archive…</button>` : ""}</td></tr>`).join("")}</tbody></table>
+      <td class="muted">${esc(s.description)}</td></tr>`).join("")}</tbody></table>
     <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
     <div id="catalogBox"></div>
-    <div id="crawlBox"></div>
+    <div id="toolsBox"></div>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
 }
+
+// --- optional tools (FFmpeg, …): status and an installer you run yourself
+async function renderTools() {
+  const box = $("#toolsBox");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/tools"); } catch { return; }
+  box.innerHTML = `<h3 class="tools-h">Optional tools</h3>
+    <p class="hint">Not needed for anything else — each one adds a feature when it's installed.</p>
+    <table class="src-table"><tbody>${r.tools.map(t => `<tr><td><b>${esc(t.name)}</b></td>
+      <td><span class="pill ${t.installed ? "ready" : "planned"}">${t.installed ? "Installed" : "Not installed"}</span></td>
+      <td class="muted">${esc(t.used_for)}${t.installed ? `<br><small>${esc(t.path)}</small>` : ""}</td>
+      <td>${t.installed ? "" : t.can_install ? `<button class="btn" data-tool="${esc(t.key)}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table>
+    <p class="hint">Install… opens <b>install_tools.bat</b> in its own window: it asks before installing (with winget) and shows everything it does. Restart the app afterwards. You can also run install_tools.bat from the app folder at any time.</p>`;
+}
+$("#sourcesOut").addEventListener("click", async e => {
+  const b = e.target.closest("[data-tool]");
+  if (!b) return;
+  try { await api("/api/tools/install", { method: "POST", body: { key: b.dataset.tool } }); toast("The installer opened in its own window."); }
+  catch (err) { toast(err.message, true); }
+});
 
 // --- "working…" message with a running seconds counter
 function busy(out, text) {
@@ -646,70 +719,18 @@ function busy(out, text) {
   }, 1000);
 }
 
-// --- whole-archive crawl
-let crawlTimer = null, crawlLastAdded = -1;
-function fmtDur(sec) {
-  if (!isFinite(sec) || sec <= 0) return "";
-  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
-function renderCrawl(job) {
-  const box = $("#crawlBox"), pill = $("#crawlPill");
-  if (!job) { if (box) box.innerHTML = ""; pill.hidden = true; return; }
-  const running = job.state === "running";
-  const pct = job.total ? Math.round(100 * job.done / job.total) : 0;
-  const c = job.counts || {};
-  const eta = running && job.done > 3 ? fmtDur((Date.now() / 1000 - job.started) / job.done * (job.total - job.done)) : "";
-  pill.hidden = !running;
-  pill.textContent = running ? `Archive import ${job.total ? `${job.done}/${job.total}` : "starting…"}` : "";
-  if (!box) return;
-  box.innerHTML = `<div class="crawl">
-    <div class="crawl-h"><b>${running ? "Importing the otomex.net archive" : job.state === "done" ? "Archive import finished" :
-      job.state === "cancelled" ? "Archive import stopped" : "Archive import failed"}</b>
-      ${running ? `<button class="btn ghost" data-crawl-cancel>Stop</button>` : ""}</div>
-    <p class="hint">${esc(job.phase || "")}${job.error ? ` — ${esc(job.error)}` : ""}</p>
-    <div class="progress"><div style="width:${pct}%"></div></div>
-    <p class="hint">${job.done} of ${job.total || "?"} checked · ${c.added || 0} added · ${c.updated || 0} merged into existing CDs${c.error ? ` · ${c.error} unavailable` : ""}${eta ? ` · about ${eta} left` : ""}</p>
-    ${job.current ? `<p class="hint">Now: ${esc(job.current)}</p>` : ""}
-    ${(job.errors || []).length && !running ? `<details class="hint"><summary>Pages that couldn't be read</summary>${job.errors.map(e => `<div>${esc(e)}</div>`).join("")}</details>` : ""}
-  </div>`;
-}
-async function pollCrawl() {
-  clearTimeout(crawlTimer);
-  try {
-    const { job } = await api("/api/crawl");
-    renderCrawl(job);
-    if (job && (job.counts?.added || 0) !== crawlLastAdded) {
-      if (crawlLastAdded >= 0 && ((job.counts.added - crawlLastAdded) >= 10 || job.state !== "running")) { crawlLastAdded = job.counts.added; load(); }
-      else if (crawlLastAdded < 0) crawlLastAdded = job.counts?.added || 0;
-    }
-    if (job && job.state === "running") crawlTimer = setTimeout(pollCrawl, 4000);
-    else if (job && crawlLastAdded >= 0) load();
-  } catch { crawlTimer = setTimeout(pollCrawl, 10000); }
-}
 $("#sourcesOut").addEventListener("click", async e => {
-  const b = e.target.closest("[data-crawl]");
-  if (b) {
-    if (!confirm("Import every otomex.net CD into your library?\n\n" +
-      "With the local catalog built this only downloads covers (minutes). Without it, every page is read from the Wayback Machine (hours). " +
-      "It runs in the background, and if it's stopped it picks up where it left off.\n\n" +
-      "CDs already in your library are matched and only get missing details filled in. New ones are added as not owned.")) return;
-    try { await api("/api/crawl", { method: "POST", body: { source: b.dataset.crawl } }); crawlLastAdded = 0; pollCrawl(); }
-    catch (err) { toast(err.message, true); }
-  }
   if (e.target.closest("[data-check]")) {
     const msg = $("#checkMsg");
     msg.textContent = "Checking each site…";
     try {
       const { checks } = await api("/api/sources/check", { timeout: 60000 });
-      msg.innerHTML = checks.map(c => `<span style="color:${c.ok ? "var(--green)" : "#a33"}">${c.ok ? "✓" : "✕"} ${esc(sourceName(c.key))}</span>
+      msg.innerHTML = checks.map(c => `<span style="color:${c.ok ? "var(--green)" : "var(--bad)"}">${c.ok ? "✓" : "✕"} ${esc(sourceName(c.key))}</span>
         <span class="muted">${c.ok ? `${(c.ms / 1000).toFixed(1)} s` : esc(c.message)}</span>`).join("<br>");
     } catch (err) { msg.textContent = err.message; }
     return;
   }
-  if (e.target.closest("[data-crawl-cancel]")) { await api("/api/crawl/cancel", { method: "POST", body: {} }); setTimeout(pollCrawl, 500); }
 });
-$("#crawlPill").addEventListener("click", () => openAdd("sources"));
 
 // --- local catalogs (scraped once, searched offline)
 let catTimer = null;
@@ -732,12 +753,14 @@ function renderCatalogs(data) {
       `${s.with_details ? ` · ${s.with_details.toLocaleString()} with cast details` : ""} · ${s.complete ? "complete" : "partial"}, saved ${fmtDate((s.built || "").slice(0, 10))}`
       : "Not built yet. Building reads the whole site once (it can take a while); after that, searching and importing are instant.";
     const tags = s && s.tags ? Object.entries(s.tags).map(([t, n]) => `${esc(t)} ${n.toLocaleString()}`).join(" · ") : "";
+    const stored = s && s.records && s.fields ? "Stored offline: " + Object.entries(s.fields)
+      .map(([f, n]) => `${esc(f)} ${Math.round(100 * n / s.records)}%`).join(" · ") : "";
     return `<div class="crawl">
       <div class="crawl-h"><b>${esc(c.name)} — local catalog</b>
-        ${mine && running ? `<button class="btn ghost" data-cat-cancel>Stop</button>` : running ? "" :
+        ${mine && running ? (job.cancel ? `<span class="hint">Stopping…</span>` : `<button class="btn ghost" data-cat-cancel>Stop</button>`) : running ? "" :
           `<span><button class="btn" data-cat-build="${esc(c.source)}">${s ? (s.complete ? "Update catalog" : "Resume building") : "Build catalog"}</button>
            ${s && (state.sources.find(x => x.key === c.source) || { supports: [] }).supports.includes("details") ? `<button class="btn ghost" data-cat-details="${esc(c.source)}" title="Reads every CD page for character names, illustrator and official links">Add cast details (slow)</button>` : ""}</span>`}</div>
-      <p class="hint">${esc(status)}${queued ? " · queued" : ""}${job && job.results && job.results[c.source] ? ` · last run: ${esc(job.results[c.source])}` : ""}</p>${tags ? `<p class="hint">${tags}</p>` : ""}
+      <p class="hint">${esc(status)}${queued ? " · queued" : ""}${job && job.results && job.results[c.source] ? ` · last run: ${esc(job.results[c.source])}` : ""}</p>${tags ? `<p class="hint">${tags}</p>` : ""}${stored ? `<p class="hint">${stored}</p>` : ""}
       ${mine && running ? `<div class="progress"><div style="width:${mine.total ? Math.round(100 * mine.done / mine.total) : 0}%"></div></div>
         <p class="hint">${esc(mine.phase)} · ${esc(mine.current || "")}</p>` : ""}
       ${mine && mine.state === "error" ? `<p class="err">${esc(mine.error)}</p>` : ""}
@@ -891,6 +914,262 @@ async function runLink(url) {
 }
 $("#linkForm").addEventListener("submit", e => { e.preventDefault(); runLink($("#linkQ").value.trim()); });
 
+// --- scan folder to add
+const SCAN_STATUS = { add: "Add as owned", mark_owned: "Mark owned", owned: "Already owned", linked: "Linked",
+  possible: "Check match", none: "No match", create: "New entry", skip: "Skipped" };
+const SCAN_FILTERS = [["all", "All"], ["todo", "Will be added"], ["possible", "Check match"], ["none", "No match"], ["done", "Owned / linked"]];
+const scan = { data: null, picks: {}, checked: new Set(), filter: "all", open: new Set(), job: null };
+const scanItem = id => scan.data.items[id];
+const scanCand = it => it.candidates.find(c => c.key === scan.picks[it.id]);
+function scanState(it) {
+  const k = scan.picks[it.id];
+  if (it.status === "linked" && (!k || k === it.pick)) return "linked";
+  if (!k) return it.status === "none" ? "none" : "skip";
+  if (k === "create") return "create";
+  const c = scanCand(it);
+  if (!c) return "none";
+  if (it.linked && c.existing_id === it.linked) return "linked";
+  // a suggestion stays "Check match" until it's ticked
+  if (it.status === "possible" && !scan.checked.has(it.id)) return "possible";
+  return c.existing_id ? (c.owned ? "owned" : "mark_owned") : "add";
+}
+function fmtSecs(s) {
+  if (!s) return "";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function scanFiles(it) {
+  const i = it.info;
+  return [it.kind === "archive" ? "packed archive" : `${i.tracks} track${i.tracks === 1 ? "" : "s"}`,
+    i.discs > 1 && `${i.discs} discs`, (i.formats || []).join("/"), fmtSecs(i.tags.duration),
+    i.subtitles && `${i.subtitles} subtitle file${i.subtitles === 1 ? "" : "s"}`, i.extra && "bonus / extra"].filter(Boolean).join(" · ");
+}
+function scanCompare(it, c) {
+  const i = it.info, t = i.tags || {};
+  const rows = [["Title", t.album || i.title, c ? (c.title_jp && c.title_jp !== c.title ? `${c.title} / ${c.title_jp}` : c.title) : "—"]];
+  rows.push(["Volume", i.volume ?? "—", (c && c.volume) ?? "—"]);
+  rows.push(["Catalogue no.", (i.catalog_nos || []).join(", ") || "—", (c && c.catalog_no) || "—"]);
+  const ct = c && (c.track_titles || []).length;
+  rows.push(["Tracks", it.kind === "archive" ? "packed" : i.tracks, ct ? ct : (c ? "no tracklist" : "—"), ct && it.kind !== "archive" && ct !== i.tracks]);
+  rows.push(["Length", fmtSecs(t.duration) || "—", (c && c.runtime) || "—"]);
+  rows.push(["Release", t.date || "—", c ? fmtDate(c.release_date) : "—"]);
+  rows.push(["Format", `${(i.formats || []).join("/") || "—"}${i.format ? ` → marked ${i.format}` : ""}`, c && (c.formats || []).length ? c.formats.join(", ") : "—"]);
+  if (c && (c.voice_actors || []).length) rows.push(["Cast", "", c.voice_actors.map(v => `${v.character ? v.character + " — " : ""}${v.name}`).join(", ")]);
+  if ((t.titles || []).length && ct) {
+    const diff = t.titles.map((x, n) => [x, c.track_titles[n]]).filter(([a, b]) => a && b && db_norm(a) !== db_norm(b)).length;
+    rows.push(["Track titles", `${t.titles.filter(Boolean).length} tagged`, diff ? `${diff} differ` : "match", !!diff]);
+  }
+  rows.push(["Cover", i.cover_file ? "image in folder" : "—", c && c.cover ? "yes" : "—"]);
+  return `<table class="scan-cmp"><tr><th></th><th>Your files</th><th>${c ? esc(c.kind === "library" ? "Your library" : sourceName(c.source)) : "Match"}</th></tr>${rows.map(([k, a, b, bad]) =>
+    `<tr class="${bad ? "bad" : ""}"><td>${esc(k)}</td><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>
+    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}</p>`;
+}
+const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
+
+function scanRowHTML(it) {
+  const st = scanState(it), c = scanCand(it);
+  // your own folder's cover first, then the match's
+  const img = it.info.cover_file ? `/api/scan/${scan.data.scan_id}/cover/${it.id}`
+    : c && c.cover ? (c.cover.startsWith("/covers/") ? c.cover : safeUrl(c.cover)) : "";
+  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
+  return `<div class="rel scan-row ${["owned", "linked"].includes(st) ? "dim" : ""}" data-id="${it.id}">
+    <input type="checkbox" data-scan="${it.id}" ${scan.checked.has(it.id) ? "checked" : ""} ${["owned", "linked"].includes(st) || (!scan.picks[it.id]) ? "disabled" : ""} aria-label="Add ${esc(it.name)}">
+    ${img ? `<img loading="lazy" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
+    <div class="scan-main">
+      <div class="t">${esc(c ? c.title : it.name)}</div>
+      <div class="m"><span class="path" title="${esc(it.path)}">📁 ${esc(it.rel)}</span> · ${esc(scanFiles(it))}</div>
+      <div class="scan-pick">
+        <select data-pick="${it.id}" aria-label="Match for ${esc(it.name)}">
+          <option value="">${it.candidates.length ? "— Skip —" : "— No match found —"}</option>${opts}
+          <option value="create" ${scan.picks[it.id] === "create" ? "selected" : ""}>➕ New entry from the files</option>
+        </select>
+        <button class="link-btn" data-cmp="${it.id}">Compare ${scan.open.has(it.id) ? "▴" : "▾"}</button>
+        ${st === "none" || st === "possible" ? `<button class="link-btn" data-find="${it.id}">Search…</button>` : ""}
+      </div>
+      ${scan.open.has(it.id) ? `<div class="diff scan-diff">${scanCompare(it, c)}</div>` : ""}
+    </div>
+    <span class="st scan-${st}">${SCAN_STATUS[st]}</span>
+  </div>`;
+}
+function scanVisible(it) {
+  const st = scanState(it);
+  switch (scan.filter) {
+    case "todo": return scan.checked.has(it.id);
+    case "possible": return st === "possible";
+    case "none": return st === "none" || st === "create" || st === "skip";
+    case "done": return st === "owned" || st === "linked";
+    default: return true;
+  }
+}
+function renderScan() {
+  const out = $("#scanOut"), d = scan.data;
+  const n = scan.checked.size;
+  const groups = d.groups.map(g => {
+    const items = g.items.map(scanItem).filter(scanVisible);
+    if (!items.length) return "";
+    const cur = g.matched && g.matched[0] ? `${g.matched[0].source}:${g.matched[0].id}` : "";
+    const sopts = (g.options || []).map(h => `<option value="${esc(h.source + ":" + h.id)}" ${h.source + ":" + h.id === cur ? "selected" : ""}>${esc(h.name)} — ${esc(h.source_name)} (${h.count})</option>`).join("");
+    const unsure = items.filter(it => scanState(it) === "possible").length;
+    return `<section class="scan-group" data-group="${esc(g.key)}">
+      <h4><span class="gf">📁 ${esc(g.folder)}</span>
+        ${(g.options || []).length ? `<select data-series aria-label="Series for ${esc(g.folder)}"><option value="">No series</option>${sopts}</select>`
+          : `<span class="muted">no series found</span>`}
+        ${unsure ? `<button class="link-btn" data-accept>Accept ${unsure} suggestion${unsure === 1 ? "" : "s"}</button>` : ""}</h4>
+      <div class="rel-list">${items.map(scanRowHTML).join("")}</div></section>`;
+  }).join("");
+  out.innerHTML = `
+    <div class="banner"><span class="ico">📂</span>
+      <span class="what">${esc(d.root)}<span class="found">${d.items.length} release${d.items.length === 1 ? "" : "s"} found</span></span>
+      <button class="btn primary go" data-act="scan-add" ${n ? "" : "disabled"}>${n ? `Add ${n} as owned` : "Nothing to add"}</button></div>
+    <p class="hint scan-sum" style="margin:-4px 4px 10px">${esc(scanSummary())}</p>
+    ${!d.mutagen ? `<p class="hint">Tip: install <b>mutagen</b> (<code>pip install mutagen</code>) to compare embedded tags and track lengths too.</p>` : ""}
+    <div class="opts">
+      <label><input type="checkbox" data-opt="scanfmt" ${store.get("otome.scanFormat", true) ? "checked" : ""}> Set CD / WEB RIP from the audio format (lossless = CD)</label>
+      <span class="seg scan-filter">${SCAN_FILTERS.map(([k, l]) => `<button data-filter-scan="${k}" class="${scan.filter === k ? "on" : ""}">${l}</button>`).join("")}</span>
+    </div>
+    <div class="progress" hidden><div></div></div>
+    ${groups || `<p class="hint">Nothing to show here.</p>`}`;
+}
+function scanDefaults() {
+  scan.picks = {}; scan.checked = new Set(); scan.open = new Set();
+  for (const it of scan.data.items) {
+    scan.picks[it.id] = it.pick || (it.status === "possible" && it.candidates[0] ? it.candidates[0].key : "");
+    if (it.status === "add" || it.status === "mark_owned") scan.checked.add(it.id);
+  }
+}
+async function runScan(path) {
+  const out = $("#scanOut");
+  out.innerHTML = `<div class="loading"><span class="scan-msg">Starting…</span> <button class="link-btn" data-act="scan-cancel">Stop</button></div>`;
+  try {
+    let job = await api("/api/scan", { method: "POST", body: { path } });
+    scan.job = job.id;
+    while (job.state === "running") {
+      const msg = $(".scan-msg", out);
+      if (msg) msg.textContent = job.total ? `${job.phase} ${job.done} / ${job.total}${job.current ? " — " + job.current : ""}` : `${job.phase} ${job.current || ""}`;
+      await new Promise(r => setTimeout(r, 400));
+      job = await api(`/api/jobs/${job.id}`);
+    }
+    scan.job = null;
+    if (job.state === "error") throw new Error(job.error || "The scan failed.");
+    if (!job.result) { out.innerHTML = `<p class="hint">Scan stopped.</p>`; return; }
+    scan.data = job.result; scan.filter = "all";
+    store.set("otome.scanPath", path);
+    scanDefaults();
+    renderScan();
+  } catch (err) { scan.job = null; out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+$("#scanForm").addEventListener("submit", e => { e.preventDefault(); runScan($("#scanPath").value.trim()); });
+$("#scanPick").addEventListener("click", async e => {
+  const b = e.currentTarget; b.disabled = true;
+  try { const r = await api("/api/scan/pick", { method: "POST", body: {}, timeout: 610000 }); if (r.path) $("#scanPath").value = r.path; }
+  catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; }
+});
+$("#scanPath").value = store.get("otome.scanPath", "");
+function scanSummary() {
+  const counts = {};
+  for (const it of scan.data.items) { const s = scanState(it); counts[s] = (counts[s] || 0) + 1; }
+  return ["add", "mark_owned", "create", "possible", "none", "skip", "owned", "linked"].filter(s => counts[s])
+    .map(s => `${counts[s]} ${SCAN_STATUS[s].toLowerCase()}`).join(" · ");
+}
+function redrawScanRow(id) {
+  const row = $(`#scanOut .scan-row[data-id="${id}"]`);
+  if (row) row.outerHTML = scanRowHTML(scanItem(id));
+  const btn = $("#scanOut [data-act=scan-add]"), n = scan.checked.size;
+  if (btn) { btn.disabled = !n; btn.textContent = n ? `Add ${n} as owned` : "Nothing to add"; }
+  const sum = $("#scanOut .scan-sum");
+  if (sum) sum.textContent = scanSummary();
+}
+$("#scanOut").addEventListener("change", async e => {
+  const t = e.target;
+  if (t.dataset.scan !== undefined) { const id = +t.dataset.scan; t.checked ? scan.checked.add(id) : scan.checked.delete(id); return redrawScanRow(id); }
+  if (t.dataset.pick !== undefined) {
+    const id = +t.dataset.pick;
+    scan.picks[id] = t.value;
+    const st = scanState(scanItem(id));
+    if (t.value && !["owned", "linked"].includes(st)) scan.checked.add(id); else scan.checked.delete(id);
+    return redrawScanRow(id);
+  }
+  if (t.dataset.opt === "scanfmt") return store.set("otome.scanFormat", t.checked);
+  if (t.dataset.series !== undefined) {
+    const g = t.closest("[data-group]").dataset.group;
+    t.disabled = true;
+    try {
+      const keep = { picks: scan.picks, checked: scan.checked };
+      scan.data = await api("/api/scan/series", { method: "POST", body: { scan_id: scan.data.scan_id, group: g, series: t.value || null } });
+      scanDefaults();
+      // only the re-matched folder gets new defaults; choices elsewhere stay
+      const ids = new Set(scan.data.groups.find(x => x.key === g).items);
+      for (const id of Object.keys(keep.picks).map(Number)) if (!ids.has(id)) {
+        scan.picks[id] = keep.picks[id];
+        keep.checked.has(id) ? scan.checked.add(id) : scan.checked.delete(id);
+      }
+      renderScan();
+    } catch (err) { toast(err.message, true); t.disabled = false; }
+  }
+});
+$("#scanOut").addEventListener("click", async e => {
+  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-act]");
+  if (!t) return;
+  if (t.dataset.act === "scan-cancel") { if (scan.job) await api("/api/scan/cancel", { method: "POST", body: { job_id: scan.job } }); return; }
+  if (t.dataset.cmp) { const id = +t.dataset.cmp; scan.open.has(id) ? scan.open.delete(id) : scan.open.add(id); return redrawScanRow(id); }
+  if (t.dataset.filterScan) { scan.filter = t.dataset.filterScan; return renderScan(); }
+  if (t.dataset.accept !== undefined) {
+    const g = scan.data.groups.find(x => x.key === t.closest("[data-group]").dataset.group);
+    for (const id of g.items) {
+      const it = scanItem(id);
+      if (scanState(it) === "possible" && scan.picks[id]) scan.checked.add(id);
+    }
+    return renderScan();
+  }
+  if (t.dataset.find) {
+    if (t.disabled) return;
+    const id = +t.dataset.find, it = scanItem(id);
+    const q = prompt("Search the catalogs and online sources for (title, series or catalogue no.):", it.info.tags.album || it.info.title);
+    if (!q) return;
+    const label = t.textContent;
+    t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
+    try {
+      const r = await api("/api/scan/search", { method: "POST", body: { scan_id: scan.data.scan_id, item: id, q }, timeout: 60000 });
+      if (r.errors?.length) toast(`Some sources didn't answer: ${r.errors.join(" ")}`, true);
+      if (!r.candidates.length) return toast("Nothing found — try fewer words or the Japanese title.", true);
+      const have = new Set(it.candidates.map(c => c.key));
+      it.candidates = [...r.candidates.filter(c => !have.has(c.key)), ...it.candidates];
+      scan.picks[id] = r.candidates[0].key;
+      scan.checked.add(id);
+      redrawScanRow(id);
+      toast(`${r.candidates.length} found — the best one is picked; check it with Compare.`);
+    } catch (err) { toast(err.message, true); }
+    finally { t.disabled = false; t.textContent = label; }      // the row may have been redrawn already
+    return;
+  }
+  if (t.dataset.act === "scan-add" && !t.disabled) {
+    const picks = [...scan.checked].filter(id => scan.picks[id]).map(id => ({ id, key: scan.picks[id] }));
+    t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
+    const bar = $("#scanOut .progress"); bar.hidden = false;
+    try {
+      let job = await api("/api/scan/add", { method: "POST", body: { scan_id: scan.data.scan_id, picks, set_format: $("[data-opt=scanfmt]").checked } });
+      while (job.state === "running") {
+        bar.firstElementChild.style.width = `${Math.round(100 * job.done / Math.max(job.total, 1))}%`;
+        await new Promise(r => setTimeout(r, 400));
+        job = await api(`/api/jobs/${job.id}`);
+      }
+      bar.firstElementChild.style.width = "100%";
+      const cnt = a => job.results.filter(r => r.action === a).length;
+      const errs = job.results.filter(r => r.action === "error");
+      toast([cnt("added") && `Added ${cnt("added")}`, cnt("marked") && `marked ${cnt("marked")} owned`, errs.length && `${errs.length} failed`]
+        .filter(Boolean).join(" · ") || "Done", !!errs.length);
+      if (errs.length) console.warn("Scan add errors", errs);
+      for (const p of picks) {     // these are now in the library and linked to their folder
+        const r = job.results[picks.indexOf(p)];
+        if (r && r.action !== "error") { const it = scanItem(p.id); it.linked = r.id; it.status = "linked"; scan.picks[p.id] = ""; scan.checked.delete(p.id); }
+      }
+      await load();
+      renderScan();
+    } catch (err) { toast(err.message, true); renderScan(); }
+  }
+});
+
 // --- preview + import
 const STATUS = { new: "New", in_library: "In library", changed: "Updates available" };
 function renderPreview(out, p, opts = {}) {
@@ -910,6 +1189,7 @@ function renderPreview(out, p, opts = {}) {
     <div class="opts">
       <label><input type="checkbox" data-opt="owned"> Mark new imports as owned</label>
       <label><input type="checkbox" data-opt="update" checked> Apply updates to CDs already in library</label>
+      <button class="link-btn" data-act="toggle-all" style="margin-left:auto;padding:0 4px"></button>
     </div>
     <div class="progress" hidden><div></div></div>
     <div class="rel-list">${items.map((it, n) => {
@@ -928,16 +1208,25 @@ function renderPreview(out, p, opts = {}) {
     }).join("")}</div>`;
 
   const btn = $("[data-act=import]", out);
+  const toggleBtn = $("[data-act=toggle-all]", out);
   const updateBtn = () => {
     const n = $$("input[data-key]:checked", out).length;
     btn.disabled = !n;
     btn.textContent = n ? `Import ${n}` : "Nothing to import";
+    toggleBtn.textContent = n ? "Uncheck all" : "Check all";
   };
   updateBtn();
   out.onchange = e => { if (e.target.dataset.key) updateBtn(); };
   out.onclick = async e => {
     const d = e.target.closest("[data-diff]");
     if (d) { const box = $(`.rel[data-n="${d.dataset.diff}"] .diff`, out); box.hidden = !box.hidden; return; }
+    if (e.target.closest("[data-act=toggle-all]")) {
+      // "Check all" restores the default selection (new + updates, no music)
+      const any = $$("input[data-key]:checked", out).length;
+      $$("input[data-key]", out).forEach((c, n) => { c.checked = !any && selectable(items[n]); });
+      updateBtn();
+      return;
+    }
     if (!e.target.closest("[data-act=import]") || btn.disabled) return;
     const keys = $$("input[data-key]:checked", out).map(i => i.dataset.key);
     btn.disabled = true;
@@ -974,7 +1263,8 @@ function buildManual(cd = null) {
   const f = $("#manualForm");
   f.dataset.edit = cd ? cd.id : "";
   const v = k => esc(cd ? (cd[k] ?? "") : "");
-  const vas = cd ? (cd.voice_actors || []).map(x => x.name_jp ? `${x.name} / ${x.name_jp}` : x.name).join("\n") : "";
+  // a credit under another name is shown as that name, so saving links it to the person again
+  const vas = cd ? (cd.voice_actors || []).map(x => x.credited_as || (x.name_jp ? `${x.name} / ${x.name_jp}` : x.name)).join("\n") : "";
   const tracks = cd ? (cd.tracks || []).map(t => t.duration ? `${t.title} (${t.duration})` : t.title).join("\n") : "";
   f.innerHTML = `
     <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
@@ -985,9 +1275,14 @@ function buildManual(cd = null) {
     <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
     <label>Type<input name="cd_type" value="${v("cd_type")}" list="dlType" placeholder="Situation CD, Drama CD…"></label>
-    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, BL"></label>
+    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, Music"></label>
     <label>Scenario<input name="scenario" value="${v("scenario")}"></label>
     <label>Illustrator<input name="illustrator" value="${v("illustrator")}"></label>
+    <label>Based on<input name="original_work" value="${v("original_work")}" placeholder="Manga, Novel, Game…"></label>
+    <label>Original author<input name="original_author" value="${v("original_author")}"></label>
+    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12"></label>
+    <label>Genre<input name="genres" value="${esc(cd ? (cd.genres || []).join(", ") : "")}" placeholder="Comedy, Romance"></label>
+    <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
     <label>Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
     <label>Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
     <label>Cover image URL<input name="cover_url" type="url" value="${v("cover_url")}"></label>
@@ -997,15 +1292,18 @@ function buildManual(cd = null) {
       <button class="btn primary" type="submit">${cd ? "Save changes" : "Add CD"}</button></div>
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="dlType">${["Situation CD", "Drama CD", "BLCD", "Character CD"].map(s => `<option value="${s}">`).join("")}</datalist>`;
+    <datalist id="dlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
 }
 $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator", "cover_url", "notes"])
+  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+                   "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
+  body.genres = (fd.get("genres") || "").split(",").map(s => s.trim()).filter(Boolean);
+  body.dummy_head = fd.get("dummy_head") === "on";
   body.tags = (fd.get("tags") || "").split(",").map(s => s.trim()).filter(Boolean);
   body.voice_actors = (fd.get("vas") || "").split("\n").map(s => s.trim()).filter(Boolean).map(l => {
     const [name, jp] = l.split(/\s+\/\s+/); return { name: name.trim(), name_jp: jp ? jp.trim() : null };
@@ -1047,6 +1345,22 @@ $(".seg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   state.view = b.dataset.view; saveFilters(); syncControls(); renderList();
 });
+function applyLabels(hide) {
+  $("#list").classList.toggle("labels-off", hide);
+  $("#labelsBtn").setAttribute("aria-pressed", String(hide));
+}
+$("#labelsBtn").addEventListener("click", () => {
+  const hide = $("#labelsBtn").getAttribute("aria-pressed") !== "true";
+  store.set("otome.hideLabels", hide); applyLabels(hide);
+});
+function applyTokuten(hide) {
+  state.hideTokuten = hide;
+  $("#tokutenBtn").setAttribute("aria-pressed", String(hide));
+}
+$("#tokutenBtn").addEventListener("click", () => {
+  const hide = !state.hideTokuten;
+  store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
+});
 function resetFilters() {
   state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", owned: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
@@ -1055,24 +1369,518 @@ $("#resetBtn").addEventListener("click", resetFilters);
 $("#addBtn").addEventListener("click", () => openAdd("series"));
 $("#reloadBtn").addEventListener("click", () => load().then(() => toast("Library reloaded")).catch(e => toast(e.message, true)));
 $("#list").addEventListener("click", e => {
+  const pl = e.target.closest("[data-play]");
+  if (pl) return showView("player", { cd: +pl.dataset.play });
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
   const c = e.target.closest("[data-id]");
-  if (c) openDetail(+c.dataset.id);
+  if (!c) return;
+  // shift/ctrl+click starts a selection; while one is open, plain clicks add to it
+  if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
 });
+$("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
 $("#list").addEventListener("keydown", e => {
-  if (e.key === "Enter" && e.target.matches(".card")) openDetail(+e.target.dataset.id);
+  if (e.key !== "Enter" || !e.target.matches(".card")) return;
+  if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
+  if (!$("#delOv").hidden) closeDel();
+  else if (!$("#metaOv").hidden) closeMeta();
+  else if (!$("#coverOv").hidden) closeCoverFind();
+  else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
+  else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
 });
+
+// ------------------------------------------------------------ multi-select + bulk edit
+function renderSelBar() {
+  const n = state.sel.size;
+  $("#selBar").hidden = !n;
+  $("#selCount").textContent = `${n} selected`;
+}
+function toggleSel(id) {
+  if (state.sel.has(id)) state.sel.delete(id); else state.sel.add(id);
+  $$(`#list [data-id="${id}"]`).forEach(el => el.classList.toggle("sel", state.sel.has(id)));
+  renderSelBar();
+}
+function clearSel() { state.sel.clear(); $$("#list .sel").forEach(el => el.classList.remove("sel")); renderSelBar(); }
+$("#selBar").addEventListener("click", e => {
+  const act = e.target.closest("[data-sel]")?.dataset.sel;
+  if (act === "clear") clearSel();
+  if (act === "all") { state.cds.filter(matches).forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar(); }
+  if (act === "unmatched") {
+    const um = state.cds.filter(c => matches(c) && isUnmatched(c));
+    um.forEach(cd => state.sel.add(cd.id)); renderList(); renderSelBar();
+    if (!um.length) toast("Every CD shown is already linked to a source.");
+  }
+  if (act === "meta") openMeta([...state.sel]);
+  if (act === "edit") openBulk();
+  if (act === "delete") openDel();
+});
+
+function openDel() {
+  const n = state.sel.size;
+  if (!n) return;
+  $("#delInfo").textContent = `${n} CD${n === 1 ? "" : "s"} will be deleted from your library. This can't be undone.`;
+  $("#delOv").hidden = false;
+  document.body.style.overflow = "hidden";
+  $('#delOv [data-del="no"]').focus();
+}
+function closeDel() { $("#delOv").hidden = true; document.body.style.overflow = ""; }
+$("#delOv").addEventListener("mousedown", e => { if (e.target.id === "delOv") closeDel(); });
+$("#delOv").addEventListener("click", async e => {
+  const ans = e.target.closest("[data-del]")?.dataset.del;
+  if (ans === "no") return closeDel();
+  if (ans !== "yes") return;
+  const btn = e.target.closest("button"), ids = [...state.sel];
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const id of ids) {
+      btn.textContent = `Deleting ${done + 1}/${ids.length}…`;
+      await api(`/api/cds/${id}`, { method: "DELETE" });
+      state.sel.delete(id);
+      done++;
+    }
+    toast(`Deleted ${done} CD${done === 1 ? "" : "s"}`);
+  } catch (err) {
+    toast(`${err.message} — ${done} of ${ids.length} deleted`, true);
+  }
+  const gone = new Set(ids.filter(id => !state.sel.has(id)));
+  state.cds = state.cds.filter(c => !gone.has(c.id));
+  state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
+  btn.disabled = false; btn.textContent = "Yes";
+  closeDel(); renderSelBar(); renderHead(); renderFacets(); renderList();
+});
+
+// ------------------------------------------------------------ search for metadata (selected CDs)
+// "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
+const isUnmatched = cd => !cd.source || cd.source === "myimport";
+// fields: per "cdId:candidate" the fields where the found version replaces the CD's own (default: keep the CD's)
+const meta = { ids: [], job: null, timer: null, choice: {}, ticked: new Set(), applying: false, online: true, fields: {}, open: new Set() };
+function openMeta(ids) {
+  Object.assign(meta, { ids, job: null, choice: {}, ticked: new Set(), applying: false, fields: {}, open: new Set() });
+  meta.online = store.get("otome.metaOnline", true);
+  const unmatched = state.cds.filter(c => ids.includes(c.id) && isUnmatched(c)).length;
+  $("#metaOut").innerHTML = `
+    <p>Look up <b>${ids.length} CD${ids.length === 1 ? "" : "s"}</b>${unmatched < ids.length ? ` (${unmatched} unmatched)` : ""} in the local catalogs${meta.online ? " and online sources" : ""},
+      the same way <i>Scan folder to add</i> matches folders: by catalogue no., title, series volume, character and voice actor.</p>
+    <p class="hint">Nothing changes until you review the matches and press Apply. Applying only fills fields that are empty — titles, notes,
+      ownership and anything you typed stay as they are.</p>
+    <div class="opts" style="margin-top:14px"><label><input type="checkbox" data-mopt="online" ${meta.online ? "checked" : ""}> Also search online sources (slower — about 3 s per CD)</label></div>
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-mact="start">Search</button></div>`;
+  $("#metaOv").hidden = false; document.body.style.overflow = "hidden";
+}
+function closeMeta() {
+  clearTimeout(meta.timer);
+  if (meta.job && meta.job.state === "running") api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }).catch(() => {});
+  $("#metaOv").hidden = true; document.body.style.overflow = "";
+}
+async function startMeta() {
+  busy($("#metaOut"), `Starting the search…`);
+  try {
+    meta.job = await api("/api/metadata/search", { method: "POST", body: { ids: meta.ids, online: meta.online } });
+    pollMeta();
+  } catch (err) { $("#metaOut").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+async function pollMeta() {
+  clearTimeout(meta.timer);
+  if (!meta.job || $("#metaOv").hidden) return;
+  try {
+    const job = await api(`/api/jobs/${meta.job.id}`);
+    for (const r of job.results) {     // tick the scanner's confident matches that add something, once
+      if (r.cd_id in meta.choice) continue;
+      meta.choice[r.cd_id] = 0;
+      const c = r.candidates[0];
+      if (c && c.sure && c.changes.length) meta.ticked.add(r.cd_id);
+    }
+    meta.job = job;
+    if (!meta.applying) renderMeta();
+    if (job.state === "running") meta.timer = setTimeout(pollMeta, 1000);
+  } catch (err) { toast(err.message, true); meta.timer = setTimeout(pollMeta, 4000); }
+}
+const metaPick = r => (r.candidates || [])[meta.choice[r.cd_id] || 0];
+const metaFields = r => meta.fields[`${r.cd_id}:${meta.choice[r.cd_id] || 0}`] || {};
+const replacing = r => Object.keys(metaFields(r)).filter(f => metaFields(r)[f] === "theirs");
+const fillable = r => !!(metaPick(r) && (metaPick(r).changes.length || replacing(r).length));
+function metaValueHTML(field, v) {
+  if (field === "cover") return `<img class="dup-cover" src="${esc(/^https?:/i.test(v) ? safeUrl(v) : `/covers/${encodeURIComponent(v)}`)}" alt="" onerror="this.style.visibility='hidden'">`;
+  return dupValueHTML(field, v);
+}
+function metaDiffHTML(r, c) {
+  const diffs = c.conflicts || [];
+  if (!diffs.length) return "";
+  const picks = metaFields(r), n = replacing(r).length;
+  return `<details class="m-diff" data-mopen="${r.cd_id}" ${meta.open.has(r.cd_id) ? "open" : ""}>
+    <summary>${diffs.length} field${diffs.length === 1 ? "" : "s"} differ${diffs.length === 1 ? "s" : ""} from yours${n ? ` · <b>${n} replaced</b>` : " · keeping yours"}</summary>
+    <div class="dup-conf">${diffs.map(d => {
+      const theirs = picks[d.field] === "theirs", name = `m${r.cd_id}-${d.field}`;
+      return `<fieldset><legend>${esc(d.label)}</legend>
+        <label class="dup-opt"><input type="radio" name="${name}" data-mfield="${esc(d.field)}" data-cd="${r.cd_id}" value="ours" ${theirs ? "" : "checked"} ${meta.applying ? "disabled" : ""}>
+          <span><small class="muted">Yours (keep)</small><br>${metaValueHTML(d.field, d.ours)}</span></label>
+        <label class="dup-opt"><input type="radio" name="${name}" data-mfield="${esc(d.field)}" data-cd="${r.cd_id}" value="theirs" ${theirs ? "checked" : ""} ${meta.applying ? "disabled" : ""}>
+          <span><small class="muted">Found on ${esc(c.source_name)}</small><br>${metaValueHTML(d.field, d.theirs)}</span></label></fieldset>`;
+    }).join("")}
+    ${diffs.length > 1 ? `<div class="m-diff-all"><button class="link-btn" data-mall="ours" data-cd="${r.cd_id}">Keep all mine</button>
+      <button class="link-btn" data-mall="theirs" data-cd="${r.cd_id}">Use all found</button></div>` : ""}</div></details>`;
+}
+function metaRowHTML(r) {
+  const cands = r.candidates || [], i = meta.choice[r.cd_id] || 0, c = cands[i];
+  const ours = `<div class="m-ours">${r.cover_path ? `<img src="/covers/${encodeURIComponent(r.cover_path)}" alt="">` : `<div class="noimg"></div>`}
+    <div><div class="t">${esc(r.title)}</div>${r.title_jp && r.title_jp !== r.title ? `<div class="m">${esc(r.title_jp)}</div>` : ""}</div></div>`;
+  if (!c) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">${r.error ? `<span class="err-inline">${esc(r.error)}</span>` : "No match found"}</div></div>`;
+  const nothing = !c.changes.length && !(c.conflicts || []).length, rep = replacing(r);
+  const badge = c.sure ? `<span class="score sure">Match</span>` : `<span class="score maybe">Possible match</span>`;
+  return `<div class="mrow${nothing ? " dim" : ""}">
+    <input type="checkbox" data-mpick="${r.cd_id}" ${meta.ticked.has(r.cd_id) ? "checked" : ""} ${nothing || meta.applying ? "disabled" : ""} aria-label="Use this match for ${esc(r.title)}">
+    ${ours}
+    <div class="m-cand">
+      ${safeUrl(c.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(c.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
+      <div>
+        <div class="t">${esc(c.title)}${safeUrl(c.source_url) ? ` <a class="m-link" href="${esc(safeUrl(c.source_url))}" target="_blank" rel="noopener noreferrer" title="Open the source page">↗</a>` : ""}</div>
+        ${c.title_jp && c.title_jp !== c.title ? `<div class="m">${esc(c.title_jp)}</div>` : ""}
+        <div class="m">${esc([c.source_name, fmtDate(c.release_date), c.label, c.catalog_no].filter(Boolean).join(" · "))}${c.voice_actors.length ? ` · <span class="va">${esc(c.voice_actors.join(", "))}</span>` : ""}</div>
+        <div class="m">${badge} <span class="muted">${esc((c.why || []).join(", "))}</span></div>
+        <div class="m-fill">${nothing ? "Nothing new — this CD already has these details." : c.changes.length ? `Fills in: ${c.changes.map(esc).join(" · ")}` : "Nothing empty to fill."}</div>
+        ${rep.length ? `<div class="m-fill m-rep">Replaces: ${rep.map(f => esc((c.conflicts.find(d => d.field === f) || {}).label || f)).join(" · ")}</div>` : ""}
+        ${cands.length > 1 ? `<select data-malt="${r.cd_id}" ${meta.applying ? "disabled" : ""} aria-label="Other matches">${cands.map((x, n) =>
+          `<option value="${n}" ${n === i ? "selected" : ""}>${esc(x.title)} — ${esc(x.source_name)}${x.why && x.why.length ? ` (${esc(x.why.join(", "))})` : ""}</option>`).join("")}</select>` : ""}
+      </div>
+    </div>${metaDiffHTML(r, c)}</div>`;
+}
+function renderMeta() {
+  const job = meta.job, out = $("#metaOut");
+  if (!job) return;
+  const running = job.state === "running", res = job.results;
+  const pct = Math.round(100 * job.done / Math.max(job.total, 1));
+  const found = res.filter(r => r.candidates.length).length;
+  const n = meta.ticked.size, canFill = res.filter(fillable).length;
+  const notes = Object.values(job.notes || {});
+  // keep the reader's place while results stream in
+  const body = out.closest(".mbody"), top = body.scrollTop;
+  out.innerHTML = `
+    <div class="banner"><span class="ico">🔎</span>
+      <span class="what">${running ? (job.phase ? esc(job.phase) : `Searching ${Math.min(job.done + 1, job.total)} of ${job.total}…`) :
+        job.state === "cancelled" ? "Search stopped" : job.state === "error" ? "Search failed" : "Search finished"}<span class="found">${found} of ${res.length} with a match</span></span>
+      ${running ? `<button class="btn ghost" data-mact="stop">Stop</button>` : ""}
+      <button class="btn primary go" data-mact="apply" ${n && !meta.applying ? "" : "disabled"}>${meta.applying ? `<span class="spin"></span>` : n ? `Apply ${n}` : "Nothing ticked"}</button></div>
+    ${running ? `<div class="progress"><div style="width:${pct}%"></div></div>${job.current ? `<p class="hint" style="margin-top:-4px">Now: ${esc(job.current)}</p>` : ""}` : ""}
+    ${job.error ? `<div class="err">${esc(job.error)}</div>` : ""}
+    ${(job.sources || []).length ? `<p class="hint">Searched: ${esc(job.sources.join(", "))}.</p>` : ""}
+    ${notes.length ? `<p class="hint">⚠ ${esc(notes.join(" "))}</p>` : ""}
+    ${canFill ? `<div class="opts" style="margin-top:12px">
+      <label><input type="checkbox" data-mact="all" ${n === canFill ? "checked" : ""} ${meta.applying ? "disabled" : ""}> Tick every match that adds something (${canFill})</label>
+      <label title="When several sites list the same CD (same catalogue no., or same title and volume), the others fill whatever the picked one doesn't have"><input type="checkbox" data-mopt="merge" ${store.get("otome.metaMerge", true) ? "checked" : ""}> Also fill gaps from other sites' entries for the same CD</label></div>` : ""}
+    <div class="m-list">${res.map(metaRowHTML).join("")}</div>`;
+  body.scrollTop = top;
+}
+$("#metaOv").addEventListener("mousedown", e => { if (e.target.id === "metaOv") closeMeta(); });
+// remember which "fields differ" sections are open, since results re-render while the search runs
+$("#metaOv").addEventListener("toggle", e => {
+  const d = e.target.closest?.("[data-mopen]");
+  if (d) d.open ? meta.open.add(+d.dataset.mopen) : meta.open.delete(+d.dataset.mopen);
+}, true);
+$("#metaOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeMeta();
+  const all = e.target.closest("button[data-mall]");
+  if (all && !meta.applying) {
+    const id = +all.dataset.cd, r = meta.job.results.find(x => x.cd_id === id);
+    meta.fields[`${id}:${meta.choice[id] || 0}`] = Object.fromEntries(metaPick(r).conflicts.map(d => [d.field, all.dataset.mall]));
+    if (all.dataset.mall === "theirs") meta.ticked.add(id); else if (!fillable(r)) meta.ticked.delete(id);
+    return renderMeta();
+  }
+  const b = e.target.closest("button[data-mact]");
+  if (!b || b.disabled) return;
+  if (b.dataset.mact === "start") return startMeta();
+  if (b.dataset.mact === "stop") { await api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }); return; }
+  if (b.dataset.mact === "apply") return applyMeta();
+});
+$("#metaOv").addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.mopt === "online") { meta.online = t.checked; store.set("otome.metaOnline", t.checked); return; }
+  if (t.dataset.mopt === "merge") { store.set("otome.metaMerge", t.checked); return; }
+  if (t.dataset.mfield) {
+    const id = +t.dataset.cd, r = meta.job.results.find(x => x.cd_id === id), key = `${id}:${meta.choice[id] || 0}`;
+    (meta.fields[key] ||= {})[t.dataset.mfield] = t.value;
+    if (t.value === "theirs") meta.ticked.add(id);
+    else if (!fillable(r)) meta.ticked.delete(id);
+  } else if (t.dataset.mpick) { const id = +t.dataset.mpick; t.checked ? meta.ticked.add(id) : meta.ticked.delete(id); }
+  else if (t.dataset.malt) {
+    const id = +t.dataset.malt;
+    meta.choice[id] = +t.value;
+    fillable(meta.job.results.find(r => r.cd_id === id)) ? meta.ticked.add(id) : meta.ticked.delete(id);
+  } else if (t.dataset.mact === "all") {
+    meta.ticked.clear();
+    if (t.checked) for (const r of meta.job.results) if (fillable(r)) meta.ticked.add(r.cd_id);
+  } else return;
+  renderMeta();
+});
+async function applyMeta() {
+  const choices = [...meta.ticked].map(id => ({ cd_id: id, index: meta.choice[id] || 0,
+    fields: meta.fields[`${id}:${meta.choice[id] || 0}`] || {} }));
+  if (!choices.length) return;
+  clearTimeout(meta.timer);
+  if (meta.job.state === "running") await api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }).catch(() => {});
+  meta.applying = true; renderMeta();
+  try {
+    let job = await api("/api/metadata/apply", { method: "POST", body: { job_id: meta.job.id, choices, merge_same: store.get("otome.metaMerge", true) } });
+    while (job.state === "running") { await new Promise(r => setTimeout(r, 500)); job = await api(`/api/jobs/${job.id}`); }
+    const count = a => job.results.filter(r => r.action === a).length;
+    const errs = job.results.filter(r => r.action === "error");
+    toast([count("updated") && `Filled in ${count("updated")} CD${count("updated") === 1 ? "" : "s"}`,
+      count("skipped") && `${count("skipped")} had nothing new`, errs.length && `${errs.length} failed`].filter(Boolean).join(" · ") || "Done", !!errs.length);
+    if (errs.length) console.warn("Metadata errors", errs);
+    meta.job = null;
+    closeMeta(); clearSel();
+    await load();
+  } catch (err) { toast(err.message, true); meta.applying = false; renderMeta(); }
+}
+
+const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
+  ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],
+  ["original_work", "Based on"], ["original_author", "Original author"]];
+const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, Music"], ["genres", "Genre", "Comedy, Romance"],
+  ["voice_actors", "Voice actors", "Name / 日本語名, …"]];
+const selectedCds = () => state.cds.filter(c => state.sel.has(c.id));
+// the one value every selected CD shares, or undefined when they differ
+function common(cds, get) {
+  const vals = [...new Set(cds.map(c => JSON.stringify(get(c) ?? null)))];
+  return vals.length === 1 ? JSON.parse(vals[0]) : undefined;
+}
+function openBulk() {
+  const cds = selectedCds();
+  if (!cds.length) return;
+  $("#bulkTitle").textContent = `Edit ${cds.length} CD${cds.length === 1 ? "" : "s"}`;
+  const text = ([k, label, list, ph]) => {
+    const v = common(cds, c => c[k]);
+    return `<label>${label}<input name="${k}" ${list ? `list="${list}"` : ""} value="${esc(v ?? "")}"
+      ${v === undefined ? `class="mixed" placeholder="Mixed — leave to keep"` : ph ? `placeholder="${ph}"` : ""}></label>`;
+  };
+  const lists = ([k, label, ph]) => `<label>${label} <span class="hint">comma-separated</span><div class="bulk-list">
+      <select name="${k}_mode"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace with</option></select>
+      <input name="${k}" placeholder="${esc(ph)}"></div></label>`;
+  const tri = (k, label, yes, no) => {
+    const v = common(cds, c => !!c[k]);
+    return `<label>${label}<select name="${k}"><option value="">${v === undefined ? "Mixed — keep" : `Keep (${v ? yes : no})`}</option>
+      <option value="1">${yes}</option><option value="0">${no}</option></select></label>`;
+  };
+  $("#bulkForm").innerHTML = `${BULK_TEXT.map(text).join("")}
+    ${BULK_LISTS.map(lists).join("")}
+    ${tri("owned", "In my collection", "Owned", "Not owned")}
+    ${tri("dummy_head", "Dummy-head mic", "Yes", "No")}
+    <label>Rating<select name="rating"><option value="">Keep</option><option value="0">No rating</option>
+      ${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${"★".repeat(n)}</option>`).join("")}</select></label>
+    <label class="full">Notes<div class="bulk-list"><select name="notes_mode"><option value="append">Add to end</option><option value="replace">Replace with</option></select>
+      <input name="notes" placeholder="Leave empty to keep"></div></label>
+    <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
+      <button class="btn primary" type="submit">Save ${cds.length} CD${cds.length === 1 ? "" : "s"}</button></div>
+    <datalist id="bdlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="bdlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+  $("#bulkOv").hidden = false;
+  document.body.style.overflow = "hidden";
+}
+function closeBulk() { $("#bulkOv").hidden = true; document.body.style.overflow = ""; }
+$("#bulkOv").addEventListener("mousedown", e => { if (e.target.id === "bulkOv") closeBulk(); });
+$("#bulkOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeBulk(); });
+$("#bulkForm").addEventListener("input", e => { if (e.target.name) e.target.dataset.dirty = "1"; });
+
+function bulkPatch(cd, f) {
+  const p = {}, split = s => s.split(",").map(x => x.trim()).filter(Boolean);
+  for (const [k] of BULK_TEXT) if (f[k].dataset.dirty) p[k] = f[k].value.trim() || null;
+  for (const [k] of BULK_LISTS) {
+    const mode = f[`${k}_mode`].value, vals = split(f[k].value);
+    if (!vals.length && mode !== "replace") continue;
+    if (mode === "replace" && !f[k].dataset.dirty) continue;
+    if (k === "voice_actors") {
+      const items = vals.map(l => { const [name, jp] = l.split(/\s*\/\s*/); return { name, name_jp: jp || null }; });
+      const cur = cd.voice_actors || [], has = new Set(items.map(v => v.name.toLowerCase()));
+      p[k] = mode === "replace" ? items : mode === "remove" ? cur.filter(v => !has.has(v.name.toLowerCase()))
+        : [...cur, ...items.filter(v => !cur.some(c => c.name.toLowerCase() === v.name.toLowerCase()))];
+    } else {
+      const cur = cd[k] || [];
+      p[k] = mode === "replace" ? vals : mode === "remove" ? cur.filter(t => !vals.includes(t)) : [...new Set([...cur, ...vals])];
+    }
+  }
+  if (f.owned.value) p.owned = f.owned.value === "1";
+  if (f.dummy_head.value) p.dummy_head = f.dummy_head.value === "1";
+  if (f.rating.value) p.rating = +f.rating.value || null;
+  const note = f.notes.value.trim();
+  if (f.notes_mode.value === "replace" ? f.notes.dataset.dirty : note)
+    p.notes = f.notes_mode.value === "replace" ? note : [cd.notes, note].filter(Boolean).join("\n");
+  return p;
+}
+$("#bulkForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, btn = $("button[type=submit]", f), cds = selectedCds();
+  const jobs = cds.map(cd => [cd, bulkPatch(cd, f)]).filter(([, p]) => Object.keys(p).length);
+  if (!jobs.length) { toast("Nothing was changed"); return; }
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const [cd, p] of jobs) {
+      btn.textContent = `Saving ${done + 1}/${jobs.length}…`;
+      const upd = await api(`/api/cds/${cd.id}`, { method: "PATCH", body: p });
+      state.cds[state.cds.findIndex(c => c.id === upd.id)] = upd;
+      done++;
+    }
+    toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
+    closeBulk(); state.sel.clear(); renderSelBar();
+  } catch (err) {
+    toast(`${err.message} — ${done} of ${jobs.length} saved`, true);
+    btn.disabled = false; btn.textContent = "Try again";
+  }
+  state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
+  renderHead(); renderFacets(); renderList();
+});
+
+// ------------------------------------------------------------ duplicates
+// groups the user said aren't duplicates stay hidden on later scans
+const dup = { groups: [], picks: {}, ignored: new Set(store.get("otome.notDupes", [])) };
+const dupKey = g => [...g.ids].sort((a, b) => a - b).join(",");
+const cdById = id => state.cds.find(c => c.id === id);
+function dupSource(cd) {
+  return [cd.source ? sourceName(cd.source) : "added by hand", cd.catalog_no].filter(Boolean).join(" · ");
+}
+function dupValueHTML(field, v) {
+  if (field === "cover") return `<img class="dup-cover" src="/covers/${encodeURIComponent(v)}" alt="">`;
+  if (field === "tracks") return `<details><summary>${v.length} track${v.length === 1 ? "" : "s"}</summary>
+    <ol>${v.map(t => `<li>${esc(t.title)}${t.duration ? ` <span class="muted">${esc(t.duration)}</span>` : ""}</li>`).join("")}</ol></details>`;
+  if (field === "voice_actors") return esc(v.map(a => a.name + (a.name_jp && a.name_jp !== a.name ? ` (${a.name_jp})` : "")
+    + (a.character ? ` — ${a.character}` : "")).join(", "));
+  if (field === "dummy_head") return v ? "Yes" : "No";
+  const s = String(v);
+  return s.length > 160 ? `<details><summary>${esc(s.slice(0, 120))}…</summary><div class="dup-long">${esc(s)}</div></details>` : esc(s);
+}
+function dupGroupHTML(g, gi) {
+  const picks = dup.picks[dupKey(g)];
+  const cds = g.ids.map(cdById).filter(Boolean);
+  return `<div class="dup-group" data-g="${gi}">
+    <ul class="dup-cds">${cds.map(cd => `<li>
+      ${cd.cover_path ? `<img class="thumb" src="${coverSrc(cd)}" alt="">` : `<span class="thumb">${NOTE_SVG}</span>`}
+      <span><b>${esc(cd.title)}</b><br><small class="muted">${esc(dupSource(cd))}</small></span>
+      <span class="badge">${cd.id === g.keep ? "kept" : "merged in, then removed"}</span></li>`).join("")}</ul>
+    ${g.why && g.why.length ? `<p class="hint dup-why">Matched on: ${esc(g.why.join(" · "))}</p>` : ""}
+    ${g.filled.length ? `<p class="hint">Fills in: ${esc(g.filled.join(", "))}</p>` : ""}
+    ${g.conflicts.length ? `<div class="dup-conf"><p class="dup-conf-head">${g.conflicts.length} field${g.conflicts.length === 1 ? "" : "s"} differ — pick the version to keep:</p>
+      ${g.conflicts.map(c => `<fieldset><legend>${esc(c.label)}</legend>
+        ${c.options.map(o => `<label class="dup-opt"><input type="radio" name="g${gi}-${c.field}" value="${o.cd_id}"
+            data-field="${c.field}" ${String(picks[c.field]) === String(o.cd_id) ? "checked" : ""}>
+          <span><small class="muted">${o.cd_id === "both" ? "Both combined" : esc(dupSource(cdById(o.cd_id) || {}))}</small><br>
+          ${dupValueHTML(c.field, o.value)}</span></label>`).join("")}</fieldset>`).join("")}</div>`
+      : `<p class="hint">No conflicts — the copies agree wherever both have a value.</p>`}
+    <div class="actions"><button class="link-btn" data-dup="ignore">Not duplicates</button>
+      <button class="btn primary" data-dup="merge">Merge ${cds.length} into one</button></div>
+  </div>`;
+}
+function renderDupes() {
+  const shown = dup.groups.filter(g => !dup.ignored.has(dupKey(g)));
+  $("#dupTitle").textContent = shown.length ? `${shown.length} possible duplicate${shown.length === 1 ? "" : "s"}` : "Duplicates";
+  $("#dupOut").innerHTML = shown.length
+    ? shown.map(g => dupGroupHTML(g, dup.groups.indexOf(g))).join("") +
+      (shown.length > 1 ? `<div class="actions dup-all"><button class="btn primary" data-dup="all">Merge all ${shown.length} with these picks</button></div>` : "")
+    : `<p class="hint">No duplicates found ♡${dup.ignored.size ? ` <button class="link-btn" data-dup="unignore">Show the ${dup.ignored.size} marked “not duplicates”</button>` : ""}</p>`;
+}
+async function openDupes() {
+  $("#dupOv").hidden = false;
+  document.body.style.overflow = "hidden";
+  $("#dupOut").innerHTML = `<p class="hint">Scanning ${state.cds.length} CDs…</p>`;
+  try {
+    dup.groups = (await api("/api/duplicates")).groups;
+    dup.picks = Object.fromEntries(dup.groups.map(g => [dupKey(g), Object.fromEntries(g.conflicts.map(c => [c.field, c.default]))]));
+    renderDupes();
+  } catch (err) {
+    const msg = err.message === "Not found" ? "The app running now is older than this page — close run.bat and start it again, then scan." : err.message;
+    $("#dupOut").innerHTML = `<div class="err">${esc(msg)}</div>`;
+  }
+}
+function closeDupes() { $("#dupOv").hidden = true; document.body.style.overflow = ""; }
+async function mergeGroup(g) {
+  const cd = await api("/api/duplicates/merge", { method: "POST", body: { ids: g.ids, keep: g.keep, choices: dup.picks[dupKey(g)] } });
+  state.cds = state.cds.filter(c => c.id === cd.id || !g.ids.includes(c.id));
+  dup.groups = dup.groups.filter(x => x !== g);
+  patchLocal(cd);
+}
+$("#dupBtn").addEventListener("click", openDupes);
+$("#dupOv").addEventListener("mousedown", e => { if (e.target.id === "dupOv") closeDupes(); });
+$("#dupOv").addEventListener("change", e => {
+  const r = e.target.closest("input[type=radio][data-field]"), g = dup.groups[+e.target.closest("[data-g]")?.dataset.g];
+  if (r && g) dup.picks[dupKey(g)][r.dataset.field] = r.value;
+});
+$("#dupOv").addEventListener("click", async e => {
+  if (e.target.closest("[data-close]")) return closeDupes();
+  const btn = e.target.closest("[data-dup]");
+  if (!btn) return;
+  const act = btn.dataset.dup, g = dup.groups[+btn.closest("[data-g]")?.dataset.g];
+  if (act === "unignore") { dup.ignored.clear(); store.set("otome.notDupes", []); return renderDupes(); }
+  if (act === "ignore") { dup.ignored.add(dupKey(g)); store.set("otome.notDupes", [...dup.ignored]); return renderDupes(); }
+  const todo = act === "all" ? dup.groups.filter(x => !dup.ignored.has(dupKey(x))) : [g];
+  btn.disabled = true;
+  let done = 0;
+  try {
+    for (const x of todo) { btn.textContent = `Merging ${done + 1}/${todo.length}…`; await mergeGroup(x); done++; }
+    toast(done === 1 ? "Merged into one CD" : `Merged ${done} groups`);
+  } catch (err) { toast(`${err.message}${todo.length > 1 ? ` — ${done} of ${todo.length} merged` : ""}`, true); }
+  renderDupes();
+});
+
+// ------------------------------------------------------------ theme
+const FAVICON = $("link[rel=icon]").href;
+const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎃</text></svg>`);
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  $$(".theme-opt").forEach(b => b.classList.toggle("on", b.dataset.themeOpt === t));
+  $("link[rel=icon]").href = t === "halloween" ? PUMPKIN_ICON : FAVICON;
+}
+$$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
+applyTheme(store.get("otome.theme", ""));
+// ------------------------------------------------------------ views: Library / Player / Transcription
+const VIEWS = ["library", "player", "transcribe"];
+const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
+let view = null;
+function showView(name, opts = {}) {
+  if (!VIEWS.includes(name)) name = "library";
+  if (!$("#detailOv").hidden) closeDetail();
+  const was = view;
+  view = name;
+  $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
+  document.body.dataset.view = name;
+  $("#addBtn").hidden = name !== "library";
+  const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (was && was !== name && views[was] && views[was].hide) views[was].hide();
+  fitTop();
+  if (views[name]) views[name].show(opts);
+}
+// the full-height tabs size themselves to what's left under the header
+function fitTop() { document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px"); }
+window.addEventListener("resize", fitTop);
+$("#mainNav").addEventListener("click", e => { const b = e.target.closest("[data-nav]"); if (b) showView(b.dataset.nav); });
+function routeFromHash() {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
+}
+window.addEventListener("hashchange", () => {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  if (m && m[1] !== view) routeFromHash();
+});
+document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
+
+window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.view = store.get("otome.view", "grid");
 syncControls();
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); pollCrawl(); pollCatalogs(); pollWhisperPill(); });
-load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+applyLabels(store.get("otome.hideLabels", false));
+applyTokuten(store.get("otome.hideTokuten", false));
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
+load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+
+// shared with player.js
+window.otome = { $, $$, esc, api, store, toast, openDetail, NOTE_SVG, get current() { return current; } };
 })();

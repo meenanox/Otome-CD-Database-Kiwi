@@ -12,17 +12,20 @@ Mapping (as chosen):
     user status owned    → switched to "In my collection" when you import it
     have_audio           → ignored
     cover_path           → used only if that image file exists under the app folder
+    cd_type / cast_json  → type and voice actors checked against HIBIKIFORUM by build_db.py
+    hibiki_url           → HIBIKIFORUM link
+    status unclear       → a note in the description (owned / wanted needs checking)
 """
 import glob
 import json
 import os
 import re
 
+from tools.rejet_validate import parse_cv
 from .base import Source, SourceError
 from .team_e import kanji_order
 
-CV_RE = re.compile(r"CV[.:：．]\s*([^\s、,／/）)」』【】]+)")
-KIND_TYPE = {"tokuten": "Bonus CD", "main": "Situation CD", "original": "Situation CD",
+KIND_TYPE = {"tokuten": "Bonus CD", "music": "Music", "main": "Situation CD", "original": "Situation CD",
              "main_or_fandisc": "Situation CD", "cd": None}
 
 
@@ -50,12 +53,14 @@ def convert(snap, root):
         kind = cd.get("kind") or "cd"
         tags = []
         st = (status.get(cd["id"]) or {}).get("status")
+        if s.get("type_tag"):
+            tags.append(s["type_tag"])
         if st == "wanted":
             tags.append("Wanted")
         rec = {"source": "myimport", "source_id": cd["ext_id"], "title": title, "title_jp": title_jp,
-               "release_date": cd.get("release_date"), "label": s.get("publisher") or "Rejet",
+               "release_date": cd.get("release_date"), "label": s.get("publisher", "Rejet"),
                "series": series_name, "series_id": sid, "tags": tags,
-               "cd_type": KIND_TYPE.get(kind) or ("Situation CD" if re.search(r"シチュエーション|ドS|吸血CD|添い寝", title_jp or "")
+               "cd_type": cd.get("cd_type") or KIND_TYPE.get(kind) or ("Situation CD" if re.search(r"シチュエーション|ドS|吸血CD|添い寝", title_jp or "")
                                                else "Drama CD"),
                "voice_actors": [], "tracks": [], "bonuses": [], "links": []}
         if st == "owned":
@@ -65,23 +70,38 @@ def convert(snap, root):
             notes.append(f"Bonus disc for: {cd['tokuten_of']}")
         if cd.get("notes"):
             notes.append(cd["notes"])
-        if cd.get("date_quality") and cd["date_quality"] != "official":
+        if st == "unclear" and not any("status unclear" in n for n in notes):
+            notes.append("Owned / wanted status unclear in your list")
+        if cd.get("date_quality") == "spotify":
+            notes.append("Release date from Spotify")
+        elif cd.get("date_quality") and cd["date_quality"] != "official":
             notes.append(f"Release date is {cd['date_quality']}, not official")
         if notes:
             rec["synopsis"] = "\n".join(notes)
-        for name in CV_RE.findall(" ".join(filter(None, [title_jp, cd.get("title_en")]))):
-            if not any(v["name"] == name for v in rec["voice_actors"]):
+        try:
+            cast = json.loads(cd.get("cast_json") or "[]")
+        except ValueError:
+            cast = []
+        for v in cast if isinstance(cast, list) else []:
+            if isinstance(v, dict) and (v.get("name") or v.get("name_jp")):
+                rec["voice_actors"].append({"name": v.get("name") or v.get("name_jp"), "name_jp": v.get("name_jp"),
+                                            "character": v.get("character")})
+        if not rec["voice_actors"]:
+            for name in parse_cv(" ".join(filter(None, [title_jp, cd.get("title_en")]))):
                 rec["voice_actors"].append({"name": name, "name_jp": name, "character": None})
         seen_posts = set()
         for t in tracks.get(cd["id"], []):
             name = (t.get("title_jp") or t.get("title_en") or "").strip()
             if name:
-                rec["tracks"].append({"no": len(rec["tracks"]) + 1, "title": name, "duration": None})
+                sec = t.get("duration_s")
+                rec["tracks"].append({"no": len(rec["tracks"]) + 1, "title": name,
+                                      "duration": f"{sec // 60}:{sec % 60:02d}" if isinstance(sec, int) else None})
             post = _safe_link(t.get("post_url"))
             if post and post not in seen_posts and len(seen_posts) < 10:
                 seen_posts.add(post)
                 rec["links"].append({"label": "Fan translation", "url": post, "note": t.get("title_en")})
-        for u, label in ((cd.get("source_url"), "Source page"), (cd.get("link"), "Link")):
+        src_label = "Spotify" if cd.get("source") == "open.spotify.com" else "Source page"
+        for u, label in ((cd.get("source_url"), src_label), (cd.get("hibiki_url"), "HIBIKIFORUM"), (cd.get("link"), "Link")):
             if _safe_link(u) and not any(l["url"] == u for l in rec["links"]):
                 rec["links"].append({"label": label, "url": u, "note": None})
         cp = cd.get("cover_path")
@@ -127,17 +147,21 @@ class MyImportSource(Source):
         import catalogs
         import db
         files = snapshot_files()
-        path = catalogs.path_for(self.key)
         if files:
             newest = max(os.path.getmtime(f) for f in files)
-            if not os.path.exists(path) or os.path.getmtime(path) < newest:
+            if (catalogs.saved_at(self.key) or 0) < newest:
                 merged = {"series": {}, "records": {}}
                 for f in files:
                     with open(f, encoding="utf-8") as fh:
                         d = convert(json.load(fh), db.ROOT)
                     merged["series"].update(d["series"])
                     merged["records"].update(d["records"])
-                catalogs.Catalog(self.key, dict(convert({"cds": []}, db.ROOT), **merged)).save()
+                cat = catalogs.Catalog.open_for_build(self.key)     # adds to / updates the saved CDs
+                cat.series.update(merged["series"])
+                for rid, rec in merged["records"].items():
+                    cat.put(rid, rec, merge=False)
+                cat.data["complete"] = True
+                cat.save()
         cat = catalogs.Catalog.load(self.key)
         return cat if cat and cat.records else None
 
@@ -145,8 +169,8 @@ class MyImportSource(Source):
         if not snapshot_files():
             raise SourceError("No import snapshot found (expected data\\cds.json).")
         import catalogs
-        if os.path.exists(catalogs.path_for(self.key)):
-            os.remove(catalogs.path_for(self.key))
+        catalogs.conn().execute("UPDATE catalog_meta SET saved_at = 0 WHERE source = ?", (self.key,))  # re-read the snapshot
+        catalogs.conn().commit()
         c = self.catalog()
         cat.data = c.data if c else cat.data
         log("done", 1, 1, f"{len(cat.records)} CDs")

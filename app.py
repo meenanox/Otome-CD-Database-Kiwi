@@ -23,8 +23,17 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 import collection
+import cover_search
 import db
+import dupes
 import library
+import metadata
+import player
+import scanner
+import optional_tools as tools
+import translate
+import subtrans
+import vocab
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
 
@@ -39,26 +48,16 @@ class ApiError(Exception):
         self.status = status
 
 
-def translate_texts(texts, target="en"):
-    """Machine-translate a list of strings with Google's free endpoint."""
-    out = []
-    for t in texts:
-        if not t or not re.search(r"[぀-ヿ㐀-鿿]", t):
-            out.append(t)
-            continue
-        r = requests.get("https://translate.googleapis.com/translate_a/single",
-                         params={"client": "gtx", "sl": "ja", "tl": target, "dt": "t", "q": t},
-                         timeout=20)
-        r.raise_for_status()
-        out.append("".join(seg[0] for seg in r.json()[0] if seg and seg[0]))
-    return out
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "OtomeCD/1.0"
 
     def log_message(self, fmt, *args):
-        if "/api/jobs/" not in (args[0] if args else ""):
+        request = str(args[0]) if args else ""
+        status = str(args[1]) if len(args) > 1 else ""
+        # the page polls these every second while a job runs; the job prints its own progress
+        polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
+            or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
+        if not (polling and status.startswith(("2", "3"))):
             sys.stderr.write("  %s\n" % (fmt % args))
 
     # ------------------------------------------------------------ plumbing
@@ -86,41 +85,46 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_range(self, path):
-        """Stream a file with HTTP Range support, so the audio player can seek."""
-        size = os.path.getsize(path)
-        start, end = 0, size - 1
-        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+    def send_range(self, path, ctype):
+        """Stream a file, honouring Range requests so the player can seek without loading it whole."""
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return self.send_error(HTTPStatus.NOT_FOUND)
+        start, end, status = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
         if m and (m.group(1) or m.group(2)):
             if m.group(1):
-                start = int(m.group(1))
-                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                start, end = int(m.group(1)), int(m.group(2)) if m.group(2) else size - 1
             else:
-                start = max(size - int(m.group(2)), 0)
+                start = max(0, size - int(m.group(2)))
+            end = min(end, size - 1)
             if start > end:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{size}")
                 self.end_headers()
                 return
-        self.send_response(206 if m else 200)
-        self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+            status = 206
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
-        if m:
+        if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        left = end - start + 1
         try:
             with open(path, "rb") as f:
                 f.seek(start)
-                left = end - start + 1
                 while left > 0:
-                    chunk = f.read(min(left, 1 << 16))
+                    chunk = f.read(min(262144, left))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
-        except (ConnectionError, OSError):
-            pass        # the player moved on (seek / pause); not an error
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass        # the player seeked or skipped and dropped this request
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -142,7 +146,8 @@ class Handler(BaseHTTPRequestHandler):
             result = handler(path, q) if handler else None
             if result is None:
                 raise ApiError("Not found", 404)
-            self.send_json(result)
+            if result is not False:     # False: the handler already sent a file
+                self.send_json(result)
         except ApiError as e:
             self.send_json({"error": str(e)}, e.status)
         except SourceError as e:
@@ -177,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
             full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
             if not full or os.path.splitext(full)[1].lower() not in transcribe.AUDIO_EXTS:
                 return self.send_error(HTTPStatus.NOT_FOUND)
-            return self.send_range(full)
+            return self.send_range(full, mimetypes.guess_type(full)[0] or "application/octet-stream")
         if path.startswith("/static/"):
             rel = os.path.normpath(path[len("/static/"):])
             if rel.startswith(".."):
@@ -197,8 +202,63 @@ class Handler(BaseHTTPRequestHandler):
             return cd
         if path == "/api/stats":
             return db.stats()
+        if path == "/api/duplicates":
+            return {"groups": dupes.scan()}
+        m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
+        if m:
+            cd_id = int(m.group(1))
+            if m.group(3) is not None:
+                subs = player.subtitles(cd_id, m.group(2), m.group(3))
+                if subs is None:
+                    raise ApiError("No such subtitle file", 404)
+                return subs
+            if m.group(2) is not None:
+                t = player.track_path(cd_id, m.group(2))
+                if not t:
+                    raise ApiError("No such track", 404)
+                if q.get("convert") and not t["video"]:     # a format this browser can't play: FFmpeg copy
+                    try:
+                        conv, ctype = tools.converted(t["path"], os.path.join(db.DATA_DIR, "cache", "converted"))
+                    except RuntimeError as e:
+                        raise ApiError(str(e), 502)
+                    self.send_range(conv, ctype)
+                    return False
+                self.send_range(t["path"], player.mime(t["path"]))
+                return False
+            cd, tracks = player.files(cd_id)
+            if not cd:
+                raise ApiError("This CD has no folder on this PC — add it with Scan folder.", 404)
+            if not os.path.exists(cd["local_path"]):
+                raise ApiError(f"The folder isn't there any more: {cd['local_path']}", 404)
+            return {"tracks": player.public(tracks), "positions": player.positions(cd_id), "folder": cd["local_path"]}
+        if path == "/api/playback/recent":
+            return {"recent": player.recent()}
+        if path == "/api/tools":
+            return {"tools": tools.status()}
+        m = re.fullmatch(r"/api/scan/(\w+)/cover/(\d+)", path)
+        if m:
+            try:
+                f = scanner.cover_file(m.group(1), m.group(2))
+            except (KeyError, IndexError):
+                f = None
+            if not f:
+                raise ApiError("No cover", 404)
+            self.send_file(f)
+            return False
         if path == "/api/sources":
             return {"sources": [s.info() for s in SOURCES.values()]}
+        if path == "/api/translate/engines":
+            return {"web": [{"key": k, "name": v} for k, v in translate.WEB_ENGINES.items()],
+                    "presets": translate.LLM_PRESETS}
+        if path == "/api/glossary":
+            return {"glossary": vocab.get_global()}
+        if path == "/api/translate/detect":
+            return {"servers": translate.detect_servers()}
+        if path == "/api/translate/models":
+            try:
+                return {"models": translate.list_models(q.get("url"))}
+            except translate.TranslateError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/sources/check":
             ready = [s for s in SOURCES.values() if s.status == "ready"]
 
@@ -248,6 +308,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise SourceError(" ".join(errors))
             loose = library.make_preview(None, releases, kind="search") if releases else None
             return {"kind": "search", "series": series, "releases": loose, "errors": errors}
+        if path == "/api/cover-search":
+            try:
+                results, errors = cover_search.search(q.get("q"), int(q.get("page") or 1), q.get("source") or "all")
+                return {"results": results, "errors": errors}
+            except cover_search.CoverSearchError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/catalog":
             import catalogs
             out = []
@@ -259,20 +325,23 @@ class Handler(BaseHTTPRequestHandler):
             job = library.active_catalog_job() or next(
                 (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
             return {"catalogs": out, "job": job}
-        if path == "/api/crawl":
-            return {"job": library.active_crawl() or next(
-                (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "crawl"), None)}
         if path == "/api/whisper":
             return {"status": transcribe.status(), "settings": transcribe.get_settings(),
                     "job": transcribe.active_job()}
         if path == "/api/collection":
             return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
                     "metadata": collection.fetch_metadata_status()}
+        if path == "/api/transcribe/jobs":
+            return {"jobs": transcribe.jobs()}
+        if path == "/api/transcription/overview":
+            return {"cds": transcribe.overview(db.list_cds())}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
+                   "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
@@ -289,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1))
+            job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
+                   or vocab.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -316,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return library.make_preview(series, records)
         if path == "/api/catalog/build":
             key = data.get("source") or "all"
-            keys = ["hibiki", "rejet", "otomex", "pokedora"] if key == "all" else [key]
+            keys = ["hibiki", "stellaplayer", "rejet", "otomex"] if key == "all" else [key]
             srcs = [get_source(k) for k in keys]
             for src in srcs:
                 if "catalog" not in src.supports:
@@ -331,16 +401,6 @@ class Handler(BaseHTTPRequestHandler):
             if job:
                 job["cancel"] = True
             return {"ok": True}
-        if path == "/api/crawl":
-            src = get_source(data.get("source") or "otomex")
-            if "crawl" not in src.supports:
-                raise ApiError(f"{src.name} can't be crawled.")
-            return library.start_crawl(src)
-        if path == "/api/crawl/cancel":
-            job = library.active_crawl()
-            if job:
-                job["cancel"] = True
-            return {"ok": True}
         if path == "/api/import":
             try:
                 return library.start_import(data["preview_id"], data.get("keys"),
@@ -348,6 +408,72 @@ class Handler(BaseHTTPRequestHandler):
                                             owned=data.get("owned", False))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        if path == "/api/tools/install":
+            try:
+                tools.open_installer(data.get("key"))
+            except KeyError:
+                raise ApiError("Unknown tool.")
+            except (RuntimeError, OSError) as e:
+                raise ApiError(str(e))
+            return {"ok": True}
+        if path == "/api/playback":
+            try:
+                ok = player.save_position(int(data["cd_id"]), str(data["track"]), float(data.get("position") or 0),
+                                          float(data["duration"]) if data.get("duration") else None)
+            except (KeyError, TypeError, ValueError):
+                raise ApiError("cd_id, track and position are needed.")
+            return {"ok": ok}
+        if path == "/api/scan":
+            try:
+                return scanner.start_scan(data.get("path"))
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/scan/pick":
+            return {"path": scanner.pick_folder()}
+        if path == "/api/scan/cancel":
+            job = library.get_job(data.get("job_id") or "")
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        if path == "/api/metadata/search":
+            if not data.get("ids"):
+                raise ApiError("Select at least one CD.")
+            return metadata.start_search(data["ids"], online=bool(data.get("online", True)))
+        if path == "/api/metadata/cancel":
+            job = library.get_job(data.get("job_id") or "")
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        if path == "/api/metadata/apply":
+            try:
+                return metadata.start_apply(data.get("job_id"), data.get("choices") or [],
+                                            merge_same=bool(data.get("merge_same", True)))
+            except KeyError as e:
+                raise ApiError(str(e).strip("'"), 410)
+        if path in ("/api/scan/series", "/api/scan/search", "/api/scan/add"):
+            try:
+                if path == "/api/scan/series":
+                    return scanner.set_series(data["scan_id"], data["group"], data.get("series"))
+                if path == "/api/scan/search":
+                    return scanner.search_item(data["scan_id"], data["item"], data.get("q") or "")
+                return scanner.start_add(data["scan_id"], data.get("picks") or [], bool(data.get("set_format", True)))
+            except KeyError as e:
+                raise ApiError(str(e).strip("'"), 410)
+        m = re.fullmatch(r"/api/cds/(\d+)/open-folder", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            if not cd or not cd.get("local_path"):
+                raise ApiError("This CD has no folder on this PC.")
+            try:
+                scanner.open_folder(cd["local_path"])
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            return {"ok": True}
+        if path == "/api/duplicates/merge":
+            try:
+                return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))
+            except ValueError as e:
+                raise ApiError(str(e), 409)
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")
@@ -409,6 +535,45 @@ class Handler(BaseHTTPRequestHandler):
             if job:
                 job["cancel"] = True
             return {"ok": True}
+        m = re.fullmatch(r"/api/cds/(\d+)/subtranslate", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
+            try:
+                return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
+                                      data.get("learn") is not False)
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        if path == "/api/glossary":
+            return {"glossary": vocab.set_global(data.get("glossary"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/vocab/mine", path)
+        if m:
+            cd = self.cd(m.group(1))
+            opts = {k: data.get(k) for k in ("base_url", "model") if data.get(k)}
+            try:
+                return vocab.start(cd, opts)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/vocab/(\w+)/cancel", path)
+        if m:
+            job = vocab.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
+        m = re.fullmatch(r"/api/subtranslate/(\w+)/cancel", path)
+        if m:
+            job = subtrans.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/translate", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -418,13 +583,16 @@ class Handler(BaseHTTPRequestHandler):
                 return cd
             texts = [cd.get("title_jp") or ""] + [t.get("title") or "" for t in cd["tracks"]] \
                 + [cd.get("synopsis") or ""]
+            engine = data.get("engine") or "auto"
+            opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
             try:
-                tr = translate_texts(texts)
-            except requests.RequestException as e:
-                raise ApiError(f"Translation service unavailable: {e}", 502)
+                tr = translate.translate(texts, engine, **opts)
+            except translate.TranslateError as e:
+                raise ApiError(str(e), 502)
             n = len(cd["tracks"])
             db.update_cd(cd["id"], {"translations": {"title": tr[0], "tracks": tr[1:1 + n],
-                                                     "synopsis": tr[1 + n]}})
+                                                     "synopsis": tr[1 + n],
+                                                     "engine": translate.engine_name(engine, opts)}})
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/check", path)
         if m:
@@ -434,7 +602,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.preview_url(cd["source_url"])
         m = re.fullmatch(r"/api/cds/(\d+)/cover", path)
         if m:
-            name = save_data_url(data.get("cover_data"))
+            if data.get("cover_url"):     # picked from "Find cover online"
+                name = library.download_cover(data["cover_url"], f"picked-{m.group(1)}-{uuid.uuid4().hex[:8]}",
+                                              [u for u in [data.get("cover_alt")] if u], picked=True)
+                if not name:
+                    raise ApiError("That image couldn't be downloaded — try another one.", 502)
+            else:
+                name = save_data_url(data.get("cover_data"))
             db.update_cd(int(m.group(1)), {"cover_path": name})
             return db.get_cd(int(m.group(1)))
         return None
@@ -512,13 +686,6 @@ def main():
     url = f"http://{args.host}:{port}/"
     httpd = ThreadingHTTPServer((args.host, port), Handler)
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
-    # Load otomex's series list in the background so the first search is quick.
-    def _warm():
-        try:
-            SOURCES["otomex"].all_series()
-        except Exception as e:
-            print(f"  (otomex.net archive not reachable yet: {e})")
-    threading.Thread(target=_warm, daemon=True).start()
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

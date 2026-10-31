@@ -17,6 +17,8 @@ the keys below — so the rest of the app never cares where data came from.
 To add a new site: subclass Source, implement the methods it supports, and
 register an instance in importers/__init__.py.
 """
+import time
+
 import requests
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -41,6 +43,19 @@ class Source:
         self.http.headers.update({"User-Agent": USER_AGENT, "Accept-Language": "en,ja;q=0.8"})
 
     # --- helpers --------------------------------------------------------
+    stop_check = staticmethod(lambda: False)    # set by a background job; True = Stop was pressed
+
+    def sleep(self, seconds):
+        """time.sleep that ends early (KeyboardInterrupt) when the running job is stopped."""
+        end = time.time() + seconds
+        while True:
+            if self.stop_check():
+                raise KeyboardInterrupt
+            left = end - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.5))
+
     def get(self, url, **kw):
         kw.setdefault("timeout", 25)
         try:

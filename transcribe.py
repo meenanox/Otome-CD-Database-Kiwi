@@ -6,11 +6,12 @@ name, anywhere under the folder) can be transcribed. The result is written as
 ``<track>.srt`` next to the audio, or under data/transcripts/<cd id>/ if that
 folder can't be written to.
 
-Models: Whisper large-v2, large-v3 and kotoba-whisper v2.0 (a Japanese
+Models: Whisper large-v2, large-v3 and kotoba-whisper v2.2 (a Japanese
 distillation of large-v3, ~6x faster). None are installed by default: pick
 them in install-whisper.bat (``python transcribe.py``), which downloads them
-from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). The app only
-uses models that are already on disk.
+from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). kotoba v2.2 has
+no faster-whisper build, so the installer converts the official weights to
+CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
 import json
 import os
@@ -26,13 +27,16 @@ SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
 
 AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
 SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
+TRANSLATION_EXT = ".en.srt"     # English subtitles made by subtrans.py, kept beside the Japanese ones
 
 MODELS = {
     "large-v2": {"name": "Whisper large-v2", "repo": "large-v2", "size": "~3 GB",
                  "note": "Most reliable on whispered / breathy drama CD speech."},
     "large-v3": {"name": "Whisper large-v3", "repo": "large-v3", "size": "~3 GB",
                  "note": "Newer, but hallucinates more on quiet or breathy lines."},
-    "kotoba-v2": {"name": "kotoba-whisper v2.0", "repo": "kotoba-tech/kotoba-whisper-v2.0-faster", "size": "~1.5 GB",
+    "kotoba-v2": {"name": "kotoba-whisper v2.2", "repo": os.path.join(db.DATA_DIR, "models", "kotoba-whisper-v2.2-ct2"),
+                  "source": "kotoba-tech/kotoba-whisper-v2.2",   # transformers format; converted at install
+                  "size": "~1.5 GB",
                   "note": "Japanese-trained distillation of large-v3, about 6x faster.",
                   # what kotoba-tech recommends for this model in faster-whisper
                   "chunk_length": 15},
@@ -48,11 +52,37 @@ DEFAULTS = {
     "hotwords": True,                # bias towards the CD's title and character names
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
     "next_to_audio": True,           # write .srt beside the audio file
+    "concurrency": 1,                # tracks decoded at the same time (1-5); raise on a strong GPU / many cores
 }
+MAX_CONCURRENCY = 5
 
 _jobs = {}
 _queue_lock = threading.Lock()
-_gpu_lock = threading.Lock()         # one decode at a time; a GPU can't do two well
+
+
+class _Slots:
+    """Caps simultaneous decodes across all jobs. The cap is re-read from the settings on every
+    wake-up, so changing it takes effect for tracks still waiting, without a restart."""
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._busy = 0
+
+    def acquire(self, should_stop=lambda: False):
+        with self._cond:
+            while self._busy >= get_settings()["concurrency"]:
+                if should_stop():
+                    return False
+                self._cond.wait(1.0)
+            self._busy += 1
+            return True
+
+    def release(self):
+        with self._cond:
+            self._busy -= 1
+            self._cond.notify_all()
+
+
+_slots = _Slots()
 
 
 # ---------------------------------------------------------------- settings
@@ -66,6 +96,10 @@ def get_settings():
         pass
     if s["model"] not in MODELS:
         s["model"] = DEFAULTS["model"]
+    try:
+        s["concurrency"] = max(1, min(MAX_CONCURRENCY, int(s["concurrency"])))
+    except (TypeError, ValueError):
+        s["concurrency"] = DEFAULTS["concurrency"]
     return s
 
 
@@ -81,6 +115,8 @@ def save_settings(data):
             v = max(1, min(10, int(v)))
         elif k == "batch_size":
             v = max(0, min(32, int(v)))
+        elif k == "concurrency":
+            v = max(1, min(MAX_CONCURRENCY, int(v)))
         else:
             v = bool(v)
         s[k] = v
@@ -137,6 +173,8 @@ def status():
 
 
 def _is_downloaded(repo):
+    if os.path.isabs(repo):
+        return os.path.isfile(os.path.join(repo, "model.bin"))
     if "/" not in repo:
         repo = "Systran/faster-whisper-" + repo
     try:
@@ -152,8 +190,33 @@ def is_installed(key):
 
 def download(key):
     """Fetch a model into the Hugging Face cache (install-time only)."""
+    m = MODELS[key]
+    if "source" in m:
+        return _convert(m["source"], m["repo"])
     from faster_whisper.utils import download_model
-    return download_model(MODELS[key]["repo"])
+    return download_model(m["repo"])
+
+
+def _convert(source, out_dir):
+    """Download a transformers-format Whisper and convert it to CTranslate2."""
+    import subprocess
+    import sys
+    try:
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
+    except ImportError:
+        print("Installing the converter (transformers + torch, one-time)...", flush=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "transformers", "torch"], check=True)
+    os.makedirs(os.path.dirname(out_dir), exist_ok=True)
+    tmp = out_dir + ".partial"
+    subprocess.run([sys.executable, "-c", "from ctranslate2.converters.transformers import main; main()",
+                    "--model", source, "--output_dir", tmp, "--quantization", "float16",
+                    "--copy_files", "tokenizer.json", "preprocessor_config.json", "--force"], check=True)
+    if os.path.isdir(out_dir):
+        import shutil
+        shutil.rmtree(out_dir)
+    os.replace(tmp, out_dir)
+    return out_dir
 
 
 _model_lock = threading.Lock()
@@ -223,8 +286,15 @@ def scan(audio_dir, settings=None):
             transcript = os.path.relpath(stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
+        en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)
+        translation = None
+        if os.path.isfile(en_beside):
+            translation = os.path.relpath(en_beside, audio_dir)
+        elif os.path.isfile(en_stored):
+            translation = os.path.relpath(en_stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
         tracks.append({"path": rel, "name": os.path.basename(path), "folder": os.path.dirname(rel),
-                       "nosfx": _is_nosfx(rel), "transcript": transcript, "alt_mix": False})
+                       "nosfx": _is_nosfx(rel), "transcript": transcript, "translation": translation,
+                       "alt_mix": False})
     # When a track exists both with and without sound effects (in the file or
     # folder name), the copy we don't prefer is marked so "transcribe missing"
     # skips it.
@@ -239,12 +309,13 @@ def scan(audio_dir, settings=None):
     return tracks
 
 
-def _transcript_paths(audio_path, audio_dir):
-    """Where our .srt for this audio file lives: beside it, or in data/transcripts."""
+def _transcript_paths(audio_path, audio_dir, ext=".srt"):
+    """Where our .srt (or, with ext=TRANSLATION_EXT, the English .en.srt) for this audio file lives:
+    beside it, or in data/transcripts."""
     stem = os.path.splitext(os.path.basename(audio_path))[0]
     rel = os.path.relpath(os.path.dirname(audio_path), audio_dir)
-    return [os.path.join(os.path.dirname(audio_path), stem + ".srt"),
-            os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), rel, stem + ".srt")]
+    return [os.path.join(os.path.dirname(audio_path), stem + ext),
+            os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), rel, stem + ext)]
 
 
 def _dir_key(audio_dir):
@@ -318,6 +389,7 @@ def read_subtitles(path):
 def _hotwords(cd):
     parts = [cd.get("title_jp"), cd.get("series_jp")]
     parts += [va.get("character") for va in cd.get("voice_actors") or []]
+    parts += [line.replace("＝", "=").partition("=")[0] for line in (cd.get("glossary") or "").splitlines() if "=" in line]
     seen, out = set(), []
     for p in parts:
         p = (p or "").strip()
@@ -435,9 +507,34 @@ def get_job(job_id):
     return _jobs.get(job_id)
 
 
+def jobs(limit=12):
+    """Every queued/running job first, then the most recent finished ones."""
+    live = [j for j in _jobs.values() if j["state"] in ("queued", "running")]
+    done = [j for j in reversed(list(_jobs.values())) if j["state"] not in ("queued", "running")]
+    return live + done[:limit]
+
+
+def overview(cds):
+    """Per-CD track / transcript counts for every CD with a linked audio folder."""
+    out = {}
+    settings = get_settings()
+    for cd in cds:
+        if not cd.get("audio_dir"):
+            continue
+        try:
+            tracks = scan(cd["audio_dir"], settings)
+        except FileNotFoundError:
+            out[cd["id"]] = {"tracks": 0, "done": 0, "missing": 0, "error": "Folder not found"}
+            continue
+        wanted = [t for t in tracks if not t["alt_mix"]]
+        done = sum(1 for t in wanted if t["transcript"])
+        out[cd["id"]] = {"tracks": len(wanted), "done": done, "missing": len(wanted) - done, "error": None}
+    return out
+
+
 def start(cd, paths=None, overrides=None):
     """Transcribe the given tracks (relative paths), or every track without a
-    transcript. Jobs queue up and run one at a time."""
+    transcript. Up to `concurrency` tracks decode at once (default 1), across all jobs."""
     audio_dir = cd.get("audio_dir")
     settings = get_settings()
     settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})
@@ -463,34 +560,66 @@ def start(cd, paths=None, overrides=None):
         _jobs[job["id"]] = job
 
     def run():
-        with _gpu_lock:
-            if job["cancel"]:
-                job["state"] = "cancelled"
-                return
-            job["state"] = "running"
-            try:
-                job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
-                _get_model(settings["model"])
-                job["phase"] = None
-                for rel in todo:
+        job["state"] = "running"
+        pending = list(reversed(todo))          # workers pop from the end, so tracks start in order
+        active = {}                             # track -> progress, for the ones decoding right now
+        lock = threading.Lock()
+
+        def show():
+            first = next(iter(active), None)
+            job.update(track=first, track_progress=active.get(first, 0))
+
+        def worker():
+            while not job["cancel"]:
+                with lock:
+                    if not pending:
+                        return
+                    rel = pending.pop()
+                if not _slots.acquire(lambda: job["cancel"]):
+                    return
+                try:
                     if job["cancel"]:
-                        break
-                    job.update(track=rel, track_progress=0)
+                        return
+                    with lock:
+                        active[rel] = 0
+                        show()
+
+                    def progress(f, rel=rel):
+                        with lock:
+                            active[rel] = round(f, 3)
+                            show()
                     try:
                         res = transcribe_file(cd, os.path.join(audio_dir, rel), audio_dir, settings,
-                                              on_progress=lambda f: job.update(track_progress=round(f, 3)),
-                                              should_stop=lambda: job["cancel"])
-                        job["results"].append({"path": rel, "ok": True, **res})
+                                              on_progress=progress, should_stop=lambda: job["cancel"])
+                        result = {"path": rel, "ok": True, **res}
                     except InterruptedError:
-                        break
+                        return
                     except Exception as e:
-                        job["results"].append({"path": rel, "ok": False, "error": f"{type(e).__name__}: {e}"})
-                    job["done"] += 1
-                job["state"] = "cancelled" if job["cancel"] else "done"
-            except Exception as e:
-                job.update(state="error", error=f"{type(e).__name__}: {e}")
-            finally:
-                job.update(track=None, phase=None, finished=time.time())
+                        result = {"path": rel, "ok": False, "error": f"{type(e).__name__}: {e}"}
+                    with lock:
+                        job["results"].append(result)
+                        job["done"] += 1
+                finally:
+                    with lock:
+                        active.pop(rel, None)
+                        show()
+                    _slots.release()
+
+        try:
+            job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
+            _get_model(settings["model"])
+            job["phase"] = None
+            # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
+            threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as e:
+            job.update(state="error", error=f"{type(e).__name__}: {e}")
+        finally:
+            job.update(track=None, phase=None, finished=time.time())
 
     threading.Thread(target=run, daemon=True).start()
     return job

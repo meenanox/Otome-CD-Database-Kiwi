@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 230">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe6ea"/><stop offset=".5" stop-color="#f4a9bd"/><stop offset="1" stop-color="#c9b8f2"/></linearGradient></defs>
+<g stroke="#c04f6d" stroke-width="4"><ellipse cx="68" cy="52" rx="15" ry="38" transform="rotate(-12 68 52)" fill="#fbe6ea"/><ellipse cx="132" cy="52" rx="15" ry="38" transform="rotate(12 132 52)" fill="#fbe6ea"/></g>
+<ellipse cx="68" cy="54" rx="6" ry="24" transform="rotate(-12 68 54)" fill="#f4a9bd"/><ellipse cx="132" cy="54" rx="6" ry="24" transform="rotate(12 132 54)" fill="#f4a9bd"/>
+<circle cx="100" cy="135" r="72" fill="url(#g)" stroke="#c04f6d" stroke-width="5"/>
+<circle cx="100" cy="135" r="56" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3" stroke-dasharray="1 8" stroke-linecap="round"/>
+<circle cx="100" cy="102" r="9" fill="#fdfaf9" stroke="#c04f6d" stroke-width="3"/>
+<circle cx="78" cy="136" r="6" fill="#2f2228"/><circle cx="122" cy="136" r="6" fill="#2f2228"/>
+<circle cx="80" cy="134" r="2" fill="#fff"/><circle cx="124" cy="134" r="2" fill="#fff"/>
+<ellipse cx="62" cy="150" rx="10" ry="6" fill="#c04f6d" opacity=".4"/><ellipse cx="138" cy="150" rx="10" ry="6" fill="#c04f6d" opacity=".4"/>
+<path d="M91 148 Q100 158 109 148" fill="none" stroke="#2f2228" stroke-width="4" stroke-linecap="round"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(180 60) scale(.9)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(190 200) scale(.6)" fill="#9d6aa0"/>
+<text x="200" y="130" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="42" font-weight="800" fill="#c04f6d">乙女・マイCD</text>
+<text x="204" y="170" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="25" font-weight="700" fill="#6656b0" letter-spacing="2">乙女・MyCD</text>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 305">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe6ea"/><stop offset=".5" stop-color="#f4a9bd"/><stop offset="1" stop-color="#c9b8f2"/></linearGradient></defs>
+<circle cx="245" cy="115" r="68" fill="url(#g)" stroke="#c04f6d" stroke-width="4"/>
+<circle cx="245" cy="115" r="14" fill="#fdfaf9" stroke="#c04f6d" stroke-width="3"/>
+<g transform="rotate(-6 150 120)">
+<rect x="60" y="45" width="170" height="150" rx="16" fill="#fbe6ea" stroke="#c04f6d" stroke-width="4"/>
+<rect x="60" y="45" width="16" height="150" rx="8" fill="#c04f6d"/>
+<rect x="86" y="59" width="132" height="122" rx="8" fill="#fdfaf9" stroke="#eadfc6" stroke-width="2"/>
+<path d="M0 60 C-90 0 -60 -70 0 -35 C60 -70 90 0 0 60Z" transform="translate(152 112) scale(.5)" fill="#c04f6d"/>
+<text x="152" y="168" text-anchor="middle" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="18" font-weight="800" fill="#6656b0">My CD</text>
+<ellipse cx="52" cy="44" rx="20" ry="10" transform="rotate(-25 52 44)" fill="#9d6aa0"/>
+<ellipse cx="90" cy="44" rx="20" ry="10" transform="rotate(25 90 44)" fill="#9d6aa0"/>
+<path d="M71 52 L58 82 L70 76 L74 88 L78 56Z" fill="#b04466"/>
+<circle cx="71" cy="49" r="7" fill="#b04466"/>
+</g>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(330 40)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(345 190) scale(.6)" fill="#9d6aa0"/>
+<text x="210" y="254" text-anchor="middle" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="40" font-weight="800" fill="#c04f6d">乙女・マイCD</text>
+<text x="210" y="290" text-anchor="middle" font-family="'Zen Maru Gothic','Hiragino Maru Gothic ProN','Yu Gothic UI',Meiryo,sans-serif" font-size="23" font-weight="700" fill="#6656b0" letter-spacing="2">乙女・MyCD</text>
+</svg>

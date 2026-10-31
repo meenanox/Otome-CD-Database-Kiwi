@@ -933,3 +933,5 @@ body.mini-pip { margin: 0; background: var(--card); }
 .m-diff .dup-conf fieldset { min-width: 0; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .m-diff .dup-cover { width: 90px; height: 90px; }
 .m-diff-all { display: flex; justify-content: flex-end; gap: 4px; }
+
+.pl-skip { font-size: 12px; font-weight: 600; }

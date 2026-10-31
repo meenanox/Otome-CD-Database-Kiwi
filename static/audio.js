@@ -83,7 +83,9 @@ function buildPlayer() {
       <footer class="pl-bar">
         <div class="pl-ctl">
           <button id="plPrev" title="Previous track (P)" aria-label="Previous track">⏮</button>
+          <button id="plBack" class="pl-skip" title="Back 10 seconds" aria-label="Back 10 seconds">−10</button>
           <button id="plPlay" class="big" title="Play / pause (Space)" aria-label="Play">▶</button>
+          <button id="plFwd" class="pl-skip" title="Forward 10 seconds" aria-label="Forward 10 seconds">+10</button>
           <button id="plNext" title="Next track (N)" aria-label="Next track">⏭</button>
         </div>
         <span class="pl-time" id="plCur">0:00</span>
@@ -104,6 +106,8 @@ function buildPlayer() {
   q("#plPlay").addEventListener("click", togglePlay);
   q("#plPrev").addEventListener("click", () => stepTrack(-1));
   q("#plNext").addEventListener("click", () => stepTrack(1));
+  q("#plBack").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 10); syncLine(true); });
+  q("#plFwd").addEventListener("click", () => { audio.currentTime += 10; syncLine(true); });
   q("#plSeek").addEventListener("input", e => {
     P.seeking = true;
     const d = audio.duration;

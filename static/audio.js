@@ -798,6 +798,76 @@ views.player.show = async function (opts = {}) {
   if (P.path === opts.track) { if (audio.paused) audio.play().catch(() => {}); } else playTrack(opts.track);
 };
 
+// ---- floating mini player: follows you to Library / Transcription while a track is loaded
+const mini = document.createElement("div");
+mini.className = "mini"; mini.hidden = true;
+mini.innerHTML = `<div class="mini-cover"></div>
+  <button class="mini-info" title="Back to the Player"><b class="mini-t"></b><small class="mini-s"></small></button>
+  <button class="mini-b" data-m="prev" title="Previous track">⏮</button>
+  <button class="mini-b mini-play" data-m="play" title="Play / pause">▶</button>
+  <button class="mini-b" data-m="next" title="Next track">⏭</button>
+  <button class="mini-b" data-m="pop" title="Pop out above other windows" hidden>⧉</button>
+  <button class="mini-b" data-m="x" title="Close">✕</button>
+  <input class="mini-seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+  <p class="mini-line"></p>`;
+document.body.appendChild(mini);
+const M = { dismissed: false, pip: null, line: "", seeking: false };
+const mq = s => mini.querySelector(s);
+function updateMini() {
+  const t = currentTrack(), cd = cdById(P.cdId);
+  const show = !!(P.path && t && view() !== "player" && !M.dismissed);
+  mini.hidden = !show && !M.pip;
+  if (!t || !cd) return;
+  mq(".mini-t").textContent = t.name;
+  mq(".mini-s").textContent = cd.title || "";
+  const src = coverSrc(cd), cv = mq(".mini-cover");
+  if (cv.dataset.src !== (src || "")) { cv.dataset.src = src || ""; cv.innerHTML = src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG; }
+  mq(".mini-play").textContent = audio.paused ? "▶" : "❚❚";
+  const line = P.idx >= 0 && P.lines[P.idx] ? P.lines[P.idx].text : "";
+  if (line !== M.line) { M.line = line; mq(".mini-line").textContent = line; }
+  const d = audio.duration;
+  if (!M.seeking && isFinite(d) && d > 0) mq(".mini-seek").value = Math.round(audio.currentTime / d * 1000);
+}
+mq(".mini-seek").addEventListener("pointerdown", () => { M.seeking = true; });
+mq(".mini-seek").addEventListener("change", () => { M.seeking = false; });
+mq(".mini-seek").addEventListener("input", e => {
+  if (isFinite(audio.duration)) audio.currentTime = e.target.value / 1000 * audio.duration;
+});
+mini.addEventListener("click", async e => {
+  if (e.target.closest(".mini-info, .mini-cover")) { if (M.pip) M.pip.close(); showView("player"); return; }
+  const b = e.target.closest("[data-m]");
+  if (!b) return;
+  if (b.dataset.m === "play") togglePlay();
+  else if (b.dataset.m === "prev") stepTrack(-1);
+  else if (b.dataset.m === "next") stepTrack(1);
+  else if (b.dataset.m === "x") { audio.pause(); M.dismissed = true; }
+  else if (b.dataset.m === "pop") {
+    if (M.pip) { M.pip.close(); return; }
+    try {
+      const w = M.pip = await documentPictureInPicture.requestWindow({ width: 420, height: 150 });
+      for (const sheet of document.styleSheets) {
+        if (!sheet.href) continue;
+        const l = w.document.createElement("link");
+        l.rel = "stylesheet"; l.href = sheet.href; w.document.head.appendChild(l);
+      }
+      w.document.documentElement.dataset.theme = document.documentElement.dataset.theme || "";
+      w.document.body.className = "mini-pip";
+      w.document.body.appendChild(mini);
+      mini.classList.add("in-pip");
+      w.addEventListener("pagehide", () => {
+        M.pip = null; mini.classList.remove("in-pip"); document.body.appendChild(mini); updateMini();
+      });
+    } catch (err) { M.pip = null; toast("Couldn't open the pop-out player.", true); }
+  }
+  updateMini();
+});
+if ("documentPictureInPicture" in window) mq('[data-m="pop"]').hidden = false;
+for (const ev of ["play", "pause", "loadedmetadata", "timeupdate", "emptied"]) audio.addEventListener(ev, () => {
+  if (ev === "play") M.dismissed = false;
+  updateMini();
+});
+new MutationObserver(updateMini).observe(document.body, { attributes: true, attributeFilter: ["data-view"] });
+
 // pick up a job that was already running when the page loaded
 loadWhisper().then(pollJobs);
 })();

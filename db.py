@@ -188,10 +188,37 @@ def stats():
         return {"total": r[0], "owned": r[1]}
 
 
+def _dlsite_codes(record):
+    from importers.dlsite import find_codes
+    parts = [record.get("catalog_no"), record.get("source_url"), *[l.get("url") for l in record.get("links") or []]]
+    if record.get("source") == "dlsite":
+        parts.append(record.get("source_id"))
+    return find_codes(" ".join(p for p in parts if p))
+
+
+def find_by_product_code(record, con=None):
+    """A CD that has the same DLsite product code (RJ…) as the record, in its
+    catalogue number, source id or any of its links. The code is the same on
+    every DLsite storefront, so it identifies the work however it was imported."""
+    codes = _dlsite_codes(record)
+    if not codes:
+        return None
+    from importers.dlsite import find_codes
+    con = con or db()
+    for code in codes:
+        for row in con.execute("SELECT id, catalog_no, source_id, source_url, links FROM cds "
+                               "WHERE catalog_no LIKE ? OR source_id LIKE ? OR source_url LIKE ? OR links LIKE ?",
+                               (f"%{code}%",) * 4):
+            if code in find_codes(" ".join(str(x) for x in row[1:] if x)):    # RJ123456 ≠ RJ1234567
+                return row[0]
+    return None
+
+
 def find_existing(record):
     """Find the library CD matching an imported record.
 
-    Order: same source+id, then catalogue number, then Japanese/romaji title.
+    Order: same source+id, then DLsite product code, then catalogue number,
+    then Japanese/romaji title.
     """
     con = db()
     if record.get("source") and record.get("source_id"):
@@ -199,6 +226,9 @@ def find_existing(record):
                           (record["source"], str(record["source_id"]))).fetchone()
         if row:
             return row[0]
+    by_code = find_by_product_code(record, con)
+    if by_code:
+        return by_code
     cat = norm_catalog(record.get("catalog_no"))
     if cat:
         for row in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL"):

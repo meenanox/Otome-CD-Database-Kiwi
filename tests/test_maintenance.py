@@ -110,6 +110,22 @@ def test_orphan_transcripts():
     assert os.path.exists(os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(audio)))
 
 
+def test_orphan_archives():
+    import archives, zipfile
+    archives.ARCHIVES_DIR = d + "/arch"
+    z = os.path.join(d, "kept.zip")
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("01.mp3", b"x")
+    archives.extract(z)
+    cd("Zipped", [], audio_dir=z)
+    os.makedirs(os.path.join(archives.ARCHIVES_DIR, "stale-123"))
+    r = mt.orphan_archives(True)
+    assert [f["key"] for f in r["folders"]] == ["stale-123"]
+    mt.orphan_archives(False)
+    assert not os.path.exists(os.path.join(archives.ARCHIVES_DIR, "stale-123"))
+    assert os.path.isdir(archives.effective(z))
+
+
 def test_backup_roundtrip():
     snap = mt.export_library()
     n = len(snap["cds"])
@@ -149,5 +165,5 @@ def test_ignored_codes():
 
 if __name__ == "__main__":
     test_cv_groups_merge_and_sticky(); test_pin_and_backfill(); test_covers_and_integrity()
-    test_titles_and_mojibake(); test_orphan_transcripts(); test_backup_roundtrip(); test_ignored_codes()
+    test_titles_and_mojibake(); test_orphan_transcripts(); test_orphan_archives(); test_backup_roundtrip(); test_ignored_codes()
     print("ok")

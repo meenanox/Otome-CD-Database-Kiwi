@@ -13,6 +13,7 @@ from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). kotoba v2.2 has
 no faster-whisper build, so the installer converts the official weights to
 CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
+import archives
 import json
 import os
 import re
@@ -261,6 +262,7 @@ def _is_nosfx(path):
 def scan(audio_dir, settings=None):
     """Audio files under audio_dir and whether each already has a transcript."""
     settings = settings or get_settings()
+    audio_dir = archives.folder(audio_dir)
     if not audio_dir or not os.path.isdir(audio_dir):
         raise FileNotFoundError(f"Folder not found: {audio_dir}")
     audio, subs = [], {}
@@ -325,6 +327,7 @@ def _dir_key(audio_dir):
 
 def resolve(audio_dir, rel):
     """A path inside audio_dir (or our transcript store for it) — never outside."""
+    audio_dir = archives.effective(audio_dir)
     base = os.path.abspath(audio_dir)
     for root in (base, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir))):
         full = os.path.abspath(os.path.join(root, rel))
@@ -535,7 +538,7 @@ def overview(cds):
 def start(cd, paths=None, overrides=None):
     """Transcribe the given tracks (relative paths), or every track without a
     transcript. Up to `concurrency` tracks decode at once (default 1), across all jobs."""
-    audio_dir = cd.get("audio_dir")
+    audio_dir = archives.folder(cd.get("audio_dir"), unpack=True)
     settings = get_settings()
     settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})
     if settings["model"] not in MODELS:

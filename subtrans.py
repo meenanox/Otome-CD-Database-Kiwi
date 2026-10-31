@@ -6,6 +6,7 @@ The Player tab shows it next to the Japanese lines, or instead of them.
 Timing is never touched: every English cue keeps the start/end of the Japanese cue it came from.
 Jobs queue up and run one at a time, like transcription.
 """
+import archives
 import os
 import re
 import threading
@@ -107,7 +108,7 @@ def start(cd, engine, opts, paths=None, force=False, learn=True):
         translate.clean_base(opts.get("base_url"))
         if not opts.get("model"):
             raise ValueError("Pick a model for the local LLM first.")
-    audio_dir = cd["audio_dir"]
+    audio_dir = archives.folder(cd["audio_dir"], unpack=True)
     tracks = {t["path"]: t for t in transcribe.scan(audio_dir) if t["transcript"] and not t["alt_mix"]}
     if paths is not None:
         tracks = {p: t for p, t in tracks.items() if p in set(paths)}

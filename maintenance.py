@@ -3,6 +3,7 @@ transcript cleanup, title/mojibake repair, CV-name dedupe and JSON backup.
 
 Every destructive action takes dry_run (default True) and returns a preview.
 """
+import archives
 import hashlib
 import json
 import os
@@ -42,7 +43,7 @@ def _key_dirs():
 
 def _orphan_transcript_dirs():
     with db._lock:
-        keys = {transcribe._dir_key(r[0]) for r in db.db().execute(
+        keys = {transcribe._dir_key(archives.effective(r[0])) for r in db.db().execute(
             "SELECT audio_dir FROM cds WHERE audio_dir IS NOT NULL AND audio_dir != ''")}
     return [n for n in _key_dirs() if n not in keys]
 
@@ -78,6 +79,7 @@ def integrity():
         "orphan_voice_actors": orphan_va,
         "orphan_tags": orphan_tag,
         "orphan_transcripts": len(_orphan_transcript_dirs()),
+        "orphan_archives": orphan_archives()["count"],
         "cv_groups": len(suggest_groups()),
         "mojibake": len(scan_mojibake()["items"]),
         "ignored": len(db.list_ignored()),
@@ -134,6 +136,31 @@ def orphan_transcripts(dry_run=True):
         for o in out:
             shutil.rmtree(os.path.join(transcribe.TRANSCRIPTS_DIR, o["key"]), ignore_errors=True)
     return {"dry_run": dry_run, "folders": out, "count": len(out)}
+
+
+def _dir_size(p):
+    return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(p) for f in fs)
+
+
+def orphan_archives(dry_run=True):
+    """Unpacked copies in data/archives that no CD's audio points at any more (archive moved,
+    replaced or unlinked). Deleting one only frees space; the archive itself is untouched."""
+    with db._lock:
+        used = {os.path.normcase(os.path.abspath(archives.effective(p))) for r in db.db().execute(
+            "SELECT audio_dir, local_path FROM cds") for p in r if p}
+    try:
+        names = [n for n in os.listdir(archives.ARCHIVES_DIR) if os.path.isdir(os.path.join(archives.ARCHIVES_DIR, n))]
+    except OSError:
+        names = []
+    out = []
+    for n in names:
+        p = os.path.join(archives.ARCHIVES_DIR, n)
+        if os.path.normcase(os.path.abspath(p)) not in used:
+            out.append({"key": n, "mb": round(_dir_size(p) / 1048576, 1)})
+    if not dry_run:
+        for o in out:
+            shutil.rmtree(os.path.join(archives.ARCHIVES_DIR, o["key"]), ignore_errors=True)
+    return {"dry_run": dry_run, "folders": out, "count": len(out), "mb": round(sum(o["mb"] for o in out), 1)}
 
 
 # ------------------------------------------------------ titles and mojibake

@@ -472,18 +472,29 @@ async function loadOverview() {
   document.dispatchEvent(new CustomEvent("otome:overview"));
   if (current) renderAudioBox();
 }
-async function linkFolder(cdId, dir) {
-  const cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir } });
+const ARCHIVE_RE = /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i;
+async function linkFolder(cdId, dir, password) {
+  if (dir && ARCHIVE_RE.test(dir) && !password) toast("Unpacking the archive… this can take a minute for big files.");
+  let cd;
+  try {
+    cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir, password }, timeout: 1800000 });
+  } catch (err) {
+    if (/password/i.test(err.message) && !password) {
+      const pw = prompt("This archive is password-protected. Password:");
+      if (pw) return linkFolder(cdId, dir, pw);
+    }
+    throw err;
+  }
   patchLocal(cd);
   if (current && current.id === cd.id) { current = cd; renderDetail(); }
   loadOverview();
   return cd;
 }
-async function pickAndLink(cd, btn) {
+async function pickAndLink(cd, btn, archive = false) {
   const label = btn && btn.textContent;
   if (btn) { btn.disabled = true; btn.textContent = "Choose in the window that opened…"; }
   try {
-    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir }, timeout: 600000 });
+    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir, archive }, timeout: 600000 });
     if (r.path) return await linkFolder(cd.id, r.path);
   } catch (err) { toast(err.message, true); }
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
@@ -493,17 +504,17 @@ function renderAudioBox() {
   const box = $("#audioBox");
   if (!box || !current) return;
   const folder = current.audio_dir, ov = state.overview[current.id];
-  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\Drama CDs\Honey jam 04">
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder or archive path, e.g. D:\Drama CDs\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
   if (!folder) {
-    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder with this CD's audio files to play and transcribe them.</p>
-      <button class="btn" data-aact="pick">Choose folder…</button>${pasteForm}`;
+    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder (or a .zip / .7z / .rar archive) with this CD's audio files to play and transcribe them.</p>
+      <button class="btn" data-aact="pick">Choose folder…</button> <button class="btn" data-aact="pickzip">Choose archive…</button>${pasteForm}`;
     return;
   }
   const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
     `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
-  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-      <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">${ARCHIVE_RE.test(folder) ? "🗜" : "📁"} ${esc(folder)}</span>
+      <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn" data-aact="pickzip">Choose archive…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
     <p class="hint">${sum}</p>
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
       <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
@@ -515,6 +526,7 @@ $("#detail").addEventListener("click", async e => {
   switch (b.dataset.aact) {
     case "open": return void api(`/api/cds/${current.id}/open-audio-folder`, { method: "POST", body: {} }).catch(err => toast(err.message, true));
     case "pick": return void pickAndLink(current, b);
+    case "pickzip": return void pickAndLink(current, b, true);
     case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
     case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
     case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
@@ -2037,6 +2049,12 @@ const MACTIONS = {
     fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} ${plural(r.count, "garbled field")}.` : "No garbled text found.",
       ...r.items.slice(0, 40).map(i => `${i.title} · ${i.field}: ${i.before.slice(0, 60)} → ${i.after.slice(0, 60)}`)],
   },
+  archives: {
+    run: d => d ? api("/api/maintenance/orphan-archives") : api("/api/maintenance/orphan-archives", { method: "POST", body: { dry_run: false } }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Found" : "Deleted"} ${plural(r.count, "unpacked archive")} no CD uses (${r.mb} MB). The archive files themselves are not touched.` : "No unused unpacked archives.",
+      ...r.folders.map(f => `${f.key} — ${f.mb} MB`)],
+  },
   orphans: {
     run: d => d ? api("/api/maintenance/orphan-transcripts") : api("/api/maintenance/orphan-transcripts", { method: "POST", body: { dry_run: false } }),
     has: r => r.dry_run && r.count > 0,
@@ -2071,11 +2089,13 @@ async function renderHealth() {
       <div>Audio folders not found: ${n(d.missing_audio_dirs.count)}</div>
       <div>Unused voice actors / tags: ${n(d.orphan_voice_actors + d.orphan_tags)}</div>
       <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
+      <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
+      <div>CDs kept out (deleted): ${n(d.ignored, false)}</div>
       <div>Possible duplicate CV names: ${n(d.cv_groups)}</div>
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}</div>
+      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}

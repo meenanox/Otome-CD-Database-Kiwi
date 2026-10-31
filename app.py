@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import archives
 import bulkmeta
 import collection
 import cover_search
@@ -208,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.scan_mojibake()
         if path == "/api/maintenance/orphan-transcripts":
             return maintenance.orphan_transcripts()
+        if path == "/api/maintenance/orphan-archives":
+            return maintenance.orphan_archives()
         if path == "/api/maintenance/export":
             return maintenance.export_library()
         if path == "/api/seiyuu/suggestions":
@@ -362,6 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
+                    archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
                     out["tracks"] = transcribe.scan(cd["audio_dir"])
                 except FileNotFoundError as e:
                     out["error"] = str(e)
@@ -527,7 +531,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/pick-folder":
-            return {"path": pick_folder(data.get("initial"), data.get("title"))}
+            return {"path": pick_folder(data.get("initial"), data.get("title"), bool(data.get("archive")))}
         if path == "/api/collection/directory":
             try:
                 return {"settings": collection.set_directories(data.get("directories", data.get("directory")))}
@@ -554,8 +558,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             cd = self.cd(m.group(1))
             folder = (data.get("audio_dir") or "").strip().strip('"') or None
-            if folder and not os.path.isdir(folder):
-                raise ApiError(f"Folder not found: {folder}")
+            if folder and archives.is_archive(folder):
+                try:
+                    archives.extract(folder, data.get("password"))
+                except archives.ArchiveError as e:
+                    raise ApiError(str(e))
+            elif folder and not os.path.isdir(folder):
+                raise ApiError(f"Folder or archive not found: {folder}")
             db.update_cd(cd["id"], {"audio_dir": os.path.abspath(folder) if folder else None})
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/transcribe", path)
@@ -683,6 +692,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.scan_mojibake(apply=True)
             if path == "/api/maintenance/orphan-transcripts":
                 return maintenance.orphan_transcripts(dry)
+            if path == "/api/maintenance/orphan-archives":
+                return maintenance.orphan_archives(dry)
             if path == "/api/maintenance/import":
                 return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
             if path == "/api/seiyuu/merge":
@@ -726,8 +737,8 @@ def save_data_url(data_url):
     return name
 
 
-def pick_folder(initial=None, title=None):
-    """Open a folder chooser on this PC (the app runs locally)."""
+def pick_folder(initial=None, title=None, archive=False):
+    """Open a folder (or, with archive=True, an archive file) chooser on this PC (the app runs locally)."""
     try:
         import tkinter
         from tkinter import filedialog
@@ -737,7 +748,13 @@ def pick_folder(initial=None, title=None):
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        path = filedialog.askdirectory(initialdir=initial or None, title=title or "Choose the CD's audio folder")
+        if archive:
+            exts = " ".join("*" + e for e in sorted(archives.ARCHIVE_EXTS))
+            start = initial if initial and os.path.isdir(initial) else os.path.dirname(initial or "")
+            path = filedialog.askopenfilename(initialdir=start or None, title=title or "Choose the CD's archive",
+                                              filetypes=[("Archives", exts), ("All files", "*.*")])
+        else:
+            path = filedialog.askdirectory(initialdir=initial or None, title=title or "Choose the CD's audio folder")
     finally:
         root.destroy()
     return os.path.normpath(path) if path else None

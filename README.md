@@ -428,6 +428,17 @@ already in your library from another site, an import only **fills in missing
 details** (shown as "Adds details") and adds the other site's page as a link —
 titles, voice actor spellings and other existing data are kept.
 
+## Archives instead of folders
+
+A CD's audio can be a `.zip`, `.7z` or `.rar` (also `.cbz/.cb7/.cbr/.tar/.gz`)
+instead of a folder: **Choose archive…** in the CD's drawer, paste the archive's
+path, or let Main Collection / Scan folder to add link an archive it found. The
+archive is unpacked once into `datarchives\` the first time you open, play or
+transcribe that CD (your file is never changed), then works like a folder.
+Password-protected archives ask for the password. `.zip` needs nothing extra;
+`.7z` / `.rar` need 7-Zip or WinRAR: run `bats\install\install-archive-tools.bat`.
+Maintenance > Health lists unpacked copies no CD uses any more, to free space.
+
 ## Shop and database sources
 
 BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,

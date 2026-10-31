@@ -1507,7 +1507,8 @@ $("#list").addEventListener("keydown", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#delOv").hidden) closeDel();
+  if (!$("#activityPanel").hidden) closeActivity();
+  else if (!$("#delOv").hidden) closeDel();
   else if (!$("#metaOv").hidden) closeMeta();
   else if (!$("#coverOv").hidden) closeCoverFind();
   else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
@@ -2014,6 +2015,96 @@ window.addEventListener("hashchange", () => {
 });
 document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
 
+// ------------------------------------------------------------ activity panel
+// Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
+// since the panel was last opened (or what's running right now).
+const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
+  metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖" };
+const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
+const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
+function actAgo(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 50) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function actDay(t) {
+  const d = new Date(t * 1000), today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function actRow(e, live) {
+  const pct = e.total ? Math.round(100 * e.done / e.total) : 0;
+  const time = live ? (e.total ? `${e.done}/${e.total}` : "") : actAgo(e.finished);
+  return `<div class="act-row k-${esc(e.kind)}${live ? " running" : ""}${e.cd_id ? " link" : ""}"${e.cd_id ? ` data-act-cd="${e.cd_id}" role="button" tabindex="0"` : ""}>
+    <span class="act-ico" aria-hidden="true">${ACT_ICON[e.kind] || "•"}</span>
+    <span class="act-title">${esc(e.title)}</span><span class="act-time">${esc(time)}</span>
+    ${e.detail ? `<span class="act-detail">${esc(e.detail)}</span>` : ""}
+    ${live ? `<span class="act-bar${e.total ? "" : " indet"}"><i style="width:${pct}%"></i></span>` : ""}
+    ${ACT_STATE[e.state] ? `<span class="act-state ${esc(e.state)}">${ACT_STATE[e.state]}</span>` : ""}
+  </div>`;
+}
+function renderActivity() {
+  const { running, log } = act.data;
+  const open = !$("#activityPanel").hidden;
+  if (open && log.length) { act.seen = Math.max(act.seen, log[0].finished); store.set("otome.activitySeen", act.seen); }
+  const fresh = log.filter(e => e.finished > act.seen).length;
+  const badge = running.length || fresh;
+  $("#activityBadge").hidden = !badge;
+  $("#activityBadge").textContent = badge;
+  $("#activityBtn").classList.toggle("busy", running.length > 0);
+  $("#activityBtn").title = running.length ? `${running.length} running` : fresh ? `${fresh} new` : "What the app has done";
+  $("#activityLive").hidden = !running.length;
+  $("#activityLive").textContent = `${running.length} running`;
+  $("#activityClear").hidden = !log.length;
+  if (!open) return;
+  if (!running.length && !log.length) {
+    $("#activityBody").innerHTML = `<div class="act-empty"><b>Nothing yet.</b>Imports, folder scans, metadata fetches, transcriptions and translations show up here once they finish.</div>`;
+    return;
+  }
+  let html = running.length ? `<div class="act-day">Running now</div>` + running.map(e => actRow(e, true)).join("") : "";
+  let day = "";
+  for (const e of log) {
+    const d = actDay(e.finished);
+    if (d !== day) { day = d; html += `<div class="act-day">${esc(d)}</div>`; }
+    html += actRow(e, false);
+  }
+  $("#activityBody").innerHTML = html;
+}
+async function pollActivity() {
+  clearTimeout(act.timer);
+  try { act.data = await api("/api/activity"); renderActivity(); } catch { /* the app may be restarting */ }
+  // quick while something runs or the panel is open, otherwise just enough to keep the badge honest
+  act.timer = setTimeout(pollActivity, act.data.running.length || !$("#activityPanel").hidden ? 2000 : 10000);
+}
+function openActivity() {
+  $("#activityPanel").hidden = $("#activityScrim").hidden = false;
+  $("#activityBtn").classList.add("on");
+  $("#activityBtn").setAttribute("aria-expanded", "true");
+  renderActivity();
+  pollActivity();
+  $("#activityClose").focus();
+}
+function closeActivity() {
+  $("#activityPanel").hidden = $("#activityScrim").hidden = true;
+  $("#activityBtn").classList.remove("on");
+  $("#activityBtn").setAttribute("aria-expanded", "false");
+}
+$("#activityBtn").addEventListener("click", () => $("#activityPanel").hidden ? openActivity() : closeActivity());
+$("#activityScrim").addEventListener("click", closeActivity);
+$("#activityClose").addEventListener("click", closeActivity);
+$("#activityClear").addEventListener("click", async () => {
+  try { await api("/api/activity/clear", { method: "POST", body: {} }); pollActivity(); } catch (e) { toast(e.message, true); }
+});
+$("#activityBody").addEventListener("click", e => {
+  const r = e.target.closest("[data-act-cd]");
+  if (r) { closeActivity(); openDetail(+r.dataset.actCd); }
+});
+$("#activityBody").addEventListener("keydown", e => {
+  const r = e.key === "Enter" && e.target.closest("[data-act-cd]");
+  if (r) { closeActivity(); openDetail(+r.dataset.actCd); }
+});
+
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
   openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr };
 
@@ -2026,6 +2117,7 @@ syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
+pollActivity();
 load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // shared with player.js

@@ -428,6 +428,20 @@ already in your library from another site, an import only **fills in missing
 details** (shown as "Adds details") and adds the other site's page as a link —
 titles, voice actor spellings and other existing data are kept.
 
+## Shop and database sources
+
+BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
+CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
+ported from dramacd-browser; wrapped in `importers\shop_sources.py`). Paste a
+product link into **From a link**, or search them in **+ Add CD** and **Search
+for metadata**. A search reads the full product page for the first 4 hits. Shop
+bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
+English titles and romaji CV names for DLsite RJ codes.
+
+FANZA and CAnDY BIBInBA take item links only. Some shops (Melonbooks, FANZA,
+and at times Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside
+Japan or from scripts; those show an error for that site and the rest still work.
+
 ## Adding another source
 
 Subclass `Source` in `importers/base.py`, implement `search`, `series_releases`

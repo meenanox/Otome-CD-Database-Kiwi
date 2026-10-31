@@ -199,7 +199,7 @@ transcribes Japanese speech into Japanese subtitles with
   - *Skip silence (VAD filter)* — removes pauses, breathing and music first;
     fewer made-up lines and less timestamp drift.
   - *Word-level timestamps* — aligns each word so lines start and end on the
-    speech; word timings are saved as `.words.json` in `data	ranscripts`.
+    speech; word timings are saved as `.words.json` in `data\transcripts`.
   - *Condition on previous text* — uses earlier lines as context; smoother,
     but errors snowball on long tracks. Off by default.
   - *Beam size* (1–10, default 5) — lower it if output repeats itself.
@@ -210,7 +210,7 @@ transcribes Japanese speech into Japanese subtitles with
     effects (`SEなし`, `no SE`, `no SFX` in the file or folder name), only
     the preferred copy is transcribed.
   - *Save .srt next to the audio* — otherwise (or if the folder is read-only)
-    transcripts go to `data	ranscripts`.
+    transcripts go to `data\transcripts`.
 - Click ▶ to play a track; its transcript scrolls along and clicking a line
   jumps there. Only one transcription runs at a time; others wait their turn,
   and a badge in the header shows progress.
@@ -477,7 +477,7 @@ for every source automatically.
 In the Player, open **🌐 English subs**, choose **Local LLM** and press
 **Summarize**: the model reads each transcribed track and writes a short English
 summary (what happens, who is in it, the mood, nicknames and terms) as
-`track.summary.json` next to the audio (or under `data	ranscripts\`). Each track
+`track.summary.json` next to the audio (or under `data\transcripts\`). Each track
 also sees the two before it, so the story carries over. The summary shows above
 the subtitles for the track you're on, and a **Summary** pill marks summarised
 tracks. Subtitle translation done afterwards passes the summary to the model, so

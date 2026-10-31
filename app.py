@@ -479,6 +479,16 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             return {"ok": True}
+        m = re.fullmatch(r"/api/cds/(\d+)/open-audio-folder", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            if not cd or not cd.get("audio_dir"):
+                raise ApiError("This CD has no linked audio folder.")
+            try:
+                scanner.open_folder(cd["audio_dir"])
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            return {"ok": True}
         if path == "/api/duplicates/merge":
             try:
                 return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))

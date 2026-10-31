@@ -503,7 +503,7 @@ function renderAudioBox() {
   const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
     `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
   box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-      <span class="a-btns"><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+      <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
     <p class="hint">${sum}</p>
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
       <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
@@ -513,6 +513,7 @@ $("#detail").addEventListener("click", async e => {
   if (!b || !current) return;
   e.preventDefault();
   switch (b.dataset.aact) {
+    case "open": return void api(`/api/cds/${current.id}/open-audio-folder`, { method: "POST", body: {} }).catch(err => toast(err.message, true));
     case "pick": return void pickAndLink(current, b);
     case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
     case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }

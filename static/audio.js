@@ -952,7 +952,7 @@ function renderTxWork() {
       <div class="tx-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</div>
       <div class="tx-title"><h2>${esc(cd.title)}</h2>${altTitle(cd) ? `<p class="jp">${esc(altTitle(cd))}</p>` : ""}
         ${folder ? `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-          <span class="a-btns"><button class="btn" data-act="pick">Change folder…</button><button class="btn ghost" data-act="unlink">Unlink</button></span></div>` :
+          <span class="a-btns"><button class="btn" data-act="open">Open containing folder</button><button class="btn" data-act="pick">Change folder…</button><button class="btn ghost" data-act="unlink">Unlink</button></span></div>` :
           `<p class="hint" style="margin:6px 0 10px">Link the folder with this CD's audio files. Subtitles are written there.</p>
            <button class="btn primary" data-act="pick">Choose folder…</button>`}
         ${folder ? "" : `<form class="a-paste" data-paste><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04"><button class="btn ghost">Link</button></form>`}
@@ -1007,6 +1007,7 @@ async function onWorkClick(e) {
   if (!b) return;
   const cd = cdById(T.cdId);
   switch (b.dataset.act) {
+    case "open": try { await api(`/api/cds/${cd.id}/open-audio-folder`, { method: "POST", body: {} }); } catch (err) { toast(err.message, true); } return;
     case "pick": { const r = await pickAndLink(cd, b); if (r) { await loadTxData(); renderTxList(); } return; }
     case "unlink":
       if (!confirm("Unlink this folder? No audio files or transcripts are deleted.")) return;

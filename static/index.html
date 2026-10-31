@@ -183,7 +183,9 @@
   <b id="selCount"></b>
   <span class="muted">click or shift+click to add more</span>
   <button class="link-btn" data-sel="all">Select all shown</button>
+  <button class="link-btn" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, import-file rows and CDs made from a scanned folder">Select unmatched</button>
   <button class="link-btn" data-sel="clear">Clear</button>
+  <button class="btn" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
   <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
   <button class="btn primary del" data-sel="delete">🗑️ Delete</button>
 </div>
@@ -209,6 +211,17 @@
       <p class="hint bulk-hint">Only the fields you change are saved. A field that already matches on every CD shows its value; “Mixed” fields are left alone unless you type in them.</p>
       <form id="bulkForm" class="mform"></form>
     </div>
+  </section>
+</div>
+
+<!-- search for metadata -->
+<div class="overlay" id="metaOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="metaTitle">
+    <header class="mhead">
+      <h2 id="metaTitle">Search for metadata</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody" id="metaOut"></div>
   </section>
 </div>
 

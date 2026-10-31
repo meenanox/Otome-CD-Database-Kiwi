@@ -1529,7 +1529,8 @@ function metaRowHTML(r) {
   const cands = r.candidates || [], i = meta.choice[r.cd_id] || 0, c = cands[i];
   const ours = `<div class="m-ours">${r.cover_path ? `<img src="/covers/${encodeURIComponent(r.cover_path)}" alt="">` : `<div class="noimg"></div>`}
     <div><div class="t">${esc(r.title)}</div>${r.title_jp && r.title_jp !== r.title ? `<div class="m">${esc(r.title_jp)}</div>` : ""}</div></div>`;
-  if (!c) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">${r.error ? `<span class="err-inline">${esc(r.error)}</span>` : "No match found"}</div></div>`;
+  const find = `<button class="link-btn m-find" data-mfind="${r.cd_id}" ${meta.applying ? "disabled" : ""}>🔎 Search myself</button>`;
+  if (!c) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">${r.error ? `<span class="err-inline">${esc(r.error)}</span>` : r.manual ? `Nothing found for “${esc(r.manual)}”` : "No match found"} ${find}</div></div>`;
   const nothing = !c.changes.length && !(c.conflicts || []).length, rep = replacing(r);
   const badge = c.sure ? `<span class="score sure">Match</span>` : `<span class="score maybe">Possible match</span>`;
   return `<div class="mrow${nothing ? " dim" : ""}">
@@ -1544,6 +1545,7 @@ function metaRowHTML(r) {
         <div class="m">${badge} <span class="muted">${esc((c.why || []).join(", "))}</span></div>
         <div class="m-fill">${nothing ? "Nothing new — this CD already has these details." : c.changes.length ? `Fills in: ${c.changes.map(esc).join(" · ")}` : "Nothing empty to fill."}</div>
         ${rep.length ? `<div class="m-fill m-rep">Replaces: ${rep.map(f => esc((c.conflicts.find(d => d.field === f) || {}).label || f)).join(" · ")}</div>` : ""}
+        <div class="m">${find}${r.manual ? ` <span class="muted">searched for “${esc(r.manual)}”</span>` : ""}</div>
         ${cands.length > 1 ? `<select data-malt="${r.cd_id}" ${meta.applying ? "disabled" : ""} aria-label="Other matches">${cands.map((x, n) =>
           `<option value="${n}" ${n === i ? "selected" : ""}>${esc(x.title)} — ${esc(x.source_name)}${x.why && x.why.length ? ` (${esc(x.why.join(", "))})` : ""}</option>`).join("")}</select>` : ""}
       </div>
@@ -1590,6 +1592,8 @@ $("#metaOv").addEventListener("click", async e => {
     if (all.dataset.mall === "theirs") meta.ticked.add(id); else if (!fillable(r)) meta.ticked.delete(id);
     return renderMeta();
   }
+  const find = e.target.closest("button[data-mfind]");
+  if (find && !find.disabled) return findMeta(+find.dataset.mfind, find);
   const b = e.target.closest("button[data-mact]");
   if (!b || b.disabled) return;
   if (b.dataset.mact === "start") return startMeta();
@@ -1616,6 +1620,26 @@ $("#metaOv").addEventListener("change", e => {
   } else return;
   renderMeta();
 });
+// typed search for one CD when the automatic match found nothing or the wrong thing
+async function findMeta(id, btn) {
+  const r = meta.job.results.find(x => x.cd_id === id);
+  const q = prompt("Search the catalogs and online sources for (title, series or catalogue no.):", r.manual || r.title_jp || r.title);
+  if (!q || !q.trim()) return;
+  const label = btn.textContent;
+  btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`;
+  try {
+    const res = await api("/api/metadata/find", { method: "POST", timeout: 60000,
+      body: { job_id: meta.job.id, cd_id: id, q: q.trim(), online: meta.online } });
+    if (res.errors?.length) toast(`Some sources didn't answer: ${res.errors.join(" ")}`, true);
+    meta.job.results = meta.job.results.map(x => x.cd_id === id ? res.row : x);
+    meta.choice[id] = 0;
+    for (const k of Object.keys(meta.fields)) if (k.startsWith(`${id}:`)) delete meta.fields[k];
+    meta.ticked.delete(id);       // chosen by hand: the user ticks it after checking
+    if (!res.row.candidates.length) toast("Nothing found — try fewer words or the Japanese title.", true);
+    else toast(`${res.row.candidates.length} found — check the match, then tick it.`);
+  } catch (err) { toast(err.message, true); }
+  finally { btn.disabled = false; btn.textContent = label; renderMeta(); }
+}
 async function applyMeta() {
   const choices = [...meta.ticked].map(id => ({ cd_id: id, index: meta.choice[id] || 0,
     fields: meta.fields[`${id}:${meta.choice[id] || 0}`] || {} }));

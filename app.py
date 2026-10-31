@@ -439,6 +439,14 @@ class Handler(BaseHTTPRequestHandler):
             if not data.get("ids"):
                 raise ApiError("Select at least one CD.")
             return metadata.start_search(data["ids"], online=bool(data.get("online", True)))
+        if path == "/api/metadata/find":
+            try:
+                return metadata.search_manual(data.get("job_id"), data.get("cd_id"), data.get("q"),
+                                              online=bool(data.get("online", True)))
+            except KeyError as e:
+                raise ApiError(str(e).strip("'"), 410)
+            except ValueError as e:
+                raise ApiError(str(e))
         if path == "/api/metadata/cancel":
             job = library.get_job(data.get("job_id") or "")
             if job:

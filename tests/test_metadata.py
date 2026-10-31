@@ -57,4 +57,31 @@ changes = metadata.apply_record(CD, OTHER, {"catalog_no": "theirs"})
 after = db.get_cd(CD)
 assert after["catalog_no"] == "XXXX-1" and after["title"] == cd["title"], "only the picked field is replaced"
 assert changes == ["Catalogue no. → found version"], changes
+# typed search: searches for the typed words (not the CD's own title), replaces that CD's row, never pre-ticks "sure"
+import library, scanner
+mi = metadata.manual_info(db.get_cd(CD), "REC-693 Charming")
+assert mi["title"] == "REC-693 Charming" and mi["catalog_nos"] == ["REC-693"] and mi["tags"]["album"] is None, mi
+seen = []
+class StubPool:
+    def search_candidates(self, info, limit=12):
+        seen.append(info["title"])
+        return [scanner.catalog_candidate(dict(REC, source="skitdolce", source_id="NEW_1", source_url="https://x/1"))]
+metadata._pools["j1"], metadata._records["j1"] = StubPool(), {}
+library._jobs["j1"] = {"id": "j1", "results": [{"cd_id": CD, "title": "t", "candidates": []}], "started": 0}
+res = metadata.search_manual("j1", CD, "  REC-693 Charming ", online=False)
+assert seen == ["REC-693 Charming"], seen
+assert res["row"]["manual"] == "REC-693 Charming" and res["row"]["candidates"], res
+assert not res["row"]["candidates"][0]["sure"]
+assert library._jobs["j1"]["results"] == [res["row"]] and len(metadata._records["j1"][CD]) == len(res["row"]["candidates"])
+for bad in ("", "   "):
+    try:
+        metadata.search_manual("j1", CD, bad)
+        raise SystemExit("empty query accepted")
+    except ValueError:
+        pass
+try:
+    metadata.search_manual("gone", CD, "x")
+    raise SystemExit("expired job accepted")
+except KeyError:
+    pass
 print("ok")

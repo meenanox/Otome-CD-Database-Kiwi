@@ -32,6 +32,7 @@ MAX_CANDIDATES = 6
 PICKABLE = tuple(f for f in dupes.LABELS if f not in ("title_en",))
 
 _records = {}       # job id -> {cd_id: [full candidate records]}; kept out of the polled job
+_pools = {}         # job id -> the loaded catalogs, reused by typed searches
 
 
 def _empty(v):
@@ -101,6 +102,61 @@ def candidates_for(cd, pool, online, notes):
     ranked, conf = scanner.match(info, keep, series_name, in_series=bool(series_name))
     ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
     return ranked, conf if ranked else None
+
+
+def manual_info(cd, query):
+    """info_for(cd), but searching for what the user typed instead of what the CD says about itself."""
+    info = info_for(cd)
+    catnos = scanner.CATNO.findall(unicodedata.normalize("NFKC", query).upper())
+    return dict(info, title=query, catalog_nos=catnos, variants=[], name=f"{query} {info['name']}",
+                tags=dict(info["tags"], album=None, catalog_no=None))
+
+
+def search_manual(job_id, cd_id, query, online=True):
+    """Candidates for one CD from a typed search, for when the automatic match found nothing
+    or the wrong thing. Replaces that CD's row in the search job."""
+    store = _records.get(job_id)
+    job = library._jobs.get(job_id)
+    if store is None or job is None:
+        raise KeyError("Those search results expired — search again.")
+    query = (query or "").strip()
+    if not query:
+        raise ValueError("Type a title, series or catalogue no. to search for.")
+    cd = db.get_cd(int(cd_id))
+    if not cd:
+        raise KeyError("That CD was deleted.")
+    pool = _pools.get(job_id) or _pools.setdefault(job_id, scanner.Pool())
+    info = manual_info(cd, query)
+    cands = [c for c in pool.search_candidates(info, limit=30) if c["kind"] == "catalog"]
+    notes = {}
+    if online:
+        found, errs = scanner.online_candidates(scanner.online_sources(pool), query)
+        cands += found
+        for e in errs:
+            notes[e.split(":")[0]] = e
+    links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]} - {None}
+    keep = []
+    for c in cands:
+        rec = c.get("record")
+        if not rec or (rec.get("source"), str(rec.get("source_id"))) == (cd.get("source"), str(cd.get("source_id"))):
+            continue
+        if rec.get("source_url") in links:
+            continue
+        c["existing_id"] = db.find_existing(rec)
+        if c["existing_id"] not in (None, cd["id"]):
+            continue
+        keep.append(c)
+    ranked, _ = scanner.match(info, keep, None, in_series=False)
+    ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
+    store[cd["id"]] = [c["record"] for _, _, c in ranked]
+    # the user picked these by hand: show them as possible matches, never pre-ticked as "sure"
+    row = {"cd_id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "cover_path": cd.get("cover_path"),
+           "confidence": "maybe" if ranked else None, "manual": query,
+           "candidates": [_summary(cd, pts, why, c, False) for pts, why, c in ranked]}
+    job["results"] = [row if r["cd_id"] == cd["id"] else r for r in job["results"]]
+    if not any(r["cd_id"] == cd["id"] for r in job["results"]):
+        job["results"].append(row)
+    return {"row": row, "errors": list(notes.values())}
 
 
 def conflicts(cd, rec):
@@ -190,11 +246,12 @@ def start_search(cd_ids, online=True):
     library._jobs[job["id"]] = job
     for old in [k for k in _records if time.time() - library._jobs.get(k, {}).get("started", 0) > 6 * 3600]:
         _records.pop(old, None)
+        _pools.pop(old, None)
     store = _records[job["id"]] = {}
 
     def run():
         try:
-            pool = scanner.Pool()
+            pool = _pools[job["id"]] = scanner.Pool()
             job["sources"] = [s.name for s, _, _ in pool.sources] + \
                 ([s.name for s in scanner.online_sources(pool)] if online else [])
             job["phase"] = None

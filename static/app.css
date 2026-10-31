@@ -931,6 +931,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .mrow.dim .m-fill { color: var(--muted); }
 .m-cand select { height: 34px; font-size: 13px; margin-top: 8px; max-width: 100%; min-width: 0; width: 100%; padding: 0 32px 0 10px; }
 .m-none { color: var(--muted); font-size: 14px; align-self: center; }
+.m-find { font-size: 13px; }
+.m-none .m-find { margin-left: 8px; }
+.mrow.dim .m-find { opacity: 1; }
 .err-inline { color: #a33; }
 .score { font-size: 12px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
 .score.sure { background: var(--green-soft); color: var(--green); }

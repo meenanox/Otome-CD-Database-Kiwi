@@ -858,7 +858,7 @@ def _copy_cover(path, stem):
 
 
 def _owned_patch(cd, it, set_format):
-    patch = {"owned": True, "local_path": it["path"]}
+    patch = {"owned": True, "local_path": it["path"], "audio_dir": it["path"]}
     fmt = it["info"].get("format")
     if set_format and fmt and fmt not in (cd.get("formats") or []):
         patch["formats"] = (cd.get("formats") or []) + [fmt]
@@ -902,6 +902,7 @@ def start_add(scan_id, picks, set_format=True):
                     rec = created_record(scan, it)
                     rec["owned"] = True
                     rec["local_path"] = it["path"]
+                    rec["audio_dir"] = it["path"]
                     if set_format and it["info"].get("format"):
                         rec["formats"] = [it["info"]["format"]]
                     rec["cover_path"] = _copy_cover(it["info"].get("cover_file"), f"scan-{uuid.uuid4().hex[:10]}")

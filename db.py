@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS cds (
     notes           TEXT DEFAULT '',
     translations    TEXT DEFAULT '{}',
     local_path      TEXT,                   -- folder (or file) on this PC, from Scan folder to add
+    audio_dir       TEXT,                   -- folder with this CD's audio files
     source          TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
@@ -104,7 +105,7 @@ SOURCE_FIELDS = (
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
-USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations")
+USER_FIELDS = ("owned", "formats", "rating", "notes", "title_en", "translations", "audio_dir")
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()
@@ -137,6 +138,11 @@ def db():
                     _con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
             _con.executescript(SCHEMA)
             _repair_va_names(_con)
+            cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
+            if "audio_dir" not in cols:      # libraries made before transcription
+                _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
+            # folders linked by Scan folder to add also feed the Player / Transcription tabs
+            _con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
             _con.commit()
         return _con
 

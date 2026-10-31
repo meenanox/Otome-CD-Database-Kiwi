@@ -73,12 +73,14 @@ async function load() {
   renderHead();
   renderFacets();
   renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 function patchLocal(cd) {
   const i = state.cds.findIndex(c => c.id === cd.id);
   if (i >= 0) state.cds[i] = cd; else state.cds.push(cd);
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   renderHead(); renderFacets(); renderList();
+  document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 
 // ------------------------------------------------------------ header / facets
@@ -157,7 +159,8 @@ function cardHTML(cd) {
   const src = coverSrc(cd);
   return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
-      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}</div>
+      ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
+      ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
       ${altTitle(cd) ? `<div class="card-jp">${esc(altTitle(cd))}</div>` : ""}
@@ -176,7 +179,7 @@ function tableHTML(list) {
     <td class="va">${esc(vaNames(cd))}</td>
     <td>${esc(cd.label || "")}</td><td>${esc(cd.series || "")}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
-    <td>${cd.owned ? "✓" : ""}</td></tr>`).join("")}</tbody></table>`;
+    <td>${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 function renderList() {
   const list = sorted(state.cds.filter(matches));
@@ -293,15 +296,15 @@ function renderDetail() {
     </dl>
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
       `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
-    ${cd.local_path ? `<div class="sec">Play from your folder</div><div class="pl-files" data-cd="${cd.id}"><p class="hint">Reading the folder…</p></div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
       `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li>${esc(i)}</li>`).join("")}</ul>`).join("")}</div>` : ""}
     ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
+    <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
   </section>`;
-  if (cd.local_path && window.otomePlayer) window.otomePlayer.fill(cd);
+  renderAudioBox();
 }
 
 // ------------------------------------------------------------ translate options
@@ -383,6 +386,89 @@ async function runTr() {
   } catch (e) { toast(e.message, true); }
   finally { trUi.busy = false; if (current && current.id === id) renderDetail(); }
 }
+
+// ------------------------------------------------------------ audio folder (drawer)
+// Playing and transcribing live in the Player / Transcription tabs (audio.js).
+// The drawer only links a CD to its audio folder and jumps to those tabs.
+state.overview = {};     // cd id -> { tracks, done, missing, error }
+async function loadOverview() {
+  try { state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds; }
+  catch { /* folders on a drive that's offline; the tabs report it themselves */ }
+  document.dispatchEvent(new CustomEvent("otome:overview"));
+  if (current) renderAudioBox();
+}
+async function linkFolder(cdId, dir) {
+  const cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir } });
+  patchLocal(cd);
+  if (current && current.id === cd.id) { current = cd; renderDetail(); }
+  loadOverview();
+  return cd;
+}
+async function pickAndLink(cd, btn) {
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Choose in the window that opened…"; }
+  try {
+    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir }, timeout: 600000 });
+    if (r.path) return await linkFolder(cd.id, r.path);
+  } catch (err) { toast(err.message, true); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+  return null;
+}
+function renderAudioBox() {
+  const box = $("#audioBox");
+  if (!box || !current) return;
+  const folder = current.audio_dir, ov = state.overview[current.id];
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\Drama CDs\Honey jam 04">
+      <button class="btn ghost">Link</button></form>`;
+  if (!folder) {
+    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder with this CD's audio files to play and transcribe them.</p>
+      <button class="btn" data-aact="pick">Choose folder…</button>${pasteForm}`;
+    return;
+  }
+  const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
+    `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
+  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
+      <span class="a-btns"><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+    <p class="hint">${sum}</p>
+    <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
+      <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
+}
+$("#detail").addEventListener("click", async e => {
+  const b = e.target.closest("[data-aact]");
+  if (!b || !current) return;
+  e.preventDefault();
+  switch (b.dataset.aact) {
+    case "pick": return void pickAndLink(current, b);
+    case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
+    case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
+    case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
+  }
+});
+$("#detail").addEventListener("submit", e => {
+  const f = e.target.closest("[data-aact-form=paste]");
+  if (!f) return;
+  e.preventDefault();
+  const dir = f.dir.value.trim();
+  if (dir) linkFolder(current.id, dir).catch(err => toast(err.message, true));
+});
+
+// header badge while any CD is being transcribed
+let whisperPillTimer = null;
+async function pollWhisperPill() {
+  clearTimeout(whisperPillTimer);
+  try {
+    const { job } = await api("/api/whisper", { timeout: 60000 });
+    const pill = $("#whisperPill");
+    const live = job && (job.state === "running" || job.state === "queued");
+    pill.hidden = !live;
+    if (live) {
+      pill.textContent = `Transcribing ${job.done}/${job.total}`;
+      pill.title = job.title; pill.dataset.cd = job.cd_id;
+      whisperPillTimer = setTimeout(pollWhisperPill, 4000);
+    }
+  } catch { /* app not reachable; the next action retries */ }
+}
+$("#whisperPill").addEventListener("click", e => showView("transcribe", { cd: +e.currentTarget.dataset.cd }));
 
 async function savePatch(patch) {
   try {
@@ -1206,6 +1292,8 @@ $("#resetBtn").addEventListener("click", resetFilters);
 $("#addBtn").addEventListener("click", () => openAdd("series"));
 $("#reloadBtn").addEventListener("click", () => load().then(() => toast("Library reloaded")).catch(e => toast(e.message, true)));
 $("#list").addEventListener("click", e => {
+  const pl = e.target.closest("[data-play]");
+  if (pl) return showView("player", { cd: +pl.dataset.play });
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
@@ -1481,6 +1569,41 @@ function applyTheme(t) {
 }
 $$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
+// ------------------------------------------------------------ views: Library / Player / Transcription
+const VIEWS = ["library", "player", "transcribe"];
+const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
+let view = null;
+function showView(name, opts = {}) {
+  if (!VIEWS.includes(name)) name = "library";
+  if (!$("#detailOv").hidden) closeDetail();
+  const was = view;
+  view = name;
+  $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
+  document.body.dataset.view = name;
+  $("#addBtn").hidden = name !== "library";
+  const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (was && was !== name && views[was] && views[was].hide) views[was].hide();
+  fitTop();
+  if (views[name]) views[name].show(opts);
+}
+// the full-height tabs size themselves to what's left under the header
+function fitTop() { document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px"); }
+window.addEventListener("resize", fitTop);
+$("#mainNav").addEventListener("click", e => { const b = e.target.closest("[data-nav]"); if (b) showView(b.dataset.nav); });
+function routeFromHash() {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
+}
+window.addEventListener("hashchange", () => {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  if (m && m[1] !== view) routeFromHash();
+});
+document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
+
+window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
@@ -1488,8 +1611,8 @@ state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); });
-load().catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
+load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // shared with player.js
 window.otome = { $, $$, esc, api, store, toast, openDetail, NOTE_SVG, get current() { return current; } };

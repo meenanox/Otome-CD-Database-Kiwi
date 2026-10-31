@@ -1,0 +1,8 @@
+# Optional: Whisper transcription (install-whisper.bat installs these).
+# faster-whisper 1.2.x runs on CTranslate2 4.x, which needs the CUDA 12
+# cuBLAS / cuDNN DLLs. The nvidia-*-cu12 wheels ship them, so no separate
+# CUDA install is needed. Without an NVIDIA GPU it falls back to the CPU.
+faster-whisper==1.2.1
+ctranslate2==4.7.1
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.23.1.3

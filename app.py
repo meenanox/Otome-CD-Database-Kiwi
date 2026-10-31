@@ -30,6 +30,7 @@ import player
 import scanner
 import optional_tools as tools
 import translate
+import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -170,6 +171,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/covers/"):
             name = os.path.basename(path)
             return self.send_file(os.path.join(db.COVERS_DIR, name), cache=True)
+        m = re.fullmatch(r"/media/(\d+)", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
+            if not full or os.path.splitext(full)[1].lower() not in transcribe.AUDIO_EXTS:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            return self.send_range(full, mimetypes.guess_type(full)[0] or "application/octet-stream")
         if path.startswith("/static/"):
             rel = os.path.normpath(path[len("/static/"):])
             if rel.startswith(".."):
@@ -310,13 +319,45 @@ class Handler(BaseHTTPRequestHandler):
             job = library.active_catalog_job() or next(
                 (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
             return {"catalogs": out, "job": job}
+        if path == "/api/whisper":
+            return {"status": transcribe.status(), "settings": transcribe.get_settings(),
+                    "job": transcribe.active_job()}
+        if path == "/api/transcribe/jobs":
+            return {"jobs": transcribe.jobs()}
+        if path == "/api/transcription/overview":
+            return {"cds": transcribe.overview(db.list_cds())}
+        m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
+        if m:
+            cd = self.cd(m.group(1))
+            out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
+                   "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "busy": transcribe.active_job()}
+            if cd.get("audio_dir"):
+                try:
+                    out["tracks"] = transcribe.scan(cd["audio_dir"])
+                except FileNotFoundError as e:
+                    out["error"] = str(e)
+            return out
+        m = re.fullmatch(r"/api/cds/(\d+)/transcript", path)
+        if m:
+            cd = self.cd(m.group(1))
+            full = cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
+            if not full:
+                raise ApiError("Transcript not found", 404)
+            return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = library.get_job(m.group(1))
+            job = library.get_job(m.group(1)) or transcribe.get_job(m.group(1))
             if not job:
                 raise ApiError("No such job", 404)
             return job
         return None
+
+    def cd(self, cd_id):
+        cd = db.get_cd(int(cd_id))
+        if not cd:
+            raise ApiError("No such CD", 404)
+        return cd
 
     def preview_url(self, url):
         src = source_for_url(url)
@@ -416,6 +457,40 @@ class Handler(BaseHTTPRequestHandler):
             elif rec.get("cover_url"):
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8])
             return db.get_cd(db.insert_cd(rec))
+        if path == "/api/whisper/settings":
+            try:
+                return {"settings": transcribe.save_settings(data)}
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
+        if path == "/api/pick-folder":
+            return {"path": pick_folder(data.get("initial"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
+        if m:
+            cd = self.cd(m.group(1))
+            folder = (data.get("audio_dir") or "").strip().strip('"') or None
+            if folder and not os.path.isdir(folder):
+                raise ApiError(f"Folder not found: {folder}")
+            db.update_cd(cd["id"], {"audio_dir": os.path.abspath(folder) if folder else None})
+            return db.get_cd(cd["id"])
+        m = re.fullmatch(r"/api/cds/(\d+)/transcribe", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            try:
+                return transcribe.start(cd, data.get("paths"), data.get("settings"))
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except ValueError as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/transcribe/(\w+)/cancel", path)
+        if m:
+            job = transcribe.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/translate", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -487,6 +562,23 @@ def save_data_url(data_url):
     with open(os.path.join(db.COVERS_DIR, name), "wb") as f:
         f.write(base64.b64decode(m.group(2)))
     return name
+
+
+def pick_folder(initial=None):
+    """Open a folder chooser on this PC (the app runs locally)."""
+    try:
+        import tkinter
+        from tkinter import filedialog
+    except ImportError:
+        raise ApiError("No folder chooser available — paste the folder path instead.")
+    root = tkinter.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        path = filedialog.askdirectory(initialdir=initial or None, title="Choose the CD's audio folder")
+    finally:
+        root.destroy()
+    return os.path.normpath(path) if path else None
 
 
 def free_port(start, host):

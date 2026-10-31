@@ -491,6 +491,9 @@ def cand_volume(c, series_name=None):
     return volume(t)
 
 
+CV_IN_TITLE = re.compile(r"CV\s*[.:：]\s*([^\s,、/)）】&＆]+)", re.I)
+
+
 def score(info, c, series_name=None):
     """(points, reasons) for how well candidate c fits a scanned release."""
     pts, why = 0, []
@@ -518,6 +521,22 @@ def score(info, c, series_name=None):
     elif any(len(k) >= 6 and k in n for k in keys for n in names if n):
         pts += 3
         why.append("title")
+    cores = [db.norm(k) for k in info.get("cores") or ()]       # the title without shop decoration
+    if "same title" not in why and "title" not in why and any(
+            k in n for k in cores if len(k) >= 4 for n in names if n):
+        pts += 3
+        why.append("title")
+    if info.get("date") and c.get("release_date") == info["date"]:
+        pts += 3
+        why.append("release date")
+    if info.get("circle") and c.get("label") and db.norm(info["circle"]) == db.norm(c["label"]):
+        pts += 2
+        why.append("label")
+    cand_cvs = {db.norm(x) for va in c.get("voice_actors") or [] for x in (va.get("name"), va.get("name_jp")) if x}
+    cand_cvs |= {db.norm(x) for t in (c.get("title"), c.get("title_jp")) for x in CV_IN_TITLE.findall(t or "")}
+    ours = {db.norm(x) for x in info.get("cvs") or ()}
+    if ours and cand_cvs and not any(a in b or b in a for a in ours for b in cand_cvs if a and b):
+        pts -= 4        # same series, but another character's volume
     v, cv = info["volume"], cand_volume(c, series_name)
     if v is not None and cv is not None:
         if v == cv:

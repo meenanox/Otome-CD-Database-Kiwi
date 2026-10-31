@@ -27,6 +27,7 @@ FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series
 FILL_LABELS = dict(library.FIELD_LABELS, jan="JAN", series_jp="Japanese series", series_order="Series no.",
                    synopsis="Story", characters="Characters", bonuses="Bonuses")
 MAX_CANDIDATES = 6
+MAX_TERMS = 4       # online search terms tried per CD
 # fields shown side by side when the CD and the match both have a value and they differ;
 # the CD's own value stays unless the user picks the found one
 PICKABLE = tuple(f for f in dupes.LABELS if f not in ("title_en",))
@@ -59,10 +60,27 @@ def info_for(cd):
     # "Dance with Devils -Charming Book- Vol.1" names a sub-series: EverSweet's Vol.1 isn't it
     latin = re.sub(r"\s+", " ", scanner.JAPANESE.sub(" ", title)).strip()     # without "レム" etc.
     sub = scanner.variant(latin, cd["series"]) if cd.get("series") and latin else None
+    circle, date = shop_tags(cd.get("title"))
+    cvs = [n for t in texts[:2] for n in dupes.CV_NAME.findall(unicodedata.normalize("NFKC", t))]
     return {"name": name, "title": title, "volume": vol, "catalog_nos": catnos,
+            "cores": [c for c in (core_title(cd.get("title_jp")), core_title(cd.get("title"))) if len(c) >= 4],
+            "circle": circle, "date": date, "cvs": cvs,
             "tracks": len(cd.get("tracks") or []), "subfolders": [], "variants": [sub] if sub else [], "extra": False,
             "tags": {"album": title_jp if title_jp and title_jp != title else None, "titles": [],
                      "catalog_no": cd.get("catalog_no"), "date": cd.get("release_date")}}
+
+
+def shop_tags(title):
+    """(circle, release date) from a "[circle][YYMMDD] title" prefix; either may be None."""
+    circle = date = None
+    prefix = re.match(r"^(\s*\[[^\]]*\])+", unicodedata.normalize("NFKC", title or ""))
+    for tag in re.findall(r"\[([^\]]*)\]", prefix.group(0)) if prefix else []:
+        m = re.fullmatch(r"(\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])", tag.strip())
+        if m:
+            date = f"20{m[1]}-{m[2]}-{m[3]}"
+        elif not circle and not tag.strip().isdigit():
+            circle = tag.strip()
+    return circle, date
 
 
 _DASHES = "-–—−~〜～"
@@ -102,7 +120,8 @@ def online_queries(cd, info):
     shorter = [" ".join(c.split()[:-n]) for c in cores for n in (1, 2) if len(c.split()) > n]
     raw = [*cores, *shorter, (info["catalog_nos"] or [None])[0],
            info["tags"]["album"], info["title"],
-           *[core_title(n) for n in nicknames(cd.get("title_jp")) + nicknames(cd.get("title"))]]
+           *[core_title(n) for n in nicknames(cd.get("title_jp")) + nicknames(cd.get("title"))],
+           info["circle"]]         # last: it lists the circle's other works, but date and label then pick the right one
     out = []
     for q in raw:
         if q and len(q) >= 2 and q not in out:
@@ -121,12 +140,14 @@ def candidates_for(cd, pool, online, notes):
             cands += pool.series_candidates(hits)
     cands += [c for c in pool.search_candidates(info, limit=20) if c["kind"] == "catalog"]
     if online:
-        for q in online_queries(cd, info):      # the first term that finds anything wins
+        sites = set()
+        for q in online_queries(cd, info)[:MAX_TERMS]:      # until two sites have answered, so one site's gaps get filled
             found, errs = scanner.online_candidates(scanner.online_sources(pool), q)
             for e in errs:
                 notes[e.split(":")[0]] = e
-            if found:
-                cands += found
+            cands += found
+            sites |= {c.get("source") for c in found}
+            if len(sites) >= 2:
                 break
     # dropped before ranking, so the scanner's "sure" is about what's left
     links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]} - {None}

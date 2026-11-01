@@ -1,0 +1,39 @@
+"""Activity log: finished jobs are written once, running ones are read live, and the log survives a reload."""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import db
+d = tempfile.mkdtemp()
+db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
+import activity, library, transcribe
+activity.PATH = os.path.join(d, "activity.json")
+
+job = {"id": "t1", "kind": "transcribe", "cd_id": 7, "title": "Honey jam", "state": "running", "model": "large-v3",
+       "total": 3, "done": 1, "track": "01.mp3", "results": [{"ok": True}], "started": 100.0}
+transcribe._jobs["t1"] = job
+library._jobs["i1"] = {"id": "i1", "state": "done", "total": 2, "done": 2,
+                       "results": [{"action": "added"}, {"action": "updated"}]}
+
+activity._sweep()
+feed = activity.feed()
+assert [e["id"] for e in feed["running"]] == ["t1"], feed
+assert feed["running"][0]["detail"] == "01.mp3" and feed["running"][0]["done"] == 1
+assert [e["title"] for e in feed["log"]] == ["Imported 2 CDs"], feed["log"]
+assert feed["log"][0]["detail"] == "1 added · 1 updated"
+
+job.update(state="done", done=3, results=[{"ok": True}] * 2 + [{"ok": False}], finished=200.0)
+activity._sweep()
+activity._sweep()                                   # written once, not on every pass
+log = activity.feed()["log"]
+assert [e["id"] for e in log] == ["t1", "i1"], log
+assert log[0]["title"] == "Transcribed Honey jam" and log[0]["detail"] == "2/3 tracks · large-v3"
+assert log[0]["cd_id"] == 7 and log[0]["finished"] == 200.0
+assert not activity.feed()["running"]
+
+activity.record("delete", "Deleted a CD", "Old CD")
+activity._log.clear()
+activity._load()
+assert [e["title"] for e in activity.feed()["log"]] == ["Deleted a CD", "Transcribed Honey jam", "Imported 2 CDs"]
+
+activity.clear()
+assert activity.feed()["log"] == []
+print("ok")

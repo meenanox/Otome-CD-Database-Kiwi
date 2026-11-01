@@ -47,13 +47,19 @@
   </div>
   <nav class="nav" id="mainNav" aria-label="Sections">
     <button data-nav="library" class="on">Library</button>
+    <button data-nav="tokuten">🎮 Tokuten</button>
     <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
     <button data-nav="transcribe">Transcription</button>
+    <button data-nav="maintenance">Maintenance</button>
   </nav>
   <div class="top-actions">
     <button class="crawl-pill" id="catalogPill" hidden></button>
     <button class="crawl-pill" id="whisperPill" hidden></button>
     <button class="icon-btn" id="reloadBtn" title="Reload library" aria-label="Reload library">↻</button>
+    <button class="btn act-btn" id="activityBtn" aria-controls="activityPanel" aria-expanded="false" title="What the app has done">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="act-label">Activity</span><span class="act-badge" id="activityBadge" hidden></span>
+    </button>
     <button class="crawl-pill" id="collectionPill" hidden></button>
     <button class="btn big" id="collectionBtn">📁 Main Collection</button>
     <button class="btn" id="dupBtn" title="Find the same CD added twice (e.g. from different sites) and merge them into one">⧉ Scan for duplicates</button>
@@ -135,6 +141,22 @@
 <!-- transcription: pick CDs from the library, run Whisper, write .srt beside the audio -->
 <div id="viewTranscribe" data-view-pane="transcribe" hidden></div>
 
+<!-- tokuten: every store bonus in the library, marked have / want -->
+<div id="viewTokuten" data-view-pane="tokuten" hidden></div>
+
+<!-- maintenance: library health, CV names, deleted CDs, backup -->
+<div id="viewMaintenance" data-view-pane="maintenance" hidden>
+  <div class="maint">
+    <nav class="mtabs">
+      <button data-mtab="health" class="on">Health &amp; fixes</button>
+      <button data-mtab="cv">CV names</button>
+      <button data-mtab="ignored">Deleted CDs</button>
+      <button data-mtab="backup">Backup</button>
+    </nav>
+    <div id="maintOut"></div>
+  </div>
+</div>
+
 <!-- detail drawer -->
 <div class="overlay" id="detailOv" hidden>
   <article class="detail" id="detail" role="dialog" aria-modal="true"></article>
@@ -215,6 +237,7 @@
     <div class="mbody">
       <h2 id="delTitle">Are you sure you wish to remove these entries?</h2>
       <p class="hint" id="delInfo"></p>
+      <label class="m-check"><input type="checkbox" id="delIgnore"> Don't bring these back when importing or rescanning folders</label>
       <div class="actions">
         <button type="button" class="btn" data-del="no">No</button>
         <button type="button" class="btn primary del" data-del="yes">Yes</button>
@@ -324,8 +347,19 @@
   </div>
 </div>
 
+<div class="act-scrim" id="activityScrim" hidden></div>
+<aside class="act-panel" id="activityPanel" aria-label="Activity" hidden>
+  <div class="act-head">
+    <h2>Activity</h2>
+    <span class="act-live" id="activityLive" hidden></span>
+    <button class="link-btn" id="activityClear" title="Forget the finished entries">Clear</button>
+    <button class="icon-btn" id="activityClose" aria-label="Close">✕</button>
+  </div>
+  <div class="act-body" id="activityBody"></div>
+</aside>
 <div id="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 <script src="/static/audio.js"></script>
+<script src="/static/tokuten.js"></script>
 </body>
 </html>

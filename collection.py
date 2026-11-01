@@ -225,6 +225,9 @@ def start_scan():
                     job["current"] = os.path.basename(path)
                     try:
                         rec, n_audio = build_record(path, entries, root, primary=(i == 0))
+                        if db.is_ignored(rec):          # you deleted this folder's CD before
+                            job["ignored"] = job.get("ignored", 0) + 1
+                            continue
                         if not n_audio:
                             job["no_audio"] += 1        # still imported: images/PDFs only works exist too
                         db.insert_cd(rec)

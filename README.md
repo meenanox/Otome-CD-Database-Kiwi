@@ -199,7 +199,7 @@ transcribes Japanese speech into Japanese subtitles with
   - *Skip silence (VAD filter)* — removes pauses, breathing and music first;
     fewer made-up lines and less timestamp drift.
   - *Word-level timestamps* — aligns each word so lines start and end on the
-    speech; word timings are saved as `.words.json` in `data	ranscripts`.
+    speech; word timings are saved as `.words.json` in `data\transcripts`.
   - *Condition on previous text* — uses earlier lines as context; smoother,
     but errors snowball on long tracks. Off by default.
   - *Beam size* (1–10, default 5) — lower it if output repeats itself.
@@ -210,7 +210,7 @@ transcribes Japanese speech into Japanese subtitles with
     effects (`SEなし`, `no SE`, `no SFX` in the file or folder name), only
     the preferred copy is transcribed.
   - *Save .srt next to the audio* — otherwise (or if the folder is read-only)
-    transcripts go to `data	ranscripts`.
+    transcripts go to `data\transcripts`.
 - Click ▶ to play a track; its transcript scrolls along and clicking a line
   jumps there. Only one transcription runs at a time; others wait their turn,
   and a badge in the header shows progress.
@@ -428,6 +428,31 @@ already in your library from another site, an import only **fills in missing
 details** (shown as "Adds details") and adds the other site's page as a link —
 titles, voice actor spellings and other existing data are kept.
 
+## Archives instead of folders
+
+A CD's audio can be a `.zip`, `.7z` or `.rar` (also `.cbz/.cb7/.cbr/.tar/.gz`)
+instead of a folder: **Choose archive…** in the CD's drawer, paste the archive's
+path, or let Main Collection / Scan folder to add link an archive it found. The
+archive is unpacked once into `data\archives\` the first time you open, play or
+transcribe that CD (your file is never changed), then works like a folder.
+Password-protected archives ask for the password. `.zip` needs nothing extra;
+`.7z` / `.rar` need 7-Zip or WinRAR: run `bats\install\install-archive-tools.bat`.
+Maintenance > Health lists unpacked copies no CD uses any more, to free space.
+
+## Shop and database sources
+
+BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
+CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
+ported from dramacd-browser; wrapped in `importers\shop_sources.py`). Paste a
+product link into **From a link**, or search them in **+ Add CD** and **Search
+for metadata**. A search reads the full product page for the first 4 hits. Shop
+bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
+English titles and romaji CV names for DLsite RJ codes.
+
+FANZA and CAnDY BIBInBA take item links only. Some shops (Melonbooks, FANZA,
+and at times Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside
+Japan or from scripts; those show an error for that site and the rest still work.
+
 ## Adding another source
 
 Subclass `Source` in `importers/base.py`, implement `search`, `series_releases`
@@ -446,6 +471,36 @@ for every source automatically.
   pokedora, REJET)
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
+
+## Track summaries (local LLM)
+
+In the Player, open **🌐 English subs**, choose **Local LLM** and press
+**Summarize**: the model reads each transcribed track and writes a short English
+summary (what happens, who is in it, the mood, nicknames and terms) as
+`track.summary.json` next to the audio (or under `data\transcripts\`). Each track
+also sees the two before it, so the story carries over. The summary shows above
+the subtitles for the track you're on, and a **Summary** pill marks summarised
+tracks. Subtitle translation done afterwards passes the summary to the model, so
+it knows the scene. Based on dramacd-browser's track summarizer.
+
+## Tokuten tab
+
+Every store bonus (特典) listed on your CDs, in one place: one row per bonus
+item from each CD's **Bonuses** (filled by imports such as rukoji, Stellaworth,
+animate and Gamers, or by Edit). Mark each **Have** or **Want**, filter by store
+or status, group by CD or by store. If the bonus is itself a CD in your library
+(typed "Tokuten (特典)", or with 特典 / tokuten in its title), link it from the
+row and **▶ Play** opens it in the Player. Marks are kept in their own table, so
+re-importing a CD doesn't reset them.
+
+## Maintenance tab
+
+The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
+
+- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair and orphan-transcript removal show a preview and wait for **Apply**.
+- **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
+- **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
+- **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).
 
 ## Folder layout
 

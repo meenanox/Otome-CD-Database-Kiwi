@@ -22,18 +22,23 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import activity
+import archives
 import bulkmeta
 import collection
 import cover_search
 import db
 import dupes
 import library
+import maintenance
 import metadata
 import player
 import scanner
 import optional_tools as tools
+import tokuten
 import translate
 import subtrans
+import summarize
 import vocab
 import transcribe
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -57,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
-            or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
+            or request.startswith("GET /api/activity ") or "/files/" in request             or request.startswith("POST /api/playback")     # the player streams in pieces
         ok = status.startswith(("2", "3"))
         if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
@@ -202,8 +207,26 @@ class Handler(BaseHTTPRequestHandler):
             if not cd:
                 raise ApiError("No such CD", 404)
             return cd
+        if path == "/api/maintenance/integrity":
+            return maintenance.integrity()
+        if path == "/api/maintenance/mojibake":
+            return maintenance.scan_mojibake()
+        if path == "/api/maintenance/orphan-transcripts":
+            return maintenance.orphan_transcripts()
+        if path == "/api/maintenance/orphan-archives":
+            return maintenance.orphan_archives()
+        if path == "/api/maintenance/export":
+            return maintenance.export_library()
+        if path == "/api/seiyuu/suggestions":
+            return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
+        if path == "/api/tokuten":
+            return tokuten.listing()
+        if path == "/api/ignored":
+            return {"ignored": db.list_ignored()}
         if path == "/api/stats":
             return db.stats()
+        if path == "/api/activity":
+            return activity.feed()
         if path == "/api/duplicates":
             return {"groups": dupes.scan(), "decided": len(dupes.decided())}
         m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
@@ -347,10 +370,14 @@ class Handler(BaseHTTPRequestHandler):
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
                    "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
+                   "sjob": summarize.active_job(cd["id"]) or summarize.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
             if cd.get("audio_dir"):
                 try:
+                    archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
                     out["tracks"] = transcribe.scan(cd["audio_dir"])
+                    for t in out["tracks"]:
+                        t["summary"] = summarize.read(cd["audio_dir"], t["path"]) if t["transcript"] else None
                 except FileNotFoundError as e:
                     out["error"] = str(e)
             return out
@@ -364,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)))
+                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -383,6 +410,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path == "/api/activity/clear":
+            activity.clear()
+            return {"ok": True}
+        if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
+            return self.maintenance_post(path, data)
+        if path == "/api/tokuten/mark":
+            try:
+                return tokuten.set_mark(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
+                                        data.get("status"), data.get("tokuten_cd_id", False), data.get("note"))
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
         if path == "/api/preview":
             if data.get("url"):
                 return self.preview_url(data["url"].strip())
@@ -499,11 +537,12 @@ class Handler(BaseHTTPRequestHandler):
             return {"decided": 0}
         if path == "/api/duplicates/merge":
             try:
-                cd, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
-                                             data.get("delete_folders"))
-                return dict(cd, folder_report=folders)
+                kept, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
+                                               data.get("delete_folders"))
             except ValueError as e:
                 raise ApiError(str(e), 409)
+            activity.record("merge", f"Merged {len(data.get('ids') or [])} duplicates", kept["title"], cd_id=kept["id"])
+            return dict(kept, folder_report=folders)
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")
@@ -513,14 +552,16 @@ class Handler(BaseHTTPRequestHandler):
                 rec["cover_path"] = save_data_url(cover)
             elif rec.get("cover_url"):
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8])
-            return db.get_cd(db.insert_cd(rec))
+            cd = db.get_cd(db.insert_cd(rec))
+            activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
+            return cd
         if path == "/api/whisper/settings":
             try:
                 return {"settings": transcribe.save_settings(data)}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/pick-folder":
-            return {"path": pick_folder(data.get("initial"), data.get("title"))}
+            return {"path": pick_folder(data.get("initial"), data.get("title"), bool(data.get("archive")))}
         if path == "/api/collection/directory":
             try:
                 return {"settings": collection.set_directories(data.get("directories", data.get("directory")))}
@@ -547,8 +588,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             cd = self.cd(m.group(1))
             folder = (data.get("audio_dir") or "").strip().strip('"') or None
-            if folder and not os.path.isdir(folder):
-                raise ApiError(f"Folder not found: {folder}")
+            if folder and archives.is_archive(folder):
+                try:
+                    archives.extract(folder, data.get("password"))
+                except archives.ArchiveError as e:
+                    raise ApiError(str(e))
+            elif folder and not os.path.isdir(folder):
+                raise ApiError(f"Folder or archive not found: {folder}")
             db.update_cd(cd["id"], {"audio_dir": os.path.abspath(folder) if folder else None})
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/transcribe", path)
@@ -587,6 +633,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/glossary":
             return {"glossary": vocab.set_global(data.get("glossary"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/summarize", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            try:
+                return summarize.start(cd, {k: data.get(k) for k in ("base_url", "model") if data.get(k)},
+                                       data.get("paths"), bool(data.get("force")))
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/summarize/(\w+)/cancel", path)
+        if m:
+            job = summarize.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/vocab/mine", path)
         if m:
             cd = self.cd(m.group(1))
@@ -663,11 +729,53 @@ class Handler(BaseHTTPRequestHandler):
         db.update_cd(cd_id, upd)
         return db.get_cd(cd_id)
 
+    def maintenance_post(self, path, data):
+        dry = data.get("dry_run", True)
+        try:
+            if path == "/api/maintenance/cleanup-covers":
+                return maintenance.cleanup_covers(dry)
+            if path == "/api/maintenance/rebuild-indexes":
+                return maintenance.rebuild_indexes()
+            if path == "/api/maintenance/fix-titles":
+                return maintenance.fix_titles(dry)
+            if path == "/api/maintenance/fix-mojibake":
+                return maintenance.scan_mojibake(apply=True)
+            if path == "/api/maintenance/orphan-transcripts":
+                return maintenance.orphan_transcripts(dry)
+            if path == "/api/maintenance/orphan-archives":
+                return maintenance.orphan_archives(dry)
+            if path == "/api/maintenance/import":
+                return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
+            if path == "/api/seiyuu/merge":
+                return maintenance.merge(data.get("canonical"), data.get("aliases") or [],
+                                         data.get("canonical_jp"), dry)
+            if path == "/api/seiyuu/backfill-romanizations":
+                return maintenance.backfill_romanizations(dry)
+            if path == "/api/seiyuu/pin":
+                return maintenance.pin(data.get("canonical_jp"), data.get("canonical_en"))
+        except ValueError as e:
+            raise ApiError(str(e))
+        return None
+
     def api_delete(self, path, q):
+        from urllib.parse import unquote
+        m = re.fullmatch(r"/api/seiyuu/aliases/(.+)", path)
+        if m:
+            if not maintenance.delete_alias(unquote(m.group(1))):
+                raise ApiError("No such alias", 404)
+            return {"ok": True}
+        m = re.fullmatch(r"/api/ignored/(.+)", path)
+        if m:
+            if not db.unignore(unquote(m.group(1))):
+                raise ApiError("Not on the ignore list", 404)
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if not m:
             return None
-        db.delete_cd(int(m.group(1)))
+        cd = db.get_cd(int(m.group(1)))
+        db.delete_cd(int(m.group(1)), ignore=q.get("ignore") == "1")
+        if cd:
+            activity.record("delete", "Deleted a CD", cd["title"])
         return {"ok": True}
 
 
@@ -682,8 +790,8 @@ def save_data_url(data_url):
     return name
 
 
-def pick_folder(initial=None, title=None):
-    """Open a folder chooser on this PC (the app runs locally)."""
+def pick_folder(initial=None, title=None, archive=False):
+    """Open a folder (or, with archive=True, an archive file) chooser on this PC (the app runs locally)."""
     try:
         import tkinter
         from tkinter import filedialog
@@ -693,7 +801,13 @@ def pick_folder(initial=None, title=None):
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        path = filedialog.askdirectory(initialdir=initial or None, title=title or "Choose the CD's audio folder")
+        if archive:
+            exts = " ".join("*" + e for e in sorted(archives.ARCHIVE_EXTS))
+            start = initial if initial and os.path.isdir(initial) else os.path.dirname(initial or "")
+            path = filedialog.askopenfilename(initialdir=start or None, title=title or "Choose the CD's archive",
+                                              filetypes=[("Archives", exts), ("All files", "*.*")])
+        else:
+            path = filedialog.askdirectory(initialdir=initial or None, title=title or "Choose the CD's audio folder")
     finally:
         root.destroy()
     return os.path.normpath(path) if path else None
@@ -720,6 +834,7 @@ def main():
     port = free_port(args.port, args.host)
     url = f"http://{args.host}:{port}/"
     httpd = ThreadingHTTPServer((args.host, port), Handler)
+    activity.start()
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

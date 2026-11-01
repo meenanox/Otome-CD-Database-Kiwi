@@ -450,12 +450,17 @@ Maintenance > Health lists unpacked copies no CD uses any more, to free space.
 ## Shop and database sources
 
 BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
-CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
+Lovecul, CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
 ported from dramacd-browser; wrapped in `importers\shop_sources.py`). Paste a
 product link into **From a link**, or search them in **+ Add CD** and **Search
 for metadata**. A search reads the full product page for the first 4 hits. Shop
 bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
 English titles and romaji CV names for DLsite RJ codes.
+
+Lovecul (らぶカル, lovecul.dmm.co.jp) is DMM's women's doujin store. A search
+looks at voice works on both its TL / otome floor and its BL floor (BL works
+are tagged BL), and Lovecul-only bonus tracks go to Bonuses. Unlike FANZA it
+answers from outside Japan.
 
 FANZA and CAnDY BIBInBA take item links only. Some shops (Melonbooks, FANZA,
 and at times Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside

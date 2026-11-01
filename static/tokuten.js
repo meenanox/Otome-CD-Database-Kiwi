@@ -120,9 +120,13 @@ root.addEventListener("click", ev => {
   if (b) { const e = entryOf(b); if (e) patch(e, { status: e.status === b.dataset.st ? "" : b.dataset.st }); return; }
   if (t.closest("[data-edit]")) { const e = entryOf(t); if (e) openForm({ entry: e, game: pickGame(e) }); return; }
   if (t.closest("[data-del]")) {
-    const e = entryOf(t);
-    if (e && confirm(`Remove “${e.title}” from your game tokuten?\nThe linked CD, if any, stays in the library.`))
-      api("/api/tokuten/delete", { method: "POST", body: { id: e.id } }).then(load).catch(err => toast(err.message, true));
+    const e = entryOf(t), btn = t.closest("[data-del]");
+    if (!e) return;
+    if (!btn.dataset.sure) {
+      btn.dataset.sure = "1"; btn.textContent = "Remove?"; btn.title = "Click again to remove (files on disk stay)";
+      return void setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = "×"; btn.title = "Delete"; } }, 4000);
+    }
+    api("/api/tokuten/delete", { method: "POST", body: { id: e.id } }).then(load).catch(err => toast(err.message, true));
   }
 });
 root.addEventListener("change", ev => {
@@ -275,9 +279,11 @@ ov.addEventListener("click", ev => {
   if (t.closest("[data-choose-game]")) { M.choosing = true; M.q = M.q || M.scan.game_guess; return folderView(); }
   if (t.closest("[data-back]")) { M.choosing = false; return folderView(); }
   if (t.closest("[data-remove]")) {
-    const e = M.entry;
-    if (!confirm(`Remove “${e.title}” from your game tokuten?
-The audio files on disk are not touched.`)) return;
+    const e = M.entry, btn = t.closest("[data-remove]");
+    if (!btn.dataset.sure) {           // two clicks instead of a browser pop-up, which some browsers block
+      btn.dataset.sure = "1"; btn.textContent = "Click again to remove (files on disk stay)";
+      return void setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = "Remove tokuten"; } }, 5000);
+    }
     return api("/api/tokuten/delete", { method: "POST", body: { id: e.id } })
       .then(() => { closeForm(); toast("Tokuten removed"); return load(); }).catch(err => toast(err.message, true));
   }

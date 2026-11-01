@@ -110,4 +110,5 @@ tokuten.delete(ys["三つ目"]["id"])
 assert db.get_cd(a["cd"]["id"])
 tokuten.delete(ys["四つ目"]["id"])
 assert not db.get_cd(a["cd"]["id"])
+assert os.path.exists(os.path.join(r2, "Game Y アニメイト特典", "三つ目.mp3"))      # removing never touches the audio on disk
 print("ok")

@@ -42,6 +42,33 @@ def test_scan_finds_the_pair():
     assert "release_date" not in conf                                 # "2026-04" agrees with "2026-04-25"
 
 
+def test_not_duplicates_is_remembered():
+    assert len(dupes.scan()) == 1
+    dupes.remember_not_duplicates([DL, RK])
+    assert dupes.scan() == [] and dupes.decided() == {(min(DL, RK), max(DL, RK))}
+    a, b = dupes.find_groups([db.get_cd(DL), db.get_cd(RK)], dupes.decided()), None
+    assert a == []
+    dupes.forget_decisions()
+    assert len(dupes.scan()) == 1
+
+
+def test_duplicate_folder_goes_to_the_recycle_bin():
+    if os.name != "nt":
+        return
+    keep, dupe = os.path.join(d, "keep"), os.path.join(d, "dupe")
+    for p in (keep, dupe):
+        os.makedirs(p)
+        with open(os.path.join(p, "a.mp3"), "wb") as f:
+            f.write(b"x")
+    a = db.insert_cd({"title": "Twice RJ09999999", "catalog_no": "RJ09999999", "audio_dir": keep, "synopsis": "s" * 50})
+    b = db.insert_cd({"title": "Twice RJ09999999", "catalog_no": "RJ09999999", "audio_dir": dupe})
+    p = dupes.plan([db.get_cd(a), db.get_cd(b)])
+    assert p["keep"] == a and p["folders"][b]["files"] == 1
+    assert dupes.deletable_folder(db.get_cd(a), db.get_cd(a), {a, b}) is None          # never the kept CD's folder
+    cd, report = dupes.merge_ex([a, b], a, {}, [b])
+    assert report == [{"path": dupe, "deleted": True}] and not os.path.exists(dupe) and os.path.exists(keep)
+
+
 def test_merge_uses_picks():
     cd = dupes.merge([DL, RK], DL, {"title": RK, "label": RK, "cover": RK, "tracks": DL})
     assert cd["id"] == DL and db.get_cd(RK) is None
@@ -114,5 +141,7 @@ if __name__ == "__main__":
     test_romaji_title_matches_on_other_fields()
     test_series_volumes_stay_apart()
     test_cover_fingerprint()
+    test_not_duplicates_is_remembered()
+    test_duplicate_folder_goes_to_the_recycle_bin()
     test_merge_uses_picks()
     print("ok")

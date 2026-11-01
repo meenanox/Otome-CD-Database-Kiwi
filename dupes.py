@@ -12,6 +12,7 @@ lists (links, bonuses, genres, tags, staff) are combined, and fields where the
 copies disagree are conflicts: the user picks whose value to keep.
 """
 import difflib
+import itertools
 import json
 import os
 import re
@@ -226,11 +227,44 @@ def _blocks(cd):
     return out
 
 
-def find_groups(cds):
+def _memory_path():
+    return os.path.join(db.DATA_DIR, "duplicate_decisions.json")
+
+
+def decided():
+    """The pairs of CD ids the user said are NOT duplicates, as a set of (low, high)."""
+    try:
+        with open(_memory_path(), encoding="utf-8") as f:
+            return {tuple(sorted(p)) for p in json.load(f).get("not_duplicates", []) if len(p) == 2}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _save_decided(pairs):
+    os.makedirs(db.DATA_DIR, exist_ok=True)
+    with open(_memory_path(), "w", encoding="utf-8") as f:
+        json.dump({"not_duplicates": sorted(pairs)}, f)
+
+
+def remember_not_duplicates(ids):
+    """Remember that every CD in `ids` is a different release from the others, so scans stop offering them."""
+    ids = sorted({int(i) for i in ids})
+    _save_decided(decided() | set(itertools.combinations(ids, 2)))
+    return len(decided())
+
+
+def forget_decisions():
+    _save_decided(set())
+
+
+def find_groups(cds, blocked=()):
     """Groups (lists of CDs, 2+) of the same release, each with the reasons it matched;
-    union-find so A~B and B~C become one group."""
+    union-find so A~B and B~C become one group. A pair in `blocked` (ids the user ruled out) is never
+    put in one group, not even through a third CD."""
     parent = list(range(len(cds)))
     reasons = {}
+    members = {i: {cd["id"]} for i, cd in enumerate(cds)}
+    blocked = set(blocked)
 
     def root(i):
         while parent[i] != i:
@@ -240,6 +274,10 @@ def find_groups(cds):
 
     def join(i, j, why):
         ri, rj = root(i), root(j)
+        if ri != rj and blocked and any(tuple(sorted((a, b))) in blocked for a in members[ri] for b in members[rj]):
+            return
+        if ri != rj:
+            members[rj] |= members.pop(ri)
         carried = reasons.pop(ri, []) if ri != rj else []
         parent[ri] = rj
         have = reasons.setdefault(rj, [])
@@ -321,6 +359,65 @@ def _union(lists, key):
     return out
 
 
+def folder_info(path):
+    """{path, files, bytes} for a CD's audio folder, or None when it isn't on disk."""
+    if not path or not os.path.isdir(path):
+        return None
+    files = size = 0
+    for root, _, names in os.walk(path):
+        for n in names:
+            files += 1
+            try:
+                size += os.path.getsize(os.path.join(root, n))
+            except OSError:
+                pass
+    return {"path": path, "files": files, "bytes": size}
+
+
+def _inside(a, b):
+    a, b = os.path.normcase(os.path.realpath(a)), os.path.normcase(os.path.realpath(b))
+    return a == b or a.startswith(b.rstrip("/\\") + os.sep)
+
+
+def deletable_folder(cd, keep, others):
+    """The folder of `cd` (a copy being merged away) that may be deleted, or None. Never the kept CD's own folder
+    (or one holding or inside it), never a Main Collection root, never another library CD's folder."""
+    path = cd.get("audio_dir")
+    if not path or not os.path.isdir(path) or not keep.get("audio_dir") or not os.path.isdir(keep["audio_dir"]):
+        return None     # without the kept copy's folder on disk, this one may be the only copy left
+        return None
+    path = os.path.abspath(path)
+    if os.path.dirname(path) == path:       # a drive root
+        return None
+    if _inside(path, keep["audio_dir"]) or _inside(keep["audio_dir"], path):
+        return None
+    import collection
+    if any(_inside(r, path) for r in collection.get_settings().get("directories") or []):
+        return None                         # would take a whole collection folder with it
+    for row in db.db().execute("SELECT id, audio_dir FROM cds WHERE audio_dir IS NOT NULL"):
+        if row[0] not in others and (_inside(row[1], path) or _inside(path, row[1])):
+            return None
+    return path
+
+
+def recycle(path):
+    """Move a folder to the Windows Recycle Bin (so it can be restored); anywhere else, refuse."""
+    if os.name != "nt":
+        raise OSError("Deleting a folder is only supported on Windows (it goes to the Recycle Bin).")
+    import ctypes
+    from ctypes import wintypes
+
+    class OP(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("func", wintypes.UINT), ("src", wintypes.LPCWSTR),
+                    ("dst", wintypes.LPCWSTR), ("flags", ctypes.c_ushort), ("aborted", wintypes.BOOL),
+                    ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
+    # FO_DELETE; FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
+    op = OP(None, 3, os.path.abspath(path) + "\0", None, 0x40 | 0x10 | 0x400 | 0x4, False, None, None)
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if rc or op.aborted or os.path.exists(path):
+        raise OSError(f"Windows couldn't move {path} to the Recycle Bin (code {rc}).")
+
+
 def plan(group):
     """What merging a group does: which CD is kept, what's filled in, and the conflicts."""
     group = sorted(group, key=richness, reverse=True)
@@ -352,8 +449,17 @@ def plan(group):
     gained = [lbl for f, lbl in (("links", "Links"), ("bonuses", "Store bonuses"), ("genres", "Genres"),
                                  ("tags", "Tags"), ("credits", "Staff"), ("formats", "Formats"))
               if len(_merged_list(group, f)) > len(keep.get(f) or [])]
+    ids = {c["id"] for c in group}
+    folders = {}
+    for cd in group:
+        if cd is not keep:
+            path = deletable_folder(cd, keep, ids)
+            if path:
+                folders[cd["id"]] = folder_info(path)
+    if folders:
+        folders[keep["id"]] = folder_info(keep.get("audio_dir"))
     return {"keep": keep["id"], "ids": [c["id"] for c in group], "filled": filled + gained,
-            "conflicts": conflicts}
+            "conflicts": conflicts, "folders": folders}
 
 
 def _combine_cast(group):
@@ -384,10 +490,15 @@ def _merged_list(group, field):
 
 
 def scan():
-    return [dict(plan(g), why=why) for g, why in find_groups(db.list_cds())]
+    return [dict(plan(g), why=why) for g, why in find_groups(db.list_cds(), decided())]
 
 
-def merge(ids, keep_id=None, choices=None):
+def merge(ids, keep_id=None, choices=None, delete_folders=()):
+    """merge_ex() without the folder report."""
+    return merge_ex(ids, keep_id, choices, delete_folders)[0]
+
+
+def merge_ex(ids, keep_id=None, choices=None, delete_folders=()):
     """Merge the CDs `ids` into one. `choices` maps a conflicting field to the cd_id
     whose value wins ("both" for a combined cast); unpicked conflicts keep the kept CD's value."""
     group = [db.get_cd(i) for i in ids]
@@ -433,5 +544,18 @@ def merge(ids, keep_id=None, choices=None):
         donor = next((cd for cd in rest if cd.get("source")), None)
         if donor:   # the removed copy's source moves over, so a re-import still finds this CD
             data.update(source=donor["source"], source_id=donor["source_id"], source_url=donor["source_url"])
+    if not keep.get("audio_dir"):       # the copy's audio folder moves over rather than being forgotten
+        data["audio_dir"] = next((cd["audio_dir"] for cd in rest if cd.get("audio_dir")), None)
+    wanted = {str(i) for i in delete_folders or ()}
+    doomed = [(cd, deletable_folder(cd, keep, {c["id"] for c in group})) for cd in rest if str(cd["id"]) in wanted]
     db.merge_cds(keep["id"], [cd["id"] for cd in rest], data)
-    return db.get_cd(keep["id"])
+    report = []
+    for cd, path in doomed:         # after the merge, so a failed delete never undoes it
+        try:
+            if not path:
+                raise OSError("that folder is shared with, or inside, another CD's folder")
+            recycle(path)
+            report.append({"path": path, "deleted": True})
+        except OSError as e:
+            report.append({"path": cd.get("audio_dir"), "deleted": False, "error": str(e)})
+    return db.get_cd(keep["id"]), report

@@ -885,7 +885,8 @@ $("#sourcesOut").addEventListener("click", async e => {
 $("#catalogPill").addEventListener("click", () => openAdd("sources"));
 
 // ------------------------------------------------------------ main collection (folder scan)
-let collTimer = null, collData = null;
+let collTimer = null, collData = null, metaAsk = false;
+const HOW = { dlsite: "Matched by DLsite code", title: "Matched by title", review: "Needs a look", none: "Not found" };
 function openColl() { $("#collOv").hidden = false; document.body.style.overflow = "hidden"; pollColl(); }
 function closeColl() { $("#collOv").hidden = true; document.body.style.overflow = ""; }
 function renderColl() {
@@ -935,13 +936,22 @@ function renderColl() {
     </div>
     <div class="crawl"><div class="crawl-h"><b>Metadata</b>
       ${metaRun ? `<button class="btn ghost" data-coll="meta-cancel">Stop</button>` :
-        `<button class="btn" data-coll="meta" ${md.folder_imports ? "" : "disabled"}>${bulk.pending ? "Fetch MetaData" : "Retry unmatched"}</button>`}</div>
+        metaAsk ? "" : `<button class="btn" data-coll="meta-ask" ${md.folder_imports ? "" : "disabled"}>${bulk.pending ? "Fetch MetaData" : "Retry unmatched"}</button>`}</div>
+      ${metaAsk && !metaRun ? `<div class="crawl"><p><b>${bulk.pending ? "Match" : "Retry"} how many folders now?</b></p>
+        <p class="hint">It stops after each round so you can check the results, and carries on from the next folders whenever you start it again.</p>
+        <div class="crawl-h"><button class="btn primary" data-coll="meta" data-n="5">5 folders</button>
+          <button class="btn primary" data-coll="meta" data-n="10">10 folders</button>
+          <button class="btn ghost" data-coll="meta-no">Not now</button></div></div>` : ""}
       <p class="hint">${md.folder_imports ? `${md.with_code} of ${md.folder_imports} imported folders have a DLsite code (RJ / BJ / VJ) that is matched to their store page first.${md.without_code ? ` The other ${md.without_code} (and any code DLsite doesn't list) are searched by title, 10 folders at a time, and only filled in automatically when the match is above 85%.` : ""} A match replaces the folder-name title with the official one; track lists and anything else already filled in are kept.` : "Imported folders with a DLsite code in their name can be matched to their store page."}</p>
       <p class="hint">Matched so far: ${bulk.dlsite} by DLsite code · ${bulk.title} by title · ${bulk.review} need a look (use <i>Search for metadata</i> on them) · ${bulk.none} not found · ${bulk.pending} not tried yet</p>
       ${mj ? `${metaRun ? `<div class="progress"><div style="width:${mj.total ? Math.round(100 * mj.done / mj.total) : 100}%"></div></div>` : ""}
-        <p class="hint">${metaRun ? `${esc(mj.phase)} · batch ${mj.batch}` : mj.state === "done" ? "Finished" : mj.state === "cancelled" ? "Stopped" : "Failed"}:
+        <p class="hint">${metaRun ? `${esc(mj.phase)}` : mj.state === "done" ? "Round finished" : mj.state === "cancelled" ? "Stopped" : "Failed"}:
           ${mj.done} of ${mj.total} folders · ${mj.dlsite} by code · ${mj.title} by title · ${mj.review} to review · ${mj.none} not found</p>
         ${metaRun && mj.current ? `<p class="hint">Now: ${esc(mj.current)}</p>` : ""}
+        ${(mj.items || []).length ? `<div class="meta-items">${mj.items.map(it => `<div class="hint"><b>${esc(HOW[it.how] || it.how)}${it.pct ? ` (${it.pct}%)` : ""}</b> · ${esc(it.title || "(deleted)")}${it.was && it.was !== it.title ? `<br><span style="opacity:.7">was: ${esc(it.was)}</span>` : ""}</div>`).join("")}</div>` : ""}
+        ${!metaRun && mj.state === "done" && !metaAsk && (bulk.pending || mj.remaining) ? `<p class="hint">Check the list above (open each CD in the library to fix any you disagree with), then:</p>
+          <div class="crawl-h"><button class="btn primary" data-coll="meta" data-n="${mj.limit}">Next ${Math.min(mj.limit, bulk.pending || mj.remaining)} folders</button>
+          <button class="btn ghost" data-coll="meta-ask">Choose how many</button></div>` : ""}
         ${mj.error ? `<p class="err">${esc(mj.error)}</p>` : ""}
         ${(mj.errors || []).length ? `<details class="hint"><summary>${mj.errors.length} problem(s)</summary>${mj.errors.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}` : ""}
     </div>`;
@@ -970,7 +980,9 @@ $("#collOv").addEventListener("click", async e => {
   try {
     if (b.dataset.coll === "scan") { await api("/api/collection/scan", { method: "POST", body: {} }); pollColl(); }
     if (b.dataset.coll === "cancel") { await api("/api/collection/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
-    if (b.dataset.coll === "meta") { await api("/api/collection/metadata", { method: "POST", body: { retry: !collData.bulk.pending } }); pollColl(); }
+    if (b.dataset.coll === "meta-ask") { metaAsk = true; renderColl(); }
+    if (b.dataset.coll === "meta-no") { metaAsk = false; renderColl(); }
+    if (b.dataset.coll === "meta") { metaAsk = false; await api("/api/collection/metadata", { method: "POST", body: { retry: !collData.bulk.pending, limit: +b.dataset.n || 10 } }); pollColl(); }
     if (b.dataset.coll === "meta-cancel") { await api("/api/collection/metadata/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
   } catch (err) { toast(err.message, true); }
 });
@@ -1882,7 +1894,8 @@ $("#bulkForm").addEventListener("submit", async e => {
 
 // ------------------------------------------------------------ duplicates
 // groups the user said aren't duplicates stay hidden on later scans
-const dup = { groups: [], picks: {}, ignored: new Set(store.get("otome.notDupes", [])) };
+const dup = { groups: [], picks: {}, decided: 0, del: {} };      // del: group key -> cd ids whose folder goes to the Recycle Bin
+const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
 const dupKey = g => [...g.ids].sort((a, b) => a - b).join(",");
 const cdById = id => state.cds.find(c => c.id === id);
 function dupSource(cd) {
@@ -1898,6 +1911,17 @@ function dupValueHTML(field, v) {
   const s = String(v);
   return s.length > 160 ? `<details><summary>${esc(s.slice(0, 120))}…</summary><div class="dup-long">${esc(s)}</div></details>` : esc(s);
 }
+function dupFolderHTML(g, gi) {
+  const f = g.folders || {}, ids = g.ids.filter(id => id !== g.keep && f[id]);
+  if (!ids.length) return "";
+  const kept = f[g.keep], line = i => `${esc(i.path)} <small class="muted">(${i.files} file${i.files === 1 ? "" : "s"}, ${fmtSize(i.bytes)})</small>`;
+  return `<div class="dup-folders"><p class="hint">Audio folders on disk:</p>
+    ${kept ? `<p class="hint">Kept: ${line(kept)}</p>` : ""}
+    ${ids.map(id => { const i = f[id], same = kept && kept.files === i.files && kept.bytes === i.bytes;
+      return `<label class="dup-opt"><input type="checkbox" data-delfolder="${id}" ${(dup.del[dupKey(g)] || []).includes(id) ? "checked" : ""}>
+        <span>Also move this copy's folder to the Recycle Bin: ${line(i)}
+        <br><small class="${same ? "muted" : "err-inline"}">${same ? "Same number of files and size as the kept folder." : "Differs from the kept folder — check before deleting."}</small></span></label>`; }).join("")}</div>`;
+}
 function dupGroupHTML(g, gi) {
   const picks = dup.picks[dupKey(g)];
   const cds = g.ids.map(cdById).filter(Boolean);
@@ -1906,6 +1930,7 @@ function dupGroupHTML(g, gi) {
       ${cd.cover_path ? `<img class="thumb" src="${coverSrc(cd)}" alt="">` : `<span class="thumb">${NOTE_SVG}</span>`}
       <span><b>${esc(cd.title)}</b><br><small class="muted">${esc(dupSource(cd))}</small></span>
       <span class="badge">${cd.id === g.keep ? "kept" : "merged in, then removed"}</span></li>`).join("")}</ul>
+    ${dupFolderHTML(g, gi)}
     ${g.why && g.why.length ? `<p class="hint dup-why">Matched on: ${esc(g.why.join(" · "))}</p>` : ""}
     ${g.filled.length ? `<p class="hint">Fills in: ${esc(g.filled.join(", "))}</p>` : ""}
     ${g.conflicts.length ? `<div class="dup-conf"><p class="dup-conf-head">${g.conflicts.length} field${g.conflicts.length === 1 ? "" : "s"} differ — pick the version to keep:</p>
@@ -1920,19 +1945,23 @@ function dupGroupHTML(g, gi) {
   </div>`;
 }
 function renderDupes() {
-  const shown = dup.groups.filter(g => !dup.ignored.has(dupKey(g)));
+  const shown = dup.groups;
   $("#dupTitle").textContent = shown.length ? `${shown.length} possible duplicate${shown.length === 1 ? "" : "s"}` : "Duplicates";
   $("#dupOut").innerHTML = shown.length
     ? shown.map(g => dupGroupHTML(g, dup.groups.indexOf(g))).join("") +
       (shown.length > 1 ? `<div class="actions dup-all"><button class="btn primary" data-dup="all">Merge all ${shown.length} with these picks</button></div>` : "")
-    : `<p class="hint">No duplicates found ♡${dup.ignored.size ? ` <button class="link-btn" data-dup="unignore">Show the ${dup.ignored.size} marked “not duplicates”</button>` : ""}</p>`;
+    : `<p class="hint">No duplicates found ♡${dup.decided ? ` <button class="link-btn" data-dup="unignore">Forget my “not duplicates” decisions (${dup.decided} pair${dup.decided === 1 ? "" : "s"})</button>` : ""}</p>`;
 }
 async function openDupes() {
   $("#dupOv").hidden = false;
   document.body.style.overflow = "hidden";
   $("#dupOut").innerHTML = `<p class="hint">Scanning ${state.cds.length} CDs…</p>`;
   try {
-    dup.groups = (await api("/api/duplicates")).groups;
+    const legacy = store.get("otome.notDupes", []);      // "not duplicates" used to be kept in this browser only
+    for (const k of legacy) await api("/api/duplicates/not", { method: "POST", body: { ids: String(k).split(",").map(Number) } });
+    if (legacy.length) store.set("otome.notDupes", []);
+    const res = await api("/api/duplicates");
+    dup.groups = res.groups; dup.decided = res.decided;
     dup.picks = Object.fromEntries(dup.groups.map(g => [dupKey(g), Object.fromEntries(g.conflicts.map(c => [c.field, c.default]))]));
     renderDupes();
   } catch (err) {
@@ -1942,7 +1971,11 @@ async function openDupes() {
 }
 function closeDupes() { $("#dupOv").hidden = true; document.body.style.overflow = ""; }
 async function mergeGroup(g) {
-  const cd = await api("/api/duplicates/merge", { method: "POST", body: { ids: g.ids, keep: g.keep, choices: dup.picks[dupKey(g)] } });
+  const cd = await api("/api/duplicates/merge", { method: "POST",
+    body: { ids: g.ids, keep: g.keep, choices: dup.picks[dupKey(g)], delete_folders: dup.del[dupKey(g)] || [] } });
+  const bad = (cd.folder_report || []).filter(r => !r.deleted);
+  if (bad.length) toast(`Merged, but a folder was not deleted: ${bad[0].error}`, true);
+  delete cd.folder_report;
   state.cds = state.cds.filter(c => c.id === cd.id || !g.ids.includes(c.id));
   dup.groups = dup.groups.filter(x => x !== g);
   patchLocal(cd);
@@ -1950,6 +1983,12 @@ async function mergeGroup(g) {
 $("#dupBtn").addEventListener("click", openDupes);
 $("#dupOv").addEventListener("mousedown", e => { if (e.target.id === "dupOv") closeDupes(); });
 $("#dupOv").addEventListener("change", e => {
+  const box = e.target.closest("input[data-delfolder]");
+  if (box) {
+    const g = dup.groups[+box.closest("[data-g]").dataset.g], k = dupKey(g), id = +box.dataset.delfolder;
+    dup.del[k] = (dup.del[k] || []).filter(x => x !== id).concat(box.checked ? [id] : []);
+    return;
+  }
   const r = e.target.closest("input[type=radio][data-field]"), g = dup.groups[+e.target.closest("[data-g]")?.dataset.g];
   if (r && g) dup.picks[dupKey(g)][r.dataset.field] = r.value;
 });
@@ -1958,9 +1997,15 @@ $("#dupOv").addEventListener("click", async e => {
   const btn = e.target.closest("[data-dup]");
   if (!btn) return;
   const act = btn.dataset.dup, g = dup.groups[+btn.closest("[data-g]")?.dataset.g];
-  if (act === "unignore") { dup.ignored.clear(); store.set("otome.notDupes", []); return renderDupes(); }
-  if (act === "ignore") { dup.ignored.add(dupKey(g)); store.set("otome.notDupes", [...dup.ignored]); return renderDupes(); }
-  const todo = act === "all" ? dup.groups.filter(x => !dup.ignored.has(dupKey(x))) : [g];
+  if (act === "unignore") { await api("/api/duplicates/forget", { method: "POST", body: {} }); return openDupes(); }
+  if (act === "ignore") {
+    dup.decided = (await api("/api/duplicates/not", { method: "POST", body: { ids: g.ids } })).decided;
+    dup.groups = dup.groups.filter(x => x !== g);
+    return renderDupes();
+  }
+  const todo = act === "all" ? [...dup.groups] : [g];
+  const nDel = todo.reduce((n, x) => n + (dup.del[dupKey(x)] || []).length, 0);
+  if (nDel && !confirm(`Move ${nDel} duplicate folder${nDel === 1 ? "" : "s"} to the Recycle Bin after merging? You can restore ${nDel === 1 ? "it" : "them"} from there.`)) return;
   btn.disabled = true;
   let done = 0;
   try {

@@ -10,7 +10,7 @@ const fmtClock = s => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 };
 const live = j => !!j && (j.state === "running" || j.state === "queued");
-const cdById = id => state.cds.find(c => c.id === id);
+const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
 
 // ------------------------------------------------------------ shared: audio element, track data, jobs

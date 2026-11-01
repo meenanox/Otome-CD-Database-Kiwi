@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_get(self, path, q):
         if path == "/api/cds":
-            return {"cds": db.list_cds(), "stats": db.stats()}
+            return {"cds": db.list_cds(), "hidden_cds": db.list_cds(hidden=True), "stats": db.stats()}
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -268,6 +268,8 @@ class Handler(BaseHTTPRequestHandler):
             return pricewatch.listing()
         if path == "/api/shopping":
             return shopping.listing()
+        if path == "/api/tokuten/check-folders":
+            return tokuten.check_folders(False)
         if path == "/api/tokuten/obtained":
             return {"obtained": tokuten.obtained(int(q.get("cd_id") or 0))}
         if path == "/api/tokuten/vndb/search":
@@ -487,9 +489,26 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path == "/api/tokuten/add":
                     return tokuten.add(data)
+                if path == "/api/tokuten/transcribe-cd":
+                    return tokuten.transcription_cd(int(data.get("id") or 0))
+                if path == "/api/tokuten/scan-folder":
+                    return tokuten.scan_folder(data.get("path"))
+                if path == "/api/tokuten/add-folders":
+                    return tokuten.add_folders(data)
+                if path == "/api/tokuten/open-folder":
+                    row = next((e for e in tokuten.listing()["entries"] if e["id"] == int(data.get("id") or 0)), None)
+                    if not row or not row["folder"]:
+                        raise ValueError("This tokuten has no folder.")
+                    try:
+                        scanner.open_folder(row["folder"])
+                    except FileNotFoundError as e:
+                        raise ApiError(str(e), 404)
+                    return {"ok": True}
                 if path == "/api/tokuten/obtained":
                     return tokuten.set_obtained(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
                                                 bool(data.get("obtained")))
+                if path == "/api/tokuten/check-folders":
+                    return tokuten.check_folders(True)
                 if path == "/api/tokuten/update":
                     return tokuten.update(int(data.get("id") or 0), data)
                 if path == "/api/tokuten/delete":

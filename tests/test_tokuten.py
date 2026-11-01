@@ -69,4 +69,45 @@ except ValueError:
     pass
 tokuten.delete(c["id"])
 assert tokuten.listing()["counts"]["total"] == 2
+
+# ---- add by folder: each sub-folder with audio is one tokuten
+root = os.path.join(d, "Game X")
+for sub, f in (("Drama A", "1.mp3"), ("Drama A", "2.mp3"), ("Drama B", "1.flac"), ("art", "a.jpg")):
+    os.makedirs(os.path.join(root, sub), exist_ok=True)
+    open(os.path.join(root, sub, f), "w").close()
+sc = tokuten.scan_folder(root)
+assert [(i["title"], i["tracks"]) for i in sc["items"]] == [("Drama A", 2), ("Drama B", 1)] and sc["game_guess"] == "Game X"
+assert tokuten.add_folders({"game_title": "Game X", "items": sc["items"]}) == {"added": 2}
+es = [e for e in tokuten.listing()["entries"] if e["game_title"] == "Game X"]
+assert {e["title"] for e in es} == {"Drama A", "Drama B"} and all(e["status"] == "have" and e["folder_ok"] for e in es)
+assert all(i["imported"] for i in tokuten.scan_folder(root)["items"])
+print("ok")
+e = es[0]
+assert tokuten.update(e["id"], {"folder": ""})["folder"] == "" and tokuten.update(e["id"], {"folder": e["folder"]})["folder"] == e["folder"]
+try:
+    tokuten.update(e["id"], {"folder": os.path.join(d, "nope")}); raise SystemExit("bad folder accepted")
+except ValueError:
+    pass
+
+# ---- loose files and store bundles are read file by file; sub-folders stay one tokuten each
+r2 = os.path.join(d, "Game Y")
+for rel in ("「Game Y」アニメイト特典ドラマCD『一つ目』.wav", "「Game Y」ebten•WonderGOO 特典ドラマCD『二つ目』.wav", "「Game Y」ebten•WonderGOO 特典ドラマCD『二つ目』.srt",
+            "Game Y アニメイト特典/三つ目.mp3", "Game Y アニメイト特典/四つ目.mp3", "Game Y 予約「五つ目」/01.wav", "Game Y 予約「五つ目」/02.wav",
+            "Game Y アニメイト特典2/二つ目.mp3"):
+    os.makedirs(os.path.dirname(os.path.join(r2, rel)), exist_ok=True)
+    open(os.path.join(r2, rel), "w").close()
+sc = tokuten.scan_folder(r2)
+got = {(i["title"], i["store"], i["tracks"], i["dup"]) for i in sc["items"]}
+assert sc["game_guess"] == "Game Y" and len(sc["items"]) == 6, sc
+assert ("一つ目", "アニメイト", 1, False) in got and ("二つ目", "ebten•WonderGOO", 1, False) in got
+assert ("三つ目", "アニメイト", 1, False) in got and ("四つ目", "アニメイト", 1, False) in got
+assert ("五つ目", "", 2, False) in got and ("アニメイト特典2", "アニメイト", 1, False) in got
+tokuten.add_folders({"game_title": "Game Y", "items": [i for i in sc["items"] if i["title"] in ("三つ目", "四つ目")]})
+ys = {e["title"]: e for e in tokuten.listing()["entries"] if e["game_title"] == "Game Y"}
+a, b = tokuten.transcription_cd(ys["三つ目"]["id"]), tokuten.transcription_cd(ys["四つ目"]["id"])
+assert a["path"] == "三つ目.mp3" and a["cd"]["id"] == b["cd"]["id"] and a["cd"]["hidden"]      # neighbours share one hidden CD
+tokuten.delete(ys["三つ目"]["id"])
+assert db.get_cd(a["cd"]["id"])
+tokuten.delete(ys["四つ目"]["id"])
+assert not db.get_cd(a["cd"]["id"])
 print("ok")

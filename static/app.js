@@ -58,7 +58,10 @@ const NO_SERIES = "__none__";  // series filter value for CDs with no series
 const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
 // store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
 const TOKUTEN_RE = /特典|tokuten/i;
-const isTokuten = cd => [cd.cd_type, cd.title, cd.title_jp, cd.title_en, ...(cd.tags || [])].some(s => TOKUTEN_RE.test(s || ""));
+// a bonus bundled into a normal release ("…特典付き", "(+ステラワース特典)", 購入特典) is not a CD of its own
+const BUNDLED_RE = /(購入|限定|DL|達成|共通|\+[^)）]*)特典|特典[^】」』)）]{0,12}(付|つき|追加)/i;
+const isTokuten = cd => [cd.cd_type, ...(cd.tags || [])].some(s => TOKUTEN_RE.test(s || ""))
+  || [cd.title, cd.title_jp, cd.title_en].some(s => TOKUTEN_RE.test(s || "") && !BUNDLED_RE.test(s));
 const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -104,6 +107,7 @@ function sourceName(key) { return (state.sources.find(s => s.key === key) || {})
 async function load() {
   const data = await api("/api/cds");
   state.cds = data.cds;
+  state.hiddenCds = data.hidden_cds || [];      // game-tokuten folders: usable in Player / Transcription, not in the library
   state.stats = data.stats;
   renderHead();
   renderFacets();
@@ -1937,7 +1941,7 @@ $("#bulkForm").addEventListener("submit", async e => {
 const dup = { groups: [], picks: {}, decided: 0, del: {} };      // del: group key -> cd ids whose folder goes to the Recycle Bin
 const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
 const dupKey = g => [...g.ids].sort((a, b) => a - b).join(",");
-const cdById = id => state.cds.find(c => c.id === id);
+const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
 function dupSource(cd) {
   return [cd.source ? sourceName(cd.source) : "added by hand", cd.catalog_no].filter(Boolean).join(" · ");
 }

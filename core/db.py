@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS cds (
     cover_path      TEXT,                   -- file name inside data/covers
     owned           INTEGER DEFAULT 0,
     favorite        INTEGER DEFAULT 0,      -- 1 = hearted
+    hidden          INTEGER DEFAULT 0,      -- 1 = kept out of the library (backs a game tokuten folder)
     formats        TEXT DEFAULT '[]',      -- ["CD","WEB RIP"]
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
@@ -117,7 +118,7 @@ ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]
                  ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"),
                  ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
                  ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
-                 ("cds", "favorite", "INTEGER DEFAULT 0"))
+                 ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"))
 # tags that mark what a CD is rather than describe it; the Type filter and importers use them
 SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
 
@@ -222,6 +223,7 @@ def _row_to_cd(row):
             d[f] = {} if f == "translations" else []
     d["owned"] = bool(d.get("owned"))
     d["favorite"] = bool(d.get("favorite"))
+    d["hidden"] = bool(d.get("hidden"))
     return d
 
 
@@ -253,9 +255,11 @@ def _attach(cds):
     return cds
 
 
-def list_cds():
+def list_cds(hidden=False):
+    """The library's CDs; hidden=True lists instead the CDs kept out of it (backing a game tokuten's folder)."""
     with _lock:
-        rows = db().execute("SELECT * FROM cds ORDER BY title COLLATE NOCASE").fetchall()
+        rows = db().execute("SELECT * FROM cds WHERE COALESCE(hidden, 0) = ? ORDER BY title COLLATE NOCASE",
+                            (1 if hidden else 0,)).fetchall()
         return _attach([_row_to_cd(r) for r in rows])
 
 
@@ -267,7 +271,7 @@ def get_cd(cd_id):
 
 def stats():
     with _lock:
-        r = db().execute("SELECT COUNT(*), COALESCE(SUM(owned),0) FROM cds").fetchone()
+        r = db().execute("SELECT COUNT(*), COALESCE(SUM(owned),0) FROM cds WHERE COALESCE(hidden, 0) = 0").fetchone()
         return {"total": r[0], "owned": r[1]}
 
 
@@ -439,6 +443,13 @@ def insert_cd(data):
         _set_relations(con, cd_id, data.get("voice_actors") or [], data.get("tags") or [], _genre_items(data))
         con.commit()
         return cd_id
+
+
+def set_hidden(cd_id, flag):
+    with _lock:
+        con = db()
+        con.execute("UPDATE cds SET hidden = ? WHERE id = ?", (1 if flag else 0, cd_id))
+        con.commit()
 
 
 def update_cd(cd_id, data):

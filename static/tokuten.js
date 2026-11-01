@@ -5,7 +5,7 @@
 "use strict";
 const { $, esc, api, toast, store, state, showView, views, openDetail, fmtDate } = window.OtomeApp;
 
-const T = { data: null, f: Object.assign({ q: "", status: "" }, store.get("otome.tokutenFilters", {})) };
+const T = { data: null, open: new Set(), f: Object.assign({ q: "", status: "" }, store.get("otome.tokutenFilters", {})) };
 const root = $("#viewTokuten");
 const gameKey = e => e.vndb_id || `t:${e.game_title.toLowerCase()}`;
 const GAME_FIELDS = ["vndb_id", "game_title", "game_title_jp", "game_released", "game_image", "game_nsfw", "brand", "official_url"];
@@ -41,16 +41,19 @@ function rowHtml(e) {
   </div>`;
 }
 
-function groupHead(e, n) {
+function groupHead(e, n, have, open) {
   const img = e.game_image ? `<img src="${esc(e.game_image)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="${e.game_nsfw ? "nsfw" : ""}">` : `<div class="tk-noimg"></div>`;
   const meta = [e.brand, fmtDate(e.game_released)].filter(Boolean).join(" · ");
   const links = [e.official_url && `<a href="${esc(e.official_url)}" target="_blank" rel="noopener">Official page ↗</a>`,
     e.vndb_id && `<a href="https://vndb.org/${esc(e.vndb_id)}" target="_blank" rel="noopener">VNDB ↗</a>`].filter(Boolean).join(" · ");
-  return `<div class="tk-cd">${img}
-    <div class="tk-game"><b>${esc(e.game_title)}</b>${e.game_title_jp && e.game_title_jp !== e.game_title ? ` <span class="muted">${esc(e.game_title_jp)}</span>` : ""}
-      <div class="muted">${esc(meta)}${meta && links ? " · " : ""}${links}</div></div>
-    <button class="btn" data-add-to="${esc(gameKey(e))}">+ Tokuten</button>
-    <span class="muted">${n}</span></div>`;
+  return `<div class="tk-cd" data-toggle role="button" tabindex="0" aria-expanded="${open}">
+    <div class="cover">${img}<span class="owned-dot">${n} tokuten${have ? ` · ${have} have` : ""}</span><span class="tk-chev" aria-hidden="true">▾</span></div>
+    <div class="card-body">
+      <h3 class="card-title" title="${esc(e.game_title)}">${esc(e.game_title)}</h3>
+      ${e.game_title_jp && e.game_title_jp !== e.game_title ? `<div class="card-jp">${esc(e.game_title_jp)}</div>` : ""}
+      <div class="card-va">${esc(meta)}</div>
+      ${links ? `<div class="tk-links muted">${links}</div>` : ""}
+    </div></div>`;
 }
 
 function render() {
@@ -74,7 +77,13 @@ function render() {
         <button class="btn primary" data-add>+ Add game tokuten</button>
       </div>
     </div>
-    ${list.length ? [...groups.values()].map(es => `<section class="tk-group">${groupHead(es[0], es.length)}${es.map(rowHtml).join("")}</section>`).join("")
+    ${list.length ? `<div class="tk-cards">${[...groups.values()].map(es => {
+        const open = !!T.f.q.trim() || T.open.has(gameKey(es[0]));
+        return `<section class="tk-group card${open ? " open" : ""}" data-game="${esc(gameKey(es[0]))}">${groupHead(es[0], es.length, es.filter(e => e.status === "have").length, open)}
+          <div class="tk-body"><div class="tk-rows">
+            <div class="tk-bar"><b>${esc(es[0].game_title)}</b><button class="btn" data-add-to="${esc(gameKey(es[0]))}">+ Tokuten</button></div>
+            ${es.map(rowHtml).join("")}</div></div></section>`;
+      }).join("")}</div>`
       : `<p class="hint">${d.counts.total ? "No game tokuten match these filters." : "Nothing here yet. Add the tokuten drama CDs that come with game pre-orders and limited editions: search for the game and it's linked through VNDB."}</p>`}
   </div>`;
 }
@@ -96,8 +105,20 @@ async function patch(e, body) {
   catch (err) { toast(err.message, true); }
 }
 
+function toggleGroup(g) {
+  const open = !g.classList.contains("open");
+  g.classList.toggle("open", open);
+  g.querySelector("[data-toggle]").setAttribute("aria-expanded", String(open));
+  open ? T.open.add(g.dataset.game) : T.open.delete(g.dataset.game);
+}
+root.addEventListener("keydown", ev => {
+  const tg = ev.target.closest?.("[data-toggle]");
+  if (tg && ev.target === tg && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); toggleGroup(tg.closest(".tk-group")); }
+});
 root.addEventListener("click", ev => {
   const t = ev.target;
+  const tg = t.closest("[data-toggle]");
+  if (tg && !t.closest("a, button, select")) return toggleGroup(tg.closest(".tk-group"));
   const o = t.closest("[data-open]");
   if (o) return openDetail(+o.dataset.open);
   if (t.closest("[data-check-folders]")) return checkFolders();
@@ -262,7 +283,7 @@ async function fetchGame(id, fromGroup) {
   try {
     const g = await api("/api/tokuten/vndb/game?id=" + encodeURIComponent(id));
     M.game = { vndb_id: g.vndb_id, game_title: g.title, game_title_jp: g.title_jp, game_released: g.released,
-      game_image: g.image, game_nsfw: g.nsfw, brand: g.developer, official_url: g.official_url };
+      game_image: g.image_full || g.image, game_nsfw: g.nsfw, brand: g.developer, official_url: g.official_url };
     M.releases = g.releases;
   } catch (e) {
     M.err = e.message;

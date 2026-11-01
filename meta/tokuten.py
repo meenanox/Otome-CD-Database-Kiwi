@@ -12,8 +12,11 @@ Only game tokuten belong on that tab. The store bonuses listed on a CD (DLsite,
 shop and situation-CD tokuten) stay on the CD's page, where each can be ticked
 "Obtained" (see obtained / set_obtained).
 """
+import hashlib
+import io
 import os
 import re
+import threading
 import unicodedata
 
 from core import db
@@ -61,6 +64,65 @@ TEXT_FIELDS = ("vndb_id", "game_title", "game_title_jp", "game_released", "game_
                "official_url", "edition", "store", "title", "note", "folder")
 
 
+COVER_DIR = os.path.join(db.DATA_DIR, "tokuten_covers")     # kept apart from data/covers so Clean up covers leaves it be
+COVER_URL = "/tokuten-cover/"
+COVER_BOX = (360, 500)       # shown ~220px wide on the Tokuten cards; extra for sharp screens
+MAX_DOWNLOAD = 3_000_000
+
+
+def localize_image(url):
+    """Download a remote game cover (VNDB) once and keep a tiny WebP of it (~3-6 KB) on this PC.
+    Returns the local /tokuten-cover/… path, or the url unchanged when it can't be fetched right now."""
+    if not url or not re.match(r"^https?://", url):
+        return url
+    name = hashlib.sha1((url + "|360").encode()).hexdigest()[:16] + ".webp"
+    path = os.path.join(COVER_DIR, name)
+    if os.path.exists(path):
+        return COVER_URL + name
+    try:
+        import requests
+        from PIL import Image
+        r = requests.get(url, timeout=15, headers={"User-Agent": "OtomeCDBrowser/1.0"}, stream=True)
+        r.raise_for_status()
+        raw = r.raw.read(MAX_DOWNLOAD + 1, decode_content=True)
+        if len(raw) > MAX_DOWNLOAD:
+            return url
+        img = Image.open(io.BytesIO(raw))
+        img = img.convert("RGB")
+        img.thumbnail(COVER_BOX)
+        os.makedirs(COVER_DIR, exist_ok=True)
+        img.save(path, "WEBP", quality=82, method=6)
+    except Exception:       # offline, not an image, Pillow missing: keep the remote link and retry later
+        return url
+    return COVER_URL + name
+
+
+def _localize_pending():
+    """Fetch the cover of every entry still pointing at a remote image (runs in the background)."""
+    with db._lock:
+        rows = [(r["id"], r["game_image"]) for r in _con().execute("SELECT id, game_image FROM game_tokuten WHERE game_image LIKE 'http%'")]
+    for i, url in dict.fromkeys(rows):
+        local = localize_image(url)
+        if local != url:
+            with db._lock:
+                con = _con()
+                con.execute("UPDATE game_tokuten SET game_image = ? WHERE game_image = ?", (local, url))
+                con.commit()
+
+
+_pending = threading.Lock()
+
+
+def _localize_in_background():
+    if _pending.acquire(blocking=False):
+        def run():
+            try:
+                _localize_pending()
+            finally:
+                _pending.release()
+        threading.Thread(target=run, daemon=True).start()
+
+
 def _con():
     con = db.db()
     con.executescript(SCHEMA)
@@ -84,6 +146,8 @@ def _clean(data, partial=False):
     for k in TEXT_FIELDS:
         if k in data or not partial:
             out[k] = str(data.get(k) or "").strip()
+    if out.get("game_image"):
+        out["game_image"] = localize_image(out["game_image"])
     if out.get("vndb_id") and not VNDB_ID.match(out["vndb_id"]):
         raise ValueError("That isn't a VNDB game id (like v1234).")
     if out.get("official_url") and not re.match(r"^https?://", out["official_url"]):
@@ -137,6 +201,8 @@ def listing():
                 "audio": bool(c.get("audio_dir") or c.get("local_path")), "linked": c["id"] in linked}
                for c in cds if is_tokuten_cd(c)]
     games = {(r["vndb_id"] or r["game_title"].lower()) for r in rows}
+    if any(r["game_image"].startswith("http") for r in rows):
+        _localize_in_background()
     return {"entries": rows, "library_cds": library,
             "counts": {"total": len(rows), "games": len(games), "have": sum(r["status"] == "have" for r in rows),
                        "want": sum(r["status"] == "want" for r in rows)}}

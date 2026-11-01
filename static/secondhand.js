@@ -61,8 +61,9 @@ function render() {
         : `<button class="wl-tag sh-chip${S.only === s.store ? " on" : ""}" data-only="${s.store}">
         ${esc(s.name)} · ${s.count}${s.cached ? ` <small>(read ${ago(s.fetched_at)})</small>` : ""}</button>`).join("")}
       ${S.only !== "all" ? `<button class="wl-tag sh-chip" data-only="all">show all</button>` : ""}
-      ${d.links.map(l => `<a class="wl-tag sh-chip" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="Mercari only loads its results in a browser">${esc(l.name)} ↗ open search</a>`).join("")}
       <button class="btn ghost" data-act="again" ${S.busy ? "disabled" : ""}>↻ Search again</button></div>
+    <div class="sh-links"><b>Mercari &amp; resellers</b><span class="muted">these only load in a browser, so open them to look yourself</span>
+      ${d.links.map(l => `<div class="sh-linkrow"><span class="sh-lname">${esc(l.name)}</span>${(l.variants || [{ label: "Open search", url: l.url }]).map(v => `<a class="wl-tag sh-chip" href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener noreferrer">${esc(v.label)} ↗</a>`).join("")}</div>`).join("")}</div>
     ${best ? `<div class="wl-tile hot sh-best"><span class="k">Cheapest clean match${best.shipping ? " (with postage)" : ""}</span>
       <span class="v">${yen(best.total)}</span><span class="s">${esc(storeName(best.store))} · ${esc(best.title)}</span></div>`
       : `<p class="hint">No in-stock listing matched closely enough to call it a match.</p>`}

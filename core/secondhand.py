@@ -8,6 +8,7 @@ results in the browser, so it only gets a prefilled search link.
 """
 import json
 import re
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
@@ -31,7 +32,7 @@ STORES = {
     "yahoo": "Yahoo Auctions",
     "rakuten": "Rakuten",
 }
-LINK_ONLY = {"mercari": "Mercari"}      # shown as a search link, nothing is read from it
+LINK_ONLY = {"mercari": "Mercari", "fromjapan": "FromJapan (Mercari)"}      # shown as a search link, nothing is read from it
 
 
 class SearchError(Exception):
@@ -61,7 +62,7 @@ def norm(text):
 # --- query + matching ---------------------------------------------------------------------------
 VA_BRACKET = re.compile(r"[(\[]\s*cv\s*[.:]?\s*([^)\]]*)[)\]]", re.I)
 VA_TAIL = re.compile(r"\bcv\s*[.:]?\s*(\S+.*)$", re.I)
-VOLUME = re.compile(r"(?:vol(?:ume)?\.?\s*|第\s*|#)(\d{1,3})|(\d{1,3})\s*巻", re.I)
+VOLUME = re.compile(r"(?:vol(?:ume)?\.?\s*|case\.?\s*|ケース\s*|第\s*|#)(\d{1,3})|(\d{1,3})\s*巻", re.I)
 SET_WORDS = re.compile(r"セット|まとめ|大量|\d+\s*(?:枚|点|冊|本)|全\s*\d+\s*巻|全巻|bundle", re.I)
 GOODS_WORDS = re.compile(r"カード|チェキ|ポラ|ブロマイド|缶バッジ|ポスター|タペストリー|小説|ぬいぐるみ|ラバスト|アクスタ|"
                          r"ステッカー|クリアファイル|ストラップ|フィギュア|プレート|チャーム|クッション|バンド|キーホルダー|"
@@ -92,6 +93,20 @@ def volume_of(text):
     return int(m.group(1) or m.group(2)) if m else None
 
 
+def query_variants(query, voice_actors=()):
+    """(label, search text) alternatives for the link-only stores: the exact title, plus wider and narrower wordings."""
+    out = [("Exact title", query)]
+    if voice_actors:
+        out.append(("With voice actor", f"{query} {voice_actors[0]}"))
+    bare = re.sub(r"\s+", " ", VOLUME.sub(" ", query)).strip()
+    if bare and bare != query:
+        out.append(("Without volume", bare))
+    words = query.split()
+    if len(words) > 3:
+        out.append(("Title only", " ".join(words[:2])))
+    return out
+
+
 def _words(text):
     return [w for w in re.split(r"[\s/／・,、:：\-]+", norm(text)) if w]
 
@@ -119,6 +134,10 @@ def score(query, title, voice_actors=()):
     extra = [w for w in re.findall(r"[a-z]{5,}", t) if w not in q and w not in IGNORED_LATIN]
     if extra:
         flags.append("different series?")
+        s *= 0.5
+    side = re.search(r"fan\s*disc|ファンディスク|特典|キャストコメント|サントラ|ドラマ?cd(?:集|box)|ボックス", t)
+    if side and not re.search(side.group(0), q):
+        flags.append("fan disc / bonus")
         s *= 0.5
     if SET_WORDS.search(t):
         flags.append("set / lot")
@@ -246,14 +265,19 @@ def search_url(store, query):
         "yahoo": f"https://auctions.yahoo.co.jp/search/search?p={q}&va={q}&n=50",
         "rakuten": f"https://search.rakuten.co.jp/search/mall/{q}/",
         "mercari": f"https://jp.mercari.com/search?keyword={q}",
+        "fromjapan": f"https://www.fromjapan.co.jp/japan/en/mercari/search/{q}",
     }[store]
 
 
 def fetch_html(url):
-    try:
-        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "ja"}, timeout=25)
-    except requests.RequestException as e:
-        raise SearchError(f"Couldn't reach the site: {e}")
+    for attempt in (1, 2):                      # a 503 is usually the shop being busy: one more try
+        try:
+            r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "ja"}, timeout=25)
+        except requests.RequestException as e:
+            raise SearchError(f"Couldn't reach the site: {e}")
+        if r.status_code != 503 or attempt == 2:
+            break
+        time.sleep(2)
     if r.status_code >= 400:
         raise SearchError(f"HTTP {r.status_code}")
     return r.text
@@ -312,6 +336,8 @@ def search(query, voice_actors=(), force=False, fetch=fetch_html):
     # best matches first; among equals the cheapest all-in price, with sold-out ones last
     results.sort(key=lambda r: (-r["in_stock"], -int(r["score"] * 5), r["total"] if r["total"] is not None else 10**9))
     good = [r for r in results if r["in_stock"] and r["score"] >= 0.6 and not r["flags"] and r["total"] is not None]
-    links = [{"store": k, "name": v, "url": search_url(k, query)} for k, v in LINK_ONLY.items()]
+    variants = query_variants(query, voice_actors)
+    links = [{"store": k, "name": v, "url": search_url(k, query),
+              "variants": [{"label": lb, "url": search_url(k, q)} for lb, q in variants]} for k, v in LINK_ONLY.items()]
     return {"query": query, "voice_actors": voice_actors, "stores": stores, "links": links, "results": results,
             "best": min(good, key=lambda r: r["total"], default=None)}

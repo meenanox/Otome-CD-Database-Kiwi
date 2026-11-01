@@ -188,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/covers/"):
             name = os.path.basename(path)
             return self.send_file(os.path.join(db.COVERS_DIR, name), cache=True)
+        if path.startswith("/tokuten-cover/"):
+            return self.send_file(os.path.join(tokuten.COVER_DIR, os.path.basename(path)), cache=True)
         m = re.fullmatch(r"/media/(\d+)", path)
         if m:
             cd = db.get_cd(int(m.group(1)))

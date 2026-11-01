@@ -297,9 +297,9 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .d-actions .btn { font-size: 13.5px; padding: 7px 12px; font-weight: 500; }
 
 .d-right { padding: 26px 34px 34px; overflow: auto; position: relative; }
-.d-tools { position: absolute; top: 14px; right: 18px; display: flex; align-items: center; gap: 10px; }
+.d-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 36px 16px 0; }
 .d-tools .btn { font-size: 13.5px; padding: 7px 12px; font-weight: 500; }
-.d-close { background: none; border: 0; font-size: 34px; line-height: 1; color: var(--muted); }
+.d-close { position: absolute; top: 12px; right: 18px; background: none; border: 0; font-size: 34px; line-height: 1; color: var(--muted); }
 .d-close:hover { color: var(--rose); }
 .mode { display: flex; gap: 10px; margin-bottom: 18px; }
 .mode button { border: 1px dashed var(--line-strong); background: var(--field); border-radius: 999px; padding: 7px 22px; font-size: 17px; color: var(--ink-2); }
@@ -1097,11 +1097,30 @@ body.mini-pip { margin: 0; background: var(--card); }
 /* ---------- Tokuten ---------- */
 .tk { max-width: 1040px; margin: 0 auto; padding: 18px 32px 40px; }
 .tk-top { display: grid; gap: 12px; margin-bottom: 14px; }
-.tk-group { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 12px 16px; margin-bottom: 12px; }
-.tk-cd { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
-.tk-cd img, .tk-noimg { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: var(--panel); flex: none; }
-.tk-cd a, .tk-free a, .tk-row a { cursor: pointer; color: var(--ink); font-weight: 600; }
-.tk-cd a:hover, .tk-free a:hover { color: var(--rose); }
+.tk-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; align-items: start; }
+.tk-group.card { display: grid; grid-template-columns: 1fr; cursor: default; padding: 0; }
+.tk-group.card:hover { transform: none; }
+.tk-group.open { grid-column: 1 / -1; grid-template-columns: 220px 1fr; border-color: var(--rose); box-shadow: 0 4px 16px rgba(185,72,106,.14); }
+.tk-cd { cursor: pointer; display: flex; flex-direction: column; min-width: 0; }
+.tk-cd:hover .card-title { color: var(--rose); }
+.tk-cd:focus-visible { outline: 3px solid rgba(192, 79, 109, .4); outline-offset: -3px; }
+.tk-cd .cover { aspect-ratio: 4 / 5; }
+.tk-cd .cover img { object-position: top; }
+.tk-noimg { width: 38%; height: 38%; border-radius: 50%; background: var(--ph); opacity: .35; }
+.tk-cd a { cursor: pointer; color: var(--rose); font-weight: 400; }
+.tk-links { font-size: 13px; margin-top: 4px; }
+.tk-chev { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+  background: rgba(255,255,255,.94); color: var(--rose); font-size: 14px; box-shadow: 0 1px 6px rgba(0,0,0,.18); transition: transform .25s ease; }
+.tk-group.open .tk-chev { transform: rotate(180deg); }
+.tk-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s ease; min-width: 0; }
+.tk-group.open .tk-body { grid-template-rows: 1fr; }
+.tk-rows { overflow: hidden; min-height: 0; padding: 0 18px; }
+.tk-group.open .tk-rows { padding: 14px 18px 8px; animation: tk-in .3s ease; }
+.tk-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; }
+.tk-bar b { font: 400 17px var(--serif); }
+@keyframes tk-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tk-body, .tk-chev, .tk-rows { transition: none; animation: none; } }
+@media (max-width: 760px) { .tk-group.open { grid-template-columns: 1fr; } .tk-cd .cover { aspect-ratio: 16 / 9; } }
 .tk-gh { margin: 4px 0 8px; font-size: 16px; }
 .tk-row { display: grid; grid-template-columns: 1fr auto minmax(180px, 300px); gap: 12px; align-items: center; padding: 8px 0; border-top: 1px dashed var(--line-strong); }
 .tk-item b { font-weight: 500; }
@@ -1218,7 +1237,12 @@ body.mini-pip { margin: 0; background: var(--card); }
 .sh-chip { border: 1px solid var(--line-strong); cursor: pointer; text-decoration: none; background: var(--card); }
 .sh-chip.on { background: var(--rose-soft); color: var(--rose); border-color: var(--rose); }
 .sh-chip small { font-weight: 400; color: var(--muted); }
+.sh-links { border: 1px solid var(--line-strong); background: var(--rose-soft); border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; display: grid; gap: 6px; }
+.sh-linkrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sh-lname { min-width: 150px; font-weight: 600; }
 .sh-best { margin: 0 0 14px; max-width: 520px; display: grid; }
 .sh-card { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; padding: 10px 14px; text-decoration: none; color: inherit; }
 .sh-card:hover { background: var(--hover); }
 .sh-card.weak { opacity: .65; }
+.tk-cd .card-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.tk-cd .card-jp, .tk-cd .card-va { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

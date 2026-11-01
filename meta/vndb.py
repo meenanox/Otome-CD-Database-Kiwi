@@ -79,6 +79,7 @@ def summary(vn):
         "title_jp": vn.get("alttitle") or "",
         "released": vn.get("released") if re.match(r"^\d{4}-\d\d-\d\d$", vn.get("released") or "") else "",
         "image": img.get("thumbnail") or img.get("url") or "",
+        "image_full": img.get("url") or "",       # the full-size cover, kept (shrunk) on this PC
         "nsfw": (img.get("sexual") or 0) >= 1,
         "developer": ", ".join(d.get("name") or "" for d in vn.get("developers") or [] if d.get("name")),
         "official_url": website(vn.get("extlinks")),

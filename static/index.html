@@ -47,7 +47,7 @@
   </div>
   <nav class="nav" id="mainNav" aria-label="Sections">
     <button data-nav="library" class="on">Library</button>
-    <button data-nav="wishlist">🛍️ Wishlist</button>
+    <button data-nav="shopping">🛒 Shopping</button>
     <button data-nav="tokuten">🎮 Tokuten</button>
     <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
     <button data-nav="transcribe">Transcription</button>
@@ -144,6 +144,9 @@
 
 <!-- wishlist: CDs you want to buy, with prices and sales from the stores -->
 <div id="viewWishlist" data-view-pane="wishlist" hidden></div>
+
+<!-- shopping: links you paste, watched for price and sales (no library CD needed) -->
+<div id="viewShopping" data-view-pane="shopping" hidden></div>
 
 <!-- tokuten: every store bonus in the library, marked have / want -->
 <div id="viewTokuten" data-view-pane="tokuten" hidden></div>
@@ -366,5 +369,6 @@
 <script src="/static/audio.js"></script>
 <script src="/static/tokuten.js"></script>
 <script src="/static/wishlist.js"></script>
+<script src="/static/shopping.js"></script>
 </body>
 </html>

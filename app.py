@@ -35,6 +35,7 @@ import metadata
 import player
 import pricewatch
 import scanner
+import shopping
 import optional_tools as tools
 import tokuten
 import translate
@@ -199,6 +200,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     # ------------------------------------------------------------ API
+    def shopping_post(self, action, data):
+        try:
+            if action == "add":
+                return shopping.add(data.get("text") or "")
+            item_id = int(data.get("id") or 0)
+            if action == "remove":
+                shopping.remove(item_id)
+                return {"ok": True}
+            if action == "update":
+                return shopping.update(item_id, data.get("max_price"), data.get("note"))
+            if action == "refresh":
+                return shopping.refresh(item_id)
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
+
     def wishlist_post(self, action, data):
         try:
             cd_id = int(data.get("cd_id") or 0)
@@ -246,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
             return tokuten.listing()
         if path == "/api/wishlist":
             return pricewatch.listing()
+        if path == "/api/shopping":
+            return shopping.listing()
         if path == "/api/ignored":
             return {"ignored": db.list_ignored()}
         if path == "/api/stats":
@@ -440,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path.startswith("/api/shopping/"):
+            return self.shopping_post(path[len("/api/shopping/"):], data)
         if path.startswith("/api/wishlist/"):
             return self.wishlist_post(path[len("/api/wishlist/"):], data)
         if path == "/api/tokuten/mark":

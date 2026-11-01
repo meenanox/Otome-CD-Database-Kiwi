@@ -38,7 +38,7 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 
 ## Wishlist (price watcher)
 
-The **🛍️ Wishlist** tab watches the prices of CDs you want to buy. In a CD's detail panel press
+The **🛒 Shopping** menu has two lists; **🛍️ Library wishlist** (switch at its top) watches the prices of CDs you want to buy. In a CD's detail panel press
 **🛍️ Add to wishlist**; any DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers,
 Stellaworth, DiGiket, Gyutto or FANZA link the CD already has is picked up as a store to watch, and you can
 paste more links per CD (the same CD on two stores shows the cheaper in-stock one).
@@ -50,6 +50,19 @@ paste more links per CD (the same CD on two stores shows the cheaper in-stock on
 - Price history is what this app has seen on its own checks, so it fills in over time. Prices and sales appear
   only in this tab, never in the library.
 - **Bought it** marks the CD owned and takes it off the list. Code: `pricewatch.py`, `static/wishlist.js`.
+
+## Shopping
+
+The **🛒 Shopping list** (first switch in the Shopping menu) is a price-watched list that doesn't need a CD in your library. Paste DLsite links or
+RJ / BJ codes (several at once, one per line) and each becomes an item with its title, cover, current price,
+sale percentage and end date, and stock. STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers,
+Stellaworth, DiGiket, Gyutto and FANZA links work too.
+
+- Open an item for its **price history** (a step chart plus every change this app has seen), the lowest price
+  seen, the last sale, a "buy at or under ¥…" target and a note.
+- Items older than 12 hours are re-checked when you open the tab; **Refresh prices** checks all of them.
+- History comes from this app's own checks, so it grows as you refresh. Code: `shopping.py`, `static/shopping.js`
+  (page readers shared with the Wishlist in `pricewatch.py`).
 
 ## Scan folder to add
 

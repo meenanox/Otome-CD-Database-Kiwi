@@ -17,6 +17,8 @@ const SORTS = {
 const W = { data: null, open: null, sort: store.get("otome.wishSort", "sale"), busy: false, done: 0, total: 0, msg: "" };
 if (!SORTS[W.sort]) W.sort = "sale";
 const root = $("#viewWishlist");
+const SUB = `<nav class="wl-sub" aria-label="Shopping">
+      <button data-go="shopping" class="">🛒 Shopping list</button><button data-go="wishlist" class="on">🛍️ Library wishlist</button></nav>`;
 const yen = n => "¥" + Number(n || 0).toLocaleString("en-US");
 const shop = k => STORE_NAMES[k] || k;
 const byId = id => W.data && W.data.items.find(i => i.cd_id === id);
@@ -119,7 +121,8 @@ function render() {
   const rows = items.slice().sort(SORTS[W.sort][1]);
   const keep = document.activeElement && root.contains(document.activeElement) && document.activeElement.name;
   root.innerHTML = `<div class="wl">
-    <div class="wl-head"><h2>🛍️ Wishlist</h2>
+    ${SUB}
+    <div class="wl-head"><h2>🛍️ Library wishlist</h2>
       <label class="field"><span>Sort</span><select data-f="sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === W.sort ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <button class="btn primary" data-act="refresh" ${W.busy || !items.length ? "disabled" : ""}>↻ Refresh prices</button></div>
     <p class="hint" role="status">${W.busy ? `Checking prices… ${W.done} of ${W.total}` : items.length ? `Prices last checked ${ago(t.checked_at)}. They refresh by themselves when older than ${W.data.stale_hours} hours.` : ""}${W.msg ? " " + esc(W.msg) : ""}</p>
@@ -147,6 +150,8 @@ async function checkOne(id) {
 }
 
 root.addEventListener("click", async e => {
+  const go = e.target.closest("[data-go]");
+  if (go) return showView(go.dataset.go);
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const card = b.closest("[data-id]"), id = card && +card.dataset.id;

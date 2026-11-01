@@ -1158,3 +1158,14 @@ body.mini-pip { margin: 0; background: var(--card); }
 .wl-log { margin: 0; padding-left: 18px; font-size: 14px; }
 .wl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 @media (max-width: 760px) { .wl { padding: 14px 16px 30px; } .wl-row { grid-template-columns: 56px 1fr; } .wl-right { grid-column: 2; justify-items: start; } .wl-off { grid-template-columns: 1fr auto; } }
+
+/* Shopping tab (shares .wl-*) */
+.sp-add { display: grid; gap: 8px; margin: 14px 0 4px; }
+.sp-add textarea { width: 100%; border: 1px solid var(--line-strong); background: var(--field); color: var(--ink); border-radius: 10px; padding: 10px 12px; font: inherit; resize: vertical; }
+.sp-add .btn { justify-self: start; }
+.sp-spark { width: 100%; max-width: 420px; height: auto; display: block; margin: 4px 0 8px; }
+.wl-drop { font-size: 12px; color: var(--green); }
+.wl-rise { font-size: 12px; color: var(--rose); }
+.wl-sub { display: inline-flex; gap: 4px; padding: 3px; margin-bottom: 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); }
+.wl-sub button { border: 0; background: transparent; color: var(--muted); font-weight: 600; padding: 7px 16px; border-radius: 9px; }
+.wl-sub button.on { background: var(--rose-soft); color: var(--rose); }

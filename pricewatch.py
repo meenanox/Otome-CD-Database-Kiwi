@@ -114,7 +114,9 @@ def dlsite_end(text, today=None):
 
 def dlsite_offer(info, today=None):
     """One work's entry of DLsite's /product/info/ajax answer."""
-    if not info or not info.get("price"):
+    if not info:
+        raise WatchError("DLsite doesn't list that work (wrong code, or it was delisted)")
+    if not info.get("price"):
         raise WatchError("DLsite sent no price data")
     list_price = info.get("official_price") or info["price"]
     ends = dlsite_end(info.get("discount_end_date"), today) if info.get("discount_rate") else ""
@@ -171,12 +173,19 @@ def store_for_url(url):
     return None
 
 
-def fetch_offer(store, url):
-    """Read the current price for one store link (network)."""
+def skit_info(html):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    h2, og = soup.select_one("h2.itemDetail-title"), soup.select_one('meta[property="og:image"]')
+    return {"title": h2.get_text(" ", strip=True) if h2 else "", "cover_url": og.get("content") if og else "", "maker": ""}
+
+
+def fetch_page(store, url):
+    """(offer, info) for one store link (network); info = {title, cover_url, maker} for items with no library CD."""
     from importers import SOURCES, SourceError
     from importers.dlsite import product_id
     from importers.shops.base import SourceError as ShopError
-    from importers.stellaplayer import PRODUCT_URL_RE
+    from importers.stellaplayer import PRODUCT_URL_RE, parse_product
     from urllib.parse import urlparse
     src = SOURCES.get(store)
     if not src:
@@ -184,18 +193,31 @@ def fetch_offer(store, url):
     try:
         if store in DLSITE_STORES:
             pid = product_id(url)
-            return dlsite_offer(src.product_info([pid]).get(pid))
+            info = src.product_info([pid]).get(pid)
+            cover = (info or {}).get("work_image") or ""
+            return dlsite_offer(info), {"title": (info or {}).get("work_name") or pid, "maker": "",
+                                        "cover_url": ("https:" + cover) if cover.startswith("//") else cover}
         if store == STELLA_STORE:
             m = PRODUCT_URL_RE.search(urlparse(url).path)
             raw = src.products_by_id([m.group(1)]) if m else []
             if not raw:
                 raise WatchError("Product not found on stellaplayer.jp")
-            return stella_offer(raw[0])
+            rec = parse_product(raw[0])
+            return stella_offer(raw[0]), {"title": rec.get("title") or "", "cover_url": rec.get("cover_url") or "",
+                                          "maker": rec.get("label") or ""}
         if store == SKIT_STORE:
-            return skit_offer(src.get(url).text)
-        return shop_offer(src.parser.fetch_by_url(url))
+            html = src.get(url).text
+            return skit_offer(html), skit_info(html)
+        meta = src.parser.fetch_by_url(url)
+        return shop_offer(meta), {"title": meta.get("title") or meta.get("title_en") or "",
+                                  "cover_url": meta.get("cover_url") or "", "maker": meta.get("maker") or ""}
     except (SourceError, ShopError) as e:
         raise WatchError(str(e)) from e
+
+
+def fetch_offer(store, url):
+    """Read the current price for one store link (network)."""
+    return fetch_page(store, url)[0]
 
 
 def auto_links(cd):

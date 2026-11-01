@@ -472,18 +472,29 @@ async function loadOverview() {
   document.dispatchEvent(new CustomEvent("otome:overview"));
   if (current) renderAudioBox();
 }
-async function linkFolder(cdId, dir) {
-  const cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir } });
+const ARCHIVE_RE = /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i;
+async function linkFolder(cdId, dir, password) {
+  if (dir && ARCHIVE_RE.test(dir) && !password) toast("Unpacking the archive… this can take a minute for big files.");
+  let cd;
+  try {
+    cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir, password }, timeout: 1800000 });
+  } catch (err) {
+    if (/password/i.test(err.message) && !password) {
+      const pw = prompt("This archive is password-protected. Password:");
+      if (pw) return linkFolder(cdId, dir, pw);
+    }
+    throw err;
+  }
   patchLocal(cd);
   if (current && current.id === cd.id) { current = cd; renderDetail(); }
   loadOverview();
   return cd;
 }
-async function pickAndLink(cd, btn) {
+async function pickAndLink(cd, btn, archive = false) {
   const label = btn && btn.textContent;
   if (btn) { btn.disabled = true; btn.textContent = "Choose in the window that opened…"; }
   try {
-    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir }, timeout: 600000 });
+    const r = await api("/api/pick-folder", { method: "POST", body: { initial: cd.audio_dir, archive }, timeout: 600000 });
     if (r.path) return await linkFolder(cd.id, r.path);
   } catch (err) { toast(err.message, true); }
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
@@ -493,17 +504,17 @@ function renderAudioBox() {
   const box = $("#audioBox");
   if (!box || !current) return;
   const folder = current.audio_dir, ov = state.overview[current.id];
-  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder path, e.g. D:\Drama CDs\Honey jam 04">
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder or archive path, e.g. D:\Drama CDs\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
   if (!folder) {
-    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder with this CD's audio files to play and transcribe them.</p>
-      <button class="btn" data-aact="pick">Choose folder…</button>${pasteForm}`;
+    box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder (or a .zip / .7z / .rar archive) with this CD's audio files to play and transcribe them.</p>
+      <button class="btn" data-aact="pick">Choose folder…</button> <button class="btn" data-aact="pickzip">Choose archive…</button>${pasteForm}`;
     return;
   }
   const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
     `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
-  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-      <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
+  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">${ARCHIVE_RE.test(folder) ? "🗜" : "📁"} ${esc(folder)}</span>
+      <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn" data-aact="pickzip">Choose archive…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
     <p class="hint">${sum}</p>
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
       <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
@@ -515,6 +526,7 @@ $("#detail").addEventListener("click", async e => {
   switch (b.dataset.aact) {
     case "open": return void api(`/api/cds/${current.id}/open-audio-folder`, { method: "POST", body: {} }).catch(err => toast(err.message, true));
     case "pick": return void pickAndLink(current, b);
+    case "pickzip": return void pickAndLink(current, b, true);
     case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
     case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
     case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
@@ -597,12 +609,7 @@ $("#detail").addEventListener("click", async e => {
     case "tr-run": return trUi.busy ? undefined : runTr();
     case "close": return closeDetail();
     case "delete":
-      if (!confirm(`Delete “${current.title}” from your library?`)) return;
-      await api(`/api/cds/${current.id}`, { method: "DELETE" });
-      state.cds = state.cds.filter(c => c.id !== current.id);
-      state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
-      closeDetail(); renderHead(); renderFacets(); renderList(); toast("Deleted");
-      return;
+      return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
     case "meta-search": { const id = current.id; closeDetail(); return openMeta([id]); }
     case "cover-find": return openCoverFind(current);
@@ -1279,15 +1286,15 @@ $("#scanOut").addEventListener("click", async e => {
 });
 
 // --- preview + import
-const STATUS = { new: "New", in_library: "In library", changed: "Updates available" };
+const STATUS = { new: "New", in_library: "In library", changed: "Updates available", ignored: "Deleted before" };
 function renderPreview(out, p, opts = {}) {
   const items = p.items;
   const isMusic = i => i.record.cd_type === "Music";
-  const selectable = i => i.status !== "in_library" && !isMusic(i);
+  const selectable = i => i.status !== "in_library" && i.status !== "ignored" && !isMusic(i);
   const title = opts.banner || (p.series ? `Series “${p.series.name}”` : (items.length === 1 ? items[0].record.title : "Results"));
   const music = items.filter(isMusic).length;
   const cnt = st => items.filter(i => i.status === st && !isMusic(i)).length;
-  const summary = [cnt("new") && `${cnt("new")} new`, cnt("changed") && `${cnt("changed")} with updates`, cnt("in_library") && `${cnt("in_library")} already in library`,
+  const summary = [cnt("new") && `${cnt("new")} new`, cnt("changed") && `${cnt("changed")} with updates`, cnt("in_library") && `${cnt("in_library")} already in library`, cnt("ignored") && `${cnt("ignored")} you deleted before (unticked)`,
     music && `${music} music release${music === 1 ? "" : "s"} left unticked`].filter(Boolean).join(" · ");
   out.innerHTML = `
     <div class="banner"><span class="ico">📚</span>
@@ -1302,7 +1309,7 @@ function renderPreview(out, p, opts = {}) {
     <div class="progress" hidden><div></div></div>
     <div class="rel-list">${items.map((it, n) => {
       const r = it.record;
-      return `<div class="rel ${it.status === "in_library" || isMusic(it) ? "dim" : ""}" data-n="${n}">
+      return `<div class="rel ${it.status === "in_library" || it.status === "ignored" || isMusic(it) ? "dim" : ""}" data-n="${n}">
         <input type="checkbox" data-key="${esc(it.key)}" ${selectable(it) ? "checked" : ""} aria-label="Select ${esc(r.title)}">
         ${safeUrl(r.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(r.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
         <div><div class="t">${esc(r.title)}</div>
@@ -1541,10 +1548,13 @@ $("#selBar").addEventListener("click", e => {
   if (act === "delete") openDel();
 });
 
-function openDel() {
-  const n = state.sel.size;
+let delIds = [];
+function openDel(ids = null, info = null) {
+  delIds = ids || [...state.sel];
+  const n = delIds.length;
   if (!n) return;
-  $("#delInfo").textContent = `${n} CD${n === 1 ? "" : "s"} will be deleted from your library. This can't be undone.`;
+  $("#delInfo").textContent = info || `${n} CD${n === 1 ? "" : "s"} will be deleted from your library. This can't be undone.`;
+  $("#delIgnore").checked = false;
   $("#delOv").hidden = false;
   document.body.style.overflow = "hidden";
   $('#delOv [data-del="no"]').focus();
@@ -1555,21 +1565,22 @@ $("#delOv").addEventListener("click", async e => {
   const ans = e.target.closest("[data-del]")?.dataset.del;
   if (ans === "no") return closeDel();
   if (ans !== "yes") return;
-  const btn = e.target.closest("button"), ids = [...state.sel];
+  const btn = e.target.closest("button"), ids = delIds, gone = new Set();
+  const ignore = $("#delIgnore").checked ? "?ignore=1" : "";
   btn.disabled = true;
   let done = 0;
   try {
     for (const id of ids) {
       btn.textContent = `Deleting ${done + 1}/${ids.length}…`;
-      await api(`/api/cds/${id}`, { method: "DELETE" });
-      state.sel.delete(id);
+      await api(`/api/cds/${id}${ignore}`, { method: "DELETE" });
+      state.sel.delete(id); gone.add(id);
       done++;
     }
     toast(`Deleted ${done} CD${done === 1 ? "" : "s"}`);
   } catch (err) {
     toast(`${err.message} — ${done} of ${ids.length} deleted`, true);
   }
-  const gone = new Set(ids.filter(id => !state.sel.has(id)));
+  if (current && gone.has(current.id)) closeDetail();
   state.cds = state.cds.filter(c => !gone.has(c.id));
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   btn.disabled = false; btn.textContent = "Yes";
@@ -1983,7 +1994,7 @@ function applyTheme(t) {
 $$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "player", "transcribe"];
+const VIEWS = ["library", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -2103,6 +2114,217 @@ $("#activityBody").addEventListener("click", e => {
 $("#activityBody").addEventListener("keydown", e => {
   const r = e.key === "Enter" && e.target.closest("[data-act-cd]");
   if (r) { closeActivity(); openDetail(+r.dataset.actCd); }
+});
+
+// ------------------------------------------------------------ maintenance
+const M = { tab: "health", data: null, pending: null, cv: null };
+const mOut = html => { const b = $("#mOut"); if (b) b.innerHTML = html; };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const pre = lines => `<div class="m-pre">${lines.map(esc).join("\n")}</div>`;
+const MACTIONS = {
+  covers: {
+    run: d => api("/api/maintenance/cleanup-covers", { method: "POST", body: { dry_run: d } }),
+    has: r => r.stale_files + r.cleared_refs > 0,
+    fmt: r => [`${r.dry_run ? "Would delete" : "Deleted"} ${plural(r.stale_files, "unused cover file")}; ${r.dry_run ? "would forget" : "forgot"} ${plural(r.cleared_refs, "cover reference")} whose file is gone.`,
+      ...r.sample, ...r.sample_missing.map(t => "missing: " + t)],
+  },
+  titles: {
+    run: d => api("/api/maintenance/fix-titles", { method: "POST", body: { dry_run: d } }),
+    has: r => r.count > 0,
+    fmt: r => [`${r.dry_run ? "Would tidy" : "Tidied"} ${plural(r.count, "CD")} (stray spaces, zero-width characters).`,
+      ...r.sample.flatMap(c => Object.entries(c.fields).map(([f, [a, b]]) => `${f}: "${a}" → "${b}"`))],
+  },
+  mojibake: {
+    run: d => d ? api("/api/maintenance/mojibake") : api("/api/maintenance/fix-mojibake", { method: "POST", body: {} }),
+    has: r => r.count > 0 && !r.applied,
+    fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} ${plural(r.count, "garbled field")}.` : "No garbled text found.",
+      ...r.items.slice(0, 40).map(i => `${i.title} · ${i.field}: ${i.before.slice(0, 60)} → ${i.after.slice(0, 60)}`)],
+  },
+  archives: {
+    run: d => d ? api("/api/maintenance/orphan-archives") : api("/api/maintenance/orphan-archives", { method: "POST", body: { dry_run: false } }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Found" : "Deleted"} ${plural(r.count, "unpacked archive")} no CD uses (${r.mb} MB). The archive files themselves are not touched.` : "No unused unpacked archives.",
+      ...r.folders.map(f => `${f.key} — ${f.mb} MB`)],
+  },
+  orphans: {
+    run: d => d ? api("/api/maintenance/orphan-transcripts") : api("/api/maintenance/orphan-transcripts", { method: "POST", body: { dry_run: false } }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Found" : "Deleted"} ${plural(r.count, "transcript folder")} no CD points at (their audio folder was changed or removed).` : "No orphan transcript folders.",
+      ...r.folders.map(f => `${f.key} — ${plural(f.files, "file")}`)],
+  },
+};
+
+views.maintenance = { show() { setMTab(M.tab); } };
+async function setMTab(t) {
+  M.tab = t; M.pending = null;
+  $$(".mtabs button").forEach(b => b.classList.toggle("on", b.dataset.mtab === t));
+  $("#maintOut").innerHTML = `<p class="hint">Loading…</p>`;
+  try {
+    if (t === "health") await renderHealth();
+    else if (t === "cv") await renderCv();
+    else if (t === "ignored") await renderIgnored();
+    else renderBackup();
+  } catch (e) { $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function renderHealth() {
+  const d = M.data = await api("/api/maintenance/integrity");
+  const n = (v, bad = true) => `<b class="${v && bad ? "bad" : ""}">${v}</b>`;
+  const btn = (act, label, cls = "") => `<button class="btn ${cls}" data-m="${act}">${label}</button>`;
+  $("#maintOut").innerHTML = `
+    <div class="m-stats">
+      <div>CDs in library: ${n(d.total, false)}</div>
+      <div>Duplicate catalogue numbers: ${n(d.duplicate_catalog.count)}</div>
+      <div>Missing cover files: ${n(d.missing_covers.count)}</div>
+      <div>Unused cover files: ${n(d.stale_covers.count)}</div>
+      <div>Audio folders not found: ${n(d.missing_audio_dirs.count)}</div>
+      <div>Unused voice actors / tags: ${n(d.orphan_voice_actors + d.orphan_tags)}</div>
+      <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
+      <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
+      <div>CDs kept out (deleted): ${n(d.ignored, false)}</div>
+      <div>Possible duplicate CV names: ${n(d.cv_groups)}</div>
+      <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
+    </div>
+    <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
+      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}</div>
+    <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
+    ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
+    ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}
+    <div id="mOut"></div>`;
+}
+
+async function mAction(act) {
+  if (act === "refresh") return renderHealth();
+  if (act === "rebuild") {
+    const r = await api("/api/maintenance/rebuild-indexes", { method: "POST", body: {} });
+    toast(`Indexes rebuilt · removed ${plural(r.removed_voice_actors, "voice actor")}, ${plural(r.removed_tags, "tag")}`);
+    return renderHealth();
+  }
+  const a = MACTIONS[act];
+  const r = await a.run(true);
+  M.pending = a.has(r) ? act : null;
+  mOut(`<div class="m-box">${pre(a.fmt(r))}${M.pending ? `<p style="margin:10px 0 0"><button class="btn primary" data-m="apply">Apply</button></p>` : ""}</div>`);
+}
+async function mApply() {
+  const act = M.pending; if (!act) return;
+  if (act === "orphans" && !confirm("Delete these transcript folders? Transcripts you made with Whisper in them can't be recovered.")) return;
+  const r = await MACTIONS[act].run(false);
+  M.pending = null;
+  toast(MACTIONS[act].fmt(r)[0]);
+  await renderHealth();
+  load().catch(() => {});
+}
+
+// --- CV names
+const jpOf = g => g.jp_names.length ? `<div class="jp">JP: ${esc(g.jp_names.join(", "))}</div>` : "";
+async function renderCv() {
+  const d = M.cv = await api("/api/seiyuu/suggestions");
+  $("#maintOut").innerHTML = `
+    <p class="hint" style="margin-top:0">Same person, different romanizations. Use the suggested groups below, then the choice sticks: future imports use the spelling you pick.</p>
+    <div class="m-box"><h3>Fill missing romanizations</h3>
+      <p class="hint">Some imports keep only the Japanese name. Reuse romanizations already known elsewhere in the library (exact Japanese match).</p>
+      <div class="m-btns"><button class="btn" data-m="cv-fill-prev">Preview</button><button class="btn primary" data-m="cv-fill">Apply</button></div>
+      <div id="cvFillOut"></div></div>
+    <div class="m-box"><h3>Pin canon spelling</h3>
+      <p class="hint">Lock a Japanese name to one romanization. Existing and future imports use it.</p>
+      <form class="m-form" id="pinForm"><input name="jp" placeholder="JP name (e.g. 茶介)" required><input name="en" placeholder="EN spelling (e.g. Chasuke)" required><button class="btn primary">Pin</button></form></div>
+    <h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em">Suggested groups · ${d.groups.length} found</h4>
+    ${d.groups.map((g, i) => `<div class="m-group" data-g="${i}"><div>
+        ${g.members.map((m, j) => `<label><input type="radio" name="g${i}" value="${j}" ${j === 0 ? "checked" : ""}> ${esc(m.name)} <span class="x1">×${m.uses}</span></label>`).join("")}
+        ${jpOf(g)}${g.jp_consistent ? "" : `<div class="x1">Different Japanese names. Check this is really one person.</div>`}</div>
+        <button class="btn" data-m="cv-use" data-i="${i}">Use</button></div>`).join("") || `<p class="hint">Nothing looks duplicated.</p>`}
+    ${d.aliases.length ? `<h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em;margin-top:20px">Saved spellings</h4>
+      ${d.aliases.map(a => `<div class="m-group"><div>${esc(a.alias)} → <b>${esc(a.canonical_en)}</b> ${a.canonical_jp ? `<span class="jp">${esc(a.canonical_jp)}</span>` : ""}</div>
+        <button class="btn" data-m="cv-del" data-a="${esc(a.alias)}">Remove</button></div>`).join("")}` : ""}`;
+}
+async function cvUse(i) {
+  const g = M.cv.groups[i];
+  const pick = +($(`input[name="g${i}"]:checked`)?.value ?? 0);
+  const canonical = g.members[pick].name;
+  const aliases = g.members.filter((_, j) => j !== pick).map(m => m.name);
+  const body = { canonical, aliases, canonical_jp: g.jp_names.length === 1 ? g.jp_names[0] : null, dry_run: true };
+  const pv = await api("/api/seiyuu/merge", { method: "POST", body });
+  if (!confirm(`Merge ${aliases.join(", ")} into "${canonical}"?\n${plural(pv.cds_changed, "CD")} will be updated.`)) return;
+  await api("/api/seiyuu/merge", { method: "POST", body: { ...body, dry_run: false } });
+  toast(`Merged into ${canonical}`);
+  await renderCv(); load().catch(() => {});
+}
+async function cvFill(dry) {
+  const r = await api("/api/seiyuu/backfill-romanizations", { method: "POST", body: { dry_run: dry } });
+  $("#cvFillOut").innerHTML = pre([`${dry ? "Would fill" : "Filled"} ${plural(r.names, "name")} across ${plural(r.cds_changed, "CD")}.`,
+    ...r.preview.map(p => `${p.title}: ${p.before} → ${p.after}`)]);
+  if (!dry) { toast(`Filled ${plural(r.names, "romanization")}`); load().catch(() => {}); }
+}
+
+// --- CDs deleted with "don't bring back"
+async function renderIgnored() {
+  const { ignored } = await api("/api/ignored");
+  const what = c => c.startsWith("src:") ? "Source entry " + c.slice(4) : c.startsWith("cat:") ? "Catalogue no. " + c.slice(4) : "Folder " + c.slice(5);
+  $("#maintOut").innerHTML = `
+    <p class="hint" style="margin-top:0">CDs you deleted with “Don't bring these back”. Import previews leave them unticked and Main Collection rescans skip them. Remove an entry to allow it again.</p>
+    ${ignored.length ? ignored.map(r => `<div class="m-group"><div><b>${esc(r.title || "—")}</b> <span class="x1">${esc(what(r.code))} · ${esc(fmtDate(r.created_at))}</span></div>
+      <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}`;
+}
+
+// --- backup
+function renderBackup() {
+  $("#maintOut").innerHTML = `
+    <div class="m-box"><h3>Back up your library</h3>
+      <p class="hint">Saves every CD with its cast, tags, ratings, notes, translations and saved CV spellings as one JSON file. Cover images stay in the data/covers folder; copy that folder too for a full backup.</p>
+      <button class="btn primary" data-m="export">Export JSON</button></div>
+    <div class="m-box"><h3>Restore from a backup</h3>
+      <p class="hint">CDs already in the library are skipped unless you tick the box below.</p>
+      <input type="file" id="importFile" accept=".json,application/json">
+      <label class="m-check"><input type="checkbox" id="importReplace"> Overwrite CDs that already exist</label>
+      <p style="margin:10px 0 0"><button class="btn" data-m="import">Import JSON</button></p><div id="importOut"></div></div>`;
+}
+async function mExport() {
+  const data = await api("/api/maintenance/export");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  a.download = `otome-cd-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(`Exported ${plural(data.cds.length, "CD")}`);
+}
+async function mImport() {
+  const f = $("#importFile").files[0];
+  if (!f) return toast("Choose a backup file first.", true);
+  let backup;
+  try { backup = JSON.parse(await f.text()); } catch { return toast("That file isn't valid JSON.", true); }
+  const r = await api("/api/maintenance/import", { method: "POST", body: { backup, replace: $("#importReplace").checked } });
+  $("#importOut").innerHTML = pre([`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}.`]);
+  toast("Backup imported"); load().catch(() => {});
+}
+
+$("#viewMaintenance").addEventListener("click", async e => {
+  const t = e.target.closest(".mtabs button");
+  if (t) return setMTab(t.dataset.mtab);
+  const b = e.target.closest("[data-m]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const m = b.dataset.m;
+    if (m === "apply") await mApply();
+    else if (m === "cv-use") await cvUse(+b.dataset.i);
+    else if (m === "cv-fill-prev") await cvFill(true);
+    else if (m === "cv-fill") await cvFill(false);
+    else if (m === "cv-del") { await api("/api/seiyuu/aliases/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderCv(); }
+    else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderIgnored(); }
+    else if (m === "export") await mExport();
+    else if (m === "import") await mImport();
+    else await mAction(m);
+  } catch (err) { toast(err.message, true); }
+  finally { b.disabled = false; }
+});
+$("#viewMaintenance").addEventListener("submit", async e => {
+  if (e.target.id !== "pinForm") return;
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  try {
+    const r = await api("/api/seiyuu/pin", { method: "POST", body: { canonical_jp: fd.get("jp"), canonical_en: fd.get("en") } });
+    toast(`Pinned ${r.canonical_jp} → ${r.canonical_en} (${plural(r.cds_changed, "CD")} updated)`);
+    await renderCv(); load().catch(() => {});
+  } catch (err) { toast(err.message, true); }
 });
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,

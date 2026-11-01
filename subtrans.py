@@ -6,6 +6,8 @@ The Player tab shows it next to the Japanese lines, or instead of them.
 Timing is never touched: every English cue keeps the start/end of the Japanese cue it came from.
 Jobs queue up and run one at a time, like transcription.
 """
+import archives
+import summarize
 import os
 import re
 import threading
@@ -107,7 +109,7 @@ def start(cd, engine, opts, paths=None, force=False, learn=True):
         translate.clean_base(opts.get("base_url"))
         if not opts.get("model"):
             raise ValueError("Pick a model for the local LLM first.")
-    audio_dir = cd["audio_dir"]
+    audio_dir = archives.folder(cd["audio_dir"], unpack=True)
     tracks = {t["path"]: t for t in transcribe.scan(audio_dir) if t["transcript"] and not t["alt_mix"]}
     if paths is not None:
         tracks = {p: t for p, t in tracks.items() if p in set(paths)}
@@ -140,6 +142,10 @@ def start(cd, engine, opts, paths=None, force=False, learn=True):
                     track_opts = dict(opts)
                     if engine == "llm":      # re-read every track, so names learned from the last one are used on this one
                         track_opts["glossary"], track_opts["tone"] = vocab.for_cd(db.get_cd(cd["id"]) or cd)
+                        summ = summarize.read(audio_dir, rel)      # what happens in this track, if summarised
+                        if summ:
+                            track_opts["tone"] = "\n".join(x for x in (track_opts["tone"], "What happens in this track: "
+                                                                       + summ["summary"]) if x)
                     learned = []
                     try:
                         res = translate_track(audio_dir, tracks[rel], engine, track_opts,

@@ -10,6 +10,7 @@ SRT and WebVTT are read; the text is decoded from UTF-8, UTF-16 or Shift-JIS. A 
 label at the start of a line ("[SPEAKER_00]:", "ネス:", <v Ness>) is split off so the
 player can hide it.
 """
+import archives
 import mimetypes
 import os
 import re
@@ -90,6 +91,7 @@ def lang_name(label):
 
 def scan_folder(root):
     """Playable-looking files under a CD's folder (or the single file it points at)."""
+    root = archives.folder(root, unpack=True)       # a .zip / .7z / .rar is read from its unpacked copy
     if os.path.isfile(root):
         base, names = os.path.dirname(root), [os.path.basename(root)]
         walk = [(base, [], sorted(os.listdir(base)) if os.path.isdir(base) else names)]

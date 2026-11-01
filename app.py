@@ -33,6 +33,7 @@ import library
 import maintenance
 import metadata
 import player
+import pricewatch
 import scanner
 import optional_tools as tools
 import tokuten
@@ -198,6 +199,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     # ------------------------------------------------------------ API
+    def wishlist_post(self, action, data):
+        try:
+            cd_id = int(data.get("cd_id") or 0)
+            if action == "add":
+                return pricewatch.add(cd_id, data.get("max_price") or 0)
+            if action == "remove":
+                pricewatch.remove(cd_id)
+                return {"ok": True}
+            if action == "max":
+                return pricewatch.set_max(cd_id, data.get("max_price") or 0)
+            if action == "link":
+                return pricewatch.add_link(cd_id, data.get("url"))
+            if action == "unlink":
+                return pricewatch.remove_link(cd_id, data.get("store"))
+            if action == "refresh":
+                return pricewatch.refresh(cd_id)
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
+
     def api_get(self, path, q):
         if path == "/api/cds":
             return {"cds": db.list_cds(), "stats": db.stats()}
@@ -223,6 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
         if path == "/api/tokuten":
             return tokuten.listing()
+        if path == "/api/wishlist":
+            return pricewatch.listing()
         if path == "/api/ignored":
             return {"ignored": db.list_ignored()}
         if path == "/api/stats":
@@ -417,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path.startswith("/api/wishlist/"):
+            return self.wishlist_post(path[len("/api/wishlist/"):], data)
         if path == "/api/tokuten/mark":
             try:
                 return tokuten.set_mark(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),

@@ -36,6 +36,21 @@ Every release in a preview gets a status:
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 
+## Wishlist (price watcher)
+
+The **🛍️ Wishlist** tab watches the prices of CDs you want to buy. In a CD's detail panel press
+**🛍️ Add to wishlist**; any DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers,
+Stellaworth, DiGiket, Gyutto or FANZA link the CD already has is picked up as a store to watch, and you can
+paste more links per CD (the same CD on two stores shows the cheaper in-stock one).
+
+- Each item shows the best price now, the sale percentage and end date, stock, and when it was last checked.
+  The tab re-checks anything older than 12 hours when you open it; **Refresh prices** checks everything.
+- Tags: **−30%** on sale, **ends in N days**, **★ lowest I've seen** (that store's price has moved and is at its
+  lowest of your checks), and **≤ your ¥…** when it is at or under the price you said you'd pay.
+- Price history is what this app has seen on its own checks, so it fills in over time. Prices and sales appear
+  only in this tab, never in the library.
+- **Bought it** marks the CD owned and takes it off the list. Code: `pricewatch.py`, `static/wishlist.js`.
+
 ## Scan folder to add
 
 **+ Add CD → Scan folder**, then **Browse…** (or paste a path) and **Scan**. Nothing

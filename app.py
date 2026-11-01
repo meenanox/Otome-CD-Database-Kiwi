@@ -41,6 +41,7 @@ import subtrans
 import summarize
 import vocab
 import transcribe
+import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -223,6 +224,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
         if path == "/api/tokuten":
             return tokuten.listing()
+        if path == "/api/tokuten/obtained":
+            return {"obtained": tokuten.obtained(int(q.get("cd_id") or 0))}
+        if path == "/api/tokuten/vndb/search":
+            try:
+                return {"games": vndb.search(q.get("q"))}
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
+        if path == "/api/tokuten/vndb/game":
+            try:
+                return vndb.game(q.get("id"))
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/ignored":
             return {"ignored": db.list_ignored()}
         if path == "/api/stats":
@@ -417,10 +430,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
-        if path == "/api/tokuten/mark":
+        if path.startswith("/api/tokuten/"):
             try:
-                return tokuten.set_mark(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
-                                        data.get("status"), data.get("tokuten_cd_id", False), data.get("note"))
+                if path == "/api/tokuten/add":
+                    return tokuten.add(data)
+                if path == "/api/tokuten/obtained":
+                    return tokuten.set_obtained(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
+                                                bool(data.get("obtained")))
+                if path == "/api/tokuten/update":
+                    return tokuten.update(int(data.get("id") or 0), data)
+                if path == "/api/tokuten/delete":
+                    tokuten.delete(int(data.get("id") or 0))
+                    return {"ok": True}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/preview":

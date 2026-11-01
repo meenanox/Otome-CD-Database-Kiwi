@@ -288,9 +288,14 @@ let current = null, mode = "original";
 const trCfg = Object.assign({ kind: "web", web: "auto", deepl_key: "", preset: "lmstudio", base_url: "http://127.0.0.1:1234/v1", model: "" },
   store.get("translate", {}));
 const trUi = { open: false, busy: false, engines: null, models: null, modelsFor: "", modelsErr: "" };
+let obtained = new Set();      // this CD's bonuses ticked "Obtained": "store\u0001item"
 async function openDetail(id) {
   current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
   mode = "original"; trUi.open = false;
+  obtained = new Set();
+  if ((current.bonuses || []).length) {
+    try { obtained = new Set((await api(`/api/tokuten/obtained?cd_id=${id}`)).obtained.map(([s, i]) => s + "\u0001" + i)); } catch { /* ticks are optional */ }
+  }
   renderDetail();
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
@@ -372,7 +377,7 @@ function renderDetail() {
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
-      `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li>${esc(i)}</li>`).join("")}</ul>`).join("")}</div>` : ""}
+      `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li><label class="m-check"><input type="checkbox" data-obtained data-store="${esc(b.store || "")}" data-item="${esc(i)}" ${obtained.has((b.store || "") + "\u0001" + i) ? "checked" : ""}> <span>${esc(i)}</span> <span class="muted">Obtained</span></label></li>`).join("")}</ul>`).join("")}</div>` : ""}
     ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
     <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
@@ -634,6 +639,14 @@ $("#detail").addEventListener("keydown", e => {
 });
 $("#detail").addEventListener("change", async e => {
   const t = e.target;
+  if (t.matches("[data-obtained]")) {
+    const key = t.dataset.store + "\u0001" + t.dataset.item;
+    try {
+      await api("/api/tokuten/obtained", { method: "POST", body: { cd_id: current.id, store: t.dataset.store, item: t.dataset.item, obtained: t.checked } });
+      t.checked ? obtained.add(key) : obtained.delete(key);
+    } catch (err) { t.checked = !t.checked; toast(err.message, true); }
+    return;
+  }
   if (t.dataset.tr) {
     const k = t.dataset.tr, presets = (trUi.engines || {}).presets || [];
     trCfg[k] = t.value.trim();

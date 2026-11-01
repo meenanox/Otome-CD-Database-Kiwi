@@ -501,13 +501,20 @@ it knows the scene. Based on dramacd-browser's track summarizer.
 
 ## Tokuten tab
 
-Every store bonus (特典) listed on your CDs, in one place: one row per bonus
-item from each CD's **Bonuses** (filled by imports such as rukoji, Stellaworth,
-animate and Gamers, or by Edit). Mark each **Have** or **Want**, filter by store
-or status, group by CD or by store. If the bonus is itself a CD in your library
-(typed "Tokuten (特典)", or with 特典 / tokuten in its title), link it from the
-row and **▶ Play** opens it in the Player. Marks are kept in their own table, so
-re-importing a CD doesn't reset them.
+A collection of **game tokuten**: the 特典ドラマ drama CDs that come with a game's
+pre-order or limited edition. **+ Add game tokuten** opens *Search for game*: type
+a title (or a VNDB link / id) and pick the game. Its cover, developer, release
+date and official page come from VNDB, and each release's notes are scanned for
+bonus lines (特典, drama CD, limited edition…) offered as one-click suggestions
+for the tokuten's title. Then fill in the drama's title, the edition and any
+exclusive store, and mark it **Have** or **Want**. Games not on VNDB can be typed
+in by hand. Entries are grouped by game; **+ Tokuten** on a game adds another.
+
+If the audio is a CD in your library (typed "Tokuten (特典)", or with 特典 /
+tokuten in its title), link it from the row and **▶ Play** opens it in the Player.
+
+Store and DLsite / situation-CD bonuses are not on this tab: they stay on each
+CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
 ## Maintenance tab
 

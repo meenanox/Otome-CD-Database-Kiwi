@@ -9,7 +9,7 @@ const NOTE_SVG = `<span class="ph alt-ico">🎃</span><svg class="ph def-ico" vi
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
-  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false,
+  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "" },
   tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
@@ -337,6 +337,7 @@ function renderDetail() {
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
       ${cd.local_path ? `<button class="btn ghost" data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
+      <button class="btn ghost${state.wish.has(cd.id) ? " on" : ""}" data-act="wish" aria-pressed="${state.wish.has(cd.id)}" title="Watch this CD's price in the Wishlist tab">${state.wish.has(cd.id) ? "🛍️ On wishlist" : "🛍️ Add to wishlist"}</button>
       <button class="btn ghost danger" data-act="delete">Delete</button>
     </div>
   </aside>
@@ -614,6 +615,7 @@ $("#detail").addEventListener("click", async e => {
     case "tr-models": return loadModels(true);
     case "tr-run": return trUi.busy ? undefined : runTr();
     case "close": return closeDetail();
+    case "wish": return toggleWish(current.id);
     case "delete":
       return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
@@ -1510,6 +1512,16 @@ function resetFilters() {
 $("#resetBtn").addEventListener("click", resetFilters);
 $("#addBtn").addEventListener("click", () => openAdd("series"));
 $("#reloadBtn").addEventListener("click", () => load().then(() => toast("Library reloaded")).catch(e => toast(e.message, true)));
+// wishlist membership is kept in state.wish so the drawer button knows; the Wishlist tab owns the rest
+async function toggleWish(id) {
+  const on = state.wish.has(id);
+  try {
+    await api(`/api/wishlist/${on ? "remove" : "add"}`, { method: "POST", body: { cd_id: id } });
+    on ? state.wish.delete(id) : state.wish.add(id);
+    if (current && current.id === id && !$("#detailOv").hidden) renderDetail();
+    toast(on ? "Removed from the wishlist" : "Added to the wishlist — see the Wishlist tab");
+  } catch (err) { toast(err.message, true); }
+}
 async function toggleFavorite(id) {
   const cd = state.cds.find(c => c.id === id);
   if (!cd) return;
@@ -2055,7 +2067,7 @@ function applyTheme(t) {
 $$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "player", "transcribe", "tokuten", "maintenance"];
+const VIEWS = ["library", "wishlist", "shopping", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -2064,7 +2076,7 @@ function showView(name, opts = {}) {
   const was = view;
   view = name;
   $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
-  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === name));
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === (name === "wishlist" ? "shopping" : name)));
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
   const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
@@ -2395,7 +2407,7 @@ $("#viewMaintenance").addEventListener("submit", async e => {
   } catch (err) { toast(err.message, true); }
 });
 
-window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views,
+window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr };
 
 // ------------------------------------------------------------ boot
@@ -2408,6 +2420,7 @@ applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
+api("/api/wishlist").then(r => { state.wish = new Set(r.items.map(i => i.cd_id)); }).catch(() => {});
 load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // ------------------------------------------------------------ suggest similar CDs

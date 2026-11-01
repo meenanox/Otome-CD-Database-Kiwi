@@ -31,6 +31,9 @@ from core import db
 from scanning import dupes
 from core import library
 from core import suggest
+
+from core import pricewatch
+from core import shopping
 from scanning import maintenance
 from meta import metadata
 from audio import player
@@ -200,6 +203,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     # ------------------------------------------------------------ API
+    def shopping_post(self, action, data):
+        try:
+            if action == "add":
+                return shopping.add(data.get("text") or "")
+            item_id = int(data.get("id") or 0)
+            if action == "remove":
+                shopping.remove(item_id)
+                return {"ok": True}
+            if action == "update":
+                return shopping.update(item_id, data.get("max_price"), data.get("note"))
+            if action == "refresh":
+                return shopping.refresh(item_id)
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
+
+    def wishlist_post(self, action, data):
+        try:
+            cd_id = int(data.get("cd_id") or 0)
+            if action == "add":
+                return pricewatch.add(cd_id, data.get("max_price") or 0)
+            if action == "remove":
+                pricewatch.remove(cd_id)
+                return {"ok": True}
+            if action == "max":
+                return pricewatch.set_max(cd_id, data.get("max_price") or 0)
+            if action == "link":
+                return pricewatch.add_link(cd_id, data.get("url"))
+            if action == "unlink":
+                return pricewatch.remove_link(cd_id, data.get("store"))
+            if action == "refresh":
+                return pricewatch.refresh(cd_id)
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
+
     def api_get(self, path, q):
         if path == "/api/cds":
             return {"cds": db.list_cds(), "stats": db.stats()}
@@ -225,6 +264,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
         if path == "/api/tokuten":
             return tokuten.listing()
+        if path == "/api/wishlist":
+            return pricewatch.listing()
+        if path == "/api/shopping":
+            return shopping.listing()
         if path == "/api/tokuten/obtained":
             return {"obtained": tokuten.obtained(int(q.get("cd_id") or 0))}
         if path == "/api/tokuten/vndb/search":
@@ -436,6 +479,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path.startswith("/api/shopping/"):
+            return self.shopping_post(path[len("/api/shopping/"):], data)
+        if path.startswith("/api/wishlist/"):
+            return self.wishlist_post(path[len("/api/wishlist/"):], data)
         if path.startswith("/api/tokuten/"):
             try:
                 if path == "/api/tokuten/add":

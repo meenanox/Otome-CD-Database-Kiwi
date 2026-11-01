@@ -1,11 +1,11 @@
 """Scan for duplicates and merge with per-field picks."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import dupes
+from scanning import dupes
 
 for name, data in (("dl.jpg", b"a"), ("rk.webp", b"b")):
     with open(os.path.join(db.COVERS_DIR, name), "wb") as f:

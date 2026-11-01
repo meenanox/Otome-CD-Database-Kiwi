@@ -15,10 +15,10 @@ import time
 import unicodedata
 import uuid
 
-import db
-import dupes
-import library
-import scanner
+from core import db
+from scanning import dupes
+from core import library
+from scanning import scanner
 from importers import SOURCES, source_for_url
 
 FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",

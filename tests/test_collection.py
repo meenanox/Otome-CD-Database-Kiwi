@@ -6,8 +6,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import db
-import collection
+from core import db
+from core import collection
 
 
 def touch(path, size=1):

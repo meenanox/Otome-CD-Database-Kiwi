@@ -1,10 +1,10 @@
 """Audio folder scanning, subtitle reading and .srt writing (no model needed)."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR = d
-import transcribe
+from audio import transcribe
 transcribe.TRANSCRIPTS_DIR = d + "/transcripts"
 transcribe.SETTINGS_PATH = d + "/whisper.json"
 

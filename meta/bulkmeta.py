@@ -15,11 +15,11 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-import collection
-import db
-import library
-import metadata
-import scanner
+from core import collection
+from core import db
+from core import library
+from meta import metadata
+from scanning import scanner
 from importers import SOURCES
 
 BATCH = 10

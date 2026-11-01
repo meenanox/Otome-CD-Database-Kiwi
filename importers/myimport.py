@@ -118,7 +118,7 @@ def convert(snap, root):
 
 
 def snapshot_files():
-    import db
+    from core import db
     files = []
     for pat in (os.path.join(db.DATA_DIR, "cds.json"), os.path.join(db.DATA_DIR, "imports", "*.json"),
                 os.path.join(db.ROOT, "import", "data", "cds.json")):
@@ -144,8 +144,8 @@ class MyImportSource(Source):
     catalog_only = True
 
     def catalog(self):
-        import catalogs
-        import db
+        from core import catalogs
+        from core import db
         files = snapshot_files()
         if files:
             newest = max(os.path.getmtime(f) for f in files)
@@ -168,7 +168,7 @@ class MyImportSource(Source):
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False):
         if not snapshot_files():
             raise SourceError("No import snapshot found (expected data\\cds.json).")
-        import catalogs
+        from core import catalogs
         catalogs.conn().execute("UPDATE catalog_meta SET saved_at = 0 WHERE source = ?", (self.key,))  # re-read the snapshot
         catalogs.conn().commit()
         c = self.catalog()
@@ -181,7 +181,7 @@ class MyImportSource(Source):
 
     @staticmethod
     def _out(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

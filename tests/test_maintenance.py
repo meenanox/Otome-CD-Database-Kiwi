@@ -1,13 +1,13 @@
 """Maintenance tab: CV-name dedupe/pin/backfill, cover cleanup, mojibake, titles, backup."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import transcribe
+from audio import transcribe
 transcribe.TRANSCRIPTS_DIR = d + "/transcripts"
-import maintenance as mt
+from scanning import maintenance as mt
 
 
 def cd(title, vas, **kw):
@@ -111,7 +111,8 @@ def test_orphan_transcripts():
 
 
 def test_orphan_archives():
-    import archives, zipfile
+    from scanning import archives
+    import zipfile
     archives.ARCHIVES_DIR = d + "/arch"
     z = os.path.join(d, "kept.zip")
     with zipfile.ZipFile(z, "w") as zf:
@@ -146,7 +147,7 @@ def test_backup_roundtrip():
 
 
 def test_ignored_codes():
-    import library
+    from core import library
     rec = {"title": "Gone CD", "source": "otomex", "source_id": "77", "catalog_no": "KDSD-001", "voice_actors": []}
     cd_id = db.insert_cd(dict(rec))
     db.delete_cd(cd_id, ignore=True)

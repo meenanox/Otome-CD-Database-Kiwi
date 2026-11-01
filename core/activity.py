@@ -9,12 +9,12 @@ import os
 import threading
 import time
 
-import bulkmeta
-import db
-import library
-import subtrans
-import transcribe
-import vocab
+from meta import bulkmeta
+from core import db
+from core import library
+from audio import subtrans
+from audio import transcribe
+from audio import vocab
 
 PATH = os.path.join(db.DATA_DIR, "activity.json")
 KEEP = 300                  # entries kept on disk

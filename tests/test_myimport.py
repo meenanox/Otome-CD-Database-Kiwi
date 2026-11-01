@@ -1,13 +1,13 @@
 """Import-file catalog (otome-cd-import snapshot)."""
 import os, sys, tempfile, json, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import catalogs
+from core import catalogs
 catalogs.CATALOG_DIR = d + "/catalogs"
-import library
+from core import library
 from importers.myimport import MyImportSource, convert
 
 SNAP = {

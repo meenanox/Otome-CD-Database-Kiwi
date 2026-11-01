@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-import db  # noqa: E402
+from core import db  # noqa: E402
 
 STATIC = os.path.join(ROOT, "static")
 COVER_SIDE = 600

@@ -356,7 +356,7 @@ class PokedoraSource(Source):
     # --- permanent archive of the raw product pages: a parser fix never needs a re-download
     @staticmethod
     def _cache_path(pid):
-        import db
+        from core import db
         return os.path.join(db.DATA_DIR, "archive", "pokedora", f"{pid}.html.gz")
 
     def product_page(self, pid, live):
@@ -374,13 +374,13 @@ class PokedoraSource(Source):
     # --- catalog --------------------------------------------------------------
     @staticmethod
     def catalog():
-        import catalogs
+        from core import catalogs
         cat = catalogs.Catalog.load("pokedora")
         return cat if cat and cat.records else None
 
     @staticmethod
     def _out(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

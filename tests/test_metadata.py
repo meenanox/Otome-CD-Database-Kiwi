@@ -1,11 +1,11 @@
 """Search for metadata: describing library CDs for the scanner and filling only empty fields."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import metadata
+from meta import metadata
 
 # a manual CD: title with a CV tag, series and a sub-series, a hand-typed label
 CD = db.insert_cd({"title": "Dance with Devils -Charming Book- Vol.1 レム CV.斉藤壮馬", "series": "Dance with Devils",
@@ -58,7 +58,8 @@ after = db.get_cd(CD)
 assert after["catalog_no"] == "XXXX-1" and after["title"] == cd["title"], "only the picked field is replaced"
 assert changes == ["Catalogue no. → found version"], changes
 # typed search: searches for the typed words (not the CD's own title), replaces that CD's row, never pre-ticks "sure"
-import library, scanner
+from core import library
+from scanning import scanner
 mi = metadata.manual_info(db.get_cd(CD), "REC-693 Charming")
 assert mi["title"] == "REC-693 Charming" and mi["catalog_nos"] == ["REC-693"] and mi["tags"]["album"] is None, mi
 seen = []
@@ -86,7 +87,7 @@ except KeyError:
     pass
 
 # batch matching: shop decoration is ignored but a different subtitle is a different work
-import bulkmeta
+from meta import bulkmeta
 fake = lambda t: {"title": t, "catalog_no": None, "release_date": None, "voice_actors": []}
 folder = db.get_cd(db.insert_cd({"title": "BODY ESCAPE～紺碧のDIVA～"}))
 finfo = metadata.info_for(folder)

@@ -265,13 +265,13 @@ class RejetSource(Source):
     # --- catalog --------------------------------------------------------------
     @staticmethod
     def catalog():
-        import catalogs
+        from core import catalogs
         cat = catalogs.Catalog.load("rejet")
         return cat if cat and cat.records else None
 
     @staticmethod
     def _out(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

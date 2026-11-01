@@ -22,26 +22,26 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-import activity
-import archives
-import bulkmeta
-import collection
-import cover_search
-import db
-import dupes
-import library
-import maintenance
-import metadata
-import player
-import scanner
-import optional_tools as tools
-import tokuten
-import translate
-import subtrans
-import summarize
-import vocab
-import transcribe
-import vndb
+from core import activity
+from scanning import archives
+from meta import bulkmeta
+from core import collection
+from meta import cover_search
+from core import db
+from scanning import dupes
+from core import library
+from scanning import maintenance
+from meta import metadata
+from audio import player
+from scanning import scanner
+from audio import optional_tools as tools
+from meta import tokuten
+from audio import translate
+from audio import subtrans
+from audio import summarize
+from audio import vocab
+from audio import transcribe
+from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -357,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             except cover_search.CoverSearchError as e:
                 raise ApiError(str(e), 502)
         if path == "/api/catalog":
-            import catalogs
+            from core import catalogs
             out = []
             for src in SOURCES.values():
                 if "catalog" in src.supports:

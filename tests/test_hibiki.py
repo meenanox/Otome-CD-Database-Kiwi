@@ -1,11 +1,11 @@
 """HIBIKIFORUM converter, with entries shaped like the real scrape."""
 import os, sys, tempfile, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 db.DATA_DIR = tempfile.mkdtemp()
 db.ROOT = db.JSON_DIR = db.DATA_DIR                      # don't pick up the real hibikiforum*.json in the app folder
 db.COVERS_DIR = os.path.join(db.DATA_DIR, "covers")
-import catalogs
+from core import catalogs
 catalogs.CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")
 from importers.hibiki import convert, HibikiForumSource
 
@@ -63,7 +63,8 @@ def test_extra_fields():
                             {"role": "Scenario", "name": "Kurono Hajika"}]     # junk theme song, repeat scenarist dropped
 
 def test_import_keeps_extra_fields():
-    import sqlite3, library
+    import sqlite3
+    from core import library
     # a library made before these columns existed gets them added on start-up
     db.DB_PATH = os.path.join(db.DATA_DIR, "old.db")
     con = sqlite3.connect(db.DB_PATH)

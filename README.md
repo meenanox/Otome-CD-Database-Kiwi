@@ -47,7 +47,7 @@ main story and bonus folders (本編, 特典, DL特典, おまけ, キャスト�
 (MP3版, wav, flac), discs, and folders holding only images or text (イラスト, スチル,
 台本, 作品について). The track list comes from the main story with SE. Libraries
 scanned before this can be fixed with **Maintenance → Fix works split into
-sub-folders**. The rules are in `folderparts.py`.
+sub-folders**. The rules are in `scanning/folderparts.py`.
 
 How the folder tree is read:
 
@@ -154,7 +154,7 @@ Restart the app afterwards. Without winget, it prints a download link instead. Y
 can also put the program (e.g. `ffmpeg.exe`) in a `tools\bin` folder inside the app
 folder by hand. The app also finds tools on your PATH and in winget's own folders.
 
-Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
+Adding a tool later means adding one entry to `TOOLS` in `audio/optional_tools.py`.
 
 ## Browsing
 
@@ -180,7 +180,7 @@ transcribes Japanese speech into Japanese subtitles with
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
 
 - **Setup (optional):** Whisper isn't part of the normal install — run.bat
-  never installs it or downloads a model. Double-click **install-whisper.bat**:
+  never installs it or downloads a model. Double-click **batsinstallinstall-whisper.bat**:
   it installs faster-whisper (~1 GB), then asks about each model (answer `y`
   for the ones you want; the default is no). Restart run.bat afterwards. Run
   it again any time to add another model, or name them directly:
@@ -470,7 +470,7 @@ Japan or from scripts; those show an error for that site and the rest still work
 
 Subclass `Source` in `importers/base.py`, implement `search`, `series_releases`
 and/or `fetch_url` returning records in the documented shape, and register it in
-`importers/__init__.py`. The comparison and import pipeline (`library.py`) works
+`importers/__init__.py`. The comparison and import pipeline (`core/library.py`) works
 for every source automatically.
 
 ## Troubleshooting
@@ -532,3 +532,14 @@ The **Maintenance** tab (beside Library / Player / Transcription) has four pages
 - `JSONS\` scraped/raw JSON files (`*_all_cds.json`, Rejet scrape, Spotify CSVs, `exports\`).
 - `LOGS\` scrape and build logs. `data\scrape_covers\` holds the scraped otomex/pokedora covers.
 - `docs\sessions\` session notes. `data\archive\cleanup-2026-10-30.zip` holds files removed in the tidy-up.
+
+## Code layout
+
+- `app.py` — web server entry point (`run.bat`)
+- `core/` — database, library, catalogs, collection, activity, genre tags, VA names
+- `scanning/` — folder scanner, folder parts, duplicates, maintenance, archives
+- `meta/` — metadata, bulk metadata, cover search, VNDB, tokuten
+- `audio/` — player, transcribe/translate/subtitles/summaries/vocab, optional tools
+- `importers/` — one module per metadata source; `tools/` — scrape/build scripts; `bats/` — launchers
+
+Modules import each other as `from core import db`; run module entry points with `python -m audio.transcribe`.

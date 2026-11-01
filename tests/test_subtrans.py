@@ -1,9 +1,9 @@
 """English subtitles: cues keep their timing, the LLM sees context, .en.srt is written beside the audio."""
 import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import subtrans
-import transcribe
-import translate as T
+from audio import subtrans
+from audio import transcribe
+from audio import translate as T
 from test_translate import Resp, fake, restore
 
 JA = "1\n00:00:01,000 --> 00:00:02,500\nおはよう\n\n2\n00:00:03,000 --> 00:00:04,000\n[SPEAKER_00]: 今日も\nいい天気ですね\n\n"

@@ -25,7 +25,7 @@ from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 
-import genre_tags
+from core import genre_tags
 from .base import Source, SourceError
 from .rukoji import clean
 

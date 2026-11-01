@@ -8,12 +8,12 @@ folder can't be written to.
 
 Models: Whisper large-v2, large-v3 and kotoba-whisper v2.2 (a Japanese
 distillation of large-v3, ~6x faster). None are installed by default: pick
-them in install-whisper.bat (``python transcribe.py``), which downloads them
+them in install-whisper.bat (``python -m audio.transcribe``), which downloads them
 from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). kotoba v2.2 has
 no faster-whisper build, so the installer converts the official weights to
 CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
-import archives
+from scanning import archives
 import json
 import os
 import re
@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 
-import db
+from core import db
 
 TRANSCRIPTS_DIR = os.path.join(db.DATA_DIR, "transcripts")
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
@@ -631,9 +631,9 @@ def start(cd, paths=None, overrides=None):
 # ---------------------------------------------------------------- install
 
 def _install_menu(argv):
-    """python transcribe.py                  ask about each model (default: no)
-    python transcribe.py large-v2 kotoba-v2  download just these
-    python transcribe.py --list              show what's installed"""
+    """python -m audio.transcribe                  ask about each model (default: no)
+    python -m audio.transcribe large-v2 kotoba-v2  download just these
+    python -m audio.transcribe --list              show what's installed"""
     wanted = [a for a in argv if not a.startswith("-")]
     bad = [a for a in wanted if a not in MODELS]
     if bad:

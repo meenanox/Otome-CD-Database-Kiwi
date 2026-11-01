@@ -260,7 +260,7 @@ class OtomexArchiveSource(Source):
 
     @staticmethod
     def _cache_path():
-        import db   # local import keeps the importer usable on its own
+        from core import db  # local import keeps the importer usable on its own
         return os.path.join(db.DATA_DIR, "cache", "otomex_series.json")
 
     def all_series(self, wait=True):
@@ -301,13 +301,13 @@ class OtomexArchiveSource(Source):
     # --- local catalog (data/catalogs/otomex.json) ---------------------------
     @staticmethod
     def catalog():
-        import catalogs
+        from core import catalogs
         cat = catalogs.Catalog.load("otomex")
         return cat if cat and cat.records else None
 
     @staticmethod
     def _from_catalog(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

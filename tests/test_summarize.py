@@ -1,14 +1,14 @@
 """Track summaries: local-LLM prompt, JSON parsing, saved files, continuity between tracks."""
 import json, os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import transcribe
+from audio import transcribe
 transcribe.TRANSCRIPTS_DIR = d + "/transcripts"
-import summarize
-import translate
+from audio import summarize
+from audio import translate
 
 AUDIO = os.path.join(d, "濡羽の家")
 os.makedirs(AUDIO)
@@ -84,7 +84,7 @@ for bad in ({"base_url": "nope", "model": "m"}, {"base_url": "http://x"}):
         pass
 
 # subtitle translation gets the track's summary with the CD's tone notes
-import subtrans
+from audio import subtrans
 seen = []
 real_tr = translate.translate
 translate.translate = lambda texts, engine, **kw: (seen.append(kw.get("tone")), ["EN"] * len(texts))[1]

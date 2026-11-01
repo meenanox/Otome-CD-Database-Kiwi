@@ -1,12 +1,12 @@
 """Game tokuten: entries, have/want, CD linking, and VNDB result parsing (no network)."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import tokuten
-import vndb
+from meta import tokuten
+from meta import vndb
 
 # ---- VNDB parsing
 assert vndb.ID_RE.match("https://vndb.org/v17/") .group(1) == "v17" and vndb.ID_RE.match(" V9 ")

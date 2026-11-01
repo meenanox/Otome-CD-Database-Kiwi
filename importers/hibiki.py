@@ -211,7 +211,7 @@ def _kanji_fixer(cds):
     person's usual one gets this person's usual kanji instead (or none if they have none);
     rarer spellings of the person's own name (岸尾だいすけ / 岸尾大輔) are left alone.
     """
-    from db import romaji_key, JAPANESE
+    from core.db import romaji_key, JAPANESE
     seen = {}       # romaji key → Counter(kanji)
     for cd in cds:
         for c in cd.get("cast") or []:
@@ -360,7 +360,7 @@ def convert(raw):
 
 def raw_files():
     """Raw scrapes the app knows how to read, largest first."""
-    import db
+    from core import db
     pats = [os.path.join(db.DATA_DIR, "catalogs", "hibikiforum*.json"),
             os.path.join(db.DATA_DIR, "imports", "hibikiforum*.json"),
             os.path.join(db.JSON_DIR, "hibikiforum*.json"),
@@ -380,7 +380,7 @@ class HibikiForumSource(Source):
 
     def catalog(self):
         import json
-        import catalogs
+        from core import catalogs
         files = raw_files()
         if files:
             newest_raw = max(os.path.getmtime(f) for f in files)
@@ -413,7 +413,7 @@ class HibikiForumSource(Source):
 
     @staticmethod
     def _out(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

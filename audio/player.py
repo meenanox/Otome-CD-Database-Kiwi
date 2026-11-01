@@ -10,14 +10,14 @@ SRT and WebVTT are read; the text is decoded from UTF-8, UTF-16 or Shift-JIS. A 
 label at the start of a line ("[SPEAKER_00]:", "ネス:", <v Ness>) is split off so the
 player can hide it.
 """
-import archives
+from scanning import archives
 import mimetypes
 import os
 import re
 import threading
 import time
 
-import db
+from core import db
 
 AUDIO = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
          ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg; codecs=opus", ".wav": "audio/wav",
@@ -161,7 +161,7 @@ def files(cd_id):
 
 
 def public(tracks):
-    import optional_tools as tools
+    from audio import optional_tools as tools
     ffmpeg = bool(tools.find("ffmpeg"))
     # convertible: when this browser can't play the file, FFmpeg can make a copy it can
     return [{"i": n, **{k: v for k, v in t.items() if k != "path"}, "convertible": ffmpeg and not t["video"],

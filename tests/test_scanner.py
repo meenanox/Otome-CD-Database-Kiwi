@@ -2,9 +2,9 @@
 import os, sys, tempfile, time
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
-import catalogs
-import scanner
+from core import db
+from core import catalogs
+from scanning import scanner
 
 TREE = tempfile.mkdtemp()
 

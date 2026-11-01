@@ -14,7 +14,7 @@ shop and situation-CD tokuten) stay on the CD's page, where each can be ticked
 """
 import re
 
-import db
+from core import db
 
 STATUSES = ("have", "want", "")
 TOKUTEN_RE = re.compile(r"特典|tokuten", re.I)

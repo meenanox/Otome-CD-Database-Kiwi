@@ -478,7 +478,10 @@ In the Player, open **🌐 English subs**, choose **Local LLM** and press
 **Summarize**: the model reads each transcribed track and writes a short English
 summary (what happens, who is in it, the mood, nicknames and terms) as
 `track.summary.json` next to the audio (or under `data\transcripts\`). Each track
-also sees the two before it, so the story carries over. The summary shows above
+also sees the two before it, so the story carries over. The listener is assumed
+to be a woman, the heroine: lines said to "you" are said to her, and the summary
+adds her situation and how the characters treat her (CDs typed or tagged BL are
+left out of this). The summary shows above
 the subtitles for the track you're on, and a **Summary** pill marks summarised
 tracks. Subtitle translation done afterwards passes the summary to the model, so
 it knows the scene. Based on dramacd-browser's track summarizer.

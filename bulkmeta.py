@@ -3,7 +3,8 @@
 1. Folders with a DLsite code (RJ / BJ / VJ) are matched to their store page by that code.
 2. Everything else (no code, or a code DLsite doesn't list) is searched by title like
    "Search for metadata" does, and a match is only applied when it is better than AUTO_PERCENT.
-Both run BATCH folders at a time. Filling only touches empty fields, so a folder's own track list,
+Each run takes at most `limit` folders (5-10 by default) and then stops so the results can be checked;
+starting again resumes with the next folders. Filling only touches empty fields, so a folder's own track list,
 title and notes are kept; matches below the bar stay as "needs review" for the Search for metadata button.
 """
 import difflib
@@ -22,6 +23,8 @@ import scanner
 from importers import SOURCES
 
 BATCH = 10
+DEFAULT_LIMIT = 10  # folders per run; the user picks 5 or 10
+MAX_LIMIT = 10
 WORKERS = 4         # folders searched at once inside a batch
 AUTO_PERCENT = 85   # a title match must beat this to be applied without asking
 CODE = re.compile(r"[RBV]J\d{6,8}")
@@ -136,24 +139,35 @@ def title_match(cd, pool, notes):
 
 # ---------------------------------------------------------------- job
 
-def start(retry=False):
+def start(retry=False, limit=DEFAULT_LIMIT):
     if active_job():
         return active_job()
     done = collection.get_settings().get("meta_done") or {}
     skip = FINAL if retry else FINAL + ("review", "none")
     rows = db.db().execute("SELECT id, catalog_no FROM cds WHERE source = 'folder' ORDER BY id").fetchall()
+    limit = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
     todo = [(cid, cat) for cid, cat in rows if (done.get(str(cid)) or {}).get("how") not in skip]
+    waiting = len(todo)
+    # never-tried folders first, then the longest-ago tried, so retries move on instead of repeating the same few
+    todo.sort(key=lambda r: (done.get(str(r[0])) or {}).get("at") or "")
+    todo = todo[:limit]
     coded = [cid for cid, cat in todo if CODE.fullmatch(db.norm_catalog(cat))]
     uncoded = [cid for cid, cat in todo if not CODE.fullmatch(db.norm_catalog(cat))]
     job = {"id": uuid.uuid4().hex[:12], "kind": "folder-metadata", "state": "running", "total": len(todo), "done": 0,
            "phase": "DLsite codes" if coded else "Title search", "batch": 0, "batch_size": BATCH,
            "dlsite": 0, "title": 0, "review": 0, "none": 0, "errors": [], "notes": {}, "current": None,
-           "cancel": False, "started": time.time(), "applied": []}
+           "cancel": False, "started": time.time(), "applied": [], "items": [], "limit": limit,
+           "remaining": max(0, waiting - len(todo))}
     _state["job"] = job
     results = {}
+    titles = {cid: t for cid, t in db.db().execute("SELECT id, title FROM cds WHERE source = 'folder'")}
 
     def record(cid, how, pct=None, changes=()):
+        cd = db.get_cd(cid) or {}
         with _lock:
+            job["items"].append({"id": cid, "how": how, "pct": pct, "title": cd.get("title"),
+                                 "title_jp": cd.get("title_jp"), "catalog_no": cd.get("catalog_no"),
+                                 "was": titles.get(cid), "changes": list(changes)[:6]})
             results[str(cid)] = {"how": how, "pct": pct, "at": db.now()}
             if how in job:
                 job[how] += 1
@@ -171,7 +185,9 @@ def start(retry=False):
             return record(cid, "none")
         job["current"] = cd["title"]
         code = db.norm_catalog(cd.get("catalog_no"))
+        library.console(f"Checking {cd['title'][:50]} ({code}) on DLsite ...")
         rec, err = dlsite_record(code)
+        library.console("  - complete: " + (f"found {rec.get('title') or code}"[:70] if rec else err or "not on DLsite"))
         if rec:
             try:
                 return record(cid, "dlsite", 100, _fill(cid, rec))
@@ -193,6 +209,9 @@ def start(retry=False):
                 if not pool_box:
                     pool_box.append(scanner.Pool())
             how, pct, changes = title_match(cd, pool_box[0], job["notes"])
+            library.console(f"  - complete: {cd['title'][:50]}: " + {
+                "title": f"matched ({pct}%), filled in", "review": f"best guess {pct}%, left for review",
+                "none": "nothing found"}.get(how, how))
             record(cid, how, pct, changes)
         except Exception as e:
             job["errors"] = (job["errors"] + [f"{cd['title']}: {e}"])[-20:]

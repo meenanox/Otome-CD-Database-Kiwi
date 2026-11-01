@@ -58,7 +58,8 @@ class Handler(BaseHTTPRequestHandler):
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
             or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
-        if not (polling and status.startswith(("2", "3"))):
+        ok = status.startswith(("2", "3"))
+        if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
 
     # ------------------------------------------------------------ plumbing
@@ -204,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stats":
             return db.stats()
         if path == "/api/duplicates":
-            return {"groups": dupes.scan()}
+            return {"groups": dupes.scan(), "decided": len(dupes.decided())}
         m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
         if m:
             cd_id = int(m.group(1))
@@ -491,9 +492,16 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             return {"ok": True}
+        if path == "/api/duplicates/not":
+            return {"decided": dupes.remember_not_duplicates(data.get("ids") or [])}
+        if path == "/api/duplicates/forget":
+            dupes.forget_decisions()
+            return {"decided": 0}
         if path == "/api/duplicates/merge":
             try:
-                return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))
+                cd, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
+                                             data.get("delete_folders"))
+                return dict(cd, folder_report=folders)
             except ValueError as e:
                 raise ApiError(str(e), 409)
         if path == "/api/cds":
@@ -529,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
                 job["cancel"] = True
             return {"ok": True}
         if path == "/api/collection/metadata":
-            return bulkmeta.start(retry=bool(data.get("retry")))
+            return bulkmeta.start(retry=bool(data.get("retry")), limit=data.get("limit") or bulkmeta.DEFAULT_LIMIT)
         if path == "/api/collection/metadata/cancel":
             job = bulkmeta.active_job()
             if job:

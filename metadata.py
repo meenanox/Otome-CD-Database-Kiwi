@@ -135,6 +135,16 @@ def online_queries(cd, info):
     return out
 
 
+def _taken_elsewhere(cd, existing_id):
+    """True when the catalogue entry already belongs to a different library CD. Two folder imports may share
+    one DLsite code (RJ01048209 and RJ01048209-HL-02), so both can take it; "Scan for duplicates" then
+    offers to merge them."""
+    if existing_id in (None, cd["id"]):
+        return False
+    other = db.get_cd(existing_id)
+    return not (other and cd.get("source") == "folder" == other.get("source"))
+
+
 def candidates_for(cd, pool, online, notes):
     """[(points, reasons, candidate)] best first, and the scanner's confidence ("sure" / "maybe" / None)."""
     info = info_for(cd)
@@ -148,7 +158,7 @@ def candidates_for(cd, pool, online, notes):
     if online:
         sites = set()
         for q in online_queries(cd, info)[:MAX_TERMS]:      # until two sites have answered, so one site's gaps get filled
-            found, errs = scanner.online_candidates(scanner.online_sources(pool), q)
+            found, errs = scanner.online_candidates(scanner.online_sources(pool), q, label=cd.get("title") or q)
             for e in errs:
                 notes[e.split(":")[0]] = e
             cands += found
@@ -167,7 +177,7 @@ def candidates_for(cd, pool, online, notes):
         if rec.get("source_url") in links:
             continue        # already linked to this one
         c["existing_id"] = db.find_existing(rec)
-        if c["existing_id"] not in (None, cd["id"]):
+        if _taken_elsewhere(cd, c["existing_id"]):
             continue        # another library CD already is this entry
         keep.append(c)
     ranked, conf = scanner.match(info, keep, series_name, in_series=bool(series_name))
@@ -209,7 +219,7 @@ def search_manual(job_id, cd_id, query, online=True):
     else:
         cands = [c for c in pool.search_candidates(info, limit=30) if c["kind"] == "catalog"]
     if online and not by_link:
-        found, errs = scanner.online_candidates(scanner.online_sources(pool), query)
+        found, errs = scanner.online_candidates(scanner.online_sources(pool), query, label=cd.get("title") or query)
         cands += found
         for e in errs:
             notes[e.split(":")[0]] = e
@@ -222,7 +232,7 @@ def search_manual(job_id, cd_id, query, online=True):
         if rec.get("source_url") in links and not by_link:
             continue
         c["existing_id"] = db.find_existing(rec)
-        if c["existing_id"] not in (None, cd["id"]):
+        if _taken_elsewhere(cd, c["existing_id"]):
             continue
         keep.append(c)
     ranked, _ = scanner.match(info, keep, None, in_series=False)

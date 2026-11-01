@@ -435,19 +435,28 @@ def _online_search(src, query):
     return recs
 
 
-def online_candidates(sources, query, budget=ONLINE_BUDGET):
-    """Ask every online source at once; returns (candidates, notes about sites that failed or were slow)."""
+def online_candidates(sources, query, budget=ONLINE_BUDGET, label=None):
+    """Ask every online source at once; returns (candidates, notes about sites that failed or were slow).
+    With a label (the CD's title) the console shows what is being asked of whom, then what came back."""
+    if label:
+        library.console(f"Checking {label[:50]} for \"{query[:40]}\" on {', '.join(s.name for s in sources)} ...")
     futures = {_online_pool.submit(_online_search, src, query): src for src in sources}
     done, pending = wait(futures, timeout=budget)
-    out, notes = [], []
+    out, notes, said = [], [], []
     for fut, src in futures.items():
         if fut in pending:
             notes.append(f"{src.name} didn't answer within {budget} s.")
+            said.append(f"{src.name} timed out")
             continue
         try:
-            out += [catalog_candidate(r) for r in fut.result()]
+            found = [catalog_candidate(r) for r in fut.result()]
+            out += found
+            said.append(f"{src.name} {len(found)}")
         except Exception as e:
             notes.append(f"{src.name}: {e}")
+            said.append(f"{src.name} failed")
+    if label:
+        library.console("  - complete: " + ", ".join(said))
     return out, notes
 
 

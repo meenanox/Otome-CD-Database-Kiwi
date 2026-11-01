@@ -31,6 +31,7 @@ from core import db
 from scanning import dupes
 from core import library
 from core import pricewatch
+from core import secondhand
 from core import shopping
 from scanning import maintenance
 from meta import metadata
@@ -216,6 +217,23 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             raise ApiError(str(e))
         raise ApiError("Not found", 404)
+
+    def secondhand_post(self, action, data):
+        """Second-hand search runs only when this is called (a button press); nothing schedules it."""
+        if action != "search":
+            raise ApiError("Not found", 404)
+        try:
+            query, vas = data.get("query") or "", []
+            if data.get("cd_id"):
+                cd = db.get_cd(int(data["cd_id"]))
+                if not cd:
+                    raise ValueError("That CD isn't in the library")
+                query, vas = cd["title"], [v["name"] for v in cd.get("voice_actors") or [] if v.get("name")]
+            elif data.get("title"):
+                query = data["title"]
+            return secondhand.search(query, vas, force=bool(data.get("force")))
+        except ValueError as e:
+            raise ApiError(str(e))
 
     def wishlist_post(self, action, data):
         try:
@@ -472,6 +490,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path.startswith("/api/secondhand/"):
+            return self.secondhand_post(path[len("/api/secondhand/"):], data)
         if path.startswith("/api/shopping/"):
             return self.shopping_post(path[len("/api/shopping/"):], data)
         if path.startswith("/api/wishlist/"):

@@ -18,7 +18,7 @@ const S = { data: null, open: null, q: "", sort: store.get("otome.shopSort", "ad
 if (!SORTS[S.sort]) S.sort = "added";
 const root = $("#viewShopping");
 const SUB = `<nav class="wl-sub" aria-label="Shopping">
-      <button data-go="shopping" class="on">🛒 Shopping list</button><button data-go="wishlist" class="">🛍️ Library wishlist</button></nav>`;
+      <button data-go="shopping" class="on">🛒 Shopping list</button><button data-go="wishlist" class="">🛍️ Library wishlist</button><button data-go="secondhand" class="">🔎 Second-hand</button></nav>`;
 const yen = n => "¥" + Number(n || 0).toLocaleString("en-US");
 const shop = k => STORE_NAMES[k] || k;
 const isStale = iso => !iso || Date.now() - new Date(iso).getTime() > (S.data.stale_hours || 12) * 36e5;
@@ -68,7 +68,7 @@ function detail(i) {
       : `<p class="muted">Nothing yet — check the price to start the history.</p>`}
     <form class="wl-form" data-form="edit"><label>I'd buy it at or under (¥) <input name="max" type="number" min="0" step="10" value="${i.max_price || ""}" placeholder="—" style="width:110px"></label>
       <input class="search" name="note" type="text" maxlength="2000" placeholder="Note (optional)" value="${esc(i.note)}"><button class="btn" type="submit">Save</button></form>
-    <div class="wl-actions"><button class="btn" data-act="check">↻ Check price</button><button class="btn ghost danger" data-act="drop">Remove from list</button></div></div>`;
+    <div class="wl-actions"><button class="btn" data-act="check">↻ Check price</button><button class="btn" data-act="sh">🔎 Find second-hand</button><button class="btn ghost danger" data-act="drop">Remove from list</button></div></div>`;
 }
 
 function card(i) {
@@ -143,6 +143,7 @@ root.addEventListener("click", async e => {
     case "refresh": return refreshAll(true);
     case "toggle": S.open = S.open === id ? null : id; return render();
     case "check": return checkMany([id]);
+    case "sh": return showView("secondhand", { go: { title: S.data.items.find(i => i.id === id).title } });
     case "drop":
       if (!confirm("Take this off your shopping list? Its price history is deleted too.")) return;
       if (await post("remove", { id })) { S.data.items = S.data.items.filter(i => i.id !== id); S.open = null; render(); }

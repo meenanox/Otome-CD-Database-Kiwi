@@ -1188,3 +1188,13 @@ body.mini-pip { margin: 0; background: var(--card); }
 .wl-sub { display: inline-flex; gap: 4px; padding: 3px; margin-bottom: 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); }
 .wl-sub button { border: 0; background: transparent; color: var(--muted); font-weight: 600; padding: 7px 16px; border-radius: 9px; }
 .wl-sub button.on { background: var(--rose-soft); color: var(--rose); }
+.sh-form { display: flex; gap: 8px; margin: 12px 0 8px; }
+.sh-form .search { flex: 1; }
+.sh-stores { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 14px; }
+.sh-chip { border: 1px solid var(--line-strong); cursor: pointer; text-decoration: none; background: var(--card); }
+.sh-chip.on { background: var(--rose-soft); color: var(--rose); border-color: var(--rose); }
+.sh-chip small { font-weight: 400; color: var(--muted); }
+.sh-best { margin: 0 0 14px; max-width: 520px; display: grid; }
+.sh-card { display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center; padding: 10px 14px; text-decoration: none; color: inherit; }
+.sh-card:hover { background: var(--hover); }
+.sh-card.weak { opacity: .65; }

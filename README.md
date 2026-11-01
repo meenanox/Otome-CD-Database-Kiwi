@@ -64,6 +64,22 @@ Stellaworth, DiGiket, Gyutto and FANZA links work too.
 - History comes from this app's own checks, so it grows as you refresh. Code: `shopping.py`, `static/shopping.js`
   (page readers shared with the Wishlist in `pricewatch.py`).
 
+## Second-hand search
+
+The **🔎 Second-hand** switch in the Shopping menu looks for one item on resale sites (for tokuten and rarer CDs).
+It runs **only when you press Search**, or **🔎 Find second-hand** inside an open Wishlist or Shopping item. Opening
+the tab, or anything in the background, never searches.
+
+- Reads Surugaya, Book-Off, Yahoo Auctions and Rakuten search pages. Mercari only renders results in a browser,
+  so it (and any site that refuses a request, as Rakuten sometimes does) gets an **open search** link instead.
+- Each listing shows price, postage where the site shows it, condition, auction bids and end time, and a match
+  score: other volumes, other series, lots, goods and "may not be the CD" are flagged and tucked under
+  **Show weaker matches**. The **cheapest clean match** is called out on top.
+- Typing `cv.name` after a title is fine: the name only improves the match score, it isn't searched.
+- A reading is reused for 3 hours (**Search again** forces a fresh one).
+- Results are a snapshot kept in their own table. They never write to the price history or the lists' prices.
+  Code: `core/secondhand.py`, `static/secondhand.js`.
+
 ## Scan folder to add
 
 **+ Add CD → Scan folder**, then **Browse…** (or paste a path) and **Scan**. Nothing

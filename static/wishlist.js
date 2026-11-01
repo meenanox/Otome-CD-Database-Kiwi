@@ -18,7 +18,7 @@ const W = { data: null, open: null, sort: store.get("otome.wishSort", "sale"), b
 if (!SORTS[W.sort]) W.sort = "sale";
 const root = $("#viewWishlist");
 const SUB = `<nav class="wl-sub" aria-label="Shopping">
-      <button data-go="shopping" class="">🛒 Shopping list</button><button data-go="wishlist" class="on">🛍️ Library wishlist</button></nav>`;
+      <button data-go="shopping" class="">🛒 Shopping list</button><button data-go="wishlist" class="on">🛍️ Library wishlist</button><button data-go="secondhand" class="">🔎 Second-hand</button></nav>`;
 const yen = n => "¥" + Number(n || 0).toLocaleString("en-US");
 const shop = k => STORE_NAMES[k] || k;
 const byId = id => W.data && W.data.items.find(i => i.cd_id === id);
@@ -97,6 +97,7 @@ function detail(i) {
       : `<p class="muted">Nothing yet — check prices to start the history.</p>`}
     <form class="wl-form" data-form="max"><label>I'd buy it at or under (¥) <input name="max" type="number" min="0" step="10" value="${i.max_price || ""}" placeholder="—" style="width:110px"></label><button class="btn" type="submit">Save</button></form>
     <div class="wl-actions"><button class="btn" data-act="open-cd">Open CD details</button>
+      <button class="btn" data-act="sh">🔎 Find second-hand</button>
       <button class="btn primary" data-act="bought">💿 Bought it — mark as owned</button>
       <button class="btn ghost danger" data-act="drop">Remove from wishlist</button></div></div>`;
 }
@@ -156,6 +157,7 @@ root.addEventListener("click", async e => {
   if (!b) return;
   const card = b.closest("[data-id]"), id = card && +card.dataset.id;
   switch (b.dataset.act) {
+    case "sh": return showView("secondhand", { go: { cd_id: id } });
     case "refresh": return refreshAll(true);
     case "toggle": W.open = W.open === id ? null : id; return render();
     case "check": return checkOne(id);

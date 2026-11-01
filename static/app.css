@@ -1246,3 +1246,4 @@ body.mini-pip { margin: 0; background: var(--card); }
 .sh-card.weak { opacity: .65; }
 .tk-cd .card-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
 .tk-cd .card-jp, .tk-cd .card-va { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.tk-group.open { scroll-margin-top: 12px; }

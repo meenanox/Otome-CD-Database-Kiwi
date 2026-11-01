@@ -5,7 +5,7 @@
 "use strict";
 const { $, esc, api, toast, store, state, showView, views, openDetail, fmtDate } = window.OtomeApp;
 
-const T = { data: null, open: new Set(), f: Object.assign({ q: "", status: "" }, store.get("otome.tokutenFilters", {})) };
+const T = { data: null, open: new Map(), seq: 0, f: Object.assign({ q: "", status: "" }, store.get("otome.tokutenFilters", {})) };
 const root = $("#viewTokuten");
 const gameKey = e => e.vndb_id || `t:${e.game_title.toLowerCase()}`;
 const GAME_FIELDS = ["vndb_id", "game_title", "game_title_jp", "game_released", "game_image", "game_nsfw", "brand", "official_url"];
@@ -79,7 +79,7 @@ function render() {
     </div>
     ${list.length ? `<div class="tk-cards">${[...groups.values()].map(es => {
         const open = !!T.f.q.trim() || T.open.has(gameKey(es[0]));
-        return `<section class="tk-group card${open ? " open" : ""}" data-game="${esc(gameKey(es[0]))}">${groupHead(es[0], es.length, es.filter(e => e.status === "have").length, open)}
+        return `<section class="tk-group card${open ? " open" : ""}" style="${open ? `order:${-(T.open.get(gameKey(es[0])) || 0) - 1}` : ""}" data-game="${esc(gameKey(es[0]))}">${groupHead(es[0], es.length, es.filter(e => e.status === "have").length, open)}
           <div class="tk-body"><div class="tk-rows">
             <div class="tk-bar"><b>${esc(es[0].game_title)}</b><button class="btn" data-add-to="${esc(gameKey(es[0]))}">+ Tokuten</button></div>
             ${es.map(rowHtml).join("")}</div></div></section>`;
@@ -109,7 +109,12 @@ function toggleGroup(g) {
   const open = !g.classList.contains("open");
   g.classList.toggle("open", open);
   g.querySelector("[data-toggle]").setAttribute("aria-expanded", String(open));
-  open ? T.open.add(g.dataset.game) : T.open.delete(g.dataset.game);
+  open ? T.open.set(g.dataset.game, ++T.seq) : T.open.delete(g.dataset.game);
+  g.style.order = open ? -T.seq - 1 : "";   // the newest opened card goes first
+  // an open card jumps to the top of the grid (CSS order); bring it into view, and on close show where it went back to
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  g.style.scrollMarginTop = `${(document.querySelector("header.top")?.offsetHeight || 0) + 12}px`;   // clear the sticky header
+  requestAnimationFrame(() => g.scrollIntoView({ block: open ? "start" : "nearest", behavior: reduce ? "auto" : "smooth" }));
 }
 root.addEventListener("keydown", ev => {
   const tg = ev.target.closest?.("[data-toggle]");

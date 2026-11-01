@@ -27,7 +27,7 @@ def fake_chat(base, model, user, max_tokens=2048, system=""):
     prompts.append(user)
     if "02 B" in user:
         return "<think>hm</think>He says goodbye."                 # plain text, no JSON
-    return '```json\n{"summary": "Yuki wakes the listener.", "characters": ["Yuki"], "mood": "gentle", "terms": {"うーちゃん": "pet name"}}\n```'
+    return '```json\n{"summary": "Yuki wakes the listener.", "characters": ["Yuki"], "mood": "gentle", "listener": "half asleep; he teases her", "terms": {"うーちゃん": "pet name"}}\n```'
 
 
 def wait(job):
@@ -52,6 +52,11 @@ try:
     # context: cast and story in every prompt, and track 2 sees track 1's summary
     assert "Yuki (CV Ono Yuuki)" in prompts[0] and "A quiet house." in prompts[0]
     assert "Yuki wakes the listener." in prompts[1] and "Earlier tracks" not in prompts[0]
+    # an otome / situation CD is heard by a heroine; a BL CD isn't
+    assert summarize.LISTENER in prompts[0] and '"listener"' in prompts[0]
+    assert a["listener"] == "half asleep; he teases her"
+    bl = summarize.build_prompt(dict(CD, tags=["BL"]), "01 A.mp3", "x", [])
+    assert summarize.LISTENER not in bl and '"listener"' not in bl
     # nothing left to do, unless forced
     try:
         summarize.start(CD, {"base_url": "http://127.0.0.1:1234", "model": "m"})

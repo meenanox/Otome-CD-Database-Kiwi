@@ -293,6 +293,7 @@ function renderSummary() {
   const terms = Object.entries(s.terms || {});
   box.innerHTML = `<summary>Track summary${s.mood ? ` · <i>${esc(s.mood)}</i>` : ""}</summary>
     <p>${esc(s.summary)}</p>
+    ${s.listener ? `<p class="muted">Listener: ${esc(s.listener)}</p>` : ""}
     ${(s.characters || []).length ? `<p class="muted">With ${esc(s.characters.join(", "))}</p>` : ""}
     ${terms.length ? `<p class="muted">${terms.map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join(" · ")}</p>` : ""}`;
 }

@@ -54,6 +54,15 @@ def _text(segments):
     return text
 
 
+LISTENER = ("Assume the listener is a woman — the heroine. Lines addressed to “you” (お前, 君, あなた…) are spoken "
+            "to her; in the summary call her “the listener” and use she/her.")
+
+
+def female_listener(cd):
+    """Otome, situation and drama CDs are heard by a heroine; BL CDs aren't."""
+    return not any("BL" in (s or "") for s in [cd.get("cd_type"), *(cd.get("tags") or [])])
+
+
 def build_prompt(cd, rel, text, previous):
     cast = "; ".join(f"{v.get('character')} (CV {v['name']})" if v.get("character") else v["name"]
                      for v in cd.get("voice_actors") or [] if v.get("name"))
@@ -64,10 +73,14 @@ def build_prompt(cd, rel, text, previous):
         parts.append(f"Story: {cd['synopsis'][:1200]}")
     if previous:
         parts.append("Earlier tracks:\n" + "\n".join(f"- {p['track']}: {p['summary']}" for p in previous[-2:]))
+    heroine = female_listener(cd)
+    if heroine:
+        parts.append(LISTENER)
     parts.append(f"Track: {rel}\nTranscript (Japanese, one subtitle per line):\n{text}")
     parts.append('Return JSON: {"summary": "2-4 sentences in English: what happens in this track", '
                  '"characters": ["who speaks or is spoken to"], "mood": "a few words", '
-                 '"terms": {"Japanese word or nickname": "what it means here"}}')
+                 + ('"listener": "her situation and how the characters treat her", ' if heroine else "")
+                 + '"terms": {"Japanese word or nickname": "what it means here"}}')
     return "\n\n".join(parts)
 
 
@@ -83,13 +96,14 @@ def parse(reply):
                 chars = data.get("characters") if isinstance(data.get("characters"), list) else []
                 return {"summary": str(data["summary"]).strip(), "characters": [str(c) for c in chars if c],
                         "mood": str(data.get("mood") or "").strip(),
+                        "listener": str(data.get("listener") or "").strip(),
                         "terms": {str(k): str(v) for k, v in terms.items() if k and v}}
         except ValueError:
             pass
     text = re.sub(r"```\w*|```", "", reply or "").strip()
     if not text:
         raise ValueError("the model gave an empty answer")
-    return {"summary": text[:1200], "characters": [], "mood": "", "terms": {}}
+    return {"summary": text[:1200], "characters": [], "mood": "", "listener": "", "terms": {}}
 
 
 def summarize_track(cd, audio_dir, track, opts, previous):

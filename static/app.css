@@ -1134,3 +1134,26 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tk-form .actions { display: flex; justify-content: flex-end; gap: 10px; }
 .tk-rel { border-top: 1px dashed var(--line-strong); padding: 8px 0; }
 @media (max-width: 760px) { .tk-grid { grid-template-columns: 1fr; } }
+
+/* suggest similar CDs */
+#sugOv { z-index: 50; }
+#sugOv .modal { width: min(620px, 100%); }
+.sug-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.sug-head > div { flex: 1; min-width: 0; }
+.sug-head img, .sug-res img, .sug-ph { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; flex: none; background: var(--lav); display: grid; place-items: center; }
+.sug-ph svg { width: 60%; height: 60%; }
+.sug-dots { display: flex; gap: 6px; flex: none; }
+.sug-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+.sug-dots i.done { background: var(--rose); }
+.sug-stage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.sug-stage h3 { margin: 4px 0 2px; font-size: 18px; }
+.sug-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; }
+.sug-chip { padding: 7px 13px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.sug-chip.on { background: var(--rose-soft); border-color: var(--rose); color: var(--rose-ink); }
+.sug-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.sug-nav span { display: flex; gap: 8px; }
+.sug-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.sug-res { display: flex; gap: 12px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; }
+.sug-res:hover { border-color: var(--rose); }
+.sug-res > div { flex: 1; min-width: 0; }
+.sug-why { display: inline-block; margin: 6px 6px 0 0; padding: 2px 9px; border-radius: 8px; font-size: 12px; background: var(--green-soft); color: var(--green); }

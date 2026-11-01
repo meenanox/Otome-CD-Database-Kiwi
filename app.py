@@ -30,6 +30,7 @@ from meta import cover_search
 from core import db
 from scanning import dupes
 from core import library
+from core import suggest
 from scanning import maintenance
 from meta import metadata
 from audio import player
@@ -242,6 +243,11 @@ class Handler(BaseHTTPRequestHandler):
             return db.stats()
         if path == "/api/activity":
             return activity.feed()
+        if path == "/api/suggest/options":
+            cd = db.get_cd(int(q.get("cd_id") or 0))
+            if not cd:
+                raise ApiError("No such CD", 404)
+            return {"options": suggest.options(cd)}
         if path == "/api/duplicates":
             return {"groups": dupes.scan(), "decided": len(dupes.decided())}
         m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
@@ -553,6 +559,12 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             return {"ok": True}
+        if path == "/api/suggest":
+            out = suggest.suggest(int(data.get("cd_id") or 0), data.get("answers") or {},
+                                  data.get("include_unowned", True) is not False)
+            if out is None:
+                raise ApiError("No such CD", 404)
+            return {"suggestions": out}
         if path == "/api/duplicates/not":
             return {"decided": dupes.remember_not_duplicates(data.get("ids") or [])}
         if path == "/api/duplicates/forget":

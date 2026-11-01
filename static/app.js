@@ -343,6 +343,7 @@ function renderDetail() {
   <section class="d-right">
     <div class="d-tools">
       <button class="btn ghost" data-act="meta-search" title="Look this CD up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
+      <button class="btn ghost" data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
       <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="alt-ico">👻</span> Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
@@ -617,6 +618,7 @@ $("#detail").addEventListener("click", async e => {
       return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
     case "meta-search": { const id = current.id; closeDetail(); return openMeta([id]); }
+    case "suggest": return openSuggest(current);
     case "cover-find": return openCoverFind(current);
     case "open-folder":
       try { await api(`/api/cds/${current.id}/open-folder`, { method: "POST", body: {} }); }
@@ -1540,6 +1542,7 @@ $("#list").addEventListener("keydown", e => {
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("#activityPanel").hidden) closeActivity();
+  else if (!$("#sugOv").hidden) closeSuggest();
   else if (!$("#delOv").hidden) closeDel();
   else if (!$("#metaOv").hidden) closeMeta();
   else if (!$("#coverOv").hidden) closeCoverFind();
@@ -2406,6 +2409,95 @@ applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
 load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+
+// ------------------------------------------------------------ suggest similar CDs
+const sug = { cd: null, opts: null, steps: [], i: 0, ans: {}, unowned: true, results: null, busy: false };
+function sugSteps(o) {
+  const steps = [];
+  if (o.cast.length) steps.push({ k: "cast", q: "Was it the voice?", sub: "Pick any cast members you want more of.", opts: o.cast.map(c => [c.id, c.name]) });
+  if (o.themes.length) steps.push({ k: "themes", q: "Which themes did you like?", sub: "Skip if nothing stood out.", opts: o.themes.map(t => [t, t]) });
+  steps.push({ k: "length", q: "How about the length?", sub: o.minutes ? `It ran ${Math.round(o.minutes)} minutes.` : "No runtime is recorded for this CD, so this won't change the matches.",
+    single: true, opts: [["shorter", "Shorter"], ["similar", "Similar"], ["longer", "Longer"]] });
+  steps.push({ k: "setting", q: "Where should the next one come from?", sub: "Same world, or just the same kind of release.",
+    opts: [["series", "Same series"], ["source", "Same source"], ["type", "Same CD type"]] });
+  if (o.tags.length) steps.push({ k: "tags", q: "Any particular tags?", sub: "Features of the recording or content.", opts: o.tags.map(t => [t, t]) });
+  return steps;
+}
+async function openSuggest(cd) {
+  Object.assign(sug, { cd, i: 0, results: null, busy: true, ans: {} });
+  $("#sugOv").hidden = false;
+  $("#sugBody").innerHTML = `<p class="hint">Looking at ${esc(cd.title)}…</p>`;
+  try {
+    sug.opts = (await api(`/api/suggest/options?cd_id=${cd.id}`)).options;
+    sug.steps = sugSteps(sug.opts);
+    sug.busy = false;
+    renderSuggest();
+  } catch (err) { sug.busy = false; $("#sugBody").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+function closeSuggest() { $("#sugOv").hidden = true; }
+function sugDots() { return `<span class="sug-dots">${sug.steps.map((_, n) => `<i class="${n < sug.i || sug.results ? "done" : ""}"></i>`).join("")}</span>`; }
+function renderSuggest() {
+  const cd = sug.cd, cover = coverSrc(cd);
+  const head = `<div class="sug-head">${cover ? `<img src="${esc(cover)}" alt="">` : `<span class="sug-ph">${NOTE_SVG}</span>`}
+    <div><div class="hint">You just listened to</div><b>${esc(cd.title)}</b>
+    <div class="hint">${esc([cd.cd_type, cd.runtime, cd.series].filter(Boolean).join(" · "))}</div></div>${sugDots()}</div>`;
+  if (sug.results) {
+    const r = sug.results;
+    $("#sugBody").innerHTML = head + `<div class="sug-stage"><div class="sug-top"><h3>Try these next</h3>
+      <label class="hint"><input type="checkbox" data-sug="unowned" ${sug.unowned ? "checked" : ""}> Include CDs I don't own</label></div>
+      ${r.length ? r.map(x => `<div class="sug-res" data-sug-open="${x.id}" tabindex="0">
+        ${x.cover ? `<img src="${esc("/covers/" + encodeURIComponent(x.cover))}" alt="">` : `<span class="sug-ph">${NOTE_SVG}</span>`}
+        <div><b>${esc(x.title)}</b>
+        <div class="hint">${esc([x.cast.join(", "), x.runtime, x.owned ? "In your library" : "Not owned yet"].filter(Boolean).join(" · "))}</div>
+        <div>${x.why.map(w => `<span class="sug-why">${esc(w)}</span>`).join("")}</div></div></div>`).join("")
+        : `<p class="hint">Nothing matched those answers. Try skipping a question or including CDs you don't own.</p>`}
+      <div class="actions"><button class="btn" data-sug="redo">Start over</button><button class="btn" data-sug="tune">Adjust answers</button></div></div>`;
+    return;
+  }
+  const s = sug.steps[sug.i], picked = [].concat(sug.ans[s.k] || []);
+  $("#sugBody").innerHTML = head + `<div class="sug-stage"><div class="hint">Question ${sug.i + 1} of ${sug.steps.length}</div>
+    <h3>${s.q}</h3><p class="hint">${esc(s.sub)}</p>
+    <div class="sug-chips">${s.opts.map(([v, label]) => `<button class="sug-chip ${picked.includes(v) ? "on" : ""}" data-sug-pick="${esc(String(v))}">${esc(label)}</button>`).join("")}</div>
+    <div class="actions sug-nav"><button class="btn" data-sug="back" ${sug.i ? "" : 'style="visibility:hidden"'}>Back</button>
+      <span><button class="btn" data-sug="skip">Skip</button>
+      <button class="btn primary" data-sug="next">${sug.i === sug.steps.length - 1 ? "Show suggestions" : "Next"}</button></span></div></div>`;
+}
+async function sugFind() {
+  sug.busy = true;
+  $("#sugBody").innerHTML = `<p class="hint">Finding matches…</p>`;
+  try {
+    sug.results = (await api("/api/suggest", { method: "POST", body: { cd_id: sug.cd.id, answers: sug.ans, include_unowned: sug.unowned } })).suggestions;
+    sug.busy = false;
+    renderSuggest();
+  } catch (err) { sug.busy = false; $("#sugBody").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+function sugAdvance(skip) {
+  if (skip) delete sug.ans[sug.steps[sug.i].k];
+  if (sug.i >= sug.steps.length - 1) { sug.i = sug.steps.length; return sugFind(); }
+  sug.i++; renderSuggest();
+}
+$("#sugOv").addEventListener("click", e => {
+  if (sug.busy) return;
+  if (e.target.closest("[data-close]") || e.target === $("#sugOv")) return closeSuggest();
+  const pick = e.target.closest("[data-sug-pick]");
+  if (pick) {
+    const s = sug.steps[sug.i], opt = s.opts.find(([v]) => String(v) === pick.dataset.sugPick)[0], cur = [].concat(sug.ans[s.k] || []);
+    const next = s.single ? (cur[0] === opt ? [] : [opt]) : cur.includes(opt) ? cur.filter(v => v !== opt) : [...cur, opt];
+    if (next.length) sug.ans[s.k] = s.single ? next[0] : next; else delete sug.ans[s.k];
+    return renderSuggest();
+  }
+  const open = e.target.closest("[data-sug-open]");
+  if (open) { closeSuggest(); return openDetail(+open.dataset.sugOpen); }
+  const act = e.target.closest("[data-sug]")?.dataset.sug;
+  if (act === "back") { sug.i--; renderSuggest(); }
+  else if (act === "skip") sugAdvance(true);
+  else if (act === "next") sugAdvance(false);
+  else if (act === "redo") { sug.ans = {}; sug.i = 0; sug.results = null; renderSuggest(); }
+  else if (act === "tune") { sug.i = 0; sug.results = null; renderSuggest(); }
+});
+$("#sugOv").addEventListener("change", e => {
+  if (e.target.dataset.sug === "unowned") { sug.unowned = e.target.checked; sugFind(); }
+});
 
 // shared with player.js
 window.otome = { $, $$, esc, api, store, toast, openDetail, NOTE_SVG, get current() { return current; } };

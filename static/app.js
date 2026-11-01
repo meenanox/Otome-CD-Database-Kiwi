@@ -2071,7 +2071,7 @@ function applyTheme(t) {
 $$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "wishlist", "shopping", "player", "transcribe", "tokuten", "maintenance"];
+const VIEWS = ["library", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -2080,7 +2080,7 @@ function showView(name, opts = {}) {
   const was = view;
   view = name;
   $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
-  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === (name === "wishlist" ? "shopping" : name)));
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === (name === "wishlist" || name === "secondhand" ? "shopping" : name)));
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
   const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");

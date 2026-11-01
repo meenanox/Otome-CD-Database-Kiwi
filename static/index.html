@@ -54,6 +54,10 @@
     <button class="crawl-pill" id="catalogPill" hidden></button>
     <button class="crawl-pill" id="whisperPill" hidden></button>
     <button class="icon-btn" id="reloadBtn" title="Reload library" aria-label="Reload library">↻</button>
+    <button class="btn act-btn" id="activityBtn" aria-controls="activityPanel" aria-expanded="false" title="What the app has done">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="act-label">Activity</span><span class="act-badge" id="activityBadge" hidden></span>
+    </button>
     <button class="crawl-pill" id="collectionPill" hidden></button>
     <button class="btn big" id="collectionBtn">📁 Main Collection</button>
     <button class="btn" id="dupBtn" title="Find the same CD added twice (e.g. from different sites) and merge them into one">⧉ Scan for duplicates</button>
@@ -324,6 +328,16 @@
   </div>
 </div>
 
+<div class="act-scrim" id="activityScrim" hidden></div>
+<aside class="act-panel" id="activityPanel" aria-label="Activity" hidden>
+  <div class="act-head">
+    <h2>Activity</h2>
+    <span class="act-live" id="activityLive" hidden></span>
+    <button class="link-btn" id="activityClear" title="Forget the finished entries">Clear</button>
+    <button class="icon-btn" id="activityClose" aria-label="Close">✕</button>
+  </div>
+  <div class="act-body" id="activityBody"></div>
+</aside>
 <div id="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 <script src="/static/audio.js"></script>

@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import activity
 import bulkmeta
 import collection
 import cover_search
@@ -57,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
-            or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
+            or request.startswith("GET /api/activity ") or "/files/" in request or request.startswith("POST /api/playback")     # the player streams in pieces
         if not (polling and status.startswith(("2", "3"))):
             sys.stderr.write("  %s\n" % (fmt % args))
 
@@ -203,6 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             return cd
         if path == "/api/stats":
             return db.stats()
+        if path == "/api/activity":
+            return activity.feed()
         if path == "/api/duplicates":
             return {"groups": dupes.scan()}
         m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
@@ -382,6 +385,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path == "/api/activity/clear":
+            activity.clear()
+            return {"ok": True}
         if path == "/api/preview":
             if data.get("url"):
                 return self.preview_url(data["url"].strip())
@@ -493,9 +499,11 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/duplicates/merge":
             try:
-                return dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))
+                kept = dupes.merge(data.get("ids") or [], data.get("keep"), data.get("choices"))
             except ValueError as e:
                 raise ApiError(str(e), 409)
+            activity.record("merge", f"Merged {len(data.get('ids') or [])} duplicates", kept["title"], cd_id=kept["id"])
+            return kept
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")
@@ -505,7 +513,9 @@ class Handler(BaseHTTPRequestHandler):
                 rec["cover_path"] = save_data_url(cover)
             elif rec.get("cover_url"):
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8])
-            return db.get_cd(db.insert_cd(rec))
+            cd = db.get_cd(db.insert_cd(rec))
+            activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
+            return cd
         if path == "/api/whisper/settings":
             try:
                 return {"settings": transcribe.save_settings(data)}
@@ -659,7 +669,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if not m:
             return None
+        cd = db.get_cd(int(m.group(1)))
         db.delete_cd(int(m.group(1)))
+        if cd:
+            activity.record("delete", "Deleted a CD", cd["title"])
         return {"ok": True}
 
 
@@ -712,6 +725,7 @@ def main():
     port = free_port(args.port, args.host)
     url = f"http://{args.host}:{port}/"
     httpd = ThreadingHTTPServer((args.host, port), Handler)
+    activity.start()
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

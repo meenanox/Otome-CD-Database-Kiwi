@@ -85,9 +85,12 @@ function tagsHTML(cd, where) {
   const jp = state.tagLang === "jp";
   const chips = (cd.tag_items || []).map(t => {
     const mine = t.kind === "custom" || (t.origin === "user" && t.kind !== "system");
-    return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}"><a data-tagid="${t.id}" title="Show every CD with this tag">${esc(tagLabel(t))}</a>${
-      t.kind === "custom" ? `<button class="tag-x" data-act="tag-del" data-name="${esc(t.name)}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>` : ""}</span>`;
+    const sugg = t.origin === "suggested";
+    return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}${sugg ? " sugg" : ""}"><a data-tagid="${t.id}" title="Show every CD with this tag${sugg ? " · added from a tag suggestion" : ""}">${sugg ? "✦ " : ""}${esc(tagLabel(t))}</a>${
+      t.kind === "custom" ? `<button class="tag-x" data-act="tag-del" data-name="${esc(t.name)}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>`
+      : sugg ? `<button class="tag-x" data-act="tag-unsuggest" data-id="${t.id}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>` : ""}</span>`;
   }).join("");
+  const sugHere = where === (state.tagPlace === "rating" ? "rating" : "notes");
   const mineNames = [...new Set(state.tagList.filter(t => t.kind === "custom").map(t => t.name))];
   const adder = state.tagAdding
     ? `<input class="tag-in" data-act="tag-add" list="tagNames-${where}" placeholder="New tag…" maxlength="60" autocomplete="off">
@@ -97,8 +100,80 @@ function tagsHTML(cd, where) {
     <div class="tags-h"><span class="tags-t">${jp ? "タグ" : "Tags"}</span>
       <span class="segm" role="group" aria-label="Tag language">
         <button data-act="tag-lang" data-lang="en" class="${jp ? "" : "on"}">EN</button><button data-act="tag-lang" data-lang="jp" class="${jp ? "on" : ""}">JP</button></span>
-      <button class="link-btn" data-act="tag-place" title="Move the tags between the Rating and Notes spots">⇄ ${TAG_PLACE_LABEL[state.tagPlace]}</button></div>
-    <div class="tag-row">${chips}${adder}</div></div>`;
+      <button class="link-btn" data-act="tag-place" title="Move the tags between the Rating and Notes spots">⇄ ${TAG_PLACE_LABEL[state.tagPlace]}</button>
+      ${sugHere ? `<button class="link-btn" data-act="tag-suggest" ${tagSug.busy ? "disabled" : ""} title="Read the story, cast, character profiles, track titles, summaries and transcripts and suggest tags: DLsite genres first, new tags only when nothing fits. Uses the local LLM picked under 🌐 ⚙ when there is one.">${tagSug.busy ? "✨ Suggesting…" : "✨ Suggest tags"}</button>` : ""}</div>
+    <div class="tag-row">${chips}${adder}</div>${sugHere && tagSug.cdId === cd.id ? tagSugHTML() : ""}</div>`;
+}
+
+// ------------------------------------------------------------ tag suggestions
+// Found by tag_suggest.py; nothing is saved until a suggestion is accepted. Turned-down ones aren't offered again.
+const tagSug = { cdId: null, busy: false, items: [], note: "", sources: [], edit: {} };
+const SUG_KIND = { genre: "DLsite genre", tag: "Your tag", new: "New tag" };
+const SUG_SOURCE = { title: "title", story: "story", cast: "cast", tracks: "track titles", characters: "character profiles", notes: "tone notes",
+  summaries: "track summaries", transcript: "transcripts" };
+const sugLabel = it => tagLabel({ name: it.name || it.name_en || it.name_jp, name_en: it.name_en, name_jp: it.name_jp });
+function tagSugHTML() {
+  const s = tagSug;
+  if (s.busy) return `<div class="tag-sug"><p class="hint">Reading this CD's ${esc(s.sources.map(k => SUG_SOURCE[k] || k).join(", ") || "details")}…</p></div>`;
+  const cards = s.items.map(it => `<div class="sug k-${it.type} c-${it.confidence}">
+      <div class="sug-top">
+        ${it.type === "new" ? `<input class="sug-name" data-sug-name="${esc(it.id)}" value="${esc(s.edit[it.id] ?? sugLabel(it))}" maxlength="60" aria-label="Name for the new tag">`
+          : `<b>${esc(sugLabel(it))}</b>`}
+        <span class="sug-kind">${SUG_KIND[it.type]}${it.confidence !== "high" ? ` · ${it.confidence}` : ""}</span>
+        <button class="sug-ok" data-act="sug-accept" data-id="${esc(it.id)}" title="Add this tag" aria-label="Add ${esc(sugLabel(it))}">✓</button>
+        <button class="sug-no" data-act="sug-reject" data-id="${esc(it.id)}" title="Not this one; don't suggest it again for this CD" aria-label="Reject ${esc(sugLabel(it))}">×</button>
+      </div>
+      ${it.evidence ? `<div class="sug-ev" title="${esc(it.evidence)}">${esc(it.evidence)}</div>` : ""}
+    </div>`).join("");
+  const genres = s.items.filter(it => it.type === "genre").length;
+  return `<div class="tag-sug">
+    <div class="tag-sug-h"><b>Suggested tags</b>
+      ${genres ? `<button class="link-btn" data-act="sug-accept-genres">Accept all DLsite (${genres})</button>` : ""}
+      ${s.items.length ? `<button class="link-btn" data-act="sug-reject-all">Dismiss all</button>` : ""}
+      <button class="link-btn" data-act="sug-close">Close</button></div>
+    ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ""}
+    ${cards ? `<div class="sug-grid">${cards}</div>` : `<p class="hint">Nothing new to suggest for this CD.</p>`}
+  </div>`;
+}
+function keepSugEdits() {
+  for (const i of document.querySelectorAll("#detail [data-sug-name]")) tagSug.edit[i.dataset.sugName] = i.value;
+}
+async function runTagSuggest() {
+  const cdId = current.id;
+  Object.assign(tagSug, { cdId, busy: true, items: [], note: "", sources: [], edit: {} });
+  renderDetail();
+  const llm = trCfg.kind === "llm" && trCfg.model ? { base_url: trCfg.base_url, model: trCfg.model } : {};
+  try {
+    let job = await api(`/api/cds/${cdId}/tags/suggest`, { method: "POST", body: llm });
+    tagSug.sources = job.sources || [];
+    if (current && current.id === cdId) renderDetail();
+    while (job.state === "running") {
+      await new Promise(r => setTimeout(r, 1200));
+      job = await api(`/api/jobs/${job.id}`);
+    }
+    if (job.state === "error") throw new Error(job.error || "Suggesting tags failed");
+    Object.assign(tagSug, { items: job.suggestions || [], note: job.note || "" });
+  } catch (e) {
+    toast(e.message, true);
+    if (tagSug.cdId === cdId) tagSug.cdId = null;
+  } finally {
+    tagSug.busy = false;
+    if (current && current.id === cdId) renderDetail();
+  }
+}
+async function sugApply(accept, reject) {
+  keepSugEdits();
+  const toItem = it => it.type === "genre" ? { key: it.key, name_jp: it.name_jp, name_en: it.name_en }
+    : it.type === "new" ? { name: (tagSug.edit[it.id] ?? sugLabel(it)).trim(), name_en: it.name_en, name_jp: it.name_jp }
+    : { name: it.name };
+  if (accept.some(it => { const x = toItem(it); return !x.key && !x.name; })) return toast("Give the new tag a name first", true);
+  try {
+    const cd = await api(`/api/cds/${current.id}/tags/suggested`, { method: "POST",
+      body: { accept: accept.map(toItem), reject: reject.map(it => it.id) } });
+    const done = new Set([...accept, ...reject].map(it => it.id));
+    tagSug.items = tagSug.items.filter(it => !done.has(it.id));
+    current = cd; patchLocal(cd); renderDetail();
+  } catch (e) { toast(e.message, true); }
 }
 
 function sourceName(key) { return (state.sources.find(s => s.key === key) || {}).name || key; }
@@ -614,6 +689,21 @@ $("#detail").addEventListener("click", async e => {
       store.set("otome.tagPlace", state.tagPlace); return renderDetail();
     case "tag-adding": state.tagAdding = true; return renderDetail();
     case "tag-del": return savePatch({ tags: (current.tags || []).filter(n => n !== t.dataset.name) });
+    case "tag-unsuggest":
+      try {
+        const cd = await api(`/api/cds/${current.id}/tags/unsuggest`, { method: "POST", body: { tag_id: +t.dataset.id } });
+        current = cd; patchLocal(cd); renderDetail();
+      } catch (err) { toast(err.message, true); }
+      return;
+    case "tag-suggest": return tagSug.busy ? undefined : runTagSuggest();
+    case "sug-accept": case "sug-reject": {
+      const it = tagSug.items.find(x => x.id === t.dataset.id);
+      if (!it) return;
+      return t.dataset.act === "sug-accept" ? sugApply([it], []) : sugApply([], [it]);
+    }
+    case "sug-accept-genres": return sugApply(tagSug.items.filter(it => it.type === "genre"), []);
+    case "sug-reject-all": return sugApply([], tagSug.items);
+    case "sug-close": tagSug.cdId = null; return renderDetail();
     case "tr-open": return trUi.open && !trUi.busy ? (trUi.open = false, renderDetail()) : openTr();
     case "tr-close": trUi.open = false; return renderDetail();
     case "tr-models": return loadModels(true);

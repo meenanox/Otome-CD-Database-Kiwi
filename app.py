@@ -31,6 +31,7 @@ from core import db
 from scanning import dupes
 from core import library
 from core import suggest
+from core import tag_suggest
 
 from core import pricewatch
 from core import secondhand
@@ -477,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)))
+                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -756,6 +757,25 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/glossary":
             return {"glossary": vocab.set_global(data.get("glossary"))}
+        m = re.fullmatch(r"/api/cds/(\d+)/tags/suggest", path)
+        if m:
+            try:
+                return tag_suggest.start(self.cd(m.group(1)), {k: data.get(k) for k in ("base_url", "model") if data.get(k)})
+            except ValueError as e:
+                raise ApiError(str(e))
+        m = re.fullmatch(r"/api/cds/(\d+)/tags/suggested", path)
+        if m:       # accept some suggestions, turn others down
+            cd = self.cd(m.group(1))
+            if data.get("accept"):
+                db.add_suggested_tags(cd["id"], data["accept"])
+            if data.get("reject"):
+                db.reject_tags(cd["id"], data["reject"])
+            return db.get_cd(cd["id"])
+        m = re.fullmatch(r"/api/cds/(\d+)/tags/unsuggest", path)
+        if m:
+            cd = self.cd(m.group(1))
+            db.remove_suggested_tag(cd["id"], int(data.get("tag_id") or 0))
+            return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/summarize", path)
         if m:
             cd = self.cd(m.group(1))

@@ -105,8 +105,13 @@ CREATE TABLE IF NOT EXISTS tags (
 CREATE TABLE IF NOT EXISTS cd_tags (
     cd_id  INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
     tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-    origin TEXT DEFAULT 'user',                    -- user | source (replaced when a source is re-imported)
+    origin TEXT DEFAULT 'user',                    -- user | source (replaced when a source is re-imported) | suggested
     PRIMARY KEY (cd_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS tag_rejections (      -- tag suggestions you turned down, never offered again for that CD
+    cd_id INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
+    tag   TEXT NOT NULL,                           -- a genre key (dlsite:070) or "name:" + the tag's name, casefolded
+    PRIMARY KEY (cd_id, tag)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_tags_key ON tags(key);
 """
@@ -346,6 +351,10 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
             con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
                         " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
     if tags is not None:                # your tags and the type marks; genre tags are managed below
+        # tags that stay keep where they came from (an accepted suggestion stays marked as one)
+        kept = {r[0].casefold(): r[1] for r in con.execute(
+            "SELECT t.name, ct.origin FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.cd_id = ? AND t.kind IS NOT 'genre'",
+            (cd_id,))}
         con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id IN (SELECT id FROM tags WHERE kind IS NOT 'genre')",
                     (cd_id,))
         for t in tags:
@@ -355,7 +364,8 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
             row = con.execute("SELECT id FROM tags WHERE name = ?", (t,)).fetchone()
             tag_id = row[0] if row else con.execute(
                 "INSERT INTO tags(name, kind) VALUES (?, ?)", (t, "system" if t in SYSTEM_TAGS else "custom")).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'user')", (cd_id, tag_id))
+            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, ?)",
+                        (cd_id, tag_id, kept.get(t.casefold(), "user")))
     if genre_tags is not None:
         _set_genre_tags(con, cd_id, genre_tags)
 
@@ -563,3 +573,47 @@ def list_tags():
                                FROM tags t JOIN cd_tags ct ON ct.tag_id = t.id GROUP BY t.id ORDER BY t.name""").fetchall()
         return [{"id": r[0], "name": r[1], "key": r[2], "name_jp": r[3], "name_en": r[4],
                  "kind": r[5] or "custom", "count": r[6]} for r in rows]
+
+
+def add_suggested_tags(cd_id, items):
+    """Accepted tag suggestions: {"key", "name_jp", "name_en"} for a genre, {"name", "name_jp", "name_en"} for your own
+    kind of tag (made when it's new). They're kept with origin 'suggested', which a re-import leaves alone."""
+    with _lock:
+        con = db()
+        for item in items:
+            if item.get("key"):
+                if not (item.get("name_jp") or item.get("name_en")):
+                    continue
+                tag_id = _genre_tag_id(con, item)
+            else:
+                name = (item.get("name") or item.get("name_en") or item.get("name_jp") or "").strip()[:60]
+                if not name:
+                    continue
+                row = con.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
+                tag_id = row[0] if row else con.execute(
+                    "INSERT INTO tags(name, name_jp, name_en, kind) VALUES (?, ?, ?, 'custom')",
+                    (name, item.get("name_jp") or None, item.get("name_en") or None)).lastrowid
+            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'suggested')", (cd_id, tag_id))
+        con.execute("UPDATE cds SET updated_at = ? WHERE id = ?", (now(), cd_id))
+        con.commit()
+
+
+def remove_suggested_tag(cd_id, tag_id):
+    """Undo an accepted suggestion; tags from a source or typed by you aren't touched here."""
+    with _lock:
+        con = db()
+        con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id = ? AND origin = 'suggested'", (cd_id, tag_id))
+        con.commit()
+
+
+def reject_tags(cd_id, keys):
+    with _lock:
+        con = db()
+        con.executemany("INSERT OR IGNORE INTO tag_rejections(cd_id, tag) VALUES (?, ?)",
+                        [(cd_id, k.casefold()) for k in keys if k])
+        con.commit()
+
+
+def tag_rejections(cd_id):
+    with _lock:
+        return {r[0] for r in db().execute("SELECT tag FROM tag_rejections WHERE cd_id = ?", (cd_id,))}

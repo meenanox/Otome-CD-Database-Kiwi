@@ -83,6 +83,7 @@ def integrity():
         "cv_groups": len(suggest_groups()),
         "mojibake": len(scan_mojibake()["items"]),
         "ignored": len(db.list_ignored()),
+        "split_works": split_works(True)["works"],
     }
 
 
@@ -161,6 +162,106 @@ def orphan_archives(dry_run=True):
         for o in out:
             shutil.rmtree(os.path.join(archives.ARCHIVES_DIR, o["key"]), ignore_errors=True)
     return {"dry_run": dry_run, "folders": out, "count": len(out), "mb": round(sum(o["mb"] for o in out), 1)}
+
+
+# ------------------------------------------------- works split into parts
+
+def _work_folder(path, roots):
+    """The work folder a part sub-folder (本編SE有り, 特典, …) belongs to, or None when its parent isn't one work."""
+    import folderparts
+    parent = os.path.dirname(os.path.normpath(path))
+    while folderparts.is_part(os.path.basename(parent), numbered=False) and os.path.dirname(parent) != parent:
+        parent = os.path.dirname(parent)
+    if os.path.normcase(parent) in roots or os.path.dirname(parent) == parent or not os.path.isdir(parent):
+        return None
+    try:
+        dirs = [e for e in os.scandir(parent) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return None
+    audio_dirs = [d for d in dirs if folderparts.has_audio(d.path)]
+    # one work only when every sub-folder with audio is a part (a collection root has whole works in it)
+    return parent if audio_dirs and all(folderparts.is_part(d.name, numbered=False) for d in audio_dirs) else None
+
+
+def _move_stored_transcripts(old_dir, new_dir):
+    """Transcripts kept in data/transcripts for a sub-folder move under the work folder's key."""
+    src = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(old_dir))
+    if not os.path.isdir(src):
+        return
+    dst = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(new_dir), os.path.relpath(old_dir, new_dir))
+    for dp, _, fns in os.walk(src):
+        for fn in fns:
+            target = os.path.join(dst, os.path.relpath(os.path.join(dp, fn), src))
+            if not os.path.exists(target):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.move(os.path.join(dp, fn), target)
+    shutil.rmtree(src, ignore_errors=True)
+
+
+def split_works(dry_run=True):
+    """Main Collection entries made from a work's part sub-folders (with SE / without SE, main story, bonus…):
+    each group becomes one CD pointing at the work folder. Only entries Main Collection created are changed;
+    ratings, notes, favourites, formats and tags are kept."""
+    import collection
+    import scanner
+    roots = {os.path.normcase(os.path.normpath(r)) for r in collection.get_settings().get("directories") or []}
+    cds = db.list_cds()
+    by_dir = {os.path.normcase(os.path.normpath(c["audio_dir"])): c for c in cds if c.get("audio_dir")}
+    groups = {}
+    for cd in cds:
+        p = cd.get("audio_dir")
+        if cd.get("source") != "folder" or not p or archives.is_archive(p):
+            continue
+        work = _work_folder(p, roots)
+        if work:
+            groups.setdefault(work, []).append(cd)
+    plan = []
+    for work, members in sorted(groups.items()):
+        owner = by_dir.get(os.path.normcase(work))          # a CD for the whole work already exists
+        if owner:
+            keep = owner
+        else:
+            fake = [type("D", (), {"name": os.path.basename(os.path.normpath(c["audio_dir"]))})() for c in members]
+            keep = members[fake.index(scanner._main_part(fake))]
+        remove = [c for c in members if c["id"] != keep["id"]]
+        plan.append({"work": work, "title": collection.clean_title(os.path.basename(work), collection.find_code(os.path.basename(work))),
+                     "keep": keep["id"], "parts": [os.path.basename(os.path.normpath(c["audio_dir"])) for c in members],
+                     "merged": [c["title"] for c in remove]})
+        if dry_run:
+            continue
+        everyone = [keep] + remove
+        data = {"audio_dir": os.path.abspath(work),
+                "owned": any(c.get("owned") for c in everyone), "favorite": any(c.get("favorite") for c in everyone),
+                "rating": max(c.get("rating") or 0 for c in everyone),
+                "notes": "\n".join(dict.fromkeys(c["notes"] for c in everyone if (c.get("notes") or "").strip())),
+                "formats": list(dict.fromkeys(f for c in everyone for f in c.get("formats") or [])),
+                "tags": list(dict.fromkeys(t for c in everyone for t in c.get("tags") or [])),
+                "voice_actors": keep.get("voice_actors") or []}
+        if keep.get("local_path") or any(c.get("local_path") for c in remove):
+            data["local_path"] = os.path.abspath(work)
+        if not owner:
+            old = os.path.basename(os.path.normpath(keep["audio_dir"]))
+            code = collection.find_code(os.path.basename(work))
+            if keep["title"] == collection.clean_title(old, collection.find_code(old)):   # never renamed by hand
+                data["title"] = plan[-1]["title"]
+                if JAPANESE_TITLE.search(data["title"]):
+                    data["title_jp"] = data["title"]
+            if code and not keep.get("catalog_no"):
+                data["catalog_no"] = code
+            sid = (keep.get("source_id") or "").replace("\\", "/")
+            depth = os.path.relpath(keep["audio_dir"], work).count(os.sep) + 1
+            data["source_id"] = sid.rsplit("/", depth)[0] if sid.count("/") >= depth else os.path.abspath(work).replace(os.sep, "/")
+            if not keep.get("cover_path"):
+                data["cover_path"] = next((c["cover_path"] for c in remove if c.get("cover_path")), None)
+        db.merge_cds(keep["id"], [c["id"] for c in remove], {k: v for k, v in data.items() if v is not None})
+        for c in everyone:
+            if os.path.normcase(c["audio_dir"]) != os.path.normcase(work):
+                _move_stored_transcripts(c["audio_dir"], work)
+    return {"dry_run": dry_run, "works": len(plan), "cds_removed": sum(len(p["merged"]) for p in plan),
+            "plan": plan[:SAMPLE]}
+
+
+JAPANESE_TITLE = re.compile(r"[぀-ヿ㐀-鿿]")
 
 
 # ------------------------------------------------------ titles and mojibake

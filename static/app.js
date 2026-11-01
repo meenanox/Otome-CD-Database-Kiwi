@@ -2185,6 +2185,12 @@ const MACTIONS = {
     fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} ${plural(r.count, "garbled field")}.` : "No garbled text found.",
       ...r.items.slice(0, 40).map(i => `${i.title} · ${i.field}: ${i.before.slice(0, 60)} → ${i.after.slice(0, 60)}`)],
   },
+  split: {
+    run: d => d ? api("/api/maintenance/split-works", { timeout: 300000 }) : api("/api/maintenance/split-works", { method: "POST", body: { dry_run: false }, timeout: 300000 }),
+    has: r => r.dry_run && r.works > 0,
+    fmt: r => [r.works ? `${r.dry_run ? "Found" : "Fixed"} ${plural(r.works, "work")} that Main Collection split into sub-folder entries (with SE / without SE, main story, bonus…). ${r.dry_run ? "Applying" : "This"} points each at its work folder and folds ${r.cds_removed} extra ${r.cds_removed === 1 ? "entry" : "entries"} into it, keeping ratings, notes and tags.` : "No works split into sub-folder entries.",
+      ...r.plan.map(p => `${p.title}  ←  ${p.parts.join(" + ")}`)],
+  },
   archives: {
     run: d => d ? api("/api/maintenance/orphan-archives") : api("/api/maintenance/orphan-archives", { method: "POST", body: { dry_run: false } }),
     has: r => r.dry_run && r.count > 0,
@@ -2226,12 +2232,13 @@ async function renderHealth() {
       <div>Unused voice actors / tags: ${n(d.orphan_voice_actors + d.orphan_tags)}</div>
       <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
       <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
+      <div>Works split into sub-folders: ${n(d.split_works)}</div>
       <div>CDs kept out (deleted): ${n(d.ignored, false)}</div>
       <div>Possible duplicate CV names: ${n(d.cv_groups)}</div>
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}</div>
+      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}

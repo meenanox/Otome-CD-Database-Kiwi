@@ -16,13 +16,11 @@ import time
 import uuid
 
 import db
+import folderparts
 import library
 import transcribe
 
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])([RBV]J)(\d{6,8})(?!\d)", re.I)
-# Sub-folders that are parts of one work (discs, bonuses, mixes), not separate works.
-PART_RE = re.compile(r"本編|本篇|本体|特典|おまけ|オマケ|ボーナス|bonus|extra|disc|cd\s*\d|mp3|wav|flac|"
-                     r"se\s*(あり|なし|有|無)|voice|track|台本|script|illust|イラスト|^\d+[\s_.\-]", re.I)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
 COVER_HINT = re.compile(r"cover|jacket|main|thumb|package|ジャケ|表紙", re.I)
 DLSITE_SITE = {"RJ": "maniax", "BJ": "bl", "VJ": "pro"}
@@ -102,7 +100,12 @@ def _is_work(path, entries):
         return True
     if not dirs:
         return bool(entries)            # a bare folder of files (booklet, images) still counts
-    return all(PART_RE.search(d.name) for d in dirs)
+    # one work when every sub-folder with audio is a part of it (SE / no-SE versions, main story, bonus,
+    # formats, discs); folders holding only images or text never split a work
+    audio_dirs = [d for d in dirs if folderparts.has_audio(d.path)]
+    if not audio_dirs:          # e.g. an archive plus an illustrations folder: still one work
+        return any(e.is_file() for e in entries) or all(folderparts.is_part(d.name) for d in dirs)
+    return all(folderparts.is_part(d.name) for d in audio_dirs)
 
 
 def walk_works(root, known, stop=lambda: False):

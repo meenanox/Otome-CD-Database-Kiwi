@@ -1,0 +1,60 @@
+"""Sub-folders that are parts of one work, not works of their own.
+
+Shared by Main Collection (collection.py) and Scan folder to add (scanner.py) so a
+download like
+
+    佐渡さんは…\\
+      本編SE有り\\   本編SE無し\\   特典\\   えっちなスチル\\   台本\\
+
+stays one CD. Covers SE / no-SE versions (SEあり, 本編SE無し, noSE, 効果音なし,
+MP3版（SEあり）), main-story and bonus folders (本編, 特典, DL特典, おまけ, omake,
+キャストトーク, フリートーク), audio formats (wav, mp3, flac, 24bit…), discs, and
+image / text folders (イラスト, スチル, 台本, img, script). As before, a folder whose
+name starts with a number and a separator ("01_本編", "20_リリース", "1.ユニ") also
+counts as a part in Main Collection (not in Scan folder to add, where numbered folders
+are usually the volumes of a series); a bare number or "Season 2" never does.
+"""
+import os
+import re
+
+AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".ape", ".aiff",
+              ".aif", ".wv", ".tta", ".dsf", ".alac"}
+
+PART = re.compile(
+    r"本編|本篇|本体|特典|おまけ|オマケ|omake|ボーナス|bonus|tokuten|extra|おまけトーク"
+    r"|キャスト(?:トーク|コメント)|フリートーク|アフタートーク|cast\s*(?:talk|comment)|free\s*talk|after\s*talk"
+    r"|カウントダウン|countdown|メッセージ|おやすみボイス"
+    # SE / sound-effect versions: SEあり, 本編SE無し, noSE, non-SE, with SE, SE ver, 効果音なし, 水音なし, BGMなし
+    r"|(?<![a-z])(?:no|non|with|without|w/?o?)?[\s_\-]*(?:se|sfx|bgm)(?![a-z])|ＳＥ|効果音|水音|環境音"
+    # formats and discs
+    r"|(?<![a-z])(?:mp3|wav|flac|aac|m4a|ogg|opus|alac|ape|dsd|hi-?res|lossless)(?![a-z])|ハイレゾ|\d+\s*bit|\d+\s*k(?:bps|hz)?\b"
+    r"|(?<![a-z])(?:disc|disk|cd)[\s_.\-]*(?:\d+|[a-d])(?![a-z0-9])|音源|データ|版(?:$|[\s（(])"
+    # images, text and leftovers
+    r"|スチル|イラスト|illust|画像|(?<![a-z])(?:img|imgs|images?|cg|art|artworks?|scans?|booklet|wallpapers?|jacket|covers?)(?![a-z])"
+    r"|壁紙|表紙|ジャケ|台本|シナリオ|script|scenario|テキスト|text|pdf|作品について|readme|__macosx|backup|original files",
+    re.I)
+NUMBERED = re.compile(r"^\d+[\s_.\-]")      # the rule Main Collection always had
+
+
+def is_part(name, numbered=True):
+    """Does this sub-folder name read as a part of its parent's work? numbered=False leaves out the
+    leading-number rule, for Scan folder to add, where "1 Criminale! X" is a volume of a series."""
+    return bool((numbered and NUMBERED.search(name or "")) or PART.search(name or ""))
+
+
+def has_audio(path, depth=0, limit=3):
+    """Any audio file in this folder or a few levels below it."""
+    try:
+        with os.scandir(path) as it:
+            ents = list(it)
+    except OSError:
+        return False
+    if any(e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO_EXTS for e in ents):
+        return True
+    return depth < limit and any(has_audio(e.path, depth + 1, limit) for e in ents if e.is_dir(follow_symlinks=False))
+
+
+def all_parts(dir_entries):
+    """True when every sub-folder that holds audio is a part (folders with only images or text never count)."""
+    audio_dirs = [d for d in dir_entries if has_audio(d.path)]
+    return all(is_part(d.name) for d in audio_dirs)

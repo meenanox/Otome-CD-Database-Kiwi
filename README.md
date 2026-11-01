@@ -41,6 +41,14 @@ Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 **+ Add CD → Scan folder**, then **Browse…** (or paste a path) and **Scan**. Nothing
 on disk is copied, moved or changed.
 
+Sub-folders that are parts of one work stay with it, in this scan and in Main
+Collection: with-SE / without-SE versions (SEあり, 本編SE無し, noSE, 効果音なし),
+main story and bonus folders (本編, 特典, DL特典, おまけ, キャストトーク), formats
+(MP3版, wav, flac), discs, and folders holding only images or text (イラスト, スチル,
+台本, 作品について). The track list comes from the main story with SE. Libraries
+scanned before this can be fixed with **Maintenance → Fix works split into
+sub-folders**. The rules are in `folderparts.py`.
+
 How the folder tree is read:
 
 ```
@@ -500,7 +508,7 @@ re-importing a CD doesn't reset them.
 
 The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
 
-- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair and orphan-transcript removal show a preview and wait for **Apply**.
+- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**.
 - **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
 - **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
 - **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).

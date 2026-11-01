@@ -32,6 +32,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 
 import db
+import folderparts
 import library
 
 AUDIO_EXT = {".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".ape", ".aiff",
@@ -213,6 +214,25 @@ def _has_audio(path, depth=0):
     return bool(audio) or (depth < 3 and any(_has_audio(d.path, depth + 1) for d in dirs))
 
 
+BONUS_PART = re.compile(r"特典|おまけ|オマケ|omake|bonus|tokuten|extra|トーク|talk|コメント|comment|メッセージ", re.I)
+NO_SE = re.compile(r"(?<![a-z])(?:no|non|without|w/?o)[\s_\-]*(?:se|sfx)(?![a-z])|(?:se|ＳＥ|効果音|水音)\s*(?:なし|無し?|抜き|off)", re.I)
+
+
+def _main_part(parts):
+    """Of a work's part folders (SE / no-SE versions, main story, bonus…), the one to take the track list from."""
+    rank = lambda d: (bool(BONUS_PART.search(d.name)) and "本編" not in d.name, bool(NO_SE.search(d.name)),
+                      "本編" not in d.name and "本篇" not in d.name, d.name.lower())
+    return min(parts, key=rank)
+
+
+def _audio_under(path):
+    out = []
+    for dp, dns, fns in os.walk(path):
+        dns.sort()
+        out += sorted((os.path.join(dp, f) for f in fns if os.path.splitext(f)[1].lower() in AUDIO_EXT), key=str.lower)
+    return out
+
+
 def walk(root, should_stop=lambda: False, log=lambda n: None):
     """Every release under root: [{path, kind, name, audio:[paths], extra:[paths], parent}]."""
     items, seen = [], [0]
@@ -226,11 +246,16 @@ def walk(root, should_stop=lambda: False, log=lambda n: None):
         discs = [d for d in dirs if DISC.match(d.name) and _entries(d.path)[0]]
         rest = [d for d in dirs if d not in discs]
         nested = [d for d in rest if _has_audio(d.path)]
-        if len(audio) >= 2 or discs or (audio and not nested):
-            rest = [d for d in rest if not EXTRAS.search(d.name)]   # "Sample Voice" inside Vol.02 is part of Vol.02
+        # SE / no-SE versions, main story, bonus, formats: parts of this release, not releases of their own
+        parts = [d for d in nested if folderparts.is_part(d.name, numbered=False)]
+        others = [d for d in nested if d not in parts]
+        if len(audio) >= 2 or discs or ((audio or parts) and not others):
+            rest = [d for d in rest if not EXTRAS.search(d.name) and not folderparts.is_part(d.name, numbered=False)]
             tracks = list(audio)
             for d in discs:
                 tracks += _entries(d.path)[0]
+            if not tracks and parts:
+                tracks = _audio_under(_main_part(parts).path)
             items.append({"path": path, "kind": "folder", "name": os.path.basename(path) or path,
                           "audio": tracks, "extra": other + [p for d in discs for p in _entries(d.path)[3]],
                           "parent": os.path.dirname(path), "discs": len(discs)})

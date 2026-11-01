@@ -107,6 +107,13 @@ async function patch(e, body) {
 
 function toggleGroup(g) {
   const open = !g.classList.contains("open");
+  if (open) root.querySelectorAll(".tk-group.open").forEach(o => {   // only one game open at a time
+    if (o === g) return;
+    o.classList.remove("open");
+    o.querySelector("[data-toggle]").setAttribute("aria-expanded", "false");
+    o.style.order = "";
+    T.open.delete(o.dataset.game);
+  });
   g.classList.toggle("open", open);
   g.querySelector("[data-toggle]").setAttribute("aria-expanded", String(open));
   open ? T.open.set(g.dataset.game, ++T.seq) : T.open.delete(g.dataset.game);

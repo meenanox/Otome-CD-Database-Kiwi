@@ -6,18 +6,18 @@ The Player tab shows it next to the Japanese lines, or instead of them.
 Timing is never touched: every English cue keeps the start/end of the Japanese cue it came from.
 Jobs queue up and run one at a time, like transcription.
 """
-import archives
-import summarize
+from scanning import archives
+from audio import summarize
 import os
 import re
 import threading
 import time
 import uuid
 
-import db
-import transcribe
-import translate
-import vocab
+from core import db
+from audio import transcribe
+from audio import translate
+from audio import vocab
 
 CHUNK = 20          # cues per request: small enough for a local model to keep count, big enough to share context
 CONTEXT = 4         # cues before a chunk shown to the model so pronouns and omitted subjects carry over

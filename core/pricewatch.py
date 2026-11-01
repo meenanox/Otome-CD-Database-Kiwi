@@ -13,7 +13,7 @@ The page/JSON parsing is split into small pure functions (``dlsite_offer``,
 import re
 from datetime import date, datetime, timedelta
 
-import db
+from core import db
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wishlist (

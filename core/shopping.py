@@ -7,8 +7,8 @@ parsers are the ones the Wishlist uses, in pricewatch.py), and every price chang
 """
 import re
 
-import db
-import pricewatch as pw
+from core import db
+from core import pricewatch as pw
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS shop_items (

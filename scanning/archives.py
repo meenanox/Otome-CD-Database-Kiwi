@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import zipfile
 
-import db
+from core import db
 
 ARCHIVES_DIR = os.path.join(db.DATA_DIR, "archives")
 ARCHIVE_EXTS = {".zip", ".7z", ".rar", ".cbz", ".cb7", ".cbr", ".tar", ".gz", ".tgz"}

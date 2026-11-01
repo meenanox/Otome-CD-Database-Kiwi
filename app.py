@@ -22,27 +22,28 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
-import activity
-import archives
-import bulkmeta
-import collection
-import cover_search
-import db
-import dupes
-import library
-import maintenance
-import metadata
-import player
-import pricewatch
-import scanner
-import shopping
-import optional_tools as tools
-import tokuten
-import translate
-import subtrans
-import summarize
-import vocab
-import transcribe
+from core import activity
+from scanning import archives
+from meta import bulkmeta
+from core import collection
+from meta import cover_search
+from core import db
+from scanning import dupes
+from core import library
+from core import pricewatch
+from core import shopping
+from scanning import maintenance
+from meta import metadata
+from audio import player
+from scanning import scanner
+from audio import optional_tools as tools
+from meta import tokuten
+from audio import translate
+from audio import subtrans
+from audio import summarize
+from audio import vocab
+from audio import transcribe
+from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
 
 STATIC = os.path.join(db.ROOT, "static")
@@ -265,6 +266,18 @@ class Handler(BaseHTTPRequestHandler):
             return pricewatch.listing()
         if path == "/api/shopping":
             return shopping.listing()
+        if path == "/api/tokuten/obtained":
+            return {"obtained": tokuten.obtained(int(q.get("cd_id") or 0))}
+        if path == "/api/tokuten/vndb/search":
+            try:
+                return {"games": vndb.search(q.get("q"))}
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
+        if path == "/api/tokuten/vndb/game":
+            try:
+                return vndb.game(q.get("id"))
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
         if path == "/api/ignored":
             return {"ignored": db.list_ignored()}
         if path == "/api/stats":
@@ -386,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
             except cover_search.CoverSearchError as e:
                 raise ApiError(str(e), 502)
         if path == "/api/catalog":
-            import catalogs
+            from core import catalogs
             out = []
             for src in SOURCES.values():
                 if "catalog" in src.supports:
@@ -463,10 +476,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.shopping_post(path[len("/api/shopping/"):], data)
         if path.startswith("/api/wishlist/"):
             return self.wishlist_post(path[len("/api/wishlist/"):], data)
-        if path == "/api/tokuten/mark":
+        if path.startswith("/api/tokuten/"):
             try:
-                return tokuten.set_mark(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
-                                        data.get("status"), data.get("tokuten_cd_id", False), data.get("note"))
+                if path == "/api/tokuten/add":
+                    return tokuten.add(data)
+                if path == "/api/tokuten/obtained":
+                    return tokuten.set_obtained(int(data.get("cd_id") or 0), data.get("store"), data.get("item"),
+                                                bool(data.get("obtained")))
+                if path == "/api/tokuten/update":
+                    return tokuten.update(int(data.get("id") or 0), data)
+                if path == "/api/tokuten/delete":
+                    tokuten.delete(int(data.get("id") or 0))
+                    return {"ok": True}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/preview":

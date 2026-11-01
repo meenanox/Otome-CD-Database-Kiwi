@@ -15,9 +15,9 @@ import threading
 import time
 import uuid
 
-import archives
-import transcribe
-import translate
+from scanning import archives
+from audio import transcribe
+from audio import translate
 
 EXT = ".summary.json"
 MAX_CHARS = 14000       # transcript text sent per track; long tracks are cut evenly from start and end

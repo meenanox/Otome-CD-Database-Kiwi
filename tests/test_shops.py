@@ -17,6 +17,7 @@ from importers.shops.fanza import FanzaSource
 from importers.shops.gamers import GamersSource
 from importers.shops.gyutto import GyuttoSource
 from importers.shops.hvdb import HvdbSource
+from importers.shops.lovecul import LoveculSource
 from importers.shops.melon import MelonbooksSource
 from importers.shops.stellaworth import StellaworthSource
 
@@ -283,6 +284,74 @@ class FanzaParseTests(unittest.TestCase):
         self.assertTrue(meta["extra"]["rating"].startswith("4.13"))
 
 
+class LoveculParseTests(unittest.TestCase):
+    """Fixtures saved from the live site 2026-11 (product page trimmed of scripts,
+    searches cut to their first 10 result tiles)."""
+
+    URL = "https://lovecul.dmm.co.jp/tl/-/detail/=/cid=d_833088/"
+
+    def setUp(self):
+        self.source = LoveculSource()
+
+    def test_parse_product(self):
+        meta = self.source.parse_product(fixture("lovecul_product.html"), self.URL)
+        self.assertEqual(meta["source"], "lovecul")
+        self.assertIn("今も昔も寂しがりな絢くん", meta["title"])
+        self.assertEqual(meta["maker"], "melisma")
+        self.assertEqual(meta["release_date"], "2026-10-31")
+        self.assertEqual(meta["series"], "今も昔も")
+        self.assertIn("佐和真中", meta["seiyuu"])
+        self.assertIn("d_833088", meta["cover_url"])
+        self.assertIn("乙女向け", meta["extra"]["genres"])
+        self.assertEqual(meta["extra"]["floor"], "tl")
+        self.assertEqual(meta["extra"]["tokuten"][0], "「イメチェン絢くん」-4:22")
+
+    def test_bonus_block_stops_at_next_heading(self):
+        from importers.shops.lovecul import lovecul_bonus
+        desc = "\n".join(["◆らぶカル限定特典", "「A」", "説明", "・B", "◆本編同梱", "「C」"])
+        self.assertEqual(lovecul_bonus(desc), ["「A」", "B"])
+        self.assertEqual(lovecul_bonus("特典なし"), [])
+
+    def test_parse_search(self):
+        tl = self.source.parse_search(fixture("lovecul_search_tl.html"))
+        bl = self.source.parse_search(fixture("lovecul_search_bl.html"))
+        self.assertEqual(len(tl), 10)
+        self.assertEqual(len(bl), 10)
+        self.assertEqual(tl[0]["title"], "ハイスペ彼氏の和久井くんは、可哀想で可愛いあなたで抜いている。")
+        self.assertEqual(tl[0]["category"], "しらまっと")
+        self.assertEqual(tl[0]["price"], "1,650円")
+        self.assertIn("d_819743", tl[0]["thumbnail"])
+        for h in tl:
+            self.assertTrue(h["url"].startswith("https://lovecul.dmm.co.jp/tl/-/detail/=/cid="))
+        for h in bl:
+            self.assertTrue(h["url"].startswith("https://lovecul.dmm.co.jp/bl/-/detail/=/cid="))
+
+    def test_search_covers_both_floors(self):
+        pages = {"/tl/": fixture("lovecul_search_tl.html"), "/bl/": fixture("lovecul_search_bl.html")}
+        seen = []
+
+        def fake_get(url, **kw):
+            seen.append(url)
+            return next(v for k, v in pages.items() if k in url)
+        self.source._get = fake_get
+        hits = self.source.search("彼氏")
+        self.assertEqual(len(hits), 20)
+        self.assertIn("/tl/-/list/narrow/=/media=voice/word=%E5%BD%BC%E6%B0%8F/", seen[0])
+        self.assertIn("/bl/", seen[1])
+
+    def test_bl_work_is_tagged_bl(self):
+        from importers import SOURCES
+        src = SOURCES["lovecul"]
+        src.parser._get = lambda url, **kw: fixture("lovecul_product.html")
+        tl = src.fetch_url(self.URL)["releases"][0]
+        self.assertEqual(tl["source_id"], "d_833088")
+        self.assertNotIn("BL", tl["tags"])
+        self.assertEqual(tl["bonuses"][0]["store"], "Lovecul")
+        bl = src.fetch_url(self.URL.replace("/tl/", "/bl/"))["releases"][0]
+        self.assertIn("BL", bl["tags"])
+        self.assertEqual(bl["source_url"], self.URL.replace("/tl/", "/bl/"))
+
+
 class MelonbooksParseTests(unittest.TestCase):
     """Fixtures are Wayback-archived markup (live site WAF-blocks httpx)."""
 
@@ -481,11 +550,13 @@ class AdapterTests(unittest.TestCase):
     def test_registered_and_dispatch(self):
         from importers import SOURCES, source_for_url
         for k in ("booth", "melonbooks", "animate", "gamers", "stellaworth", "chilchil", "digiket", "gyutto",
-                  "fanza", "candybibinba", "hvdb"):
+                  "fanza", "lovecul", "candybibinba", "hvdb"):
             self.assertIn(k, SOURCES)
         self.assertEqual(source_for_url("https://ykmrc.booth.pm/items/1149620").key, "booth")
         self.assertEqual(source_for_url("https://www.animate-onlineshop.jp/pd/3465774/").key, "animate")
         self.assertNotIn("search", SOURCES["fanza"].supports)
+        self.assertEqual(source_for_url("https://lovecul.dmm.co.jp/bl/-/detail/=/cid=d_662876/").key, "lovecul")
+        self.assertIn("search", SOURCES["lovecul"].supports)
         self.assertIn("search", SOURCES["chilchil"].supports)
 
     def test_fetch_url_makes_a_record(self):

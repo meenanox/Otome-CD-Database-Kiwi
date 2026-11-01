@@ -303,7 +303,7 @@ class StellaPlayerSource(Source):
 
     def catalog(self):
         """The offline catalog, converted again first when the dump file is newer; None if never built."""
-        import catalogs
+        from core import catalogs
         saved = catalogs.saved_at(self.key)
         if saved and os.path.exists(self.dump_file) and saved < os.path.getmtime(self.dump_file):
             raw = load_dump(self.dump_file)
@@ -330,7 +330,7 @@ class StellaPlayerSource(Source):
 
     @staticmethod
     def _out(rec):
-        import catalogs
+        from core import catalogs
         out = catalogs.public(rec)
         out["tags"] = list(rec.get("tags", []))
         out["voice_actors"] = [dict(v) for v in rec.get("voice_actors", [])]

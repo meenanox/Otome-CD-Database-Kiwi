@@ -17,7 +17,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # app modules live one folder up
 
-import catalogs
+from core import catalogs
 from importers import SOURCES
 
 CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex"]      # quickest first
@@ -45,7 +45,7 @@ def main():
 
 def build_names():
     """Voice actor names and aliases, used to match the same person across sources."""
-    import va_names
+    from core import va_names
     print(f"\n  Voice actor names → {va_names.path()}")
     try:
         va_names.build(log=lambda msg: print("  " + msg))

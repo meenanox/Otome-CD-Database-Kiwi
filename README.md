@@ -75,7 +75,7 @@ main story and bonus folders (本編, 特典, DL特典, おまけ, キャスト�
 (MP3版, wav, flac), discs, and folders holding only images or text (イラスト, スチル,
 台本, 作品について). The track list comes from the main story with SE. Libraries
 scanned before this can be fixed with **Maintenance → Fix works split into
-sub-folders**. The rules are in `folderparts.py`.
+sub-folders**. The rules are in `scanning/folderparts.py`.
 
 How the folder tree is read:
 
@@ -182,7 +182,7 @@ Restart the app afterwards. Without winget, it prints a download link instead. Y
 can also put the program (e.g. `ffmpeg.exe`) in a `tools\bin` folder inside the app
 folder by hand. The app also finds tools on your PATH and in winget's own folders.
 
-Adding a tool later means adding one entry to `TOOLS` in `optional_tools.py`.
+Adding a tool later means adding one entry to `TOOLS` in `audio/optional_tools.py`.
 
 ## Browsing
 
@@ -208,7 +208,7 @@ transcribes Japanese speech into Japanese subtitles with
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
 
 - **Setup (optional):** Whisper isn't part of the normal install — run.bat
-  never installs it or downloads a model. Double-click **install-whisper.bat**:
+  never installs it or downloads a model. Double-click **batsinstallinstall-whisper.bat**:
   it installs faster-whisper (~1 GB), then asks about each model (answer `y`
   for the ones you want; the default is no). Restart run.bat afterwards. Run
   it again any time to add another model, or name them directly:
@@ -478,12 +478,17 @@ Maintenance > Health lists unpacked copies no CD uses any more, to free space.
 ## Shop and database sources
 
 BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
-CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
+Lovecul, CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
 ported from dramacd-browser; wrapped in `importers\shop_sources.py`). Paste a
 product link into **From a link**, or search them in **+ Add CD** and **Search
 for metadata**. A search reads the full product page for the first 4 hits. Shop
 bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
 English titles and romaji CV names for DLsite RJ codes.
+
+Lovecul (らぶカル, lovecul.dmm.co.jp) is DMM's women's doujin store. A search
+looks at voice works on both its TL / otome floor and its BL floor (BL works
+are tagged BL), and Lovecul-only bonus tracks go to Bonuses. Unlike FANZA it
+answers from outside Japan.
 
 FANZA and CAnDY BIBInBA take item links only. Some shops (Melonbooks, FANZA,
 and at times Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside
@@ -493,7 +498,7 @@ Japan or from scripts; those show an error for that site and the rest still work
 
 Subclass `Source` in `importers/base.py`, implement `search`, `series_releases`
 and/or `fetch_url` returning records in the documented shape, and register it in
-`importers/__init__.py`. The comparison and import pipeline (`library.py`) works
+`importers/__init__.py`. The comparison and import pipeline (`core/library.py`) works
 for every source automatically.
 
 ## Troubleshooting
@@ -524,13 +529,20 @@ it knows the scene. Based on dramacd-browser's track summarizer.
 
 ## Tokuten tab
 
-Every store bonus (特典) listed on your CDs, in one place: one row per bonus
-item from each CD's **Bonuses** (filled by imports such as rukoji, Stellaworth,
-animate and Gamers, or by Edit). Mark each **Have** or **Want**, filter by store
-or status, group by CD or by store. If the bonus is itself a CD in your library
-(typed "Tokuten (特典)", or with 特典 / tokuten in its title), link it from the
-row and **▶ Play** opens it in the Player. Marks are kept in their own table, so
-re-importing a CD doesn't reset them.
+A collection of **game tokuten**: the 特典ドラマ drama CDs that come with a game's
+pre-order or limited edition. **+ Add game tokuten** opens *Search for game*: type
+a title (or a VNDB link / id) and pick the game. Its cover, developer, release
+date and official page come from VNDB, and each release's notes are scanned for
+bonus lines (特典, drama CD, limited edition…) offered as one-click suggestions
+for the tokuten's title. Then fill in the drama's title, the edition and any
+exclusive store, and mark it **Have** or **Want**. Games not on VNDB can be typed
+in by hand. Entries are grouped by game; **+ Tokuten** on a game adds another.
+
+If the audio is a CD in your library (typed "Tokuten (特典)", or with 特典 /
+tokuten in its title), link it from the row and **▶ Play** opens it in the Player.
+
+Store and DLsite / situation-CD bonuses are not on this tab: they stay on each
+CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
 ## Maintenance tab
 
@@ -548,3 +560,14 @@ The **Maintenance** tab (beside Library / Player / Transcription) has four pages
 - `JSONS\` scraped/raw JSON files (`*_all_cds.json`, Rejet scrape, Spotify CSVs, `exports\`).
 - `LOGS\` scrape and build logs. `data\scrape_covers\` holds the scraped otomex/pokedora covers.
 - `docs\sessions\` session notes. `data\archive\cleanup-2026-10-30.zip` holds files removed in the tidy-up.
+
+## Code layout
+
+- `app.py` — web server entry point (`run.bat`)
+- `core/` — database, library, catalogs, collection, activity, genre tags, VA names
+- `scanning/` — folder scanner, folder parts, duplicates, maintenance, archives
+- `meta/` — metadata, bulk metadata, cover search, VNDB, tokuten
+- `audio/` — player, transcribe/translate/subtitles/summaries/vocab, optional tools
+- `importers/` — one module per metadata source; `tools/` — scrape/build scripts; `bats/` — launchers
+
+Modules import each other as `from core import db`; run module entry points with `python -m audio.transcribe`.

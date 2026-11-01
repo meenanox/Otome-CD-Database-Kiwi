@@ -1,5 +1,5 @@
 """Shop and database sites as ordinary sources: BOOTH, Melonbooks, animate, FANZA,
-Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA and HVDB.
+Lovecul, Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA and HVDB.
 
 The page parsing lives in importers/shops/ (ported from dramacd-browser); this
 wraps each parser in the Source interface so a pasted product link, Add CD
@@ -20,6 +20,7 @@ from .shops.fanza import FanzaSource
 from .shops.gamers import GamersSource
 from .shops.gyutto import GyuttoSource
 from .shops.hvdb import HvdbSource
+from .shops.lovecul import LoveculSource
 from .shops.melon import MelonbooksSource
 from .shops.stellaworth import StellaworthSource
 
@@ -46,6 +47,8 @@ SHOPS = (
      "Gyutto: doujin download shop, another place delisted voice works survive."),
     ("fanza", FanzaSource, "https://www.dmm.co.jp/dc/doujin/",
      "FANZA Doujin: doujin voice works. Item links only; the site only answers from Japan."),
+    ("lovecul", LoveculSource, "https://lovecul.dmm.co.jp/",
+     "Lovecul (らぶカル): DMM's TL / otome and BL doujin voice works, with Lovecul-only bonuses. Paste a link or search."),
     ("candybibinba", CandyBibinbaSource, "https://candybibinba.com/",
      "CAnDY BIBInBA label site: full track lists, characters and staff. Item links only."),
     ("hvdb", HvdbSource, "https://hvdb.me/",
@@ -92,7 +95,7 @@ def to_record(key, label, meta):
     genres = _strs(ex.get("genres")) or _strs(ex.get("tags"))
     if genres:
         rec["genres"] = genres
-    if key == "chilchil":
+    if key == "chilchil" or ex.get("floor") == "bl":
         rec["tags"].append("BL")
     if "18" in str(ex.get("age_rating") or ""):
         rec["tags"].append("Adult")

@@ -2,8 +2,8 @@
 import os, sys, tempfile
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
-import player
+from core import db
+from audio import player
 
 SRT = """1
 00:00:04,080 --> 00:00:07,040

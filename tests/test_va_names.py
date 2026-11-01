@@ -1,12 +1,12 @@
 """Voice actor name directory (rukoji.com/va/) and how the library uses it."""
 import os, sys, tempfile, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 db.DATA_DIR = tempfile.mkdtemp()
 db.ROOT = db.DATA_DIR
 db.COVERS_DIR = os.path.join(db.DATA_DIR, "covers")
 db.DB_PATH = os.path.join(db.DATA_DIR, "collection.db")
-import va_names
+from core import va_names
 from importers.rukoji import jp_from_description
 
 HERE = os.path.dirname(os.path.abspath(__file__))

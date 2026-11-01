@@ -1,10 +1,12 @@
 """Activity log: finished jobs are written once, running ones are read live, and the log survives a reload."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
-import activity, library, transcribe
+from core import activity
+from core import library
+from audio import transcribe
 activity.PATH = os.path.join(d, "activity.json")
 
 job = {"id": "t1", "kind": "transcribe", "cd_id": 7, "title": "Honey jam", "state": "running", "model": "large-v3",

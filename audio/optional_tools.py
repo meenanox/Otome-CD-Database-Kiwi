@@ -2,7 +2,7 @@
 
 Nothing here is required. Each tool is found on PATH, in the app's tools\\bin folder, or where
 winget puts it (the running app doesn't see PATH changes made after it started). Install with
-install_tools.bat (a menu) or `python optional_tools.py install ffmpeg`; it uses winget, in a window you
+install_tools.bat (a menu) or `python -m audio.optional_tools install ffmpeg`; it uses winget, in a window you
 can watch, and asks before installing anything.
 
 To add a tool later: add an entry to TOOLS.
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "tools", "bin")
 
 TOOLS = {

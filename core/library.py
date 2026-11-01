@@ -11,7 +11,7 @@ import uuid
 
 import requests
 
-import db
+from core import db
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "release_date", "catalog_no", "label", "series",
@@ -337,7 +337,7 @@ def console(msg):
 
 def start_catalog_build(srcs, details=False, fresh=False):
     """Scrape one or more sources into data/catalogs/<source>.json in the background (resumable)."""
-    import catalogs
+    from core import catalogs
     if not isinstance(srcs, (list, tuple)):
         srcs = [srcs]
     if active_catalog_job():
@@ -354,7 +354,7 @@ def start_catalog_build(srcs, details=False, fresh=False):
         console(f"[{job['source']:8}] [{phase:8}] {count}{msg}")
 
     def run():
-        import va_names
+        from core import va_names
         console(f"Catalog build started: {', '.join(job['queue'])}" + (" (fresh)" if fresh else ""))
         job.update(phase="names", current="Voice actor names (rukoji.com/va/)…")
         try:

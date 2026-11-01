@@ -15,10 +15,10 @@ import threading
 import time
 import uuid
 
-import db
-import folderparts
-import library
-import transcribe
+from core import db
+from scanning import folderparts
+from core import library
+from audio import transcribe
 
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])([RBV]J)(\d{6,8})(?!\d)", re.I)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}

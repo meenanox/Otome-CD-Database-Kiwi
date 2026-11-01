@@ -1,12 +1,12 @@
 """Shopping tab: pasting links/codes, readings, price history, summary flags."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import pricewatch as pw
-import shopping as sh
+from core import pricewatch as pw
+from core import shopping as sh
 
 # --- parsing pasted text
 good, bad = sh.parse_links("""https://www.dlsite.com/girls/work/=/product_id/RJ01490772.html

@@ -18,7 +18,7 @@ import os
 import re
 import unicodedata
 
-import db
+from core import db
 
 CV_TAG = re.compile(r"[(（]?\bCV\s*[.:．：]\s*[^\s,、/)）]+[)）]?", re.I)
 
@@ -391,7 +391,7 @@ def deletable_folder(cd, keep, others):
         return None
     if _inside(path, keep["audio_dir"]) or _inside(keep["audio_dir"], path):
         return None
-    import collection
+    from core import collection
     if any(_inside(r, path) for r in collection.get_settings().get("directories") or []):
         return None                         # would take a whole collection folder with it
     for row in db.db().execute("SELECT id, audio_dir FROM cds WHERE audio_dir IS NOT NULL"):
@@ -479,7 +479,7 @@ def _combine_cast(group):
 def _merged_list(group, field):
     lists = [cd.get(field) for cd in group]
     if field == "links":
-        from library import SOURCE_NAMES
+        from core.library import SOURCE_NAMES
         lists.append([{"label": f"{SOURCE_NAMES.get(cd.get('source'), cd.get('source') or 'Source')} entry",
                        "url": cd["source_url"], "note": None}
                       for cd in group[1:] if cd.get("source_url")])

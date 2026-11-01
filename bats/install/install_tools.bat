@@ -10,6 +10,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python optional_tools.py %*
+python -m audio.optional_tools %*
 echo.
 pause

@@ -31,9 +31,9 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 
-import db
-import folderparts
-import library
+from core import db
+from scanning import folderparts
+from core import library
 
 AUDIO_EXT = {".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".ape", ".aiff",
              ".aif", ".wv", ".tta", ".dsf", ".alac"}
@@ -489,7 +489,7 @@ def _public(src, rec):
     for conv in ("_out", "_from_catalog"):
         if hasattr(src, conv):
             return getattr(src, conv)(rec)
-    import catalogs
+    from core import catalogs
     return catalogs.public(rec)
 
 

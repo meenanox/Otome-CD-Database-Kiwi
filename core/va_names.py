@@ -20,7 +20,7 @@ _cache = {"mtime": None, "dir": None}
 
 
 def path():
-    import db
+    from core import db
     return os.path.join(db.DATA_DIR, "catalogs", "va_names.json")
 
 
@@ -72,7 +72,7 @@ def build(log=print):
     with open(path(), "w", encoding="utf-8") as f:
         json.dump({"source": INDEX_URL, "people": people}, f, ensure_ascii=False, indent=1)
     log(f"{len(people)} voice actors, {sum(len(p['aliases']) for p in people)} other names")
-    import db
+    from core import db
     with db._lock:      # fix Japanese names already in the library
         db._repair_va_names(db.db())
         db.db().commit()
@@ -85,7 +85,7 @@ class Directory:
     name is only replaced when it's missing, junk, or another listed person's."""
 
     def __init__(self, people):
-        import db
+        from core import db
         self.by_romaji, self.by_jp = {}, {}
         jp_count = {}
         for p in people:
@@ -107,7 +107,7 @@ class Directory:
 
     def resolve(self, va):
         """{"name", "name_jp", …} → same dict with the person's own names and "credited_as" for an alias."""
-        import db
+        from core import db
         name = (va.get("name") or "").strip()
         name_jp = (va.get("name_jp") or "").replace(" ", "") or None
         hit = None

@@ -1,8 +1,8 @@
 import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 db.DATA_DIR = tempfile.mkdtemp()
-import catalogs
+from core import catalogs
 catalogs.CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")
 import importers.pokedora as pk
 from importers.base import SourceError

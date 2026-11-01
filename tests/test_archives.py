@@ -7,8 +7,8 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import archives
-import transcribe
+from scanning import archives
+from audio import transcribe
 
 tmp = tempfile.mkdtemp()
 archives.ARCHIVES_DIR = os.path.join(tmp, "arch")
@@ -37,7 +37,7 @@ assert set(tracks) == {"01 憑かれた男.mp3", "02 Birthday.wav"}, tracks
 assert tracks["01 憑かれた男.mp3"]["transcript"] and not tracks["02 Birthday.wav"]["transcript"]
 assert transcribe.resolve(z, os.path.join("憑かれた男", "01 憑かれた男.mp3"))
 assert not transcribe.resolve(z, os.path.join("..", "cd.zip"))
-import player
+from audio import player
 assert sorted(t["name"] for t in player.scan_folder(z)) == ["01 憑かれた男.mp3", "02 Birthday.wav"]
 assert archives.folder(z) == d
 

@@ -10,9 +10,9 @@ import threading
 import unicodedata
 from datetime import datetime, timezone
 
-import va_names
+from core import va_names
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data")
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
 JSON_DIR = os.path.join(ROOT, "JSONS")                         # scraped/raw JSON files
@@ -361,7 +361,7 @@ def _genre_items(data):
     if data.get("genre_tags") is not None:
         return data["genre_tags"]
     if data.get("genres") is not None:
-        import genre_tags
+        from core import genre_tags
         return [genre_tags.from_name(g) for g in data["genres"] if isinstance(g, str) and g.strip()]
     return None
 
@@ -391,7 +391,7 @@ def _set_genre_tags(con, cd_id, items):
 
 def _backfill_genre_tags(con):
     """Libraries made before genre tags: turn each CD's saved genre text into tags."""
-    import genre_tags
+    from core import genre_tags
     todo = con.execute("""SELECT id, genres FROM cds WHERE genres IS NOT NULL AND genres != '[]'
                           AND id NOT IN (SELECT cd_id FROM cd_tags WHERE origin = 'source')""").fetchall()
     for cd_id, raw in todo:

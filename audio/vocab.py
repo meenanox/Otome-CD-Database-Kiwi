@@ -17,9 +17,9 @@ import threading
 import time
 import uuid
 
-import db
-import transcribe
-import translate
+from core import db
+from audio import transcribe
+from audio import translate
 
 GLOBAL_PATH = os.path.join(db.DATA_DIR, "glossary.json")
 WINDOW = 5000           # characters of script per mining request: what a small local model reads well

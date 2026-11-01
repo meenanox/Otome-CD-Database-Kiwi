@@ -347,7 +347,8 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .tracks .tr { display: block; color: var(--muted); font-size: 15px; line-height: 1.4; margin: -4px 0 6px 22px; }
 .prose { white-space: pre-line; line-height: 1.75; font-size: 16px; color: var(--ink-2); margin: 0; }
 .bonus h4 { margin: 10px 0 4px; font-size: 15px; color: var(--ink-2); }
-.bonus ul { margin: 0; padding-left: 20px; line-height: 1.7; }
+.bonus ul { margin: 0; padding-left: 4px; list-style: none; line-height: 1.7; }
+.bonus .m-check { margin-top: 2px; }
 
 /* ---------- find cover online ---------- */
 #coverOv .modal { width: min(860px, 100%); }
@@ -1115,6 +1116,24 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pl-sum summary { cursor: pointer; font-weight: 600; color: var(--rose-ink); }
 .pl-sum p { margin: 6px 0 0; }
 .pl-sum .muted { color: var(--muted); font-size: 13px; }
+.tk-store.alt { background: var(--cream); color: var(--cream-ink); }
+.tk-note { font-size: 13px; margin-top: 2px; }
+.tk-mark button { width: auto; padding: 0 14px; }
+.tk-cd img.nsfw, .tk-pick img.nsfw { filter: blur(8px); }
+.tk-cd img.nsfw:hover, .tk-pick img.nsfw:hover { filter: none; }
+.tk-game { flex: 1; min-width: 0; }
+.tk-game a { font-weight: 400; color: var(--rose); }
+.tk-pick { display: flex; align-items: center; gap: 12px; text-align: left; }
+.tk-pick img, .tk-pick .tk-noimg { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--panel); flex: none; }
+.tk-pick > div { flex: 1; min-width: 0; }
+.tk-result { display: block; width: 100%; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 14px; margin-top: 10px; cursor: pointer; font: inherit; color: inherit; }
+.tk-result:hover { border-color: var(--rose); }
+.tk-form { display: grid; gap: 12px; margin-top: 14px; }
+.tk-form input, .tk-form select { height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; font: inherit; background: var(--field); }
+.tk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tk-form .actions { display: flex; justify-content: flex-end; gap: 10px; }
+.tk-rel { border-top: 1px dashed var(--line-strong); padding: 8px 0; }
+@media (max-width: 760px) { .tk-grid { grid-template-columns: 1fr; } }
 
 /* ---------- Wishlist (price watcher) ---------- */
 .wl { max-width: 1040px; margin: 0 auto; padding: 18px 32px 40px; }

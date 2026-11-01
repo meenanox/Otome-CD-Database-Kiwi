@@ -2,11 +2,11 @@
 import os, sys, tempfile
 from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import pricewatch as pw
+from core import pricewatch as pw
 
 # --- pure parsers
 assert pw.dlsite_end("10/31 23:59", date(2026, 10, 29)) == "2026-10-31"

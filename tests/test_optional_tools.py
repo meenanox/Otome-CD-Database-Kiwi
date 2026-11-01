@@ -2,7 +2,7 @@
 import os, struct, sys, tempfile
 import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import optional_tools as tools
+from audio import optional_tools as tools
 
 
 def _wav(path, seconds=1, rate=8000):

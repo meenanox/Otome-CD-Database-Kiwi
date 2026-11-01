@@ -24,7 +24,7 @@ import threading
 import time
 import unicodedata
 
-import db
+from core import db
 
 CATALOG_DIR = os.path.join(db.DATA_DIR, "catalogs")
 NOT_CATALOGS = {"va_names"}         # other JSON files kept in the same folder

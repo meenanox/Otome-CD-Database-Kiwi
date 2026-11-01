@@ -3,7 +3,7 @@ transcript cleanup, title/mojibake repair, CV-name dedupe and JSON backup.
 
 Every destructive action takes dry_run (default True) and returns a preview.
 """
-import archives
+from scanning import archives
 import hashlib
 import json
 import os
@@ -11,8 +11,8 @@ import re
 import shutil
 import unicodedata
 
-import db
-import transcribe
+from core import db
+from audio import transcribe
 
 CJK = re.compile(r"[぀-ヿ㐀-鿿]")
 SAMPLE = 25
@@ -168,7 +168,7 @@ def orphan_archives(dry_run=True):
 
 def _work_folder(path, roots):
     """The work folder a part sub-folder (本編SE有り, 特典, …) belongs to, or None when its parent isn't one work."""
-    import folderparts
+    from scanning import folderparts
     parent = os.path.dirname(os.path.normpath(path))
     while folderparts.is_part(os.path.basename(parent), numbered=False) and os.path.dirname(parent) != parent:
         parent = os.path.dirname(parent)
@@ -202,8 +202,8 @@ def split_works(dry_run=True):
     """Main Collection entries made from a work's part sub-folders (with SE / without SE, main story, bonus…):
     each group becomes one CD pointing at the work folder. Only entries Main Collection created are changed;
     ratings, notes, favourites, formats and tags are kept."""
-    import collection
-    import scanner
+    from core import collection
+    from scanning import scanner
     roots = {os.path.normcase(os.path.normpath(r)) for r in collection.get_settings().get("directories") or []}
     cds = db.list_cds()
     by_dir = {os.path.normcase(os.path.normpath(c["audio_dir"])): c for c in cds if c.get("audio_dir")}

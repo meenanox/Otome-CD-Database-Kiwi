@@ -2,13 +2,13 @@
 in both Main Collection and Scan folder to add."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import db
+from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-import collection
-import folderparts
-import scanner
+from core import collection
+from scanning import folderparts
+from scanning import scanner
 
 
 def make(root, tree):
@@ -57,8 +57,8 @@ for name in ("Season 2", "Criminale!", "Vol.4 唯斗", "Kyuuketsu Darling case.1
 assert folderparts.is_part("20_リリース") and not folderparts.is_part("20_リリース", numbered=False)
 
 # ---- repairing a library the old scan split up
-import maintenance
-import transcribe
+from scanning import maintenance
+from audio import transcribe
 transcribe.TRANSCRIPTS_DIR = os.path.join(d, "transcripts")
 collection.save_settings(directories=[root])
 make(root, ["特典まとめ/09 黒の王 全巻購入特典/01.wav"])      # a loose bonus folder in the collection root

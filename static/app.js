@@ -893,8 +893,7 @@ function renderSourcesSelect() {
       <td>${s.supports.map(x => ({ series: "Series", url: "Links", search: "Search", catalog: "Local catalog" }[x])).filter(Boolean).join(", ") || "—"}</td>
       <td class="muted">${esc(s.description)}</td></tr>`).join("")}</tbody></table>
     <p><button class="btn" data-check>Test connections</button></p><p class="hint" id="checkMsg"></p>
-    <div id="catalogBox"></div>
-    <div id="toolsBox"></div>
+    <p class="hint">Local catalogs and optional tools (FFmpeg …) are under <button class="link-btn inline" data-goto-tools>Maintenance → Tools &amp; catalogs</button>.</p>
     <p class="hint">Every import is compared with your library first: matching CDs (same source entry, catalogue number or title) are shown as “In library” or “Updates available”, and your ownership, ratings and notes are never overwritten.</p>`;
 }
 
@@ -912,7 +911,7 @@ async function renderTools() {
       <td>${t.installed ? "" : t.can_install ? `<button class="btn" data-tool="${esc(t.key)}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table>
     <p class="hint">Install… opens <b>install_tools.bat</b> in its own window: it asks before installing (with winget) and shows everything it does. Restart the app afterwards. You can also run install_tools.bat from the app folder at any time.</p>`;
 }
-$("#sourcesOut").addEventListener("click", async e => {
+$("#maintOut").addEventListener("click", async e => {
   const b = e.target.closest("[data-tool]");
   if (!b) return;
   try { await api("/api/tools/install", { method: "POST", body: { key: b.dataset.tool } }); toast("The installer opened in its own window."); }
@@ -932,6 +931,7 @@ function busy(out, text) {
 }
 
 $("#sourcesOut").addEventListener("click", async e => {
+  if (e.target.closest("[data-goto-tools]")) { closeAdd(); return openTools(); }
   if (e.target.closest("[data-check]")) {
     const msg = $("#checkMsg");
     msg.textContent = "Checking each site…";
@@ -988,7 +988,7 @@ async function pollCatalogs() {
     if (data.job && data.job.state === "running") catTimer = setTimeout(pollCatalogs, 3000);
   } catch { catTimer = setTimeout(pollCatalogs, 10000); }
 }
-$("#sourcesOut").addEventListener("click", async e => {
+$("#maintOut").addEventListener("click", async e => {
   const b = e.target.closest("[data-cat-build],[data-cat-details]");
   if (b) {
     const details = !!b.dataset.catDetails;
@@ -1000,7 +1000,7 @@ $("#sourcesOut").addEventListener("click", async e => {
   }
   if (e.target.closest("[data-cat-cancel]")) { await api("/api/catalog/cancel", { method: "POST", body: {} }); setTimeout(pollCatalogs, 800); }
 });
-$("#catalogPill").addEventListener("click", () => openAdd("sources"));
+$("#catalogPill").addEventListener("click", () => openTools());
 
 // ------------------------------------------------------------ main collection (folder scan)
 let collTimer = null, collData = null, metaAsk = false;
@@ -2336,9 +2336,17 @@ async function setMTab(t) {
     if (t === "health") await renderHealth();
     else if (t === "cv") await renderCv();
     else if (t === "ignored") await renderIgnored();
+    else if (t === "tools") await renderToolsTab();
     else renderBackup();
   } catch (e) { $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
+
+// optional tools and the local catalogs (both drawn by the Add CD code above)
+async function renderToolsTab() {
+  $("#maintOut").innerHTML = `<div id="toolsBox"></div><div id="catalogBox"></div>`;
+  await Promise.all([renderTools(), pollCatalogs()]);
+}
+function openTools() { M.tab = "tools"; showView("maintenance"); }
 
 async function renderHealth() {
   const d = M.data = await api("/api/maintenance/integrity");

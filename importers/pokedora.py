@@ -610,7 +610,7 @@ class PokedoraSource(Source):
     def search(self, query, releases=True):
         cat = self.catalog()
         if not cat:
-            raise SourceError("pokedora has no local catalog yet — build it under Add CD → Sources.")
+            raise SourceError("pokedora has no local catalog yet — build it under Maintenance → Tools & catalogs.")
         series = []
         for s in cat.search_series(query):
             recs = cat.series_records(s["id"])
@@ -635,7 +635,7 @@ class PokedoraSource(Source):
         # offline only: everything comes from the local catalog, never the website
         cat = self.catalog()
         if not cat:
-            raise SourceError("pokedora has no local catalog yet — build it under Add CD → Sources.")
+            raise SourceError("pokedora has no local catalog yet — build it under Maintenance → Tools & catalogs.")
         if not cat.get(pid):
             raise SourceError(f"pokedora #{pid} isn't in the local catalog (not archived, a single track, "
                               f"or a genre that isn't collected).")

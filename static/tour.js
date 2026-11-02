@@ -31,7 +31,7 @@ const TOURS = {
     { sel: '[data-nav="shopping"]', title: "Shopping",
       body: "Your wishlist, second-hand finds and any shop links you want watched for price drops and sales." },
     { sel: '[data-nav="maintenance"]', title: "Maintenance",
-      body: "Library health checks and fixes, voice-actor name cleanup, deleted CDs and backups." },
+      body: "Library health checks and fixes, voice-actor name cleanup, deleted CDs, backups, optional tools like FFmpeg and the local catalogs." },
     { sel: "#activityBtn", title: "Activity",
       body: "Imports, scans and other long jobs run in the background. This shows what's running and what has finished." },
     { sel: ".theme-row", title: "Make it yours",

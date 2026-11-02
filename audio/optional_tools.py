@@ -76,7 +76,7 @@ def converted(path, cache_dir):
     with ffmpeg and kept in cache_dir. Returns (path, mime)."""
     ffmpeg = find("ffmpeg")
     if not ffmpeg:
-        raise RuntimeError("FFmpeg isn't installed (Add CD → Sources → Optional tools).")
+        raise RuntimeError("FFmpeg isn't installed (Maintenance → Tools & catalogs).")
     st = os.stat(path)
     lossless = os.path.splitext(path)[1].lower() in LOSSLESS
     ext, mime = (".flac", "audio/flac") if lossless else (".mp3", "audio/mpeg")

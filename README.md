@@ -24,7 +24,7 @@ Options: `python app.py --port 8770 --no-browser`
 | **From a link** | Paste a release link (rukoji `/posts/...`, TEAM `team-e.co.jp/kdsd-00881/`) for one CD, or a series link (rukoji `/tag/...`, TEAM `/titlelist/...`) for the whole series. |
 | **Scan folder** | Point it at a folder of rips on your PC. Every release inside is matched with your library and the local catalogs, and what you add is marked **owned** and linked to its folder. Files are only read, never imported or changed. |
 | **Manual entry** | Type a CD in by hand (cover upload or URL, voice actors, tracklist). |
-| **Sources** | Which repositories are connected, and the local catalogs. |
+| **Sources** | Which repositories are connected. The local catalogs and optional tools are under **Maintenance → Tools & catalogs**. |
 
 Every release in a preview gets a status:
 
@@ -181,7 +181,7 @@ Every CD added with **Scan folder** can play right in the app. Its page gets a
 ## Optional tools
 
 Some features use extra programs when they're installed. Nothing needs them. Their
-status is under **+ Add CD → Sources → Optional tools**.
+status is under **Maintenance → Tools & catalogs**.
 
 | Tool | Adds |
 | --- | --- |
@@ -395,11 +395,11 @@ or "start over" build never loses what was already saved.
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
 importer is kept in `importers/pokedora.py` to switch back on later.
 
-The Sources tab shows, for each catalog, how many CDs it holds and what share of
+**Maintenance → Tools & catalogs** shows, for each catalog, how many CDs it holds and what share of
 them have cast, synopsis, tracks, series, label and a cover link stored.
 
 Build them with **bats\metadata\build_catalog.bat** (all of them; or `bats\metadata\build_catalog.bat otomex`
-for one) or **Add CD → Sources → Build all catalogs**. Builds save after every
+for one) or **Maintenance → Tools & catalogs → Build all catalogs**. Builds save after every
 page: stop any time and run again to resume. Rough times: REJET minutes,
 otomex several hours (every CD page is read). The Wayback
 Machine blocks for a while when asked too often (HTTP 429); builds wait it out

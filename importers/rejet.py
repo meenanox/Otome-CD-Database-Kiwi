@@ -335,7 +335,7 @@ class RejetSource(Source):
     def search(self, query, releases=True):
         cat = self.catalog()
         if not cat:
-            raise SourceError("REJET has no local catalog yet — build it under Add CD → Sources.")
+            raise SourceError("REJET has no local catalog yet — build it under Maintenance → Tools & catalogs.")
         series = []
         for s in cat.search_series(query):
             recs = cat.series_records(s["id"])

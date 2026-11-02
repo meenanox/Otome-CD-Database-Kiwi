@@ -1289,3 +1289,5 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tour-actions { display: flex; align-items: center; gap: 8px; }
 .tour-actions .link-btn { padding: 8px 4px; }
 #tourBtn { font-weight: 700; font-size: 18px; }
+#maintOut > #toolsBox .tools-h { margin-top: 0; }
+.link-btn.inline { padding: 0; color: var(--link); text-decoration: underline; font-size: inherit; }

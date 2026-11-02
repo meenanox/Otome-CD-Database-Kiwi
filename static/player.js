@@ -82,7 +82,7 @@ function plRenderFiles(box, cd, res) {
         <span class="pl-name"><span class="nm">${esc(titles[n])}</span>
           ${titles[n] !== t.name.replace(/\.[^.]+$/, "") ? `<small>${esc(t.name)}</small>` : ""}
           ${plCan(t) ? "" : ok ? `<small>${esc(t.ext.slice(1).toUpperCase())}: converted with FFmpeg when played</small>`
-            : `<small class="bad">${esc(t.ext.slice(1).toUpperCase())} can't play in this browser${t.video ? "" : " — install FFmpeg under Add CD → Sources to play it"}</small>`}</span>
+            : `<small class="bad">${esc(t.ext.slice(1).toUpperCase())} can't play in this browser${t.video ? "" : " — install FFmpeg under Maintenance → Tools & catalogs to play it"}</small>`}</span>
         ${t.subs.length ? `<span class="pl-cc" title="${esc(t.subs.map(s => s.name).join("\n"))}">CC${t.subs.some(s => s.lang) ? " " + esc([...new Set(t.subs.map(s => s.lang).filter(Boolean))].join("/")) : ""}</span>` : "<span></span>"}
         ${t.video ? `<span class="pl-cc">VIDEO</span>` : "<span></span>"}
         <span class="pl-dur">${pos && pos.position > 1 && pct < 99 ? `${plFmt(pos.position)} / ` : ""}${dur ? plFmt(dur) : ""}</span>

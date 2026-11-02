@@ -207,7 +207,7 @@ def parse_list_ids(html_text):
 
 # ---------------------------------------------------------------- source
 
-NO_CATALOG = "otomex.net has no local catalog yet — build it under Add CD → Sources."
+NO_CATALOG = "otomex.net has no local catalog yet — build it under Maintenance → Tools & catalogs."
 
 class OtomexArchiveSource(Source):
     key = "otomex"

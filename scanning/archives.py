@@ -3,7 +3,8 @@
 The archive is unpacked once into data/archives/<key>/ and that folder is used
 everywhere an audio folder is (play, subtitles, transcribe). The original file
 is never touched. .zip needs nothing extra; the other formats need 7-Zip (or
-WinRAR for .rar) — bats/install/install-archive-tools.bat sets 7-Zip up.
+WinRAR for .rar) — install one under Maintenance → Tools & catalogs (or run
+bats/install/install-archive-tools.bat).
 
 Unpacking only happens on an explicit action (linking the archive, opening the
 CD, playing or transcribing it); lists such as the Transcription overview just
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import zipfile
 
+from audio import optional_tools
 from core import db
 
 ARCHIVES_DIR = os.path.join(db.DATA_DIR, "archives")
@@ -55,6 +57,11 @@ def find_tool():
                 exe = os.path.join(base, "WinRAR", exe_name)
                 if os.path.isfile(exe):
                     return "rar", exe
+    # also where Maintenance → Tools & catalogs installs them (winget package folders, tools\bin)
+    for key, kind in (("7zip", "7z"), ("winrar", "rar")):
+        exe = optional_tools.find(key)
+        if exe:
+            return kind, exe
     return None
 
 
@@ -148,7 +155,7 @@ def extract(path, password=None):
             tool = find_tool()
             if not tool:
                 raise ArchiveError("Opening .7z / .rar files needs 7-Zip (or WinRAR) on this PC. "
-                                   "Run install-archive-tools.bat (in bats, install), then try again.")
+                                   "Install one under Maintenance → Tools & catalogs, then try again.")
             _extract_tool(*tool, path, os.path.abspath(dest), password)
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)

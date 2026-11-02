@@ -2,7 +2,7 @@
 
 Nothing here is required. Each tool is found on PATH, in the app's tools\\bin folder, or where
 winget puts it (the running app doesn't see PATH changes made after it started). Install with
-install_tools.bat (a menu) or `python -m audio.optional_tools install ffmpeg`; it uses winget, in a window you
+install_tools.bat (a menu) or `python -m audio.optional_tools install ffmpeg` (or 7zip, winrar); it uses winget, in a window you
 can watch, and asks before installing anything.
 
 To add a tool later: add an entry to TOOLS.
@@ -27,6 +27,26 @@ TOOLS = {
                     "once to FLAC or MP3 when first played. Your files aren't changed.",
         "manual": "https://www.gyan.dev/ffmpeg/builds/ — download the essentials zip and put ffmpeg.exe in tools\\bin",
     },
+    "7zip": {
+        "name": "7-Zip",
+        "exe": "7z",
+        "winget": "7zip.7zip",
+        "scope": None,      # machine-wide installer only (Windows asks for permission)
+        "dirs": ["7-Zip", os.path.join("Programs", "7-Zip")],
+        "used_for": "Unpacks .7z and .rar CDs (.zip works without it). Free. You only need this or WinRAR.",
+        "manual": "https://www.7-zip.org/ — install it, or put 7z.exe and 7z.dll in tools\\bin",
+    },
+    "winrar": {
+        "name": "WinRAR",
+        "exe": "UnRAR",
+        "winget": "RARLab.WinRAR",
+        "scope": None,
+        "dirs": ["WinRAR"],
+        "instead_of": "7zip",   # the installer menu skips it when 7-Zip is there
+        "used_for": "Unpacks .rar CDs. Trial software — 7-Zip is free and does the same job here. "
+                    "You only need this or 7-Zip.",
+        "manual": "https://www.win-rar.com/ — install it; the app uses UnRAR.exe from its folder",
+    },
 }
 _found = {}
 
@@ -38,6 +58,8 @@ def find(key):
     t = TOOLS[key]
     exe = t["exe"] + (".exe" if os.name == "nt" else "")
     hits = [shutil.which(t["exe"]), os.path.join(BIN, exe)]
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+        hits += [os.path.join(base, d, exe) for d in t.get("dirs", []) if base]
     local = os.environ.get("LOCALAPPDATA")
     if local and t.get("winget"):
         hits.append(os.path.join(local, "Microsoft", "WinGet", "Links", exe))
@@ -124,7 +146,8 @@ def install(key):
         print("Skipped.")
         return False
     # winget shows the package's licence and source agreements and asks you to accept them
-    code = subprocess.call(["winget", "install", "--id", t["winget"], "-e", "--scope", "user"])
+    scope = t.get("scope", "user")
+    code = subprocess.call(["winget", "install", "--id", t["winget"], "-e"] + (["--scope", scope] if scope else []))
     _found.pop(key, None)
     path = find(key)
     if path:
@@ -142,7 +165,7 @@ def main(argv):
     for s in status():
         print(f"  {s['name']:<10} {'installed: ' + s['path'] if s['installed'] else 'not installed'}")
         print(f"             {s['used_for']}")
-    todo = keys or [k for k in TOOLS if not find(k)]
+    todo = keys or [k for k, t in TOOLS.items() if not find(k) and not (t.get("instead_of") and find(t["instead_of"]))]
     if not todo:
         print("\nEverything is installed.")
         return 0

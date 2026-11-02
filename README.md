@@ -186,6 +186,8 @@ status is under **Maintenance → Tools & catalogs**.
 | Tool | Adds |
 | --- | --- |
 | **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
+| **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing). Free. |
+| **WinRAR** | The same for `.rar`, if you already use it instead of 7-Zip (trial software). |
 
 To install one, click **Install…** there, or double-click **bats\install\install_tools.bat** in the
 app folder. It opens in its own window and:
@@ -488,7 +490,8 @@ path, or let Main Collection / Scan folder to add link an archive it found. The
 archive is unpacked once into `data\archives\` the first time you open, play or
 transcribe that CD (your file is never changed), then works like a folder.
 Password-protected archives ask for the password. `.zip` needs nothing extra;
-`.7z` / `.rar` need 7-Zip or WinRAR: run `bats\install\install-archive-tools.bat`.
+`.7z` / `.rar` need 7-Zip or WinRAR: install one under **Maintenance → Tools & catalogs**
+(or run `bats\install\install-archive-tools.bat`).
 Maintenance > Health lists unpacked copies no CD uses any more, to free space.
 
 ## Shop and database sources

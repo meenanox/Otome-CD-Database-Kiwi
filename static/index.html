@@ -9,7 +9,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&family=Mochiy+Pop+One&family=Chewy&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/app.css">
-<script>try { const t = JSON.parse(localStorage.getItem("otome.theme") || '""'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<script>try { const t = JSON.parse(localStorage.getItem("otome.theme") || '""'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+// interface size: the whole page is zoomed (default 75%); --z lets the CSS keep full-height views filling the window
+window.uiZoom = () => +document.documentElement.style.zoom || 1;
+window.setUiZoom = z => { const r = document.documentElement; r.style.zoom = z; r.style.setProperty("--z", z); };
+try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } catch (e) { setUiZoom(0.75); }</script>
 </head>
 <body>
 <header class="top">
@@ -78,6 +82,10 @@
     <button class="theme-opt" data-theme-opt="rose"><i style="background: linear-gradient(135deg, #8b0e1e 50%, #93c787 50%)"></i>Rose</button>
     <button class="theme-opt" data-theme-opt="ocean"><i style="background: linear-gradient(135deg, #dcf0f4 50%, #3aa58c 50%)"></i>Ocean</button>
     <button class="theme-opt" data-theme-opt="halloween"><i style="background: linear-gradient(135deg, #2f1b40 50%, #ff7b1c 50%)"></i>🎃 Halloween</button>
+    <span class="size-label">Size</span>
+    <button class="theme-opt" data-ui-scale="0.75" title="Everything at 75%">75%</button>
+    <button class="theme-opt" data-ui-scale="0.9" title="Everything at 90%">90%</button>
+    <button class="theme-opt" data-ui-scale="1" title="Full size">100%</button>
   </div>
   <div class="frow">
     <input id="q" class="search" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">

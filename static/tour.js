@@ -115,7 +115,7 @@ function render() {
       <button class="btn primary" data-tour="next">${last ? "Done" : i ? "Next" : tour.done ? "Show me around" : "Show me how"}</button>
     </div>`;
   const el = s.sel && $(s.sel);
-  if (el && visible(el) && el.offsetHeight < innerHeight) el.scrollIntoView({ block: "nearest" });
+  if (el && visible(el) && el.offsetHeight * uiZoom() < innerHeight) el.scrollIntoView({ block: "nearest" });
   place();
   card.querySelector('[data-tour="next"]').focus();
 }
@@ -126,18 +126,20 @@ function place() {
   const target = el && visible(el);
   root.classList.toggle("centred", !target);
   if (!target) { spot.removeAttribute("style"); card.removeAttribute("style"); return; }
-  const pad = 6, vw = innerWidth, vh = innerHeight;
+  // rects and the window are in screen pixels; style values are divided by the page zoom (Size)
+  const z = uiZoom(), pad = 6 * z, vw = innerWidth, vh = innerHeight;
   const r = el.getBoundingClientRect();
+  const px = v => v / z + "px";
   // a huge target (the CD grid) only needs its visible top lit
   const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh);
-  Object.assign(spot.style, { left: r.left - pad + "px", top: top - pad + "px",
-    width: r.width + pad * 2 + "px", height: bottom - top + pad * 2 + "px" });
-  const cw = card.offsetWidth, ch = card.offsetHeight, gap = 14;
+  Object.assign(spot.style, { left: px(r.left - pad), top: px(top - pad),
+    width: px(r.width + pad * 2), height: px(bottom - top + pad * 2) });
+  const cw = card.offsetWidth * z, ch = card.offsetHeight * z, gap = 14 * z;
   let y = bottom + pad + gap;
   if (y + ch > vh - 12) y = top - pad - gap - ch;
   if (y < 12) y = Math.min(vh - ch - 12, top + 40);   // no room either side: overlap the target
   const x = Math.min(Math.max(12, r.left + r.width / 2 - cw / 2), vw - cw - 12);
-  Object.assign(card.style, { left: x + "px", top: y + "px" });
+  Object.assign(card.style, { left: px(x), top: px(y) });
 }
 function onKey(e) {
   if (!root) return;

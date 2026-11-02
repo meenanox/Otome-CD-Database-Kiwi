@@ -1259,11 +1259,11 @@ function updateMini() {
 
 // drag the card anywhere (grip, cover-free padding, caption); position is remembered
 const MINI_POS = "otome.miniPos";
-function placeMini(x, y) {
-  const w = mini.offsetWidth, h = mini.offsetHeight;
+function placeMini(x, y) {     // screen pixels (as from clientX / getBoundingClientRect)
+  const z = uiZoom(), w = mini.offsetWidth * z, h = mini.offsetHeight * z;
   x = Math.min(Math.max(0, x), Math.max(0, innerWidth - w));
   y = Math.min(Math.max(0, y), Math.max(0, innerHeight - h));
-  Object.assign(mini.style, { left: x + "px", top: y + "px", right: "auto", bottom: "auto" });
+  Object.assign(mini.style, { left: x / z + "px", top: y / z + "px", right: "auto", bottom: "auto" });
   return [x, y];
 }
 try { const p = JSON.parse(localStorage.getItem(MINI_POS) || "null"); if (p) mini.dataset.pos = "1", requestAnimationFrame(() => placeMini(p[0], p[1])); } catch {}

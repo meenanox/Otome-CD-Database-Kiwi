@@ -2155,11 +2155,19 @@ const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎃</text></svg>`);
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  $$(".theme-opt").forEach(b => b.classList.toggle("on", b.dataset.themeOpt === t));
+  $$("[data-theme-opt]").forEach(b => b.classList.toggle("on", b.dataset.themeOpt === t));
   $("link[rel=icon]").href = t === "halloween" ? PUMPKIN_ICON : FAVICON;
 }
-$$(".theme-opt").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
+$$("[data-theme-opt]").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
 applyTheme(store.get("otome.theme", ""));
+// interface size (the zoom itself is set in index.html before the page draws)
+function applyUiScale(z) {
+  setUiZoom(z);
+  $$("[data-ui-scale]").forEach(b => b.classList.toggle("on", +b.dataset.uiScale === z));
+  fitTop();
+}
+$$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiScale", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
+applyUiScale(uiZoom());
 // ------------------------------------------------------------ views: Library / Player / Transcription
 const VIEWS = ["library", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe

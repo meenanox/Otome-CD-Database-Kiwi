@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
                 query, vas = cd["title"], [v["name"] for v in cd.get("voice_actors") or [] if v.get("name")]
             elif data.get("title"):
                 query = data["title"]
-            return secondhand.search(query, vas, force=bool(data.get("force")))
+            return secondhand.search(query, vas, force=bool(data.get("force")), with_mercari=bool(data.get("mercari")))
         except ValueError as e:
             raise ApiError(str(e))
 

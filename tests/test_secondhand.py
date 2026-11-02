@@ -106,6 +106,68 @@ try:
 except ValueError:
     pass
 
+# --- Mercari: parsed from browser-rendered HTML, only read when asked, rate limited
+from core import mercari as mc
+MERC = '''<ul><li data-testid="item-cell"><div><a href="/item/m16023087703" data-testid="thumbnail-link"><span>
+<picture><img alt="DIABOLIK LOVERS ドS吸血CD Vol.4 逆巻ライト 平川大輔のサムネイル 売り切れ"></picture>
+<svg data-testid="item-tile-sticker"><text>SOLD</text></svg><span data-testid="item-tile-price" id="x"><span><span>¥</span><span>2,000</span></span></span>
+</span></a></div></li>
+<li data-testid="item-cell"><div><a href="/item/m22222222222"><span><picture><img alt="DIABOLIK LOVERS ドS吸血CD Vol.4 逆巻ライト 平川大輔のサムネイル"></picture>
+<span data-testid="item-tile-price"><span><span>¥</span><span>1,111</span></span></span></span></a></div></li>
+<li data-testid="item-cell"><div>PR ad without an item link</div></li></ul>'''
+sold, live = sh.parse_mercari(MERC)
+assert (sold["price"], sold["in_stock"], sold["condition"]) == (2000, 0, "売り切れ")
+assert sold["title"].endswith("平川大輔") and sold["url"] == "https://jp.mercari.com/item/m16023087703"
+assert (live["price"], live["in_stock"]) == (1111, 1) and "m22222222222" in live["image"]
+assert mc.looks_blocked("<html>Access Denied</html>") and not mc.looks_blocked("<html>no results</html>")
+assert not mc.looks_blocked(MERC + "captcha")
+
+merc_calls = []
+sh.search(Q, fetch=fake)                                                   # default: Mercari is never loaded
+assert all(s["store"] != "mercari" for s in sh.search(Q, fetch=fake)["stores"])
+got = sh.search(Q, fetch=fake, with_mercari=True, render=lambda u: merc_calls.append(u) or MERC)
+assert len(merc_calls) == 1 and "jp.mercari.com/search?keyword=" in merc_calls[0]
+assert got["stores"][-1]["store"] == "mercari" and got["stores"][-1]["count"] == 2
+assert any(r["store"] == "mercari" and r["price"] == 1111 for r in got["results"])
+assert got["links"][0]["store"] == "mercari"                               # the open-it-yourself link stays
+sh.search(Q, fetch=fake, with_mercari=True, render=lambda u: merc_calls.append(u) or MERC)
+assert len(merc_calls) == 1                                                # cached: no second page load
+
+fails = sh.search(Q + " other", fetch=fake, with_mercari=True,
+                  render=lambda u: (_ for _ in ()).throw(sh.SearchError("Mercari blocked the request")))
+assert fails["stores"][-1]["error"] == "Mercari blocked the request"
+
+# the limiter: a blocked reply starts a cooldown during which nothing is loaded; loads are spaced by MIN_GAP
+clock = [1000.0]
+slept = []
+_real_monotonic, _real_sleep = mc.time.monotonic, mc.time.sleep
+mc.time.monotonic = lambda: clock[0]
+mc.time.sleep = lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s))
+mc._last = mc._blocked_until = 0.0
+mc._render = lambda url, error: "<html>ok</html>"
+mc.render_html("u1")
+clock[0] += 3
+mc.render_html("u2")
+assert slept and 6.9 < slept[0] <= 7.0                                     # waited out the rest of MIN_GAP
+def blocked(url, error):
+    raise mc.Blocked("HTTP 429")
+mc._render = blocked
+try:
+    mc.render_html("u3", sh.SearchError)
+    assert False
+except sh.SearchError as e:
+    assert "429" in str(e)
+mc._render = lambda url, error: (_ for _ in ()).throw(AssertionError("must not load during cooldown"))
+try:
+    mc.render_html("u4", sh.SearchError)
+    assert False
+except sh.SearchError as e:
+    assert "paused" in str(e)
+clock[0] += mc.COOLDOWN + 1
+mc._render = lambda url, error: "<html>back</html>"
+assert mc.render_html("u5") == "<html>back</html>"
+mc.time.monotonic, mc.time.sleep = _real_monotonic, _real_sleep
+
 # nothing here may touch the first-party price tables
 con = db.db()
 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}

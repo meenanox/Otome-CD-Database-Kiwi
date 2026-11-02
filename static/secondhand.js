@@ -4,7 +4,7 @@
 "use strict";
 const { $, esc, api, toast, store, views, safeUrl, showView } = window.OtomeApp;
 
-const S = { query: store.get("otome.shQuery", ""), data: null, busy: false, weak: false, only: "all", err: "" };
+const S = { query: store.get("otome.shQuery", ""), data: null, busy: false, weak: false, only: "all", err: "", mercari: false };
 const root = $("#viewSecondhand");
 const SUB = `<nav class="wl-sub" aria-label="Shopping">
       <button data-go="shopping" class="">🛒 Shopping list</button><button data-go="wishlist" class="">🛍️ Library wishlist</button><button data-go="secondhand" class="on">🔎 Second-hand</button></nav>`;
@@ -62,7 +62,8 @@ function render() {
         ${esc(s.name)} · ${s.count}${s.cached ? ` <small>(read ${ago(s.fetched_at)})</small>` : ""}</button>`).join("")}
       ${S.only !== "all" ? `<button class="wl-tag sh-chip" data-only="all">show all</button>` : ""}
       <button class="btn ghost" data-act="again" ${S.busy ? "disabled" : ""}>↻ Search again</button></div>
-    <div class="sh-links"><b>Mercari &amp; resellers</b><span class="muted">these only load in a browser, so open them to look yourself</span>
+    <div class="sh-links"><b>Mercari &amp; resellers</b><span class="muted">${S.mercari ? "Mercari was read in a background browser; the links below open the real search" : "these only load in a browser: open them yourself, or let a background browser read Mercari for you (one slow, rate-limited load)"}</span>
+      ${S.mercari ? "" : `<div class="sh-linkrow"><button class="btn ghost" data-act="mercari" ${S.busy ? "disabled" : ""}>🌐 Read Mercari here</button></div>`}
       ${d.links.map(l => `<div class="sh-linkrow"><span class="sh-lname">${esc(l.name)}</span>${(l.variants || [{ label: "Open search", url: l.url }]).map(v => `<a class="wl-tag sh-chip" href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener noreferrer">${esc(v.label)} ↗</a>`).join("")}</div>`).join("")}</div>
     ${best ? `<div class="wl-tile hot sh-best"><span class="k">Cheapest clean match${best.shipping ? " (with postage)" : ""}</span>
       <span class="v">${yen(best.total)}</span><span class="s">${esc(storeName(best.store))} · ${esc(best.title)}</span></div>`
@@ -78,6 +79,7 @@ async function run(body, force) {
   if (S.busy) return;
   S.busy = true; S.err = ""; render();
   try {
+    S.mercari = !!body.mercari;
     S.data = await api("/api/secondhand/search", { method: "POST", body: { ...body, force } });
     S.query = S.data.query + (S.data.voice_actors.length ? " cv." + S.data.voice_actors.join(", ") : "");
     store.set("otome.shQuery", S.query);
@@ -99,7 +101,8 @@ root.addEventListener("click", e => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.dataset.act === "weak") { S.weak = !S.weak; render(); }
-  if (b.dataset.act === "again") run({ query: S.query }, true);
+  if (b.dataset.act === "again") run({ query: S.query, mercari: S.mercari }, true);
+  if (b.dataset.act === "mercari") run({ query: S.query, mercari: true }, false);
 });
 
 views.secondhand = {

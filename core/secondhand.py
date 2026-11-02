@@ -4,7 +4,8 @@ Nothing here touches the price watcher: results are a snapshot kept in their own
 written to price_log / wish_offers / shop_log, so first-party price metrics stay clean.
 
 Surugaya, Book-Off, Yahoo Auctions and Rakuten are read from their search pages. Mercari renders its
-results in the browser, so it only gets a prefilled search link.
+results in the browser, so it is read through a real browser (core.mercari) only when asked, and always
+gets a prefilled search link as well.
 """
 import json
 import re
@@ -15,7 +16,7 @@ from urllib.parse import quote
 
 import requests
 
-from core import db
+from core import db, mercari
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS secondhand_cache(
@@ -32,7 +33,8 @@ STORES = {
     "yahoo": "Yahoo Auctions",
     "rakuten": "Rakuten",
 }
-LINK_ONLY = {"mercari": "Mercari", "fromjapan": "FromJapan (Mercari)"}      # shown as a search link, nothing is read from it
+BROWSER_STORES = {"mercari": "Mercari"}         # read through a real browser, one rate-limited load, only when asked
+LINK_ONLY = {"mercari": "Mercari", "fromjapan": "FromJapan (Mercari)"}      # also shown as a search link
 
 
 class SearchError(Exception):
@@ -254,7 +256,16 @@ def parse_rakuten(html):
     return out
 
 
-PARSERS = {"surugaya": parse_surugaya, "bookoff": parse_bookoff, "yahoo": parse_yahoo, "rakuten": parse_rakuten}
+def parse_mercari(html):
+    return mercari.parse_cells(html, listing, _text, _int)
+
+
+def render_mercari(url):
+    return mercari.render_html(url, SearchError)
+
+
+PARSERS = {"surugaya": parse_surugaya, "bookoff": parse_bookoff, "yahoo": parse_yahoo, "rakuten": parse_rakuten,
+           "mercari": parse_mercari}
 
 
 def search_url(store, query):
@@ -283,9 +294,9 @@ def fetch_html(url):
     return r.text
 
 
-def _read(store, query, fetch):
+def _read(store, query, fetch, render):
     try:
-        return PARSERS[store](fetch(search_url(store, query))), None
+        return PARSERS[store]((render if store in BROWSER_STORES else fetch)(search_url(store, query))), None
     except SearchError as e:
         return [], str(e)
     except (ValueError, KeyError, TypeError) as e:
@@ -300,15 +311,17 @@ def _fresh(fetched_at, hours=CACHE_HOURS):
         return False
 
 
-def search(query, voice_actors=(), force=False, fetch=fetch_html):
-    """Look the query up on every store (re-using a reading under CACHE_HOURS old unless force)."""
+def search(query, voice_actors=(), force=False, fetch=fetch_html, with_mercari=False, render=render_mercari):
+    """Look the query up on every store (re-using a reading under CACHE_HOURS old unless force).
+    Mercari needs a real browser and is rate limited, so it is only read when with_mercari is set."""
     query, typed_vas = split_query(query)
     voice_actors = [*voice_actors, *typed_vas]
     if len(query) < 2:
         raise ValueError("Type something to search for")
     con = _con()
+    active = {**STORES, **BROWSER_STORES} if with_mercari else STORES
     cached, todo = {}, []
-    for store in STORES:
+    for store in active:
         row = None if force else con.execute(
             "SELECT * FROM secondhand_cache WHERE query=? AND store=?", (query, store)).fetchone()
         if row and _fresh(row["fetched_at"]) and not row["error"]:
@@ -317,7 +330,7 @@ def search(query, voice_actors=(), force=False, fetch=fetch_html):
             todo.append(store)
     if todo:                                    # one request per store, side by side
         with ThreadPoolExecutor(len(todo)) as pool:
-            reads = dict(zip(todo, pool.map(lambda st: _read(st, query, fetch), todo)))
+            reads = dict(zip(todo, pool.map(lambda st: _read(st, query, fetch, render), todo)))
         at = db.now()
         with db._lock:
             for store, (items, error) in reads.items():
@@ -326,7 +339,7 @@ def search(query, voice_actors=(), force=False, fetch=fetch_html):
             con.commit()
         cached.update({st: (items, error, at) for st, (items, error) in reads.items()})
     stores, results = [], []
-    for store, label in STORES.items():
+    for store, label in active.items():
         items, error, at = cached[store]
         stores.append({"store": store, "name": label, "count": len(items), "error": error, "fetched_at": at,
                        "cached": store not in todo, "url": search_url(store, query)})

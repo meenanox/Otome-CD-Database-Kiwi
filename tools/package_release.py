@@ -11,6 +11,8 @@ go in) minus personal session notes, plus:
     data/catalogs/catalogs.db                                       only the SHARED sources
     data/catalogs/pokedora.json      the women's pokedora export (tools/pokedora_scrape.py
                                      --export), imported by the app on first launch
+    version.json                     HEAD's commit and file list, so update.py knows what
+                                     it is updating from (push HEAD first, or it can't compare)
 
 The otomex and hibiki scrapes are left out. The friend's Rejet list has its
 per-series ownership "status" removed (the app never reads it).
@@ -74,6 +76,7 @@ def main():
         db_copy = os.path.join(tmp, "catalogs.db")
         kept = shared_catalogs(db_copy)
         with committed_zip() as src, zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+            files = []
             for info in src.infolist():
                 if info.is_dir():
                     continue
@@ -81,6 +84,11 @@ def main():
                 if info.filename == REJET:
                     data = rejet_without_status(data)
                 z.writestr(PREFIX + info.filename, data)
+                files.append(info.filename)
+            head = subprocess.run(["git", "log", "-1", "--format=%H %cs", "HEAD"], cwd=ROOT, check=True,
+                                  capture_output=True, text=True).stdout.split()
+            z.writestr(PREFIX + "version.json", json.dumps(
+                {"commit": head[0], "date": head[1], "files": sorted(files)}, indent=1))
             for rel in EXTRA:
                 z.write(os.path.join(ROOT, rel), PREFIX + rel)
             for rel, dest in IMPORTS.items():

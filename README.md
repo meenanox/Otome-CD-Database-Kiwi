@@ -16,6 +16,18 @@ scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 
 Options: `python app.py --port 8770 --no-browser`
 
+## Updating
+
+Close the app and double-click **update.bat** (or `python update.py`; `--check` only
+says whether there's a new version and what changed). It downloads the latest version
+from GitHub and copies it over this folder. **Your library is never touched**: `data/`,
+`LOGS/` and `JSONS/exports/` are skipped. Files the new version no longer has are removed.
+A git checkout is updated with `git pull --ff-only` instead.
+
+The GitHub repository is private, so the download needs a GitHub token with read access
+to it: save it in `data\github_token.txt` (or set `OTOME_GITHUB_TOKEN`). If the GitHub CLI
+is installed and signed in, its token is used automatically.
+
 ## Adding CDs (+ Add CD)
 
 | Tab | What it does |

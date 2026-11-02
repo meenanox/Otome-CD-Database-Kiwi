@@ -5,7 +5,7 @@ rem  Optional add-on. run.bat never installs any of this.
 rem  install-whisper.bat              install faster-whisper, then ask which models to download
 rem  install-whisper.bat kotoba-v2    install faster-whisper and just that model
 echo Installing faster-whisper and the CUDA 12 runtime (about 1 GB)...
-python -m pip install -r batsinstallequirements-whisper.txt
+python -m pip install -r bats\install\requirements-whisper.txt
 if errorlevel 1 (
   echo Install failed - see the messages above.
   pause

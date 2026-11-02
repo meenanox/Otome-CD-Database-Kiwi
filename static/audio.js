@@ -443,11 +443,11 @@ const enTracks = () => ((trackCache[T.enCd] || {}).tracks || []);
 function renderEnHead() {
   const sec = $("#txEn", T.root);
   if (!sec) return;
-  const tracks = enTracks(), subs = tracks.filter(t => t.transcript), en = tracks.filter(t => (t.langs || []).includes("EN"));
+  const tracks = enTracks(), subs = tracks.filter(t => t.transcript), done = tracks.filter(t => (t.langs || []).some(c => c !== "JP"));
   sec.hidden = !T.enCd || !tracks.length;
   const busy = live(T.tr.job) || live(S.job);
   $("#txEnSum", T.root).textContent = !subs.length ? "Make Japanese subtitles first — they're what gets translated."
-    : `${en.length} of ${subs.length} subtitled track${subs.length === 1 ? "" : "s"} in English`;
+    : `${done.length} of ${subs.length} subtitled track${subs.length === 1 ? "" : "s"} translated`;
   const b = $("#txTrBtn", T.root);
   b.hidden = busy;
   b.textContent = T.tr.open ? "Hide" : "Translate…";
@@ -823,7 +823,7 @@ function buildTranscribe() {
       <div id="txOpts"></div>
       <div class="tx-work" id="txWork"></div>
       <section class="tx-en" id="txEn" hidden>
-        <div class="tx-en-h"><h3>🌐 English subtitles</h3><span class="muted" id="txEnSum"></span>
+        <div class="tx-en-h"><h3>🌐 Subtitle Translation</h3><span class="muted" id="txEnSum"></span>
           <button class="btn" id="txTrBtn">Translate…</button></div>
         <div class="pl-tr" id="txTr" hidden></div>
         <div class="pl-tr pl-voc" id="txVoc" hidden></div>

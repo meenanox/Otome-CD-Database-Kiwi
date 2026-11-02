@@ -1,6 +1,6 @@
 """Build the shareable zip: the committed app plus the catalogs that are meant to be shared.
 
-    python tools/package_release.py [out_zip]
+    python tools/package_release.py [--all] [out_zip]
 
 Writes dist/Otome-CD-Collection.zip (one "Otome CD Collection/" folder inside).
 It holds the committed files at HEAD (so data/, LOGS/ and other ignored files never
@@ -14,8 +14,10 @@ go in) minus personal session notes, plus:
     version.json                     HEAD's commit and file list, so update.py knows what
                                      it is updating from (push HEAD first, or it can't compare)
 
-The otomex and hibiki scrapes are left out. The friend's Rejet list has its
-per-series ownership "status" removed (the app never reads it).
+The otomex and hibiki scrapes are left out unless --all is given: then
+catalogs.db keeps every source but "myimport" (your own import snapshot), and the
+otomex and HIBIKIFORUM scrapes and the otomex covers go in too. The friend's Rejet
+list has its per-series ownership "status" removed (the app never reads it).
 """
 import io
 import json
@@ -32,6 +34,10 @@ PREFIX = "Otome CD Collection/"
 SHARED = ("rejet", "stellaplayer", "pokedora")       # catalogs.db sources that ship
 EXTRA = ("JSONS/pokedora_all_cds.json", "JSONS/stellaplayer_all_cds.json")
 COVER_DIRS = ("data/scrape_covers/pokedora_covers",)
+# --all: everything but your own import snapshot
+ALL_SHARED = SHARED + ("otomex", "hibiki")
+ALL_EXTRA = EXTRA + ("JSONS/otomex_all_cds.json", "JSONS/hibikiforum_all_cds.json")
+ALL_COVER_DIRS = COVER_DIRS + ("data/scrape_covers/otomex_covers",)
 # local file → path in the zip; a catalog JSON in data/catalogs/ is imported on first launch
 IMPORTS = {"JSONS/exports/pokedora_women_catalog.json": "data/catalogs/pokedora.json"}
 EXCLUDE = (":!docs/sessions", ":!.claude", ":!.gitignore")
@@ -51,15 +57,15 @@ def rejet_without_status(raw):
     return json.dumps(series, ensure_ascii=False, indent=2).encode("utf-8")
 
 
-def shared_catalogs(dest):
-    """Copy catalogs.db keeping only the SHARED sources."""
+def shared_catalogs(dest, shared=SHARED):
+    """Copy catalogs.db keeping only the shared sources."""
     src = sqlite3.connect(f"file:{os.path.join(ROOT, 'data', 'catalogs', 'catalogs.db')}?mode=ro", uri=True)
     out = sqlite3.connect(dest)
     src.backup(out)
     src.close()
-    marks = ",".join("?" * len(SHARED))
+    marks = ",".join("?" * len(shared))
     for table in ("catalog_records", "catalog_series", "catalog_meta"):
-        out.execute(f"DELETE FROM {table} WHERE source NOT IN ({marks})", SHARED)
+        out.execute(f"DELETE FROM {table} WHERE source NOT IN ({marks})", shared)
     out.commit()
     out.execute("PRAGMA journal_mode=DELETE")
     out.execute("VACUUM")
@@ -69,12 +75,16 @@ def shared_catalogs(dest):
 
 
 def main():
-    out_zip = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "dist", "Otome-CD-Collection.zip")
+    args = sys.argv[1:]
+    full = "--all" in args
+    args = [a for a in args if a != "--all"]
+    shared, extra, cover_dirs = (ALL_SHARED, ALL_EXTRA, ALL_COVER_DIRS) if full else (SHARED, EXTRA, COVER_DIRS)
+    out_zip = args[0] if args else os.path.join(ROOT, "dist", "Otome-CD-Collection.zip")
     os.makedirs(os.path.dirname(out_zip), exist_ok=True)
     tmp = tempfile.mkdtemp()
     try:
         db_copy = os.path.join(tmp, "catalogs.db")
-        kept = shared_catalogs(db_copy)
+        kept = shared_catalogs(db_copy, shared)
         with committed_zip() as src, zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
             files = []
             for info in src.infolist():
@@ -89,12 +99,12 @@ def main():
                                   capture_output=True, text=True).stdout.split()
             z.writestr(PREFIX + "version.json", json.dumps(
                 {"commit": head[0], "date": head[1], "files": sorted(files)}, indent=1))
-            for rel in EXTRA:
+            for rel in extra:
                 z.write(os.path.join(ROOT, rel), PREFIX + rel)
             for rel, dest in IMPORTS.items():
                 if os.path.exists(os.path.join(ROOT, rel)):
                     z.write(os.path.join(ROOT, rel), PREFIX + dest)
-            for rel in COVER_DIRS:
+            for rel in cover_dirs:
                 for name in sorted(os.listdir(os.path.join(ROOT, rel))):
                     z.write(os.path.join(ROOT, rel, name), f"{PREFIX}{rel}/{name}")
             z.write(db_copy, PREFIX + "data/catalogs/catalogs.db")

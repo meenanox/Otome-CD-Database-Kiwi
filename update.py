@@ -36,20 +36,27 @@ def kept(rel):
     return rel.startswith(KEEP) or rel in KEEP
 
 
+# where a token file may be: data\github_token.txt, next to update.bat, or with Windows' hidden extra ".txt"
+TOKEN_FILES = [os.path.join(d, "github_token" + ext) for d in (os.path.join(ROOT, "data"), ROOT)
+               for ext in (".txt", ".txt.txt", "")]
+
+
 def token():
+    """(token, where it came from), or (None, None)."""
     for name in ("OTOME_GITHUB_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name, "").strip():
-            return os.environ[name].strip()
-    if os.path.exists(TOKEN_FILE):
-        with open(TOKEN_FILE, encoding="utf-8") as f:
-            t = f.read().strip()
-        if t:
-            return t
+            return os.environ[name].strip(), f"the {name} setting"
+    for path in TOKEN_FILES:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                t = "".join(f.read().split())        # stray spaces / line breaks from pasting
+            if t:
+                return t, os.path.relpath(path, ROOT)
     if shutil.which("gh"):
         r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    return None
+            return r.stdout.strip(), "the GitHub CLI"
+    return None, None
 
 
 def session():
@@ -57,17 +64,30 @@ def session():
     s = requests.Session()
     s.headers["Accept"] = "application/vnd.github+json"
     s.headers["User-Agent"] = "OtomeCD-updater"
-    t = token()
+    s.token_from = None
+    t, where = token()
     if t:
         s.headers["Authorization"] = f"Bearer {t}"
+        s.token_from = where
     return s
 
 
-def fail(resp, what):
-    if resp.status_code in (401, 403, 404):
-        sys.exit(f"Couldn't {what} (HTTP {resp.status_code}). The repository is private: put a GitHub token with\n"
-                 f"read access to {REPO} in data\\github_token.txt (or set OTOME_GITHUB_TOKEN) and try again.")
-    sys.exit(f"Couldn't {what} (HTTP {resp.status_code}).")
+def fail(s, resp, what):
+    code = resp.status_code
+    if code not in (401, 403, 404):
+        sys.exit(f"Couldn't {what} (HTTP {code}).")
+    if not s.token_from:
+        sys.exit(f"Couldn't {what}: the repository is private and no GitHub token was found.\n"
+                 f"Save a token with read access to {REPO} as\n  {TOKEN_FILE}\n"
+                 f"(one line, just the token) and run this again.")
+    if code == 401 or s.get("https://api.github.com/user", timeout=30).status_code == 401:
+        sys.exit(f"GitHub rejected the token from {s.token_from}: it is mistyped, expired or deleted.\n"
+                 f"Copy it again (or make a new one) and run this again.")
+    if code == 403 and resp.headers.get("X-RateLimit-Remaining") == "0":
+        sys.exit("GitHub's request limit was reached. Try again in an hour.")
+    sys.exit(f"The token from {s.token_from} works, but it can't read {REPO} (HTTP {code}).\n"
+             f"When making the token, choose Resource owner: meenanox, Only select repositories:\n"
+             f"Otome-CD-Database-Kiwi, and Repository permissions > Contents: Read-only.")
 
 
 def installed():
@@ -81,7 +101,7 @@ def installed():
 def latest(s):
     r = s.get(f"{API}/commits/{BRANCH}", timeout=30)
     if r.status_code != 200:
-        fail(r, "check GitHub for the latest version")
+        fail(s, r, "check GitHub for the latest version")
     c = r.json()
     return c["sha"], c["commit"]["message"].splitlines()[0], c["commit"]["committer"]["date"][:10]
 
@@ -198,7 +218,7 @@ def main():
     print("Downloading...")
     r = s.get(f"{API}/zipball/{sha}", timeout=300)
     if r.status_code != 200:
-        fail(r, "download the update")
+        fail(s, r, "download the update")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         files, written, removed = install(zf, ROOT, have.get("files", []))
     with open(VERSION_FILE, "w", encoding="utf-8") as f:

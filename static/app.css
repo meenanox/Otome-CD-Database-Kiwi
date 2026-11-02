@@ -983,6 +983,8 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: 1
 /* transcription options: right-hand slide-in panel */
 .opts-btn { margin-left: auto; border: 1.5px solid var(--rose); color: var(--rose-ink); background: var(--rose-soft); }
 .opts-btn:hover, .opts-btn.on { background: var(--rose); color: #fff; border-color: var(--rose); }
+.help-btn { min-width: 40px; padding: 9px 0; font-size: 16px; font-weight: 700; border: 1.5px solid var(--rose); color: var(--rose-ink); background: var(--rose-soft); }
+.help-btn:hover { background: var(--rose); color: #fff; }
 .a-scrim { position: fixed; inset: 0; background: rgba(60, 30, 40, .25); z-index: 70; }
 .a-opts { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 92vw); z-index: 71; overflow-y: auto; margin: 0;
   padding: 0 20px 16px; border-radius: 0; background: var(--card); border: 0; border-left: 1px solid var(--line-strong); box-shadow: -12px 0 32px rgba(60, 30, 40, .18); }

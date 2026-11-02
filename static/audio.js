@@ -836,7 +836,10 @@ function buildTranscribe() {
   q("#txBatch").addEventListener("click", runBatch);
   q("#txBar").addEventListener("change", onTxSetting);
   q("#txOpts").addEventListener("change", onTxSetting);
-  const toggleOpts = e => { if (e.target.closest("[data-opts]")) { T.opts = !T.opts; T.optsAnim = T.opts; renderTxBar(); } };
+  const toggleOpts = e => {
+    if (e.target.closest("[data-opts]")) { T.opts = !T.opts; T.optsAnim = T.opts; renderTxBar(); }
+    else if (e.target.closest("[data-tour-open]") && T.opts) { T.opts = false; renderTxBar(); }   // the how-to points at the Options button
+  };
   q("#txBar").addEventListener("click", toggleOpts);
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
@@ -983,6 +986,7 @@ function renderTxBar() {
       `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
     <p class="tx-note">${esc(cur ? cur.note : "")}<br>Runs on ${ws.device === "cuda" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt files are ${st.next_to_audio ? "saved next to each audio file" : "kept in the app's data\\transcripts folder"}</b></p>
     <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
+    <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
     ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
     ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}`;
   $("#txOpts", T.root).innerHTML = T.opts ? optionsHTML(st) : "";

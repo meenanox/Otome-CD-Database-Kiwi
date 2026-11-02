@@ -1266,3 +1266,24 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tk-cd .card-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
 .tk-cd .card-jp, .tk-cd .card-va { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .tk-group.open { scroll-margin-top: 12px; }
+
+/* ---------------------------------------------------------- first-run tour */
+.tour { position: fixed; inset: 0; z-index: 90; animation: fade .2s ease; }
+.tour-spot { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px var(--overlay), 0 0 0 3px rgba(255,255,255,.9), 0 0 0 6px var(--rose);
+  transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease; pointer-events: none; }
+.tour.centred { background: var(--overlay); display: grid; place-items: center; padding: 24px; }
+.tour.centred .tour-spot { display: none; }
+.tour-card { position: fixed; width: min(360px, calc(100vw - 24px)); background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px 14px; box-shadow: 0 20px 60px rgba(40,20,30,.3);
+  transition: left .25s ease, top .25s ease; animation: rise .2s ease; }
+.tour.centred .tour-card { position: static; width: min(440px, 100%); padding: 26px 28px 18px; }
+.tour-step { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--rose); }
+.tour-card h2 { margin: 4px 0 8px; font: 700 19px var(--serif); color: var(--title-ink); }
+.tour.centred .tour-card h2 { font-size: 24px; }
+.tour-body { margin: 0; line-height: 1.55; color: var(--ink-2, var(--ink)); }
+.tour-dots { display: flex; gap: 5px; margin: 14px 0 6px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
+.tour-dots i.on { background: var(--rose); width: 16px; border-radius: 3px; }
+.tour-actions { display: flex; align-items: center; gap: 8px; }
+.tour-actions .link-btn { padding: 8px 4px; }
+#tourBtn { font-weight: 700; font-size: 18px; }

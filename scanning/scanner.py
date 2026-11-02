@@ -214,7 +214,7 @@ def _has_audio(path, depth=0):
     return bool(audio) or (depth < 3 and any(_has_audio(d.path, depth + 1) for d in dirs))
 
 
-BONUS_PART = re.compile(r"特典|おまけ|オマケ|omake|bonus|tokuten|extra|トーク|talk|コメント|comment|メッセージ", re.I)
+BONUS_PART = re.compile(r"voice\s*box|ボイスボックス|特典|おまけ|オマケ|omake|bonus|tokuten|extra|トーク|talk|コメント|comment|メッセージ", re.I)
 NO_SE = re.compile(r"(?<![a-z])(?:no|non|without|w/?o)[\s_\-]*(?:se|sfx)(?![a-z])|(?:se|ＳＥ|効果音|水音)\s*(?:なし|無し?|抜き|off)", re.I)
 
 
@@ -249,8 +249,11 @@ def walk(root, should_stop=lambda: False, log=lambda n: None):
         # SE / no-SE versions, main story, bonus, formats: parts of this release, not releases of their own
         parts = [d for d in nested if folderparts.is_part(d.name, numbered=False)]
         others = [d for d in nested if d not in parts]
+        if others and folderparts.one_work([d.name for d in nested], numbered=False):
+            parts, others = nested, []      # "X" and "X_Voice Box": one release
         if len(audio) >= 2 or discs or ((audio or parts) and not others):
-            rest = [d for d in rest if not EXTRAS.search(d.name) and not folderparts.is_part(d.name, numbered=False)]
+            rest = [d for d in rest if not EXTRAS.search(d.name) and d not in parts
+                    and not folderparts.is_part(d.name, numbered=False)]
             tracks = list(audio)
             for d in discs:
                 tracks += _entries(d.path)[0]

@@ -1305,3 +1305,6 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tx-en-h .muted { flex: 1; font-size: 13.5px; }
 .tx-en .pl-tr { padding: 12px 16px; border-bottom: 0; border-top: 1px solid var(--line); }
 .theme-row .size-label { margin-left: 14px; }
+
+.coll-opts { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.coll-opts label { display: flex; gap: 6px; align-items: flex-start; }

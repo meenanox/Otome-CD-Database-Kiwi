@@ -10,7 +10,7 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
-  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "" },
+  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "" },
   tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
 
@@ -224,6 +224,7 @@ function renderFacets() {
   fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
   $("#fFav").classList.toggle("active", !!f.fav);
+  $("#fData").classList.toggle("active", !!f.data);
   state.tagList = tagIndex();
   if (f.tag && !state.tagList.some(t => t.id === f.tag)) f.tag = 0;   // a tag nothing uses any more
   const picked = state.tagList.find(t => t.id === f.tag);
@@ -266,6 +267,7 @@ function matches(cd) {
   if (f.tag && !(cd.tag_items || []).some(t => t.id === f.tag)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
+  if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
@@ -1021,8 +1023,21 @@ function renderColl() {
     body.innerHTML = `<p class="hint">Pick the folders your downloads live in (DLsite or anything else), one per line. Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
       <form id="collForm" class="searchbar"><textarea id="collDir" rows="3" placeholder="E:\\AUDIO-CD" autocomplete="off" spellcheck="false"></textarea>
         <button class="btn" type="button" id="collPick">Browse…</button><button class="btn" type="submit">Save</button></form>
+      <div class="hint coll-opts">
+        <label><input type="checkbox" id="collUnpack"> Include archives: unpack each .zip / .7z / .rar into a folder next to it before scanning, so it's imported and can be matched like any other folder (password-protected archives are skipped)</label>
+        <label><input type="checkbox" id="collDelete"> Delete the archive once it has unpacked without errors (it goes to the Recycle Bin)</label></div>
       <div id="collStatus"></div>`;
     $("#collDir").value = (s.directories || []).join("\n");
+    $("#collUnpack").checked = !!s.unpack_archives;
+    $("#collDelete").checked = !!s.delete_archives;
+    $("#collDelete").disabled = !s.unpack_archives;
+    const saveOpts = async () => {
+      $("#collDelete").disabled = !$("#collUnpack").checked;
+      try { await api("/api/collection/options", { method: "POST", body: { unpack_archives: $("#collUnpack").checked, delete_archives: $("#collDelete").checked } }); }
+      catch (err) { toast(err.message, true); }
+    };
+    $("#collUnpack").addEventListener("change", saveOpts);
+    $("#collDelete").addEventListener("change", saveOpts);
     $("#collForm").addEventListener("submit", async e => {
       e.preventDefault();
       try { await api("/api/collection/directory", { method: "POST", body: { directories: $("#collDir").value.split("\n") } }); toast("Folder saved"); pollColl(); }
@@ -1047,7 +1062,8 @@ function renderColl() {
       <p class="hint">${s.last_scan ? `Last scan ${esc(s.last_scan.replace("T", " ").slice(0, 16))} UTC` + (s.last_result ? ` — ${s.last_result.added} added` : "") + "." : "Not scanned yet."} Re-scans only add folders that aren't in the library yet; already-imported folders aren't opened again.</p>
       ${job ? `<div class="progress"><div style="width:${running ? 60 : 100}%"></div></div>
         <p class="hint">${running ? "Scanning" : job.state === "done" ? "Finished" : job.state === "cancelled" ? "Stopped" : "Failed"}:
-          ${job.added} new CD${job.added === 1 ? "" : "s"} added${job.skipped_known ? ` · ${job.skipped_known} already in the library` : ""}${job.no_audio ? ` · ${job.no_audio} without audio files` : ""}</p>
+          ${job.added} new CD${job.added === 1 ? "" : "s"} added${job.skipped_known ? ` · ${job.skipped_known} already in the library` : ""}${job.no_audio ? ` · ${job.no_audio} without audio files` : ""}${job.unpack ? ` · ${job.unpacked} archive${job.unpacked === 1 ? "" : "s"} unpacked${job.deleted ? ` (${job.deleted} moved to the Recycle Bin)` : ""}${job.password ? ` · ${job.password} password-protected, skipped` : ""}` : ""}</p>
+        ${(job.password_files || []).length ? `<details class="hint"><summary>Password-protected archives (left as they are)</summary>${job.password_files.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}
         ${running && job.current ? `<p class="hint">Now: ${esc(job.current)}</p>` : ""}
         ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}
         ${(job.errors || []).length ? `<details class="hint"><summary>${job.errors.length} folder(s) had problems</summary>${job.errors.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}` : ""}
@@ -1571,12 +1587,12 @@ $("#manualForm").addEventListener("submit", async e => {
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
-  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fFav").value = state.f.fav || "";
+  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
   $$(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fFav", "fav");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fFav", "fav"); bind("#fData", "data");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $(".seg").addEventListener("click", e => {
@@ -1600,7 +1616,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
@@ -1723,7 +1739,10 @@ $("#delOv").addEventListener("click", async e => {
 
 // ------------------------------------------------------------ search for metadata (selected CDs)
 // "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
-const isUnmatched = cd => !cd.source || cd.source === "myimport";
+// A Main Collection import keeps source "folder" once matched; the match shows as a "… entry" link
+// (the "DLsite page" link comes from the RJ code in the folder name, not from a match).
+const isUnmatched = cd => !cd.source || cd.source === "myimport"
+  || (cd.source === "folder" && !(cd.links || []).some(l => / entry$/.test(l.label || "")));
 // fields: per "cdId:candidate" the fields where the found version replaces the CD's own (default: keep the CD's)
 const meta = { ids: [], job: null, timer: null, choice: {}, ticked: new Set(), applying: false, online: true, fields: {}, open: new Set() };
 function openMeta(ids) {

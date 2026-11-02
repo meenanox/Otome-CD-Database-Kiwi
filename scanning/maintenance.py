@@ -180,7 +180,7 @@ def _work_folder(path, roots):
         return None
     audio_dirs = [d for d in dirs if folderparts.has_audio(d.path)]
     # one work only when every sub-folder with audio is a part (a collection root has whole works in it)
-    return parent if audio_dirs and all(folderparts.is_part(d.name, numbered=False) for d in audio_dirs) else None
+    return parent if audio_dirs and folderparts.one_work([d.name for d in audio_dirs], numbered=False) else None
 
 
 def _move_stored_transcripts(old_dir, new_dir):

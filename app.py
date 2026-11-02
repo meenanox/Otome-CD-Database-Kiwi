@@ -694,6 +694,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {"settings": collection.set_directories(data.get("directories", data.get("directory")))}
             except ValueError as e:
                 raise ApiError(str(e))
+        if path == "/api/collection/options":
+            return {"settings": collection.set_options(data.get("unpack_archives"), data.get("delete_archives"))}
         if path == "/api/collection/scan":
             try:
                 return collection.start_scan()

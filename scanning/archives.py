@@ -12,6 +12,7 @@ report an archive that hasn't been unpacked yet.
 """
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -133,12 +134,47 @@ def _extract_tool(kind, exe, path, dest, password):
     else:
         cmd = [exe, "x", "-y", f"-p{password}" if password else "-p-", path, dest + os.sep]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    r = subprocess.run(cmd, capture_output=True, creationflags=flags)
+    r = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, creationflags=flags)
     if r.returncode not in (0, 1):   # 1 = warnings only
         msg = (r.stderr or r.stdout).decode("utf-8", "replace").strip()
         if "password" in msg.lower() or "wrong" in msg.lower():
             raise ArchiveError("This archive is password-protected — the password was missing or wrong.")
         raise ArchiveError("Couldn't unpack the archive: " + (msg.splitlines()[-1] if msg else f"exit code {r.returncode}"))
+
+
+def needs_password(path):
+    """Does this archive need a password? True / False, or None when it can't tell (no 7-Zip / WinRAR)."""
+    if os.path.splitext(path)[1].lower() in (".zip", ".cbz") and zipfile.is_zipfile(path):
+        try:
+            with zipfile.ZipFile(path) as z:
+                return any(i.flag_bits & 0x1 for i in z.infolist())
+        except zipfile.BadZipFile:
+            return False                    # extracting it reports the damage
+    tool = find_tool()
+    if not tool:
+        return None
+    kind, exe = tool
+    # a made-up password: an archive with encrypted names fails to list, one with encrypted files says so
+    cmd = [exe, "l", "-slt", "-pnot-the-password", path] if kind == "7z" else [exe, "lt", "-pnot-the-password", path]
+    r = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    out = (r.stdout + r.stderr).decode("utf-8", "replace").lower()
+    if "wrong password" in out or "encrypted = +" in out or "can not open encrypted" in out or "incorrect password" in out:
+        return True
+    return kind == "rar" and bool(re.search(r"flags:.*encrypted", out))
+
+
+def unpack_to(path, dest, password=None):
+    """Unpack into dest (made if missing), not the data/archives cache. Raises ArchiveError."""
+    os.makedirs(dest, exist_ok=True)
+    if os.path.splitext(path)[1].lower() in (".zip", ".cbz") and zipfile.is_zipfile(path):
+        _extract_zip(path, os.path.abspath(dest), password)
+        return
+    tool = find_tool()
+    if not tool:
+        raise ArchiveError("Opening .7z / .rar files needs 7-Zip (or WinRAR) on this PC. "
+                           "Install one under Maintenance → Tools & catalogs, then try again.")
+    _extract_tool(*tool, path, os.path.abspath(dest), password)
 
 
 def extract(path, password=None):

@@ -124,6 +124,9 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
     <label class="field"><span>Favorites</span>
       <select id="fFav"><option value="">All</option><option value="1">♥ Favorites</option><option value="0">Not favorites</option></select></label>
+    <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, an import-file row, or a folder import with no entry found yet">
+      <span>Data</span>
+      <select id="fData"><option value="">All</option><option value="1">Matched</option><option value="0">Data unmatched</option></select></label>
     <div class="spacer"></div>
     <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
       <span class="knob"></span><span>Hide tokuten</span></button>

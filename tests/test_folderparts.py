@@ -33,21 +33,37 @@ make(root, [
     "Honey jam/01_MP3版（SEあり）/01.mp3", "Honey jam/01_MP3版（SEあり）/02.mp3", "Honey jam/02_WAV版（SEなし）/01.wav",
     # a series folder: its volumes are separate works
     "Criminale!/Season 1/01.mp3", "Criminale!/Season 1/02.mp3", "Criminale!/Season 2/01.mp3", "Criminale!/Season 2/02.mp3",
+    # a work and its Voice Box, side by side, each in mp3 and wav
+    "1720448 Dotokareshi 02/DK/ドウテイカレシ02/ドウテイカレシ02_mp3/tr01.mp3",
+    "1720448 Dotokareshi 02/DK/ドウテイカレシ02/ドウテイカレシ02_mp3/tr02.mp3",
+    "1720448 Dotokareshi 02/DK/ドウテイカレシ02/ドウテイカレシ02_wav/tr01.wav",
+    "1720448 Dotokareshi 02/DK/ドウテイカレシ02_Voice Box/ドウテイカレシ02_Voice Box_mp3/VB01.mp3",
+    "1720448 Dotokareshi 02/DK/ドウテイカレシ02_Voice Box/ドウテイカレシ02_Voice Box_wav/VB01.wav",
+    # but "Foo" and "Foo 2" / "Foo_Vol.3" are volumes
+    "Foo series/Foo/01.mp3", "Foo series/Foo/02.mp3", "Foo series/Foo 2/01.mp3", "Foo series/Foo 2/02.mp3",
+    "Foo series/Foo_Vol.3/01.mp3", "Foo series/Foo_Vol.3/02.mp3",
 ])
 
 SADO, KOTA, HONEY = (os.path.join(root, n) for n in ("佐渡さんはドS調教インテリやくざ", "忠犬メンヘラSP小太郎くん", "Honey jam"))
 SEASONS = {os.path.join(root, "Criminale!", f"Season {i}") for i in (1, 2)}
+DK = os.path.join(root, "1720448 Dotokareshi 02", "DK")
+SEASONS |= {os.path.join(root, "Foo series", n) for n in ("Foo", "Foo 2", "Foo_Vol.3")}
 
 works = {p for p, _ in collection.walk_works(root, set())}
-assert works == {SADO, KOTA, HONEY} | SEASONS, sorted(os.path.relpath(w, root) for w in works)
+assert works == {SADO, KOTA, HONEY, DK} | SEASONS, sorted(os.path.relpath(w, root) for w in works)
 
 items = {i["path"]: i for i in scanner.walk(root)}
-assert set(items) == {SADO, KOTA, HONEY} | SEASONS, sorted(os.path.relpath(w, root) for w in items)
+assert set(items) == {SADO, KOTA, HONEY, DK} | SEASONS, sorted(os.path.relpath(w, root) for w in items)
 # the track list comes from the main story, with SE, not the no-SE copy or the bonus
 assert [os.path.relpath(t, SADO) for t in items[SADO]["audio"]] == [os.path.join("本編SE有り", "01 a.wav"),
                                                                     os.path.join("本編SE有り", "02 b.wav")]
 assert [os.path.basename(t) for t in items[KOTA]["audio"]] == ["TRACK1.wav", "TRACK2.wav"]
 assert len(items[HONEY]["audio"]) == 2
+# the main story's tracks, not the Voice Box's
+assert [os.path.basename(t) for t in items[DK]["audio"]] == ["tr01.mp3", "tr02.mp3", "tr01.wav"]
+assert folderparts.one_work(["X", "X_Voice Box", "特典"]) and folderparts.one_work(["X", "X - おまけボイス集"])
+for names in (["X", "X 2"], ["X", "X_Vol.2"], ["X", "X_後編"], ["X", "X II"], ["X", "Y_Voice Box"], ["X", "X2"]):
+    assert not folderparts.one_work(names), names
 
 for name in ("本編SE有り", "SEなし", "noSE", "効果音なし", "水音なし", "特典", "DL特典", "おまけ", "omake",
              "キャストトーク", "えっちなスチル", "台本", "作品について", "img", "Disc 1", "wav", "__MACOSX"):

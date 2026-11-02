@@ -6,6 +6,11 @@ audio folder linked, a cover picked from the folder's images, and the DLsite cod
 
 Re-scans are cheap: the walk only lists directories, and a folder that is already in the
 library (same audio folder) is skipped without looking inside it.
+
+With "Include archives" on, each .zip / .7z / .rar under the folder is first unpacked next to
+itself, into a folder named after it, so the walk imports it like any other work. Archives
+that need a password are left alone. With "Delete the archive after unpacking" on too, the
+archive goes to the Recycle Bin once it has unpacked without errors.
 """
 import json
 import os
@@ -16,6 +21,7 @@ import time
 import uuid
 
 from core import db
+from scanning import archives
 from scanning import folderparts
 from core import library
 from audio import transcribe
@@ -25,6 +31,10 @@ CODE_RE = re.compile(r"(?<![A-Za-z0-9])([RBV]J)(\d{6,8})(?!\d)", re.I)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
 COVER_HINT = re.compile(r"cover|jacket|main|thumb|package|ジャケ|表紙", re.I)
 DLSITE_SITE = {"RJ": "maniax", "BJ": "bl", "VJ": "pro"}
+UNPACK_EXTS = {".zip", ".7z", ".rar"}
+SPLIT_RAR = re.compile(r"(?i)\.part0*(\d+)\.rar$")
+UNPACKED_MARK = ".unpacked-from"        # left in an unpacked folder: which archive it came from
+SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", ".git"}
 
 _state = {"job": None}
 
@@ -53,6 +63,11 @@ def save_settings(**kw):
     with open(settings_path(), "w", encoding="utf-8") as f:
         json.dump(s, f, ensure_ascii=False)
     return s
+
+
+def set_options(unpack_archives=None, delete_archives=None):
+    kw = {k: bool(v) for k, v in (("unpack_archives", unpack_archives), ("delete_archives", delete_archives)) if v is not None}
+    return save_settings(**kw)
 
 
 def set_directories(paths):
@@ -106,7 +121,7 @@ def _is_work(path, entries):
     audio_dirs = [d for d in dirs if folderparts.has_audio(d.path)]
     if not audio_dirs:          # e.g. an archive plus an illustrations folder: still one work
         return any(e.is_file() for e in entries) or all(folderparts.is_part(d.name) for d in dirs)
-    return all(folderparts.is_part(d.name) for d in audio_dirs)
+    return folderparts.one_work([d.name for d in audio_dirs])
 
 
 def walk_works(root, known, stop=lambda: False):
@@ -188,6 +203,140 @@ def build_record(path, entries, root, primary=True):
     return {k: v for k, v in rec.items() if v not in (None, "", [])}, len(audio)
 
 
+# ---------------------------------------------------------------- archives
+
+def find_archives(root, known):
+    """Every .zip / .7z / .rar under root (the first volume of a split .partN.rar set), leaving out
+    folders already in the library unless they have no audio (a work that's only an archive)."""
+    out = []
+    for dp, dns, fns in os.walk(root):
+        dns[:] = sorted(d for d in dns if d.lower() not in SKIP_DIRS and not d.startswith(".")
+                        and not d.endswith(".unpacking")
+                        and not (os.path.normcase(os.path.join(dp, d)) in known
+                                 and folderparts.has_audio(os.path.join(dp, d))))
+        for fn in sorted(fns, key=str.lower):
+            m = SPLIT_RAR.search(fn)
+            if os.path.splitext(fn)[1].lower() in UNPACK_EXTS and not (m and int(m.group(1)) > 1):
+                out.append(os.path.join(dp, fn))
+    return out
+
+
+def _volumes(path):
+    """The files that make up this archive: all parts of a split .partN.rar set, or just path."""
+    folder, name = os.path.split(path)
+    m = SPLIT_RAR.search(name)
+    if not m:
+        return [path]
+    stem = name[:m.start()].lower()
+    return [os.path.join(folder, f) for f in os.listdir(folder)
+            if f.lower().startswith(stem) and SPLIT_RAR.fullmatch(f[len(stem):])]
+
+
+def _to_recycle_bin(paths):
+    """Send files to the Recycle Bin (Windows); elsewhere they are left in place. True when gone."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(wFunc=FO_DELETE, pFrom="\0".join(os.path.abspath(p) for p in paths) + "\0\0",
+                         fFlags=FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI)
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not any(os.path.exists(p) for p in paths)
+
+
+def _relink(old, new):
+    """CDs linked to the archive file itself now point at the unpacked folder."""
+    for cid, a, lp in db.db().execute("SELECT id, audio_dir, local_path FROM cds WHERE audio_dir = ? OR local_path = ?",
+                                       (old, old)).fetchall():
+        db.update_cd(cid, {k: new for k, v in (("audio_dir", a), ("local_path", lp)) if v == old})
+
+
+def _fill_tracks(folder):
+    """A CD already imported for the folder the archive sat in, with no tracks yet, gets the unpacked ones
+    (unless it now holds several works, e.g. Vol.1.zip and Vol.2.zip unpacked side by side)."""
+    entries = _entries(folder)
+    audio_dirs = [e for e in entries if e.is_dir(follow_symlinks=False) and folderparts.has_audio(e.path)]
+    if len(audio_dirs) > 1 and not _is_work(folder, entries):
+        return
+    for cid, tracks in db.db().execute("SELECT id, tracks FROM cds WHERE audio_dir = ?", (folder,)).fetchall():
+        if tracks in (None, "", "[]"):
+            audio = _audio_files(folder)
+            if audio:
+                db.update_cd(cid, {"tracks": [{"no": i + 1, "title": os.path.splitext(os.path.basename(p))[0], "duration": None}
+                                              for i, p in enumerate(audio[:150])]})
+
+
+def unpack_archive(path, delete=False):
+    """Unpack an archive next to itself, into a folder named after it. Returns (status, folder):
+    "unpacked", "done before" (that folder came from this archive already), "exists" (a folder of
+    that name was already there, so it's left alone) or "password" (skipped). Raises ArchiveError."""
+    name = os.path.basename(path)
+    m = SPLIT_RAR.search(name)
+    stem = (name[:m.start()] if m else os.path.splitext(name)[0]).strip() or name
+    dest = os.path.join(os.path.dirname(path), stem)
+    if os.path.exists(dest):
+        try:
+            with open(os.path.join(dest, UNPACKED_MARK), encoding="utf-8") as f:
+                ours = f.read().strip() == name
+        except OSError:
+            ours = False
+        if ours and delete:
+            _relink(path, dest)
+            _to_recycle_bin(_volumes(path))
+        return ("done before" if ours else "exists"), dest
+    if archives.needs_password(path):
+        return "password", None
+    tmp = dest + ".unpacking"
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        archives.unpack_to(path, tmp)
+    except BaseException as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if isinstance(e, archives.ArchiveError) and "password" in str(e).lower():
+            return "password", None
+        raise
+    inner = os.listdir(tmp)
+    if len(inner) == 1 and os.path.isdir(os.path.join(tmp, inner[0])):
+        # "Work.zip" holding just "Work\…": no Work\Work. Keep the inner name when only it has the DLsite code.
+        if find_code(inner[0]) and not find_code(stem) and not os.path.exists(os.path.join(os.path.dirname(path), inner[0])):
+            dest = os.path.join(os.path.dirname(path), inner[0])
+        os.rename(os.path.join(tmp, inner[0]), dest)
+        os.rmdir(tmp)
+    else:
+        os.rename(tmp, dest)
+    with open(os.path.join(dest, UNPACKED_MARK), "w", encoding="utf-8") as f:
+        f.write(name)
+    _relink(path, dest)
+    _fill_tracks(os.path.dirname(path))
+    if delete:
+        _to_recycle_bin(_volumes(path))
+    return "unpacked", dest
+
+
+def _unpack_all(root, known, job, delete):
+    for path in find_archives(root, known):
+        if job["cancel"]:
+            return
+        job["current"] = "Unpacking " + os.path.basename(path)
+        try:
+            status, _ = unpack_archive(path, delete)
+        except Exception as e:
+            job["errors"] = (job["errors"] + [f"{os.path.basename(path)}: {e}"])[-20:]
+            continue
+        if status == "unpacked":
+            job["unpacked"] += 1
+        elif status == "password":
+            job["password"] += 1
+            job["password_files"] = (job["password_files"] + [os.path.relpath(path, root)])[-50:]
+        if delete and status in ("unpacked", "done before") and not os.path.exists(path):
+            job["deleted"] += 1
+
+
 # ---------------------------------------------------------------- job
 
 def known_dirs():
@@ -209,8 +358,11 @@ def start_scan():
         raise ValueError(f"Can't find {missing[0]} — is the drive connected?")
     if active_job():
         return active_job()
+    opts = get_settings()
+    unpack, delete = bool(opts.get("unpack_archives")), bool(opts.get("unpack_archives") and opts.get("delete_archives"))
     job = {"id": uuid.uuid4().hex[:12], "kind": "collection", "state": "running", "roots": roots,
            "found": 0, "added": 0, "skipped_known": 0, "no_audio": 0, "errors": [], "current": None,
+           "unpack": unpack, "unpacked": 0, "password": 0, "password_files": [], "deleted": 0,
            "titles": [], "started": time.time(), "cancel": False}
     _state["job"] = job
     library._jobs[job["id"]] = job
@@ -224,6 +376,8 @@ def start_scan():
                 if root in missing:
                     job["errors"] = (job["errors"] + [f"{root}: folder not found (drive disconnected?)"])[-20:]
                     continue
+                if unpack:
+                    _unpack_all(root, known, job, delete)
                 for path, entries in walk_works(root, known, lambda: job["cancel"]):
                     job["found"] += 1
                     job["current"] = os.path.basename(path)

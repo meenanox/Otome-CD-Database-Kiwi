@@ -96,3 +96,17 @@ def test_overview_and_jobs():
 if __name__ == "__main__":
     test_scan(); test_subtitles_and_paths(); test_settings(); test_model_not_installed(); test_overview_and_jobs()
     print("ok")
+
+
+def test_subtitle_languages():
+    f = transcribe._sub_lang
+    assert f("01 Track", "01 Track.srt") == "JP" and f("01 Track", "01 Track.wav.srt") == "JP"
+    assert f("01 Track", "01 Track.en.srt") == "EN" and f("01 Track", "01 Track.English.srt") == "EN"
+    assert f("01 Track", "01 Track.zh-CN.vtt") == "ZH" and f("01 Track", "01 Track.chs.ass") == "ZH"
+    assert f("01 Track", "01 Track 2.srt") is None and f("01 Track", "01 Tracks.srt") is None
+    touch("04 Lang.mp3")
+    touch("04 Lang.srt", "1\n00:00:01,000 --> 00:00:02,000\nはい\n")
+    touch("04 Lang.zh.srt", "1\n00:00:01,000 --> 00:00:02,000\n是\n")
+    t = next(t for t in transcribe.scan(AUDIO) if t["name"] == "04 Lang.mp3")
+    assert t["langs"] == ["JP", "ZH"]
+    assert transcribe.overview([{"id": 9, "audio_dir": AUDIO}])[9]["translated"] == 1

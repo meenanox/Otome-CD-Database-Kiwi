@@ -534,7 +534,8 @@ for every source automatically.
 
 ## Track summaries (local LLM)
 
-In the Player, open **🌐 English subs**, choose **Local LLM** and press
+On the Transcription tab, open **🌐 English subtitles → Translate…** (or press **🌐 English subs**
+in the Player), choose **Local LLM** and press
 **Summarize**: the model reads each transcribed track and writes a short English
 summary (what happens, who is in it, the mood, nicknames and terms) as
 `track.summary.json` next to the audio (or under `data\transcripts\`). Each track

@@ -29,6 +29,12 @@ SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
 AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
 SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
 TRANSLATION_EXT = ".en.srt"     # English subtitles made by subtrans.py, kept beside the Japanese ones
+# the language part of "track.<lang>.srt" → the code shown on the tags (SRT-JP, SRT-EN, SRT-ZH …)
+LANG_CODES = {"ja": "JP", "jp": "JP", "jpn": "JP", "japanese": "JP", "日本語": "JP",
+              "en": "EN", "eng": "EN", "english": "EN",
+              "zh": "ZH", "chi": "ZH", "zho": "ZH", "chs": "ZH", "cht": "ZH", "sc": "ZH", "tc": "ZH",
+              "chinese": "ZH", "中文": "ZH", "简体": "ZH", "繁體": "ZH",
+              "ko": "KO", "kor": "KO", "korean": "KO", "한국어": "KO"}
 
 MODELS = {
     "large-v2": {"name": "Whisper large-v2", "repo": "large-v2", "size": "~3 GB",
@@ -254,6 +260,25 @@ def _base(name):
             return name.strip()
 
 
+def _sub_lang(stem, sub_name):
+    """The language code of a subtitle file that belongs to the audio file `stem` (name without extension):
+    "JP" for a plain match (01.srt, 01.wav.srt — drama CDs are Japanese), the code from 01.en.srt / 01.zh-CN.vtt,
+    or None when it's another track's subtitle."""
+    base = sub_name.lower()
+    while os.path.splitext(base)[1] in SUB_EXTS or os.path.splitext(base)[1] in AUDIO_EXTS:
+        base = os.path.splitext(base)[0]
+    stem = stem.lower()
+    if base == stem:
+        return "JP"
+    if not base.startswith(stem + "."):
+        return None
+    label = base[len(stem) + 1:].strip()
+    key = label.split("-")[0].split("_")[0]
+    if key in LANG_CODES:
+        return LANG_CODES[key]
+    return key.upper() if key.isalpha() and len(key) <= 3 else None
+
+
 def _is_nosfx(path):
     return bool(re.search(r"(no|non|without|w/o)[ _-]?(sfx|se)\b|se\s*(なし|無し)|seなし|効果音なし",
                           path, re.I))
@@ -265,7 +290,7 @@ def scan(audio_dir, settings=None):
     audio_dir = archives.folder(audio_dir)
     if not audio_dir or not os.path.isdir(audio_dir):
         raise FileNotFoundError(f"Folder not found: {audio_dir}")
-    audio, subs = [], {}
+    audio, subs, all_subs = [], {}, {}
     for root, dirs, files in os.walk(audio_dir):
         dirs.sort()
         for fn in sorted(files):
@@ -275,6 +300,8 @@ def scan(audio_dir, settings=None):
                 audio.append(full)
             elif ext in SUB_EXTS or ext == ".txt":
                 subs.setdefault(_base(fn), []).append(full)
+                if ext in SUB_EXTS:
+                    all_subs.setdefault(root, []).append(fn)
     tracks = []
     for path in audio:
         rel = os.path.relpath(path, audio_dir)
@@ -294,9 +321,19 @@ def scan(audio_dir, settings=None):
             translation = os.path.relpath(en_beside, audio_dir)
         elif os.path.isfile(en_stored):
             translation = os.path.relpath(en_stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+        # every language it has subtitles in: ours (JP, EN) plus any track.<lang>.srt beside it
+        langs = {"JP"} if transcript else set()
+        if translation:
+            langs.add("EN")
+        stem = os.path.splitext(os.path.basename(path))[0]
+        for fn in all_subs.get(os.path.dirname(path), []):
+            code = _sub_lang(stem, fn)
+            if code:
+                langs.add(code)
+        langs = sorted(langs, key=lambda c: (c != "JP", c != "EN", c))
         tracks.append({"path": rel, "name": os.path.basename(path), "folder": os.path.dirname(rel),
                        "nosfx": _is_nosfx(rel), "transcript": transcript, "translation": translation,
-                       "alt_mix": False})
+                       "langs": langs, "alt_mix": False})
     # When a track exists both with and without sound effects (in the file or
     # folder name), the copy we don't prefer is marked so "transcribe missing"
     # skips it.
@@ -527,11 +564,13 @@ def overview(cds):
         try:
             tracks = scan(cd["audio_dir"], settings)
         except FileNotFoundError:
-            out[cd["id"]] = {"tracks": 0, "done": 0, "missing": 0, "error": "Folder not found"}
+            out[cd["id"]] = {"tracks": 0, "done": 0, "missing": 0, "translated": 0, "error": "Folder not found"}
             continue
         wanted = [t for t in tracks if not t["alt_mix"]]
         done = sum(1 for t in wanted if t["transcript"])
-        out[cd["id"]] = {"tracks": len(wanted), "done": done, "missing": len(wanted) - done, "error": None}
+        translated = sum(1 for t in wanted if any(c != "JP" for c in t["langs"]))     # SRT-T: subtitles in another language
+        out[cd["id"]] = {"tracks": len(wanted), "done": done, "missing": len(wanted) - done, "translated": translated,
+                         "error": None}
     return out
 
 

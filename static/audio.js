@@ -11,6 +11,9 @@ const fmtClock = s => {
 };
 const live = j => !!j && (j.state === "running" || j.state === "queued");
 const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
+const LANG_TITLE = { JP: "Japanese", EN: "English", ZH: "Chinese", KO: "Korean" };
+const srtTags = t => (t.langs || (t.transcript ? ["JP"] : [])).map(c =>
+  `<span class="pill ready srt-${esc(c.toLowerCase())}" title="${esc(LANG_TITLE[c] || c)} subtitles">SRT-${esc(c)}</span>`).join(" ");
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
 
 // ------------------------------------------------------------ shared: audio element, track data, jobs
@@ -55,9 +58,9 @@ async function pollJobs() {
 // the English text under lines[i] in "both"; ja/en are the two transcripts as loaded
 const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines: [], starts: [], twins: [], ja: [], en: [],
   idx: -1, follow: true, mode: "read", lang: "both", size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null,
-  saved: 0, tr: { open: false, models: null, modelsFor: "", err: "", engines: null, scope: "missing", force: false, job: null, timer: 0 } };
+  saved: 0 };
 // the vocabulary the translator is given: this CD's glossary + tone notes (mined by the LLM, editable) and a global glossary
-const S = { job: null, timer: 0 };      // track summaries (summarize.py), started from the English subs panel
+const S = { job: null, timer: 0 };      // track summaries (summarize.py), started from the English subtitles section
 const V = { job: null, timer: 0, global: null, globalOpen: false, learn: store.get("otome.learnNames", true) !== false };
 
 function buildPlayer() {
@@ -82,7 +85,7 @@ function buildPlayer() {
             <button data-lang="both" title="Japanese with English underneath">JP + EN</button>
             <button data-lang="en" title="English only">English</button>
           </span>
-          <button id="plTrBtn" title="Translate this CD's subtitles into English with an LLM">🌐 English subs</button>
+          <button id="plTrBtn" title="Translate this CD's subtitles into English (on the Transcription tab)">🌐 English subs</button>
           <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
           <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button>
           <button id="plFollow" title="Keep the current line centred" class="on">Follow</button>
@@ -90,8 +93,6 @@ function buildPlayer() {
         </div>
       </div>
       <div class="pl-job" id="plJob" hidden></div>
-      <div class="pl-tr" id="plTr" hidden></div>
-      <div class="pl-tr pl-voc" id="plVoc" hidden></div>
       <details class="pl-sum" id="plSum" hidden open></details>
       <div class="pl-lines" id="plLines"></div>
       <div class="pl-listen" id="plListen" hidden></div>
@@ -140,12 +141,7 @@ function buildPlayer() {
   q("#plFollow").addEventListener("click", () => setFollow(!P.follow));
   for (const b of $$("[data-mode]", P.root)) b.addEventListener("click", () => setMode(b.dataset.mode));
   for (const b of $$("[data-lang]", P.root)) b.addEventListener("click", () => setLang(b.dataset.lang));
-  q("#plTrBtn").addEventListener("click", () => { P.tr.open = !P.tr.open; renderTr(); if (P.tr.open) loadTrModels(); });
-  q("#plTr").addEventListener("click", onTrClick);
-  q("#plTr").addEventListener("change", onTrChange);
-  q("#plVoc").addEventListener("change", onVocChange);
-  q("#plVoc").addEventListener("click", onVocClick);
-  q("#plVoc").addEventListener("toggle", e => { if (e.target.matches("details")) V.globalOpen = e.target.open; }, true);
+  q("#plTrBtn").addEventListener("click", () => { T.tr.open = true; T.enScroll = true; showView("transcribe", { cd: P.cdId }); });
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   const lines = q("#plLines");
@@ -242,9 +238,6 @@ async function openPlayerCd(cdId) {
   if (P.cdId !== cdId) {
     audio.pause(); audio.removeAttribute("src");
     P.cdId = cdId; P.path = null; P.lines = []; P.starts = []; P.ja = []; P.en = []; P.twins = []; P.idx = -1; P.token++;
-    P.tr.job = null; clearTimeout(P.tr.timer);
-    S.job = null; clearTimeout(S.timer);
-    V.job = null; clearTimeout(V.timer);
   }
   $("#plCd", P.root).value = cdId;
   const src = coverSrc(cd);
@@ -255,15 +248,9 @@ async function openPlayerCd(cdId) {
   $("#plTracks", P.root).innerHTML = `<li class="hint">Loading tracks…</li>`;
   try { await fetchAudio(cdId); } catch (e) { toast(e.message, true); }
   if (P.cdId !== cdId) return;
-  const tjob = (trackCache[cdId] || {}).tjob, vjob = (trackCache[cdId] || {}).vjob;
-  if (live(tjob) && !live(P.tr.job)) { P.tr.job = tjob; pollTr(); }
-  if (live(vjob) && !live(V.job)) { V.job = vjob; pollVoc(); }
-  const sjob = (trackCache[cdId] || {}).sjob;
-  if (live(sjob) && !live(S.job)) { S.job = sjob; pollSum(); }
   renderPlayerTracks();
   renderPlayerLines();
   renderPlayerJob();
-  renderTr();
   renderSummary();
 }
 
@@ -276,8 +263,7 @@ function renderPlayerTracks() {
     <span class="pl-ix">${t.path === P.path && !audio.paused ? "❚❚" : "▶"}</span>
     <span class="pl-tn" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
     ${t.summary ? `<span class="pill ready" title="${esc(t.summary.summary)}">Summary</span>` : ""}
-    ${t.translation ? `<span class="pill ready" title="English subtitles">EN</span>` : ""}
-    ${t.transcript ? `<span class="pill ready">SRT</span>` : ""}</li>`).join("");
+    ${srtTags(t)}</li>`).join("");
 }
 function renderPlayerNow() {
   const t = currentTrack();
@@ -451,14 +437,28 @@ audio.addEventListener("loadedmetadata", () => { if (P.built) tick(); });
 audio.addEventListener("ended", () => stepTrack(1));
 audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("Couldn't play that file.", true); });
 
-// ---- English subtitles: translate each track's transcript with a local LLM server or a web service.
-// The engine settings are the Library's Translate options (same saved config).
+// ---- English subtitles (Transcription tab): translate each track's transcript with a local LLM server or a
+// web service. The engine settings are the Library's Translate options (same saved config).
+const enTracks = () => ((trackCache[T.enCd] || {}).tracks || []);
+function renderEnHead() {
+  const sec = $("#txEn", T.root);
+  if (!sec) return;
+  const tracks = enTracks(), subs = tracks.filter(t => t.transcript), en = tracks.filter(t => (t.langs || []).includes("EN"));
+  sec.hidden = !T.enCd || !tracks.length;
+  const busy = live(T.tr.job) || live(S.job);
+  $("#txEnSum", T.root).textContent = !subs.length ? "Make Japanese subtitles first — they're what gets translated."
+    : `${en.length} of ${subs.length} subtitled track${subs.length === 1 ? "" : "s"} in English`;
+  const b = $("#txTrBtn", T.root);
+  b.hidden = busy;
+  b.textContent = T.tr.open ? "Hide" : "Translate…";
+}
 function renderTr() {
-  const box = $("#plTr", P.root);
+  const box = $("#txTr", T.root);
   if (!box) return;
-  const s = P.tr, c = trCfg, j = s.job, running = live(j), summing = live(S.job);
-  $("#plTrBtn", P.root).classList.toggle("on", s.open || running || summing);
+  renderEnHead();
+  const s = T.tr, c = trCfg, j = s.job, running = live(j), summing = live(S.job);
   box.hidden = !s.open && !running && !summing;
+  if (!box.hidden && T.enScroll) { T.enScroll = false; requestAnimationFrame(() => $("#txEn", T.root).scrollIntoView({ block: "start", behavior: "smooth" })); }
   if (box.hidden) { renderVoc(); return; }
   const e = s.engines || { web: [], presets: [] };
   const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");
@@ -486,7 +486,7 @@ function renderTr() {
       ${c.web === "deepl" ? `<label class="grow">DeepL API key <input type="password" data-tr="deepl_key" value="${esc(c.deepl_key)}" autocomplete="off"></label>` : ""}
     </div>`}
     <div class="pl-tr-row">
-      <label>Translate <select data-tr="scope"><option value="missing" ${s.scope === "missing" ? "selected" : ""}>every track without English</option><option value="track" ${s.scope === "track" ? "selected" : ""}>only this track</option></select></label>
+      <label>Translate <select data-tr="scope"><option value="missing" ${s.scope === "missing" ? "selected" : ""}>every track without English</option><option value="selected" ${s.scope === "selected" ? "selected" : ""}>only the ticked tracks</option></select></label>
       <label><input type="checkbox" data-tr="force" ${s.force ? "checked" : ""}> Redo ones that already have English</label>
       <button class="btn primary" data-act="tr-run" ${running ? "disabled" : ""}>Translate</button>
       ${running ? `<button class="btn ghost" data-act="tr-cancel">Stop</button>` : `<button class="link-btn" data-act="tr-close">Close</button>`}
@@ -511,11 +511,11 @@ function vocStatus(j) {
   return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}</span>`;
 }
 function renderVoc() {
-  const box = $("#plVoc", P.root);
+  const box = $("#txVoc", T.root);
   if (!box) return;
-  box.hidden = !P.tr.open || trCfg.kind !== "llm";
+  box.hidden = !T.tr.open || trCfg.kind !== "llm";
   if (box.hidden || box.contains(document.activeElement)) return;     // never rebuild under someone who is typing
-  const cd = cdById(P.cdId) || {}, running = live(V.job);
+  const cd = cdById(T.enCd) || {}, running = live(V.job);
   if (V.global === null) loadGlobalGlossary();
   box.innerHTML = `
     <div class="pl-voc-grid">
@@ -527,7 +527,7 @@ function renderVoc() {
     <div class="pl-tr-row">
       ${running ? `<button class="btn ghost" data-act="voc-stop">Stop</button>` : `<button class="btn" data-act="voc-mine" title="Reads this CD's catalogue details and its transcripts with the model chosen above">✦ Mine details + script</button>`}
       <label><input type="checkbox" data-voc="learn" ${V.learn ? "checked" : ""}> Learn names as it translates</label>
-      <span class="pl-tr-status" id="plVocStatus">${vocStatus(V.job)}</span>
+      <span class="pl-tr-status" id="txVocStatus">${vocStatus(V.job)}</span>
     </div>
     <details ${V.globalOpen ? "open" : ""}><summary>Global glossary <small>for every CD, ahead of this one's</small></summary>
       <textarea data-voc="global" rows="4" spellcheck="false" placeholder="ロマーナ=Romana">${esc(V.global || "")}</textarea></details>
@@ -536,7 +536,7 @@ function renderVoc() {
 async function loadGlobalGlossary() {
   V.global = "";
   try { V.global = (await api("/api/glossary")).glossary; } catch { /* the box just stays empty */ }
-  const t = $('#plVoc [data-voc="global"]', P.root);
+  const t = $('#txVoc [data-voc="global"]', T.root);
   if (t && document.activeElement !== t) t.value = V.global;
 }
 async function onVocChange(e) {
@@ -546,8 +546,8 @@ async function onVocChange(e) {
   try {
     if (k === "global") V.global = (await api("/api/glossary", { method: "POST", body: { glossary: e.target.value } })).glossary;
     else {
-      const upd = await api(`/api/cds/${P.cdId}`, { method: "PATCH", body: { [k]: e.target.value } });
-      Object.assign(cdById(P.cdId) || {}, { glossary: upd.glossary, tone_notes: upd.tone_notes });
+      const upd = await api(`/api/cds/${T.enCd}`, { method: "PATCH", body: { [k]: e.target.value } });
+      Object.assign(cdById(T.enCd) || {}, { glossary: upd.glossary, tone_notes: upd.tone_notes });
     }
   } catch (err) { toast(err.message, true); }
 }
@@ -559,33 +559,33 @@ function onVocClick(e) {
 }
 async function mineVoc() {
   const c = trCfg;
-  if (!c.model || (P.tr.models && !P.tr.models.includes(c.model)))
+  if (!c.model || (T.tr.models && !T.tr.models.includes(c.model)))
     return toast("Pick a model first — start your LLM server and press Refresh.", true);
   try {
-    V.job = await api(`/api/cds/${P.cdId}/vocab/mine`, { method: "POST", body: { base_url: c.base_url, model: c.model } });
+    V.job = await api(`/api/cds/${T.enCd}/vocab/mine`, { method: "POST", body: { base_url: c.base_url, model: c.model } });
     pollVoc();
   } catch (err) { toast(err.message, true); }
   renderVoc();
 }
 // pull the CD's saved glossary / tone back from the server (mining and name-learning change them behind the page)
 async function refreshVocCd() {
-  const cdId = P.cdId;
+  const cdId = T.enCd;
   try {
     const fresh = await api(`/api/cds/${cdId}`);
     Object.assign(cdById(cdId) || {}, { glossary: fresh.glossary, tone_notes: fresh.tone_notes });
   } catch { /* keep what we have */ }
-  if (P.cdId === cdId && !$("#plVoc textarea:focus", P.root)) renderVoc();
+  if (T.enCd === cdId && !$("#txVoc textarea:focus", T.root)) renderVoc();
 }
 function pollVoc() {
-  const before = V.job, cdId = P.cdId;
+  const before = V.job, cdId = T.enCd;
   clearTimeout(V.timer);
   if (!before) return;
   V.timer = setTimeout(async () => {
     let j;
     try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
-    if (P.cdId !== cdId) return;
+    if (T.enCd !== cdId) return;
     V.job = j;
-    const st = $("#plVocStatus", P.root);
+    const st = $("#txVocStatus", T.root);
     if (st) st.innerHTML = vocStatus(j);
     if (j.done !== before.done || !live(j)) await refreshVocCd();
     if (live(j)) pollVoc();
@@ -593,7 +593,7 @@ function pollVoc() {
   }, 1500);
 }
 async function loadTrModels(force = false) {
-  const s = P.tr;
+  const s = T.tr;
   if (!s.engines) {
     try { s.engines = await api("/api/translate/engines"); }
     catch { s.engines = { web: [{ key: "auto", name: "Auto" }], presets: [] }; }
@@ -611,7 +611,7 @@ async function loadTrModels(force = false) {
   renderTr();
 }
 function onTrChange(e) {
-  const k = e.target.dataset.tr, s = P.tr;
+  const k = e.target.dataset.tr, s = T.tr;
   if (!k) return;
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (k === "scope") s.scope = v;
@@ -636,8 +636,8 @@ function onTrClick(e) {
   if (!b) return;
   if (b.dataset.act === "tr-models") loadTrModels(true);
   else if (b.dataset.act === "tr-run") startTr();
-  else if (b.dataset.act === "tr-close") { P.tr.open = false; renderTr(); }
-  else if (b.dataset.act === "tr-cancel" && P.tr.job) api(`/api/subtranslate/${P.tr.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
+  else if (b.dataset.act === "tr-close") { T.tr.open = false; renderTr(); }
+  else if (b.dataset.act === "tr-cancel" && T.tr.job) api(`/api/subtranslate/${T.tr.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
   else if (b.dataset.act === "sum-run") startSum();
   else if (b.dataset.act === "sum-cancel" && S.job) api(`/api/summarize/${S.job.id}/cancel`, { method: "POST", body: {} }).catch(() => {});
 }
@@ -650,32 +650,33 @@ function sumStatus() {
     : `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.results.length - bad.length} summarised${bad.length ? ` · ${bad.length} skipped (${esc(bad[0].error)})` : ""}</span>`;
 }
 async function startSum() {
-  const s = P.tr, c = trCfg, t = currentTrack();
+  const s = T.tr, c = trCfg;
   if (!c.model || (s.models && !s.models.includes(c.model)))
     return toast("Pick a model first — start your LLM server and press Refresh.", true);
   const body = { base_url: c.base_url, model: c.model, force: s.force };
-  if (s.scope === "track") {
-    if (!t || !t.transcript) return toast("Pick a track that has a transcript first.", true);
-    body.paths = [t.path];
+  if (s.scope === "selected") {
+    const paths = enTracks().filter(t => T.sel.has(t.path) && t.transcript).map(t => t.path);
+    if (!paths.length) return toast("Tick tracks that have Japanese subtitles first.", true);
+    body.paths = paths;
   }
   try {
-    S.job = await api(`/api/cds/${P.cdId}/summarize`, { method: "POST", body });
+    S.job = await api(`/api/cds/${T.enCd}/summarize`, { method: "POST", body });
     pollSum();
   } catch (err) { toast(err.message, true); }
   renderTr();
 }
 function pollSum() {
-  const before = S.job, cdId = P.cdId;
+  const before = S.job, cdId = T.enCd;
   clearTimeout(S.timer);
   if (!before) return;
   S.timer = setTimeout(async () => {
     let j;
     try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
-    if (P.cdId !== cdId) return;
+    if (T.enCd !== cdId) return;
     S.job = j;
     if (j.results.length !== before.results.length || !live(j)) {
-      try { await fetchAudio(cdId); } catch { /* the list just stays as it was */ }
-      renderPlayerTracks(); renderSummary();
+      await loadTxData();
+      if (P.built && P.cdId === cdId) { renderPlayerTracks(); renderSummary(); }
     }
     renderTr();
     if (live(j)) pollSum();
@@ -683,39 +684,42 @@ function pollSum() {
   }, 1500);
 }
 async function startTr() {
-  const s = P.tr, c = trCfg, t = currentTrack();
+  const s = T.tr, c = trCfg;
   if (c.kind === "llm" && (!c.model || (s.models && !s.models.includes(c.model))))
     return toast("Pick a model first — start your LLM server and press Refresh.", true);
   const body = c.kind === "web" ? { engine: c.web, api_key: c.web === "deepl" ? c.deepl_key : undefined }
     : { engine: "llm", base_url: c.base_url, model: c.model };
   body.force = s.force;
   body.learn = V.learn;
-  if (s.scope === "track") {
-    if (!t || !t.transcript) return toast("Pick a track that has a transcript first.", true);
-    body.paths = [t.path];
+  if (s.scope === "selected") {
+    const paths = enTracks().filter(t => T.sel.has(t.path) && t.transcript).map(t => t.path);
+    if (!paths.length) return toast("Tick tracks that have Japanese subtitles first.", true);
+    body.paths = paths;
   }
   try {
-    s.job = await api(`/api/cds/${P.cdId}/subtranslate`, { method: "POST", body });
+    s.job = await api(`/api/cds/${T.enCd}/subtranslate`, { method: "POST", body });
     pollTr();
   } catch (err) { toast(err.message, true); }
   renderTr();
 }
 function pollTr() {
-  const s = P.tr, before = s.job, cdId = P.cdId;
+  const s = T.tr, before = s.job, cdId = T.enCd;
   clearTimeout(s.timer);
   if (!before) return;
   s.timer = setTimeout(async () => {
     let j;
     try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
-    if (P.cdId !== cdId) return;
+    if (T.enCd !== cdId) return;
     s.job = j;
     const seen = new Set(before.results.filter(r => r.ok).map(r => r.path));
-    const mine = j.results.some(r => r.ok && r.path === P.path && !seen.has(r.path));
+    const mine = P.cdId === cdId && j.results.some(r => r.ok && r.path === P.path && !seen.has(r.path));
     if (j.results.length !== before.results.length || !live(j)) {
       refreshVocCd();      // names learned from the track just translated
-      try { await fetchAudio(cdId); } catch { /* the list just stays as it was */ }
-      renderPlayerTracks();
-      if (mine) loadLines();      // the track being played just got its English
+      await loadTxData();
+      if (P.built && P.cdId === cdId) {
+        renderPlayerTracks();
+        if (mine) loadLines();      // the track being played just got its English
+      }
     }
     renderTr();
     if (live(j)) pollTr();
@@ -792,13 +796,18 @@ document.addEventListener("otome:cds", () => {
 
 // ================================================================== TRANSCRIPTION
 const T = { root: $("#viewTranscribe"), built: false, cdId: null, data: null, sel: new Set(), batch: new Set(),
-  filter: null, q: "", opts: false, pending: null, liveHere: false };
+  filter: null, q: "", opts: false, pending: null, liveHere: false,
+  // English subtitles section: works on the CD chosen here (enCd), ticked tracks or every track without English
+  tr: { open: false, models: null, modelsFor: "", err: "", engines: null, scope: "missing", force: false, job: null, timer: 0 },
+  enCd: null, enKey: "", enScroll: false };
 
 function buildTranscribe() {
   T.built = true;
   T.root.innerHTML = `<div class="tx">
     <aside class="tx-lib">
-      <div class="tx-lib-h"><h2>Library</h2><span class="muted" id="txCount"></span></div>
+      <div class="tx-lib-h"><h2>Library</h2><span class="muted" id="txCount"></span>
+        <button class="knob-btn tx-t-btn" id="txShowT" aria-pressed="false" title="Show how many tracks of each CD have translated subtitles (SRT-T)">
+          <span class="knob"></span><span>SRT-T</span></button></div>
       <input id="txQ" class="tx-q" type="search" placeholder="Filter your CDs…" autocomplete="off">
       <div class="seg2" id="txFilter" role="group" aria-label="Filter">
         <button data-f="" class="on">All</button><button data-f="linked">With audio</button><button data-f="todo">Needs SRT</button>
@@ -813,6 +822,12 @@ function buildTranscribe() {
       <div class="tx-bar" id="txBar"></div>
       <div id="txOpts"></div>
       <div class="tx-work" id="txWork"></div>
+      <section class="tx-en" id="txEn" hidden>
+        <div class="tx-en-h"><h3>🌐 English subtitles</h3><span class="muted" id="txEnSum"></span>
+          <button class="btn" id="txTrBtn">Translate…</button></div>
+        <div class="pl-tr" id="txTr" hidden></div>
+        <div class="pl-tr pl-voc" id="txVoc" hidden></div>
+      </section>
       <div class="tx-queue" id="txQueue"></div>
     </section>
   </div>`;
@@ -833,6 +848,7 @@ function buildTranscribe() {
     selectTxCd(id);
   });
   q("#txClear").addEventListener("click", () => { T.batch.clear(); renderTxList(); });
+  q("#txShowT").addEventListener("click", () => { T.showT = !T.showT; store.set("otome.txShowT", T.showT); renderTxList(); });
   q("#txBatch").addEventListener("click", runBatch);
   q("#txBar").addEventListener("change", onTxSetting);
   q("#txOpts").addEventListener("change", onTxSetting);
@@ -844,6 +860,12 @@ function buildTranscribe() {
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
   q("#txWork").addEventListener("click", onWorkClick);
+  q("#txTrBtn").addEventListener("click", () => { T.tr.open = !T.tr.open; renderTr(); if (T.tr.open) loadTrModels(); });
+  q("#txTr").addEventListener("click", onTrClick);
+  q("#txTr").addEventListener("change", onTrChange);
+  q("#txVoc").addEventListener("change", onVocChange);
+  q("#txVoc").addEventListener("click", onVocClick);
+  q("#txVoc").addEventListener("toggle", e => { if (e.target.matches("details")) V.globalOpen = e.target.open; }, true);
   q("#txWork").addEventListener("change", e => {
     const t = e.target;
     if (t.dataset.track !== undefined) { t.checked ? T.sel.add(t.dataset.track) : T.sel.delete(t.dataset.track); renderTxActions(); }
@@ -866,6 +888,7 @@ function buildTranscribe() {
     if (sel) selectTxCd(+sel.dataset.cd);
   });
   T.filter = store.get("otome.txFilter", null);
+  T.showT = store.get("otome.txShowT", true);
 }
 
 async function onTxSetting(e) {
@@ -887,13 +910,15 @@ function txStatus(cd) {
   if (!ov) return { cls: "", text: "Scanning…" };
   if (ov.error) return { cls: "err", text: ov.error };
   if (!ov.tracks) return { cls: "none", text: "No audio files found" };
-  return { cls: ov.missing ? "todo" : "ok", text: ov.missing ? `${ov.done}/${ov.tracks} with SRT` : `All ${ov.tracks} with SRT`, pct: ov.tracks ? ov.done / ov.tracks : 0 };
+  return { cls: ov.missing ? "todo" : "ok", text: ov.missing ? `${ov.done}/${ov.tracks} with SRT` : `All ${ov.tracks} with SRT`,
+    pct: ov.tracks ? ov.done / ov.tracks : 0, tText: `SRT-T ${ov.translated || 0}/${ov.tracks}`, tPct: ov.tracks ? (ov.translated || 0) / ov.tracks : 0 };
 }
 function renderTxList() {
   const box = $("#txList", T.root);
   if (!box) return;
   if (T.filter === null && state.cds.length) T.filter = state.cds.some(c => c.audio_dir) ? "linked" : "";
   $$("#txFilter button", T.root).forEach(b => b.classList.toggle("on", b.dataset.f === (T.filter || "")));
+  $("#txShowT", T.root).setAttribute("aria-pressed", String(!!T.showT));
   let cds = state.cds;
   if (T.filter === "linked") cds = cds.filter(c => c.audio_dir);
   if (T.filter === "todo") cds = cds.filter(c => c.audio_dir && (!state.overview[c.id] || state.overview[c.id].missing));
@@ -909,7 +934,8 @@ function renderTxList() {
         <input type="checkbox" ${T.batch.has(cd.id) ? "checked" : ""} ${cd.audio_dir ? "" : "disabled"} aria-label="Select ${esc(cd.title)} for batch">
         ${src ? `<img class="thumb" loading="lazy" src="${esc(src)}" alt="">` : `<div class="thumb"></div>`}
         <div class="tx-cd-t"><div class="t">${esc(cd.title)}</div>
-          <div class="s ${st.cls}">${esc(st.text)}</div>
+          <div class="s ${st.cls}">${esc(st.text)}${T.showT && st.tText ? ` · <span class="t-count">${esc(st.tText)}</span>` : ""}</div>
+          ${T.showT && st.tPct != null ? `<div class="tx-prog t" title="${esc(st.tText)}: tracks with translated subtitles"><div style="width:${Math.round(st.tPct * 100)}%"></div></div>` : ""}
           ${st.pct != null ? `<div class="tx-prog"><div style="width:${Math.round(st.pct * 100)}%"></div></div>` : ""}</div></div>`;
     }).join("") + (cds.length > CAP ? `<p class="hint">Showing the first ${CAP} — type in the filter to narrow it.</p>` : "");
   renderTxBatch();
@@ -952,6 +978,15 @@ async function loadTxData(preselect) {
     const d = await fetchAudio(id);
     if (T.cdId !== id) return;
     T.data = d;
+    if (T.enCd !== id) {
+      T.enCd = id; T.enKey = "";
+      T.tr.job = null; clearTimeout(T.tr.timer);
+      S.job = null; clearTimeout(S.timer);
+      V.job = null; clearTimeout(V.timer);
+      if (live(d.tjob)) { T.tr.job = d.tjob; pollTr(); }
+      if (live(d.vjob)) { V.job = d.vjob; pollVoc(); }
+      if (live(d.sjob)) { S.job = d.sjob; pollSum(); }
+    }
     const keep = new Set([...T.sel].filter(p => d.tracks.some(t => t.path === p)));
     T.sel = preselect ? new Set([preselect]) : keep.size ? keep : new Set(d.tracks.filter(t => !t.transcript && !t.alt_mix).map(t => t.path));
   } catch (e) { toast(e.message, true); }
@@ -1018,10 +1053,13 @@ function renderTxWork() {
   if (!box) return;
   const cd = cdById(T.cdId);
   if (!cd) {
+    const sec = $("#txEn", T.root); if (sec) sec.hidden = true;
+    T.enKey = "";
     box.innerHTML = `<div class="empty"><h3>Choose a CD</h3><p>Pick one from your library on the left to see its tracks, link its audio folder and create <b>.srt</b> subtitles.</p></div>`;
     return;
   }
   const src = coverSrc(cd), folder = cd.audio_dir, d = T.data;
+  const hideEn = () => { const sec = $("#txEn", T.root); if (sec) sec.hidden = true; T.enKey = ""; };
   const head = `<div class="tx-head">
       <div class="tx-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</div>
       <div class="tx-title"><h2>${esc(cd.title)}</h2>${altTitle(cd) ? `<p class="jp">${esc(altTitle(cd))}</p>` : ""}
@@ -1031,17 +1069,17 @@ function renderTxWork() {
            <button class="btn primary" data-act="pick">Choose folder…</button>`}
         ${folder ? "" : `<form class="a-paste" data-paste><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04"><button class="btn ghost">Link</button></form>`}
       </div></div>`;
-  if (!folder) { box.innerHTML = head; return; }
-  if (!d) { box.innerHTML = head + `<p class="hint">Scanning folder…</p>`; return; }
-  if (d.error) { box.innerHTML = head + `<div class="err">${esc(d.error)}</div>`; return; }
-  if (!d.tracks.length) { box.innerHTML = head + `<p class="hint">No audio files found in this folder.</p>`; return; }
+  if (!folder) { box.innerHTML = head; hideEn(); return; }
+  if (!d) { box.innerHTML = head + `<p class="hint">Scanning folder…</p>`; hideEn(); return; }
+  if (d.error) { box.innerHTML = head + `<div class="err">${esc(d.error)}</div>`; hideEn(); return; }
+  if (!d.tracks.length) { box.innerHTML = head + `<p class="hint">No audio files found in this folder.</p>`; hideEn(); return; }
 
   const job = liveJobFor(cd.id) || null, last = job || jobsFor(cd.id)[0];
   const rows = d.tracks.map(t => {
     const here = job && job.track === t.path;
     const queued = job && !here && !t.transcript;   // approximate: part of a running job's todo list
     const chip = here ? `<span class="pill planned" data-pct="${esc(t.path)}">${Math.round(100 * (job.track_progress || 0))}%</span>` :
-      t.transcript ? `<span class="pill ready" title="${esc(t.transcript)}">SRT</span>` :
+      t.transcript ? srtTags(t) :
       t.alt_mix ? `<span class="pill planned" title="The other mix of this track is the one transcribed (Options → Prefer the no-SFX mix)">${t.nosfx ? "No-SFX copy" : "SFX copy"}</span>` :
       `<span class="pill missing">${queued ? "Waiting" : "No SRT"}</span>`;
     return `<tr class="${here ? "on" : ""}">
@@ -1051,6 +1089,8 @@ function renderTxWork() {
       <td class="srt">${t.transcript ? esc(t.transcript) : ""}</td>
       <td class="act"><button class="link-btn" data-act="play" data-path="${esc(t.path)}" title="Play with its transcript">▶ Play</button></td></tr>`;
   }).join("");
+  const enKey = `${cd.id}:${d.tracks.length}`;
+  if (enKey !== T.enKey) { T.enKey = enKey; renderTr(); } else renderEnHead();
   box.innerHTML = head + `<div class="tx-actions" id="txActions"></div>
     <table class="tx-tracks"><thead><tr>
       <th><input type="checkbox" data-all ${T.sel.size === d.tracks.length ? "checked" : ""} ${job ? "disabled" : ""} aria-label="Select all tracks"></th>

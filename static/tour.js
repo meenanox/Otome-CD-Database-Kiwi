@@ -52,12 +52,14 @@ const TOURS = {
       body: "Tracks marked <b>No SRT</b> are ticked for you. Tick or untick any track, or use <b>Select … without SRT</b>. Tracks marked <b>SRT</b> are already done." },
     { sel: "#txActions", title: "5. Transcribe",
       body: "Press <b>Transcribe … selected</b>. Each track shows its progress, and you can keep using the app meanwhile. <b>Stop</b> cancels; finished tracks keep their .srt." },
+    { sel: "#txEn", title: "6. English subtitles (optional)",
+      body: "Once tracks have Japanese subtitles, press <b>Translate…</b> to make English ones with a web service or a local LLM (LM Studio, Ollama). They're saved as <i>track.en.srt</i>. With a local LLM you can also write track summaries and keep a glossary of names." },
     { sel: "#txQueue", title: "Queue & recent runs",
       body: "Everything running or waiting, plus how the last runs went. Click a title to jump to that CD." },
     { sel: "#viewTranscribe .tx-batch", title: "Lots of CDs at once",
       body: "Tick the boxes beside several CDs on the left, then press <b>Transcribe missing in … CDs</b>. They're queued and done one after another." },
-    { title: "6. Listen with subtitles",
-      body: "When a track says <b>SRT</b>, press <b>▶ Play</b> to hear it in the Player with the transcript following along — and translate it there if you like. The .srt also works in VLC and other media players." },
+    { title: "7. Listen with subtitles",
+      body: "When a track says <b>SRT</b>, press <b>▶ Play</b> to hear it in the Player with the transcript following along — in Japanese, English or both. The .srt also works in VLC and other media players." },
   ] },
 };
 

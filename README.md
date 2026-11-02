@@ -84,6 +84,7 @@ the tab, or anything in the background, never searches.
 
 - Reads Surugaya, Book-Off, Yahoo Auctions and Rakuten search pages. Mercari only renders results in a browser,
   so it (and any site that refuses a request, as Rakuten sometimes does) gets an **open search** link instead.
+  To read Mercari too, run `bats\install\install-mercari-browser.bat` once (a background Chromium, about 150 MB).
 - Each listing shows price, postage where the site shows it, condition, auction bids and end time, and a match
   score: other volumes, other series, lots, goods and "may not be the CD" are flagged and tucked under
   **Show weaker matches**. The **cheapest clean match** is called out on top.

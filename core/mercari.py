@@ -59,6 +59,9 @@ def parse_cells(html, make, text, to_int):
     return out
 
 
+NO_BROWSER = "Mercari's browser isn't installed: run bats\\install\\install-mercari-browser.bat, then search again"
+
+
 def _profile_dir():
     return os.path.join(db.DATA_DIR, "mercari_profile")
 
@@ -67,11 +70,16 @@ def _render(url, error):
     try:
         from playwright.sync_api import sync_playwright, TimeoutError as PwTimeout
     except ImportError:
-        raise error("Mercari needs Playwright: pip install playwright && python -m playwright install chromium")
+        raise error(NO_BROWSER)
     headed = os.environ.get("OTOME_MERCARI_HEADED") == "1"
     with sync_playwright() as pw:
-        ctx = pw.chromium.launch_persistent_context(_profile_dir(), headless=not headed, locale="ja-JP",
-                                                    viewport={"width": 1280, "height": 900})
+        try:
+            ctx = pw.chromium.launch_persistent_context(_profile_dir(), headless=not headed, locale="ja-JP",
+                                                        viewport={"width": 1280, "height": 900})
+        except Exception as e:
+            if "Executable doesn't exist" in str(e):      # pip installed playwright, but not its browser
+                raise error(NO_BROWSER)
+            raise
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             resp = page.goto(url, wait_until="domcontentloaded", timeout=PAGE_TIMEOUT_MS)

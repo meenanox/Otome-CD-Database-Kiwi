@@ -200,8 +200,64 @@ def download(key):
     m = MODELS[key]
     if "source" in m:
         return _convert(m["source"], m["repo"])
-    from faster_whisper.utils import download_model
-    return download_model(m["repo"])
+    # faster_whisper.utils.download_model, with a progress bar. Hugging Face shows none for these files
+    # (only "Fetching 4 files"), and its Xet downloads write model.bin in one go at the end, so Xet is
+    # turned off and the bar is drawn from the bytes the plain download has written so far.
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
+    import fnmatch
+    import warnings
+    import huggingface_hub
+    from huggingface_hub import constants
+    from huggingface_hub.utils import disable_progress_bars
+    from faster_whisper.utils import _MODELS
+    constants.HF_HUB_DISABLE_XET = True
+    disable_progress_bars()
+    huggingface_hub.logging.set_verbosity_error()   # the "set a HF_TOKEN" warning: public models need none
+    warnings.filterwarnings("ignore", module="huggingface_hub")     # "symlinks on Windows" warning
+    repo = _MODELS.get(m["repo"], m["repo"])
+    patterns = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+    try:
+        info = huggingface_hub.HfApi().model_info(repo, files_metadata=True)
+        total = sum(s.size or 0 for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns))
+    except Exception:
+        total = 0
+    # files download into blobs/; without symlinks (most Windows PCs) they are then moved to snapshots/
+    folder = os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
+    done = threading.Event()
+    thread = threading.Thread(target=_show_progress, args=(folder, total, done), daemon=True)
+    thread.start()
+    try:
+        return huggingface_hub.snapshot_download(repo, allow_patterns=patterns)
+    finally:
+        done.set()
+        thread.join()
+
+
+def _show_progress(folder, total, done):
+    """Print a one-line bar of the bytes under folder (symlinks not counted), until done is set."""
+    import time
+    start = time.monotonic()
+    while True:
+        finished = done.wait(1)
+        have = 0
+        for root, _, files in os.walk(folder):
+            for f in files:
+                path = os.path.join(root, f)
+                try:
+                    if not os.path.islink(path):
+                        have += os.path.getsize(path)
+                except OSError:
+                    pass
+        mb, secs = have / 1048576, max(time.monotonic() - start, 1)
+        if total:
+            pct = min(have / total, 1)
+            line = f"  [{'#' * int(pct * 30):<30}] {pct:4.0%}  {mb:,.0f} / {total / 1048576:,.0f} MB  {mb / secs:.1f} MB/s"
+        else:
+            line = f"  {mb:,.0f} MB  {mb / secs:.1f} MB/s"
+        print("\r" + line + " " * 4, end="", flush=True)
+        if finished:
+            print()
+            return
 
 
 def _convert(source, out_dir):

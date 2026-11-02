@@ -2327,6 +2327,12 @@ const MACTIONS = {
     fmt: r => [r.count ? `${r.dry_run ? "Found" : "Deleted"} ${plural(r.count, "unpacked archive")} no CD uses (${r.mb} MB). The archive files themselves are not touched.` : "No unused unpacked archives.",
       ...r.folders.map(f => `${f.key} — ${f.mb} MB`)],
   },
+  series: {
+    run: d => d ? api("/api/maintenance/fill-series", { timeout: 120000 }) : api("/api/maintenance/fill-series", { method: "POST", body: { dry_run: false }, timeout: 120000 }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Can fill" : "Filled"} the series of ${plural(r.count, "CD")} (of ${r.checked} without one): from another site's entry for the same CD, or the folder it's in.` : `No series found for the ${plural(r.checked, "CD")} without one.`,
+      ...r.items.map(i => `${i.title} → ${i.series}  (${i.how})`)],
+  },
   orphans: {
     run: d => d ? api("/api/maintenance/orphan-transcripts") : api("/api/maintenance/orphan-transcripts", { method: "POST", body: { dry_run: false } }),
     has: r => r.dry_run && r.count > 0,
@@ -2376,7 +2382,7 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fill in missing series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}

@@ -38,6 +38,7 @@ from core import secondhand
 from core import shopping
 from scanning import maintenance
 from meta import metadata
+from meta import series_fill
 from audio import player
 from scanning import scanner
 from audio import optional_tools as tools
@@ -279,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.orphan_archives()
         if path == "/api/maintenance/split-works":
             return maintenance.split_works()
+        if path == "/api/maintenance/fill-series":
+            return series_fill.fill_missing()
         if path == "/api/maintenance/export":
             return maintenance.export_library()
         if path == "/api/seiyuu/suggestions":
@@ -889,6 +892,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.orphan_archives(dry)
             if path == "/api/maintenance/split-works":
                 return maintenance.split_works(dry)
+            if path == "/api/maintenance/fill-series":
+                return series_fill.fill_missing(dry)
             if path == "/api/maintenance/import":
                 return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
             if path == "/api/seiyuu/merge":

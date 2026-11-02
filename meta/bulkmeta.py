@@ -19,6 +19,7 @@ from core import collection
 from core import db
 from core import library
 from meta import metadata
+from meta import series_fill
 from scanning import scanner
 from importers import SOURCES
 
@@ -118,7 +119,7 @@ def _fill(cd_id, rec, others=()):
     changes = metadata.apply_record(cd_id, rec)
     for o in others:
         changes += [c for c in metadata.apply_record(cd_id, o) if c not in changes]
-    return changes
+    return changes + series_fill.fill(cd_id)
 
 
 def title_match(cd, pool, notes):

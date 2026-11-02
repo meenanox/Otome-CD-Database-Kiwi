@@ -20,6 +20,7 @@ from scanning import dupes
 from core import library
 from scanning import scanner
 from importers import SOURCES, source_for_url
+from meta import series_fill
 
 FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",
                "cd_type", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
@@ -457,6 +458,7 @@ def start_apply(search_job_id, choices, merge_same=True):
                 changes = apply_record(cd_id, rec, fields)
                 for other in same:
                     changes += [c for c in apply_record(cd_id, other) if c not in changes]
+                changes += series_fill.fill(cd_id)     # the match named no series: another site or the folder may
                 job["results"].append({"cd_id": cd_id, "action": "updated" if changes else "skipped",
                                        "changes": changes})
             except Exception as e:

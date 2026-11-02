@@ -132,9 +132,10 @@ class Catalog:
             cat.data["complete"] = False
         return cat
 
-    def save(self):
+    def save(self, keep_built=False):
+        """keep_built: a fix to saved entries, not a new build (the catalog keeps its "saved <date>")."""
         with _lock:
-            self._write(conn())
+            self._write(conn(), keep_built)
             _cache.pop(self.source, None)
         self._index = None
 
@@ -162,6 +163,17 @@ class Catalog:
                                                            complete = excluded.complete, progress = excluded.progress""",
                       (self.source, self.data["built"], time.time(), int(bool(self.data.get("complete"))),
                        json.dumps(self.progress, ensure_ascii=False)))
+
+    def forget_series(self, ids):
+        """Remove series rows (a regrouping replaces them); their CDs stay, pointing wherever they now do."""
+        ids = [str(i) for i in ids]
+        with _lock:
+            c = conn()
+            with c:
+                c.executemany("DELETE FROM catalog_series WHERE source = ? AND id = ?", [(self.source, i) for i in ids])
+            _cache.pop(self.source, None)
+        for i in ids:
+            self.series.pop(i, None)
 
     # --- access ---------------------------------------------------------------
     @property

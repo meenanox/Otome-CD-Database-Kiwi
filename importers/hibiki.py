@@ -204,6 +204,68 @@ def _series_name(titles):
     return bases[0]
 
 
+TITLE_SERIES = 3     # bump when title_series() changes, so saved catalogs are grouped again
+# names shared by unrelated CDs: never a series on their own
+_NOT_SERIES = {"drama cd", "situation cd", "cd", "bonus cd", "tokuten", "special", "radio cd", "reading cd"}
+
+
+def _title_base(t):
+    """The name before the volume or subtitle: 'Pandemonium volume 1 Akuma ni…' → 'Pandemonium',
+    '花の嫁入り ―清酒奇譚 妖狐録―' → '花の嫁入り'. The whole title when it has neither."""
+    t = unicodedata.normalize("NFKC", t or "").strip()
+    base = re.split(r"(?i)\s+(?:vol(?:ume)?\.?\s*\d|#\s*\d|no\.\s*\d|第\S*?[巻話弾夜])|\s*[―─〜~～「『【(]|\s+-",
+                    t, maxsplit=1)[0]
+    return re.sub(r"[\s\-:・,.]*\d+\s*$", "", base).strip(" -:・,.")
+
+
+def title_series(records, series):
+    """Series for entries no Prev/Next chain joined: titles with the same name before their volume or
+    subtitle, from the same label (Pandemonium volume 1–3, 花の嫁入り ―…―). Returns how many were grouped."""
+    groups = {}
+    for k, r in records.items():
+        base = _title_base(r.get("title"))
+        key = _squash(base)
+        if r.get("series") or len(key) < 3 or key in _NOT_SERIES or key == _squash(r.get("title")):
+            continue        # already in a series, too short, generic, or nothing after the name
+        groups.setdefault((key, (r.get("label") or "").lower()), []).append(k)
+    grouped = 0
+    for (key, _), members in groups.items():
+        if len(members) < 2:
+            continue
+        recs = [records[m] for m in members]
+        name = _title_base(recs[0]["title"])
+        jp = {_title_base(r["title_jp"]) for r in recs if r.get("title_jp")}
+        name_jp = jp.pop() if len(jp) == 1 and jp != {name} else None
+        sid = "t-" + (re.sub(r"\W+", "-", name.lower()).strip("-")[:56] or key[:56])
+        while sid in series:
+            sid += "-2"
+        series[sid] = {"id": sid, "name": name, "name_jp": name_jp, "count": len(members), "from": "titles"}
+        recs.sort(key=lambda r: (r.get("series_order") or 999, r.get("release_date") or "", r.get("title") or ""))
+        for r in recs:
+            r.update(series=name, series_id=sid)
+            if name_jp:
+                r["series_jp"] = name_jp
+        grouped += len(members)
+    return grouped
+
+
+def ensure_title_series():
+    """Group the saved catalog's entries by title once (catalogs built before title_series existed)."""
+    from core.catalogs import Catalog
+    cat = Catalog.load("hibiki")
+    if not cat or cat.progress.get("title_series") == TITLE_SERIES:
+        return 0
+    for r in cat.records.values():      # an older grouping is redone, not added to
+        if str(r.get("series_id") or "").startswith("t-"):
+            for k in ("series", "series_id", "series_jp"):
+                r.pop(k, None)
+    cat.forget_series([sid for sid in cat.series if str(sid).startswith("t-")])
+    n = title_series(cat.records, cat.series)
+    cat.progress["title_series"] = TITLE_SERIES
+    cat.save(keep_built=True)
+    return n
+
+
 def _kanji_fixer(cds):
     """The wiki sometimes pairs a romaji name with someone else's kanji (Satou Takuya / 堀内賢雄).
 
@@ -352,9 +414,11 @@ def convert(raw):
         r.pop("_prev", None)
         r.pop("_next", None)
         r.setdefault("series_order", kanji_order(r["title"]))
+    title_series(records, series)       # entries without Prev/Next links: grouped by their shared name
     return {"source": "hibiki", "built": None, "complete": True,
             "progress": {"converted_from": raw.get("source") if isinstance(raw, dict) else None,
-                         "scraped_at": raw.get("scraped_at") if isinstance(raw, dict) else None},
+                         "scraped_at": raw.get("scraped_at") if isinstance(raw, dict) else None,
+                         "title_series": TITLE_SERIES},
             "series": series, "records": records}
 
 

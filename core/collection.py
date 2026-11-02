@@ -19,6 +19,7 @@ from core import db
 from scanning import folderparts
 from core import library
 from audio import transcribe
+from meta import series_fill
 
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])([RBV]J)(\d{6,8})(?!\d)", re.I)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
@@ -233,7 +234,8 @@ def start_scan():
                             continue
                         if not n_audio:
                             job["no_audio"] += 1        # still imported: images/PDFs only works exist too
-                        db.insert_cd(rec)
+                        cd_id = db.insert_cd(rec)
+                        series_fill.fill(cd_id, roots)      # same CD in a catalog, or a series folder above it
                         known.add(os.path.normcase(rec["audio_dir"]))
                         job["added"] += 1
                         job["titles"] = (job["titles"] + [rec["title"]])[-8:]

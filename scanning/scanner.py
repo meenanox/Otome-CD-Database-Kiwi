@@ -970,6 +970,8 @@ def start_add(scan_id, picks, set_format=True):
                         action, cd_id = library.save_record(c["record"], update_existing=False)
                     cd = db.get_cd(cd_id)
                     db.update_cd(cd_id, _owned_patch(cd, it, set_format))
+                from meta import series_fill
+                series_fill.fill(cd_id)
                 job["results"].append({"title": it["name"], "action": action, "id": cd_id})
             except Exception as e:
                 job["results"].append({"title": it["name"], "action": "error", "error": str(e)})

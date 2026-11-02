@@ -9,6 +9,8 @@ go in) minus personal session notes, plus:
     JSONS/pokedora_all_cds.json, JSONS/stellaplayer_all_cds.json   the raw scrapes
     data/scrape_covers/pokedora_covers/                             pokedora covers
     data/catalogs/catalogs.db                                       only the SHARED sources
+    data/catalogs/pokedora.json      the women's pokedora export (tools/pokedora_scrape.py
+                                     --export), imported by the app on first launch
 
 The otomex and hibiki scrapes are left out. The friend's Rejet list has its
 per-series ownership "status" removed (the app never reads it).
@@ -28,6 +30,8 @@ PREFIX = "Otome CD Collection/"
 SHARED = ("rejet", "stellaplayer", "pokedora")       # catalogs.db sources that ship
 EXTRA = ("JSONS/pokedora_all_cds.json", "JSONS/stellaplayer_all_cds.json")
 COVER_DIRS = ("data/scrape_covers/pokedora_covers",)
+# local file → path in the zip; a catalog JSON in data/catalogs/ is imported on first launch
+IMPORTS = {"JSONS/exports/pokedora_women_catalog.json": "data/catalogs/pokedora.json"}
 EXCLUDE = (":!docs/sessions", ":!.claude", ":!.gitignore")
 REJET = "JSONS/rejet_unshared_catalog.json"
 
@@ -79,6 +83,9 @@ def main():
                 z.writestr(PREFIX + info.filename, data)
             for rel in EXTRA:
                 z.write(os.path.join(ROOT, rel), PREFIX + rel)
+            for rel, dest in IMPORTS.items():
+                if os.path.exists(os.path.join(ROOT, rel)):
+                    z.write(os.path.join(ROOT, rel), PREFIX + dest)
             for rel in COVER_DIRS:
                 for name in sorted(os.listdir(os.path.join(ROOT, rel))):
                     z.write(os.path.join(ROOT, rel, name), f"{PREFIX}{rel}/{name}")

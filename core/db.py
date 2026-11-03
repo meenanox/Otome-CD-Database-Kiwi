@@ -549,7 +549,15 @@ def merge_cds(keep_id, remove_ids, data):
         covers = [r[0] for r in con.execute(
             f"SELECT cover_path FROM cds WHERE id IN ({','.join('?' * (len(remove_ids) + 1))})",
             [keep_id, *remove_ids])]
+        # the removed copies' folders and source entries, so a re-import doesn't bring them back as new CDs
+        # (not their catalogue no., and nothing the kept CD itself still has)
+        kept = ignore_keys({**dict(con.execute("SELECT * FROM cds WHERE id = ?", (keep_id,)).fetchone() or {}), **data})
+        ts = now()
+        gone = [(k, r["title"], "merged", ts)
+                for r in con.execute(f"SELECT * FROM cds WHERE id IN ({','.join('?' * len(remove_ids))})", list(remove_ids))
+                for k in ignore_keys(dict(r)) - kept if not k.startswith("cat:")]
         try:
+            con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)", gone)
             # first, so the kept CD can take over a removed copy's (source, source_id)
             con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
             fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]

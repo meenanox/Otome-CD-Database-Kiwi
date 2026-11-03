@@ -1425,7 +1425,7 @@ $("#scanOut").addEventListener("click", async e => {
 });
 
 // --- preview + import
-const STATUS = { new: "New", in_library: "In library", changed: "Updates available", ignored: "Deleted before" };
+const STATUS = { new: "New", in_library: "In library", changed: "Updates available", ignored: "Deleted or merged before" };
 function renderPreview(out, p, opts = {}) {
   const items = p.items;
   const isMusic = i => i.record.cd_type === "Music";
@@ -1433,7 +1433,7 @@ function renderPreview(out, p, opts = {}) {
   const title = opts.banner || (p.series ? `Series “${p.series.name}”` : (items.length === 1 ? items[0].record.title : "Results"));
   const music = items.filter(isMusic).length;
   const cnt = st => items.filter(i => i.status === st && !isMusic(i)).length;
-  const summary = [cnt("new") && `${cnt("new")} new`, cnt("changed") && `${cnt("changed")} with updates`, cnt("in_library") && `${cnt("in_library")} already in library`, cnt("ignored") && `${cnt("ignored")} you deleted before (unticked)`,
+  const summary = [cnt("new") && `${cnt("new")} new`, cnt("changed") && `${cnt("changed")} with updates`, cnt("in_library") && `${cnt("in_library")} already in library`, cnt("ignored") && `${cnt("ignored")} you deleted or merged before (unticked)`,
     music && `${music} music release${music === 1 ? "" : "s"} left unticked`].filter(Boolean).join(" · ");
   out.innerHTML = `
     <div class="banner"><span class="ico">📚</span>
@@ -2396,7 +2396,7 @@ async function renderHealth() {
       <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
       <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
       <div>Works split into sub-folders: ${n(d.split_works)}</div>
-      <div>CDs kept out (deleted): ${n(d.ignored, false)}</div>
+      <div>CDs kept out (deleted or merged): ${n(d.ignored, false)}</div>
       <div>Possible duplicate CV names: ${n(d.cv_groups)}</div>
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
@@ -2476,8 +2476,8 @@ async function renderIgnored() {
   const { ignored } = await api("/api/ignored");
   const what = c => c.startsWith("src:") ? "Source entry " + c.slice(4) : c.startsWith("cat:") ? "Catalogue no. " + c.slice(4) : "Folder " + c.slice(5);
   $("#maintOut").innerHTML = `
-    <p class="hint" style="margin-top:0">CDs you deleted with “Don't bring these back”. Import previews leave them unticked and Main Collection rescans skip them. Remove an entry to allow it again.</p>
-    ${ignored.length ? ignored.map(r => `<div class="m-group"><div><b>${esc(r.title || "—")}</b> <span class="x1">${esc(what(r.code))} · ${esc(fmtDate(r.created_at))}</span></div>
+    <p class="hint" style="margin-top:0">CDs you deleted with “Don't bring these back”, and the copies merged away in Duplicates. Import previews leave them unticked and Main Collection rescans skip them. Remove an entry to allow it again.</p>
+    ${ignored.length ? ignored.map(r => `<div class="m-group"><div><b>${esc(r.title || "—")}</b> <span class="x1">${esc(what(r.code))} · ${r.reason === "merged" ? "merged away · " : ""}${esc(fmtDate(r.created_at))}</span></div>
       <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}`;
 }
 

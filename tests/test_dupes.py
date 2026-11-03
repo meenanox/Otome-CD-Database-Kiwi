@@ -136,6 +136,19 @@ def test_cover_fingerprint():
     assert bin(h("a.jpg") ^ h("c.png")).count("1") > 12
 
 
+def test_merged_folder_copy_stays_out_on_reimport():
+    a = db.insert_cd({"title": "Miraculous Encounter ～Divine Lie～ シオン(CV：Ash)", "source": "folder",
+                      "source_id": "Divine Lie (CV Ash)", "audio_dir": os.path.join(d, "lie-ash"), "catalog_no": "XX-1"})
+    b = db.insert_cd({"title": "Miraculous Encounter ～Divine Lie～シオン", "source": "folder",
+                      "source_id": "Divine Lie", "audio_dir": os.path.join(d, "lie"), "catalog_no": "XX-1"})
+    dupes.merge([a, b], keep_id=a)
+    # the folder import rebuilds the removed copy's record from its folder: it's skipped now
+    assert db.is_ignored({"source": "folder", "source_id": "Divine Lie", "audio_dir": os.path.join(d, "lie")})
+    assert not db.is_ignored({"source": "folder", "source_id": "Divine Lie (CV Ash)", "audio_dir": os.path.join(d, "lie-ash")})
+    assert not db.is_ignored({"catalog_no": "XX-1"}), "the shared catalogue no. isn't blocked"
+    assert {r["reason"] for r in db.list_ignored()} == {"merged"}
+
+
 if __name__ == "__main__":
     test_scan_finds_the_pair()
     test_romaji_title_matches_on_other_fields()
@@ -144,4 +157,5 @@ if __name__ == "__main__":
     test_not_duplicates_is_remembered()
     test_duplicate_folder_goes_to_the_recycle_bin()
     test_merge_uses_picks()
+    test_merged_folder_copy_stays_out_on_reimport()
     print("ok")

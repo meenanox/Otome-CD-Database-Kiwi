@@ -167,8 +167,11 @@ Transcription tab) plays in the **Player** tab; ▶ on a Library card opens it t
 - **Transcripts** are the track's `.srt`, `.vtt`, `.lrc`, `.ass` or script `.txt`
   (the same name, beside it or in a folder under it), read in UTF-8, UTF-16 or
   Shift-JIS. Make missing ones on the **Transcription** tab.
-- **Formats:** whatever the browser plays: MP3, M4A/AAC/M4B, WAV, FLAC and OGG/Opus
-  in current browsers. Archives are unpacked the first time the CD is opened.
+- **Formats:** MP3, M4A/AAC/M4B, WAV, FLAC and OGG/Opus play directly. APE, WMA,
+  WavPack, TTA and DSF (and anything else the browser refuses) play once
+  [FFmpeg](#optional-tools) is installed: the first play converts the track to FLAC
+  (MP3 for WMA), kept in `data\cache\converted`; your files aren't changed. Archives
+  are unpacked the first time the CD is opened.
 
 ## Optional tools
 

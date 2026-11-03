@@ -26,7 +26,8 @@ from core import db
 TRANSCRIPTS_DIR = os.path.join(db.DATA_DIR, "transcripts")
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
 
-AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
+AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".aif",
+              ".ape", ".wv", ".tta", ".dsf"}     # the last four play through FFmpeg (optional_tools.converted)
 SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
 TRANSLATION_EXT = ".en.srt"     # English subtitles made by subtrans.py, kept beside the Japanese ones
 # the language part of "track.<lang>.srt" → the code shown on the tags (SRT-JP, SRT-EN, SRT-ZH …)

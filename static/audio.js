@@ -347,16 +347,38 @@ function setLang(lang) {
   savePlayer();
 }
 
+// browsers can't play these at all: FFmpeg (Maintenance → Tools) makes a playable copy once. Anything else that
+// fails to load (OGG in older Safari, an odd WMA) tries the same conversion from the "error" handler below.
+const NEEDS_CONVERT = /\.(ape|wv|tta|dsf|wma)$/i;
 function playTrack(path, { t = 0, autoplay = true } = {}) {
   if (P.path === path && audio.src) { if (autoplay) togglePlay(); return; }
-  P.path = path; P.idx = -1;
-  audio.src = `/media/${P.cdId}?path=${encodeURIComponent(path)}`;
-  // only if this is still the track: another click before it loaded must not jump the new one to t
-  if (t) audio.addEventListener("loadedmetadata", () => { if (P.path === path) audio.currentTime = t; }, { once: true });
+  P.path = path; P.idx = -1; P.load = { t, autoplay };
+  if (NEEDS_CONVERT.test(path)) convertTrack(path); else setSource(path, false);
   renderPlayerNow(); renderPlayerTracks();
   loadLines();
-  if (autoplay) audio.play().catch(() => toast("Your browser can't play this file type.", true));
   savePlayer();
+}
+function setSource(path, converted) {
+  const { t, autoplay } = P.load;
+  audio.src = `/media/${P.cdId}?path=${encodeURIComponent(path)}${converted ? "&convert=1" : ""}`;
+  // only if this is still the track: another click before it loaded must not jump the new one to t
+  if (t) audio.addEventListener("loadedmetadata", () => { if (P.path === path) audio.currentTime = t; }, { once: true });
+  if (autoplay) audio.play().catch(() => {});     // a file that won't play reports through the "error" event
+}
+async function convertTrack(path) {
+  if (P.converting === path) return;
+  P.converting = path;
+  audio.removeAttribute("src"); audio.load();     // stop the previous track while this one converts
+  const slow = setTimeout(() => { if (P.path === path) toast("Converting this track so the browser can play it…"); }, 800);
+  try {
+    await api(`/api/media/${P.cdId}/convert`, { method: "POST", body: { path }, timeout: 1800000 });
+    if (P.path === path) setSource(path, true);
+  } catch (e) {
+    if (P.path === path) toast(e.message, true);
+  } finally {
+    clearTimeout(slow);
+    if (P.converting === path) P.converting = null;
+  }
 }
 function togglePlay() {
   if (!P.path) {
@@ -440,7 +462,13 @@ audio.addEventListener("ended", () => stepTrack(1));
 // tick() (which saves every 5 s) only runs on the Player tab: closing the app while listening elsewhere keeps the spot too
 window.addEventListener("pagehide", () => { if (P.built && P.path) savePlayer(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && P.built && P.path) savePlayer(); });
-audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("Couldn't play that file.", true); });
+audio.addEventListener("error", () => {
+  const src = audio.getAttribute("src");
+  if (!src) return;
+  // 4 = the browser doesn't support it (a network or decode error isn't helped by converting)
+  if (audio.error?.code === 4 && !src.includes("&convert=1") && P.path && P.load) return convertTrack(P.path);
+  toast("Couldn't play that file.", true);
+});
 
 // ---- English subtitles (Transcription tab): translate each track's transcript with a local LLM server or a
 // web service. The engine settings are the Library's Translate options (same saved config).

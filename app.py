@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -54,7 +55,14 @@ from importers.base import site_query
 
 STATIC = os.path.join(db.ROOT, "static")
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
+CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
 SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
+
+
+def media_file(cd, rel):
+    """Full path of one of a CD's audio files (rel is relative to its folder), or None."""
+    full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    return full if full and os.path.splitext(full)[1].lower() in transcribe.AUDIO_EXTS else None
 
 
 class ApiError(Exception):
@@ -197,9 +205,15 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             cd = db.get_cd(int(m.group(1)))
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
-            if not full or os.path.splitext(full)[1].lower() not in transcribe.AUDIO_EXTS:
+            full = media_file(cd, q.get("path"))
+            if not full:
                 return self.send_error(HTTPStatus.NOT_FOUND)
+            if q.get("convert"):        # made by POST /api/media/<id>/convert first, so this is instant
+                try:
+                    full, ctype = tools.converted(full, CONVERTED_DIR)
+                except (RuntimeError, OSError, subprocess.SubprocessError):
+                    return self.send_error(HTTPStatus.SERVICE_UNAVAILABLE)
+                return self.send_range(full, ctype)
             return self.send_range(full, player.mime(full))     # fixed table: Windows' registry types vary
         if path.startswith("/static/"):
             rel = os.path.normpath(path[len("/static/"):])
@@ -680,6 +694,19 @@ class Handler(BaseHTTPRequestHandler):
             job = bulkmeta.active_job()
             if job:
                 job["cancel"] = True
+            return {"ok": True}
+        m = re.fullmatch(r"/api/media/(\d+)/convert", path)
+        if m:
+            # formats the browser can't play (APE, WMA, WavPack…): FFmpeg makes a copy once, kept in data\cache
+            full = media_file(self.cd(m.group(1)), data.get("path"))
+            if not full:
+                raise ApiError("That track isn't in this CD's folder any more — open the CD again.")
+            try:
+                tools.converted(full, CONVERTED_DIR)
+            except subprocess.TimeoutExpired:
+                raise ApiError(f"FFmpeg took too long converting {os.path.basename(full)}.")
+            except (RuntimeError, OSError) as e:
+                raise ApiError(str(e))
             return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:

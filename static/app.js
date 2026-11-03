@@ -1739,10 +1739,10 @@ $("#delOv").addEventListener("click", async e => {
 
 // ------------------------------------------------------------ search for metadata (selected CDs)
 // "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
-// A Main Collection import keeps source "folder" once matched; the match shows as a "… entry" link
-// (the "DLsite page" link comes from the RJ code in the folder name, not from a match).
-const isUnmatched = cd => !cd.source || cd.source === "myimport"
-  || (cd.source === "folder" && !(cd.links || []).some(l => / entry$/.test(l.label || "")));
+// Import-file rows and Main Collection imports keep their source once matched; the match shows as a
+// "… entry" link (the "DLsite page" link comes from the RJ code in the folder name, not from a match).
+const isUnmatched = cd => !cd.source
+  || ((cd.source === "myimport" || cd.source === "folder") && !(cd.links || []).some(l => / entry$/.test(l.label || "")));
 // fields: per "cdId:candidate" the fields where the found version replaces the CD's own (default: keep the CD's)
 const meta = { ids: [], job: null, timer: null, choice: {}, ticked: new Set(), applying: false, online: true, fields: {}, open: new Set() };
 function openMeta(ids) {

@@ -124,7 +124,7 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
     <label class="field"><span>Favorites</span>
       <select id="fFav"><option value="">All</option><option value="1">♥ Favorites</option><option value="0">Not favorites</option></select></label>
-    <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, an import-file row, or a folder import with no entry found yet">
+    <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, or an import-file row or folder import with no entry found yet">
       <span>Data</span>
       <select id="fData"><option value="">All</option><option value="1">Matched</option><option value="0">Data unmatched</option></select></label>
     <div class="spacer"></div>
@@ -247,7 +247,7 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
   <b id="selCount"></b>
   <span class="muted">click or shift+click to add more</span>
   <button class="link-btn" data-sel="all">Select all shown</button>
-  <button class="link-btn" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, import-file rows and CDs made from a scanned folder">Select unmatched</button>
+  <button class="link-btn" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, and import-file rows and scanned-folder CDs with no entry found yet">Select unmatched</button>
   <button class="link-btn" data-sel="clear">Clear</button>
   <button class="btn" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
   <button class="btn primary" data-sel="edit">✏️ Edit selected</button>

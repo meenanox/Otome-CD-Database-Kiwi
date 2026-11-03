@@ -163,9 +163,11 @@ def start(retry=False, limit=DEFAULT_LIMIT):
         return active_job()
     done = collection.get_settings().get("meta_done") or {}
     skip = FINAL if retry else FINAL + ("review", "none")
-    rows = db.db().execute("SELECT id, catalog_no FROM cds WHERE source = 'folder' ORDER BY id").fetchall()
+    rows = db.db().execute("SELECT id, catalog_no, links FROM cds WHERE source = 'folder' ORDER BY id").fetchall()
     limit = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
-    todo = [(cid, cat) for cid, cat in rows if (done.get(str(cid)) or {}).get("how") not in skip]
+    # a folder matched by hand since (Search for metadata) is done, whatever its last automatic try found
+    todo = [(cid, cat) for cid, cat, links in rows
+            if (done.get(str(cid)) or {}).get("how") not in skip and not linked(links)]
     waiting = len(todo)
     # never-tried folders first, then the longest-ago tried, so retries move on instead of repeating the same few
     todo.sort(key=lambda r: (done.get(str(r[0])) or {}).get("at") or "")

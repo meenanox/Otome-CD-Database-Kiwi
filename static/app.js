@@ -1015,9 +1015,9 @@ function renderColl() {
   const { settings: s, job, metadata: md, bulk, meta_job: mj } = collData;
   const running = job && job.state === "running";
   const metaRun = mj && mj.state === "running";
-  // this round's folders left for review or not found (and still in the library), for Search for metadata
+  // this round's folders left for review or not found (still in the library and not matched by hand since), for Search for metadata
   const missed = [...new Set(((mj && mj.items) || []).filter(it => (it.how === "review" || it.how === "none")
-    && state.cds.some(c => c.id === it.id)).map(it => it.id))];
+    && state.cds.some(c => c.id === it.id && isUnmatched(c))).map(it => it.id))];
   const pill = $("#collectionPill");
   pill.hidden = !running;
   if (running) pill.textContent = `Scanning… ${job.added} added`;

@@ -93,4 +93,18 @@ folder = db.get_cd(db.insert_cd({"title": "BODY ESCAPE～紺碧のDIVA～"}))
 finfo = metadata.info_for(folder)
 assert bulkmeta.percent(finfo, fake("【特典付き】BODY ESCAPE～紺碧のDIVA～(CV：誰か)"), folder) > bulkmeta.AUTO_PERCENT
 assert bulkmeta.percent(finfo, fake("BODY ESCAPE～ゴーストバタフライ～"), folder) <= bulkmeta.AUTO_PERCENT
+# a Retry unmatched round skips folders matched by hand since their last automatic try
+import time
+from core import collection
+done_by_hand = db.insert_cd({"title": "Enemy Coupling Vol. 01", "source": "folder", "source_id": "ec1",
+                             "links": [{"label": "rukoji.com entry", "url": "https://rukoji.com/posts/enekapu1/", "note": None}]})
+still_open = db.insert_cd({"title": "Unknown Vol. 01", "source": "folder", "source_id": "u1"})
+collection.save_settings(meta_done={str(i): {"how": "none", "pct": 0, "at": "2026-11-03T00:00:00+00:00"}
+                                    for i in (done_by_hand, still_open)})
+bulkmeta.scanner.Pool = lambda: None
+bulkmeta.title_match = lambda cd, pool, notes: ("none", 0, [])
+job = bulkmeta.start(retry=True, limit=10)
+while job["state"] == "running":
+    time.sleep(0.05)
+assert [it["id"] for it in job["items"]] == [still_open], job["items"]
 print("ok")

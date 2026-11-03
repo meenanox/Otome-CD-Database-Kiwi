@@ -7,6 +7,8 @@ come with pre-orders and limited editions, so for a chosen game this returns:
   * every release (edition) with its notes, plus the note lines that talk about
     bonuses (特典, limited edition, drama CD…) so they can be offered as
     suggestions. Nothing is saved here.
+It also lists a game's characters (names, spellings, genders, voice actors) for the
+translator's vocabulary, see characters().
 """
 import re
 
@@ -30,7 +32,8 @@ class VndbError(Exception):
     pass
 
 
-def _post(endpoint, body):
+def _post(endpoint, body, page=False):
+    """The results of one query; with page=True, (results, more) so callers can page on."""
     body = dict(body, **{"results": body.get("results", 25)})
     try:
         r = requests.post(f"{API}/{endpoint}", json=body, timeout=20, headers={"User-Agent": USER_AGENT})
@@ -41,9 +44,11 @@ def _post(endpoint, body):
     if r.status_code >= 400:
         raise VndbError(f"VNDB answered {r.status_code}: {r.text.strip()[:200]}")
     try:
-        return r.json().get("results") or []
+        data = r.json()
     except ValueError as e:
         raise VndbError("VNDB sent something that isn't JSON.") from e
+    results = data.get("results") or []
+    return (results, bool(data.get("more"))) if page else results
 
 
 def clean_notes(text):
@@ -127,4 +132,56 @@ def game(vndb_id):
     out["releases"] = rels
     out["official_url"] = (next((r["official_url"] for r in rels if r["japanese"] and r["official"] and r["official_url"]), "")
                            or next((r["official_url"] for r in rels if r["official_url"]), "") or out["official_url"])
+    return out
+
+
+ROLE_ORDER = {"main": 0, "primary": 1, "side": 2, "appears": 3}
+GENDERS = {"m": "male", "f": "female", "o": "non-binary", "a": "ambiguous", "b": "both", "n": "sexless"}
+
+
+def _gender(c):
+    """The non-spoiler gender (falling back to the apparent sex), as a word, or ''."""
+    for field in ("gender", "sex"):
+        pair = c.get(field) or []
+        if pair and pair[0]:
+            return GENDERS.get(pair[0], "")
+    return ""
+
+
+def characters(vndb_id):
+    """A game's characters, protagonist and leads first: name (romaji, VNDB's family-first order), original
+    (Japanese spelling), aliases, gender, role and the voice actors credited for them. Characters VNDB marks
+    as a major spoiler for this game are left out."""
+    m = ID_RE.match(vndb_id or "")
+    if not m:
+        raise VndbError("That isn't a VNDB game id (like v1234).")
+    vid = m.group(1).lower()
+    rows, page = [], 1
+    while page <= 10:
+        got, more = _post("character", {"filters": ["vn", "=", ["id", "=", vid]], "results": 100, "page": page,
+                                         "fields": "id,name,original,aliases,gender,sex,vns.id,vns.role,vns.spoiler"},
+                          page=True)
+        rows += got
+        if not more:
+            break
+        page += 1
+    cast = {}
+    for v in _post("vn", {"filters": ["id", "=", vid], "fields": "va.character.id,va.staff.name,va.staff.original",
+                          "results": 1}):
+        for va in v.get("va") or []:
+            cid, staff = (va.get("character") or {}).get("id"), va.get("staff") or {}
+            if cid and staff.get("name"):
+                who = {"name": staff["name"], "original": staff.get("original") or ""}
+                if who not in cast.setdefault(cid, []):
+                    cast[cid].append(who)
+    out = []
+    for c in rows:
+        mine = [x for x in c.get("vns") or [] if x.get("id") == vid]
+        if not mine or min(x.get("spoiler") or 0 for x in mine) >= 2:
+            continue
+        role = min((x.get("role") or "appears" for x in mine), key=lambda r: ROLE_ORDER.get(r, 9))
+        out.append({"id": c["id"], "name": c.get("name") or "", "original": c.get("original") or "",
+                    "aliases": [a for a in c.get("aliases") or [] if a], "gender": _gender(c), "role": role,
+                    "voices": cast.get(c["id"], [])})
+    out.sort(key=lambda c: ROLE_ORDER.get(c["role"], 9))
     return out

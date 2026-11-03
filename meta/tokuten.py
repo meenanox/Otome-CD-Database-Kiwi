@@ -335,6 +335,12 @@ def add_folders(data):
     return {"added": n}
 
 
+def vndb_ids_for_cd(cd_id):
+    """The VNDB games of the tokuten entries whose audio this CD holds."""
+    rows = _con().execute("SELECT DISTINCT vndb_id FROM game_tokuten WHERE cd_id = ? AND vndb_id != ''", (cd_id,))
+    return [r["vndb_id"] for r in rows]
+
+
 def transcription_cd(entry_id):
     """The CD record that lets Player and Transcription work on a game tokuten's audio. It's made on first use,
     kept out of the library (hidden) and linked to the entry. A tokuten that is one file of a shared folder uses a

@@ -131,3 +131,16 @@ if __name__ == "__main__":
     test_glossary_reaches_the_system_prompt_and_web_engines_ignore_it(); test_hotwords_include_glossary_names()
     test_mining_adds_to_the_cd_without_touching_what_the_user_wrote(); test_a_model_is_required_and_one_job_per_cd()
     print("ok")
+
+
+def test_vndb_cast_gives_spellings_genders_and_voice_actors():
+    chars = [{"name": "Protagonist", "original": "主人公", "gender": "female", "role": "main", "voices": []},
+             {"name": "Ioto Hibiki", "original": "伊音 響", "gender": "male", "role": "primary",
+              "voices": [{"name": "Toki Shun'ichi", "original": "土岐 隼一"}]},
+             {"name": "Minami", "original": "魅ナミ", "gender": "", "role": "side", "voices": []}]
+    rules, tone = vocab.cast_notes(chars)
+    assert rules.splitlines() == ["伊音響=Hibiki Ioto", "伊音=Ioto", "土岐隼一=Shun'ichi Toki", "土岐=Toki",
+                                  "隼一=Shun'ichi", "魅ナミ=Minami"]     # one-kanji halves (響) are words too
+    assert tone.splitlines() == ["Protagonist (主人公): female, protagonist",
+                                 "Hibiki Ioto (伊音響): male, main character, CV Shun'ichi Toki",
+                                 "Minami (魅ナミ): side character"]

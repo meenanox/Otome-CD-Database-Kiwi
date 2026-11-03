@@ -9,6 +9,8 @@ An LLM mines both from the CD's metadata (cast, synopsis, tags, track titles) an
 a few windows of the script at a time, and the translator keeps learning names from what it has just translated.
 Mined lines are only ever *added*: what the user typed stays, comes first and wins when two rules share a term.
 A global glossary (data/glossary.json) applies to every CD ahead of the CD's own.
+A CD holding a game tokuten linked to VNDB first gets the game's characters from VNDB, with no LLM: their
+Japanese spellings, romaji names, genders and voice actors, so the model starts out knowing who is who.
 """
 import json
 import os
@@ -20,12 +22,15 @@ import uuid
 from core import db
 from audio import transcribe
 from audio import translate
+from meta import tokuten
+from meta import vndb
 
 GLOBAL_PATH = os.path.join(db.DATA_DIR, "glossary.json")
 WINDOW = 5000           # characters of script per mining request: what a small local model reads well
 MAX_WINDOWS = 6         # spread evenly over the whole CD when it has more script than this
 MAX_RULES = 150         # glossary lines kept per CD
 MAX_TONE = 12           # tone / theme lines kept per CD
+MAX_CAST = 25           # VNDB character lines kept on top of those
 FEEDBACK_CHARS = 3000   # translated pairs shown to the model when learning names from a finished track
 _jobs = {}
 _lock = threading.Lock()
@@ -117,6 +122,57 @@ def relevant(glossary, texts):
         if not (left and right) or left in blob:
             keep.append(line)
     return "\n".join(keep)
+
+
+# ------------------------------------------------------------ VNDB characters (game tokuten)
+ROLES = {"main": "protagonist", "primary": "main character", "side": "side character", "appears": "minor character"}
+GENERIC = {"protagonist", "heroine", "hero", "main character"}
+
+
+def _western(name, original):
+    """VNDB romanises family name first, matching the Japanese; English subtitles want the given name first."""
+    parts, jp = name.split(), original.split()
+    return " ".join(reversed(parts)) if len(parts) == 2 and len(jp) == 2 else name
+
+
+def _name_rules(name, original):
+    """'佐久間 海斗' + 'Sakuma Kaito' → the full name and each half, as glossary rules."""
+    if not (name and original and translate.JP.search(original)):
+        return []
+    rules = [f"{original.replace(' ', '').replace('　', '')}={_western(name, original)}"]
+    jp, en = original.replace("　", " ").split(), name.split()
+    if len(jp) == 2 and len(en) == 2:
+        rules += [f"{j}={e}" for j, e in zip(jp, en) if len(j) > 1]   # 響, 翼… are words too
+    return rules
+
+
+def cast_notes(characters):
+    """VNDB characters → (glossary rules, tone lines): spellings of characters and voice actors, and who is who."""
+    rules, lines = [], []
+    for c in characters:
+        if c["name"].lower() in GENERIC:
+            name_rules = []
+        else:
+            name_rules = _name_rules(c["name"], c["original"])
+        rules += name_rules
+        for va in c["voices"]:
+            rules += _name_rules(va["name"], va["original"])
+        who = _western(c["name"], c["original"]) + (f" ({c['original'].replace(' ', '')})" if c["original"] else "")
+        bits = [b for b in (c["gender"], ROLES.get(c["role"], "")) if b]
+        if c["voices"]:
+            bits.append("CV " + ", ".join(_western(v["name"], v["original"]) for v in c["voices"]))
+        lines.append(f"{who}: {', '.join(bits)}" if bits else who)
+    return "\n".join(rules), "\n".join(lines[:MAX_CAST])
+
+
+def _vndb_cast(cd_id):
+    """(rules, tone lines) for the VNDB games this CD's tokuten belong to; ('', '') when it has none."""
+    rules, lines = [], []
+    for vid in tokuten.vndb_ids_for_cd(cd_id):
+        r, t = cast_notes(vndb.characters(vid))
+        rules.append(r)
+        lines.append(t)
+    return merge(*rules), merge(*lines, limit=MAX_CAST)
 
 
 # ------------------------------------------------------------ what the model is shown
@@ -219,12 +275,12 @@ def latest_job(cd_id):
     return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
 
 
-def _save(cd_id, glossary, tone):
+def _save(cd_id, glossary, tone, tone_limit=MAX_TONE):
     """Fold mined lines into the CD's saved text, re-reading it first so edits made while mining aren't lost."""
     fresh = db.get_cd(cd_id) or {}
     have_g, have_t = clean_text(fresh.get("glossary")), clean_text(fresh.get("tone_notes"))
     new_g = merge(have_g, glossary, limit=MAX_RULES)
-    new_t = merge(have_t, tone, limit=MAX_TONE)
+    new_t = merge(have_t, tone, limit=max(tone_limit, len(have_t.splitlines())))
     if new_g != have_g or new_t != have_t:
         db.update_cd(cd_id, {"glossary": new_g, "tone_notes": new_t})
     return (len(new_g.splitlines()) - len(have_g.splitlines()), len(new_t.splitlines()) - len(have_t.splitlines()))
@@ -239,21 +295,33 @@ def start(cd, opts):
     script = _script(cd)
     windows = _windows(script) if script else []
     has_meta = bool(_meta_block(cd).strip())
-    if not has_meta and not windows:
+    has_vndb = bool(tokuten.vndb_ids_for_cd(cd["id"]))
+    if not has_meta and not windows and not has_vndb:
         raise ValueError("This CD has no catalogue details or transcripts to learn from yet.")
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's vocabulary is already being built.")
-        steps = int(has_meta) + len(windows)
+        steps = int(has_vndb) + int(has_meta) + len(windows)
         job = {"id": uuid.uuid4().hex[:12], "kind": "vocab", "cd_id": cd["id"], "title": cd["title"], "state": "queued",
                "total": steps, "done": 0, "phase": None, "glossary_added": 0, "tone_added": 0, "error": None,
-               "cancel": False, "started": time.time()}
+               "vndb_error": None, "cancel": False, "started": time.time()}
         _jobs[job["id"]] = job
 
     def run():
         job["state"] = "running"
         known_g, known_t = merge(get_global(), cd.get("glossary")), clean_text(cd.get("tone_notes"))
         try:
+            if has_vndb and not job["cancel"]:
+                job["phase"] = "Reading the game's characters on VNDB…"
+                try:
+                    got_g, got_t = _vndb_cast(cd["id"])
+                    known_g, known_t = merge(known_g, got_g), merge(known_t, got_t)
+                    g, t = _save(cd["id"], got_g, got_t, tone_limit=MAX_TONE + MAX_CAST)
+                    job["glossary_added"] += g
+                    job["tone_added"] += t
+                except vndb.VndbError as e:
+                    job["vndb_error"] = str(e)      # the LLM steps still run without it
+                job["done"] += 1
             todo = ([("the catalogue entry", None)] if has_meta else []) + [
                 (f"script part {i + 1} of {len(windows)}", w) for i, w in enumerate(windows)]
             for label, text in todo:

@@ -508,7 +508,8 @@ function vocStatus(j) {
   if (!j) return "";
   if (live(j)) return `<span class="pl-pulse"></span><span>${j.state === "queued" ? "Queued…" : esc(j.phase || "Working…")} · step ${Math.min(j.done + 1, j.total)}/${j.total}</span>`;
   if (j.state === "error") return `<span class="tr-err">${esc(j.error)}</span>`;
-  return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}</span>`;
+  return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}</span>`
+    + (j.vndb_error ? ` <span class="tr-err">VNDB characters skipped: ${esc(j.vndb_error)}</span>` : "");
 }
 function renderVoc() {
   const box = $("#txVoc", T.root);

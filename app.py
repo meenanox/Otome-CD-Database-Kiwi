@@ -859,6 +859,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 name = save_data_url(data.get("cover_data"))
             db.update_cd(int(m.group(1)), {"cover_path": name})
+            db.mark_edited(int(m.group(1)), ["cover"])
             return db.get_cd(int(m.group(1)))
         return None
 
@@ -874,8 +875,12 @@ class Handler(BaseHTTPRequestHandler):
         for k in ("voice_actors", "tags"):
             if k in data:
                 upd[k] = data[k]
+        before = db.get_cd(cd_id)
         db.update_cd(cd_id, upd)
-        return db.get_cd(cd_id)
+        after = db.get_cd(cd_id)
+        same = lambda f: library._cmp_value(f, before.get(f)) == library._cmp_value(f, after.get(f))
+        db.mark_edited(cd_id, [f for f in upd if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
+        return after
 
     def maintenance_post(self, path, data):
         dry = data.get("dry_run", True)

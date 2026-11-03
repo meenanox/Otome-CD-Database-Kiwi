@@ -559,8 +559,9 @@ def import_library(data, replace=False):
             skipped += 1
         elif existing:
             db.update_cd(existing, rec)
+            db.mark_edited(existing, cd.get("edited") or [])
             updated += 1
         else:
-            db.insert_cd(rec)
+            db.mark_edited(db.insert_cd(rec), cd.get("edited") or [])
             added += 1
     return {"added": added, "updated": updated, "skipped": skipped}

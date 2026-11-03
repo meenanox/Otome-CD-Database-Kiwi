@@ -72,14 +72,15 @@ def compare(record):
         return {"status": "ignored" if db.is_ignored(record) else "new", "existing_id": None, "diff": []}
     cd = db.get_cd(existing_id)
     cross = is_cross_source(cd, record)
+    mine = set(cd.get("edited") or [])
     diff = []
     for f in COMPARE_FIELDS + ("voice_actors", "tags"):
         theirs = record.get(f)
         if theirs in (None, "", []):
             continue
         ours = cd.get(f)
-        if cross and f != "tags" and ours not in (None, "", []):
-            continue        # another source owns this field; only fill gaps
+        if (cross or f in mine) and f != "tags" and ours not in (None, "", []):
+            continue        # another source owns this field, or you set it yourself; only fill gaps
         if f == "tags":   # only report tags we don't have yet
             if not set(map(str.lower, theirs)) - set(map(str.lower, ours or [])):
                 continue
@@ -247,8 +248,10 @@ def save_record(record, update_existing=True):
         return "skipped", existing_id
     cd = db.get_cd(existing_id)
     cross = is_cross_source(cd, record)
+    mine = set(cd.get("edited") or [])     # fields you set yourself stay as they are
     data = {k: record[k] for k in db.SOURCE_FIELDS if record.get(k) not in (None, "", [])
-            and k != "source_url" and not (cross and cd.get(k) not in (None, "", []))}
+            and k not in ("source_url", "links") and not (cross and cd.get(k) not in (None, "", []))
+            and not (k in mine and cd.get(k) not in (None, "", []))}
     if record.get("title_en") and not cd.get("title_en"):
         data["title_en"] = record["title_en"]
     if not cross:
@@ -256,23 +259,31 @@ def save_record(record, update_existing=True):
         data["source_checked"] = db.now()
     if not cd.get("source"):
         data.update(source=record.get("source"), source_id=record.get("source_id"))
-    if record.get("voice_actors") and (not cross or not cd["voice_actors"]):
+    if record.get("voice_actors") and (not (cross or "voice_actors" in mine) or not cd["voice_actors"]):
         data["voice_actors"] = record["voice_actors"]
     if record.get("genre_tags") and (not cross or not any(t["kind"] == "genre" for t in cd["tag_items"])):
         data["genre_tags"] = record["genre_tags"]
+    # links are only ever added: the "… entry" links from matches and your own stay
+    links = list(cd.get("links") or [])
+    known = {l.get("url") for l in links}
+    for l in record.get("links") or []:
+        if l.get("url") and l["url"] not in known:
+            links.append(l)
+            known.add(l["url"])
     if cross:   # remember the other source's page as an extra link
-        known = {l.get("url") for l in cd.get("links") or []}
         if record.get("source_url") and record["source_url"] not in known:
-            data["links"] = (data.get("links") or cd.get("links") or []) + [
-                {"label": f"{SOURCE_NAMES.get(record.get('source'), record.get('source'))} entry",
-                 "url": record["source_url"], "note": None}]
+            links.append({"label": f"{SOURCE_NAMES.get(record.get('source'), record.get('source'))} entry",
+                          "url": record["source_url"], "note": None})
+    if len(links) > len(cd.get("links") or []):
+        data["links"] = links
     if record.get("tags"):
         merged = list(cd["tags"])
         merged += [t for t in record["tags"] if t.lower() not in {x.lower() for x in merged}]
         data["tags"] = merged
     cover_missing = not cd.get("cover_path") or not os.path.exists(
         os.path.join(db.COVERS_DIR, cd["cover_path"]))
-    if record.get("cover_url") and (cover_missing or (not cross and record["cover_url"] != cd.get("cover_url"))):
+    if record.get("cover_url") and (cover_missing or (not cross and "cover" not in mine
+                                                      and record["cover_url"] != cd.get("cover_url"))):
         data["cover_path"] = download_cover(record["cover_url"], stem, record.get("cover_alt_urls") or ()) \
             or cd.get("cover_path")
     db.update_cd(existing_id, data)

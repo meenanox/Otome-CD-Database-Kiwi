@@ -253,6 +253,15 @@ def remember_not_duplicates(ids):
     return len(decided())
 
 
+@db.on_removed
+def _forget_removed(ids):
+    """A deleted or merged-away CD's "not duplicates" pairs go with it."""
+    pairs = decided()
+    left = {p for p in pairs if not ids & set(p)}
+    if left != pairs:
+        _save_decided(left)
+
+
 def forget_decisions():
     _save_decided(set())
 
@@ -539,16 +548,25 @@ def merge_ex(ids, keep_id=None, choices=None, delete_folders=()):
             notes.append(n)
     data["notes"] = "\n\n".join(notes)
     data["translations"] = next((cd["translations"] for cd in group if cd.get("translations")), {})
-    data["local_path"] = keep.get("local_path") or next((cd["local_path"] for cd in rest if cd.get("local_path")), None)
+    # a folder that is still on disk beats one that was renamed or moved away (or none)
+    live = lambda p: bool(p) and os.path.exists(p)
+    data["local_path"] = (keep.get("local_path") if live(keep.get("local_path")) else None)         or next((cd["local_path"] for cd in rest if live(cd.get("local_path"))), None)         or keep.get("local_path") or next((cd["local_path"] for cd in rest if cd.get("local_path")), None)
     if not keep.get("source"):
         donor = next((cd for cd in rest if cd.get("source")), None)
         if donor:   # the removed copy's source moves over, so a re-import still finds this CD
             data.update(source=donor["source"], source_id=donor["source_id"], source_url=donor["source_url"])
-    if not keep.get("audio_dir"):       # the copy's audio folder moves over rather than being forgotten
-        data["audio_dir"] = next((cd["audio_dir"] for cd in rest if cd.get("audio_dir")), None)
+    if not live(keep.get("audio_dir")):     # the copy's audio folder moves over rather than being forgotten
+        donor = next((cd for cd in rest if live(cd.get("audio_dir"))), None)             or next((cd for cd in rest if cd.get("audio_dir") and not keep.get("audio_dir")), None)
+        if donor:
+            data["audio_dir"] = donor["audio_dir"]
+            if keep.get("source") == "folder" == donor.get("source"):   # a rescan knows the CD by its folder's id
+                data["source_id"] = donor["source_id"]
+    kept = {**keep, "audio_dir": data.get("audio_dir") or keep.get("audio_dir")}
     wanted = {str(i) for i in delete_folders or ()}
-    doomed = [(cd, deletable_folder(cd, keep, {c["id"] for c in group})) for cd in rest if str(cd["id"]) in wanted]
+    doomed = [(cd, deletable_folder(cd, kept, {c["id"] for c in group})) for cd in rest if str(cd["id"]) in wanted]
     db.merge_cds(keep["id"], [cd["id"] for cd in rest], data)
+    # values picked from another copy are yours now: a re-import from the kept CD's source keeps them
+    db.mark_edited(keep["id"], [f for f, pick in choices.items() if pick != str(keep["id"])])
     report = []
     for cd, path in doomed:         # after the merge, so a failed delete never undoes it
         try:

@@ -74,6 +74,16 @@ def status():
             "pending": by.get("pending", 0), "unmatched": unmatched}
 
 
+@db.on_removed
+def _forget_removed(ids):
+    """A deleted or merged-away CD's matching history goes with it, so a later CD never inherits it."""
+    with _lock:
+        done = collection.get_settings().get("meta_done") or {}
+        left = {k: v for k, v in done.items() if int(k) not in ids}
+        if len(left) != len(done):
+            collection.save_settings(meta_done=left)
+
+
 # ---------------------------------------------------------------- matching
 
 def light(title):

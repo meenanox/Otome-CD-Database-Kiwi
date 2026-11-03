@@ -429,6 +429,9 @@ def apply_record(cd_id, rec, picks=None):
             changes.remove("Cover")
     if data:
         db.update_cd(cd_id, data)
+    # fields you chose the found version for: a re-import from the CD's own source keeps them
+    if cd.get("source") and cd.get("source") != rec.get("source"):
+        db.mark_edited(cd_id, [f for f, v in (picks or {}).items() if v == "theirs"])
     return changes
 
 

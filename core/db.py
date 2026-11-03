@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS cds (
     owned           INTEGER DEFAULT 0,
     favorite        INTEGER DEFAULT 0,      -- 1 = hearted
     hidden          INTEGER DEFAULT 0,      -- 1 = kept out of the library (backs a game tokuten folder)
+    edited          TEXT DEFAULT '[]',      -- source fields you set yourself; a same-source re-import keeps them
     formats        TEXT DEFAULT '[]',      -- ["CD","WEB RIP"]
     rating          INTEGER DEFAULT 0,
     notes           TEXT DEFAULT '',
@@ -123,11 +124,12 @@ ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]
                  ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"),
                  ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
                  ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
-                 ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"))
+                 ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"),
+                 ("cds", "edited", "TEXT DEFAULT '[]'"))
 # tags that mark what a CD is rather than describe it; the Type filter and importers use them
 SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
 
-JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits")
+JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits", "edited")
 # Fields that come from an online source. User fields (owned, rating, notes,
 # formats, translations) are never overwritten by an import.
 SOURCE_FIELDS = (
@@ -455,6 +457,26 @@ def insert_cd(data):
         return cd_id
 
 
+def mark_edited(cd_id, fields):
+    """Source fields you set yourself (in the edit form, or picked while merging or matching): a re-import from
+    the CD's own source leaves them alone. "cover" and "voice_actors" count too."""
+    fields = {f for f in fields if f}
+    if not fields:
+        return
+    with _lock:
+        con = db()
+        row = con.execute("SELECT edited FROM cds WHERE id = ?", (cd_id,)).fetchone()
+        if not row:
+            return
+        try:
+            have = set(json.loads(row[0] or "[]"))
+        except ValueError:
+            have = set()
+        if fields - have:
+            con.execute("UPDATE cds SET edited = ? WHERE id = ?", (json.dumps(sorted(have | fields)), cd_id))
+            con.commit()
+
+
 def set_hidden(cd_id, flag):
     with _lock:
         con = db()
@@ -511,6 +533,25 @@ def is_ignored(record):
         return bool(db().execute(f"SELECT 1 FROM ignored_codes WHERE code IN ({marks})", list(keys)).fetchone())
 
 
+def ignored_reasons(record):
+    """Why this record is kept out: {"deleted"}, {"merged"}, both, or an empty set."""
+    keys = ignore_keys(record)
+    if not keys:
+        return set()
+    with _lock:
+        marks = ",".join("?" * len(keys))
+        return {r[0] for r in db().execute(f"SELECT reason FROM ignored_codes WHERE code IN ({marks})", list(keys))}
+
+
+def unignore_merged(record):
+    """A merged-away copy's folder turned out to be where the kept CD now lives: allow it again."""
+    keys = ignore_keys(record)
+    with _lock:
+        con = db()
+        con.executemany("DELETE FROM ignored_codes WHERE code = ? AND reason = 'merged'", [(k,) for k in keys])
+        con.commit()
+
+
 def list_ignored():
     with _lock:
         return [dict(r) for r in db().execute("SELECT * FROM ignored_codes ORDER BY created_at DESC")]
@@ -522,6 +563,24 @@ def unignore(code):
         n = con.execute("DELETE FROM ignored_codes WHERE code = ?", (code,)).rowcount
         con.commit()
         return n > 0
+
+
+_on_removed = []
+
+
+def on_removed(fn):
+    """Register fn(ids) to run when CDs leave the library (deleted or merged away), so memories kept by CD id
+    elsewhere drop them instead of passing them on to a later CD."""
+    _on_removed.append(fn)
+    return fn
+
+
+def _removed(ids):
+    for fn in _on_removed:
+        try:
+            fn({int(i) for i in ids})
+        except Exception:
+            pass
 
 
 def delete_cd(cd_id, ignore=False):
@@ -540,6 +599,7 @@ def delete_cd(cd_id, ignore=False):
         con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
         con.commit()
         _remove_unused_covers(con, [row and row[0]])
+    _removed([cd_id])
 
 
 def merge_cds(keep_id, remove_ids, data):
@@ -572,6 +632,7 @@ def merge_cds(keep_id, remove_ids, data):
             con.rollback()
             raise
         _remove_unused_covers(con, covers)
+    _removed(remove_ids)
 
 
 def list_tags():

@@ -337,6 +337,75 @@ def _unpack_all(root, known, job, delete):
             job["deleted"] += 1
 
 
+# ---------------------------------------------------------------- renamed / moved folders
+
+def missing_folder_cds():
+    """Folder imports whose folder isn't on disk any more (renamed or moved): a rescan moves them to it."""
+    rows = db.db().execute("SELECT id, title, audio_dir, local_path, source_id, tracks FROM cds "
+                           "WHERE source = 'folder' AND audio_dir IS NOT NULL").fetchall()
+    return [dict(r) for r in rows if not os.path.exists(r["audio_dir"])]
+
+
+def _track_keys(titles):
+    return [db.norm(t) for t in titles]
+
+
+def _same_work(cd, path, rec):
+    """Is the folder at `path` the CD's folder under a new name or in a new place?"""
+    old, new = os.path.basename(os.path.normpath(cd["audio_dir"])), os.path.basename(os.path.normpath(path))
+    code_old, code_new = find_code(old), find_code(new)
+    if code_old and code_new:
+        return code_old == code_new
+    try:
+        tracks = [t.get("title") or "" for t in json.loads(cd.get("tracks") or "[]")]
+    except ValueError:
+        tracks = []
+    if len(tracks) >= 2 and _track_keys(tracks) == _track_keys(t["title"] for t in rec.get("tracks") or []):
+        return True
+    # renamed in place: the old name is the start of the new one, or the other way round ("～Divine Lie～" →
+    # "～Divine Lie～シオン＋O＋S"), but "Vol.1" never becomes "Vol.10"
+    if os.path.normcase(os.path.dirname(os.path.normpath(cd["audio_dir"]))) != os.path.normcase(os.path.dirname(path)):
+        return False
+    a, b = sorted((db.norm(clean_title(old, code_old)), db.norm(clean_title(new, code_new))), key=len)
+    return len(a) >= 6 and b.startswith(a) and not (a[-1:].isdigit() and b[len(a):len(a) + 1].isdigit())
+
+
+def _move_transcripts(old_dir, new_dir):
+    """Transcripts in data/transcripts are kept under a key of the audio folder: they follow it."""
+    src = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(old_dir))
+    dst = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(new_dir))
+    if not os.path.isdir(src) or os.path.normcase(src) == os.path.normcase(dst):
+        return
+    for dp, _, fns in os.walk(src):
+        for fn in fns:
+            target = os.path.join(dst, os.path.relpath(os.path.join(dp, fn), src))
+            if not os.path.exists(target):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.move(os.path.join(dp, fn), target)
+    shutil.rmtree(src, ignore_errors=True)
+
+
+def relink_moved(path, rec, missing):
+    """If a CD in `missing` is this folder's work, point it at the folder (keeping everything else) and return
+    its id; it leaves `missing`."""
+    found = [cd for cd in missing if _same_work(cd, path, rec)]
+    if len(found) != 1:
+        return None         # none, or not sure which
+    cd = found[0]
+    old = cd["audio_dir"]
+    data = {"audio_dir": rec["audio_dir"], "source_id": rec["source_id"]}
+    if cd.get("local_path") and os.path.normcase(cd["local_path"]) == os.path.normcase(old):
+        data["local_path"] = rec["audio_dir"]
+    if db.db().execute("SELECT 1 FROM cds WHERE source = 'folder' AND source_id = ? AND id != ?",
+                       (rec["source_id"], cd["id"])).fetchone():
+        del data["source_id"]
+    db.update_cd(cd["id"], data)
+    db.unignore_merged(rec)
+    _move_transcripts(old, rec["audio_dir"])
+    missing.remove(cd)
+    return cd["id"]
+
+
 # ---------------------------------------------------------------- job
 
 def known_dirs():
@@ -370,6 +439,7 @@ def start_scan():
     def run():
         try:
             known = known_dirs()
+            missing = missing_folder_cds()
             for i, root in enumerate(roots):
                 if job["cancel"]:
                     break
@@ -383,7 +453,12 @@ def start_scan():
                     job["current"] = os.path.basename(path)
                     try:
                         rec, n_audio = build_record(path, entries, root, primary=(i == 0))
-                        if db.is_ignored(rec):          # you deleted this folder's CD before
+                        why = db.ignored_reasons(rec)
+                        if "deleted" not in why and relink_moved(path, rec, missing):
+                            known.add(os.path.normcase(rec["audio_dir"]))       # a renamed or moved folder
+                            job["moved"] = job.get("moved", 0) + 1
+                            continue
+                        if why:                         # you deleted this folder's CD before, or merged it away
                             job["ignored"] = job.get("ignored", 0) + 1
                             continue
                         if not n_audio:

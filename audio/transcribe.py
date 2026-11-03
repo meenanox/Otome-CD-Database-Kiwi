@@ -60,8 +60,11 @@ DEFAULTS = {
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
     "next_to_audio": True,           # write .srt beside the audio file
     "concurrency": 1,                # tracks decoded at the same time (1-5); raise on a strong GPU / many cores
+    "device": "auto",                # "auto" = the NVIDIA GPU when there is one; "cpu" leaves the GPU to other apps
+    "free_gpu": True,                # unload the model once no job is left, so LM Studio etc. get the VRAM back
 }
 MAX_CONCURRENCY = 5
+DEVICES = ("auto", "cpu")
 
 _jobs = {}
 _queue_lock = threading.Lock()
@@ -103,6 +106,8 @@ def get_settings():
         pass
     if s["model"] not in MODELS:
         s["model"] = DEFAULTS["model"]
+    if s["device"] not in DEVICES:
+        s["device"] = DEFAULTS["device"]
     try:
         s["concurrency"] = max(1, min(MAX_CONCURRENCY, int(s["concurrency"])))
     except (TypeError, ValueError):
@@ -118,6 +123,9 @@ def save_settings(data):
         if k == "model":
             if v not in MODELS:
                 raise ValueError(f"Unknown model: {v}")
+        elif k == "device":
+            if v not in DEVICES:
+                raise ValueError(f"Unknown device: {v}")
         elif k == "beam_size":
             v = max(1, min(10, int(v)))
         elif k == "batch_size":
@@ -287,13 +295,14 @@ _model_key = None
 _model = None
 
 
-def _get_model(key):
+def _get_model(key, device_pref="auto"):
     """Load a model once and keep it on the GPU; a different model replaces it
-    (two large models don't fit in VRAM together)."""
+    (two large models don't fit in VRAM together). device_pref "cpu" skips the GPU."""
     global _model_key, _model
     from faster_whisper import WhisperModel
     import ctranslate2
-    device, compute = ("cuda", "float16") if ctranslate2.get_cuda_device_count() > 0 else ("cpu", "int8")
+    gpu = device_pref != "cpu" and ctranslate2.get_cuda_device_count() > 0
+    device, compute = ("cuda", "float16") if gpu else ("cpu", "int8")
     with _model_lock:
         if _model_key != (key, device):
             _model = None
@@ -301,6 +310,22 @@ def _get_model(key):
                                   local_files_only=True)
             _model_key = (key, device)
         return _model, device
+
+
+def _unload_if_idle():
+    """Drop the model when no transcription job is queued or running, giving its VRAM back
+    to other GPU apps (LM Studio, games). The next job loads it again (a few seconds)."""
+    global _model_key, _model
+    with _queue_lock, _model_lock:
+        if _model is None or active_job():
+            return
+        try:
+            _model.model.unload_model()     # frees the CTranslate2 weights right away, not at GC
+        except Exception:
+            pass
+        _model, _model_key = None, None
+    import gc
+    gc.collect()
 
 
 # ---------------------------------------------------------------- tracks
@@ -553,7 +578,7 @@ def load_audio(path):
 
 
 def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False):
-    model, device = _get_model(settings["model"])
+    model, device = _get_model(settings["model"], settings["device"])
     audio = load_audio(audio_path)
     hot = _hotwords(cd) if settings["hotwords"] else None
     t0 = time.time()
@@ -705,7 +730,7 @@ def start(cd, paths=None, overrides=None):
 
         try:
             job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
-            _get_model(settings["model"])
+            _get_model(settings["model"], settings["device"])
             job["phase"] = None
             # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
             threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]
@@ -718,6 +743,8 @@ def start(cd, paths=None, overrides=None):
             job.update(state="error", error=f"{type(e).__name__}: {e}")
         finally:
             job.update(track=None, phase=None, finished=time.time())
+            if get_settings()["free_gpu"]:
+                _unload_if_idle()
 
     threading.Thread(target=run, daemon=True).start()
     return job

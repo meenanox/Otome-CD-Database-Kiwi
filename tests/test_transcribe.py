@@ -65,6 +65,32 @@ def test_settings():
         assert False
     except ValueError:
         pass
+    assert transcribe.save_settings({"device": "cpu", "free_gpu": 0})["device"] == "cpu"
+    assert transcribe.get_settings()["free_gpu"] is False
+    try:
+        transcribe.save_settings({"device": "tpu"})
+        assert False
+    except ValueError:
+        pass
+    transcribe.save_settings({"device": "auto", "free_gpu": True})
+
+
+def test_unload_if_idle():
+    class Fake:
+        unloaded = False
+        class model:
+            @staticmethod
+            def unload_model():
+                Fake.unloaded = True
+    transcribe._jobs.clear()
+    transcribe._jobs["r"] = {"id": "r", "state": "running", "cd_id": 9}
+    transcribe._model, transcribe._model_key = Fake, ("large-v2", "cuda")
+    transcribe._unload_if_idle()                # another job still needs it
+    assert transcribe._model is Fake and not Fake.unloaded
+    transcribe._jobs["r"]["state"] = "done"
+    transcribe._unload_if_idle()
+    assert transcribe._model is None and transcribe._model_key is None and Fake.unloaded
+    transcribe._jobs.clear()
 
 
 def test_model_not_installed():
@@ -94,7 +120,7 @@ def test_overview_and_jobs():
 
 
 if __name__ == "__main__":
-    test_scan(); test_subtitles_and_paths(); test_settings(); test_model_not_installed(); test_overview_and_jobs()
+    test_scan(); test_subtitles_and_paths(); test_settings(); test_unload_if_idle(); test_model_not_installed(); test_overview_and_jobs()
     print("ok")
 
 

@@ -1019,7 +1019,7 @@ function renderTxBar() {
   const cur = models.find(m => m.key === st.model);
   bar.innerHTML = `<label class="field"><span>Model</span><select data-wopt="model" ${busy ? "disabled" : ""}>${models.map(m =>
       `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
-    <p class="tx-note">${esc(cur ? cur.note : "")}<br>Runs on ${ws.device === "cuda" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt files are ${st.next_to_audio ? "saved next to each audio file" : "kept in the app's data\\transcripts folder"}</b></p>
+    <p class="tx-note">${esc(cur ? cur.note : "")}<br>Runs on ${ws.device === "cuda" && st.device !== "cpu" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt files are ${st.next_to_audio ? "saved next to each audio file" : "kept in the app's data\\transcripts folder"}</b></p>
     <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
     <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
     ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
@@ -1033,6 +1033,11 @@ function optionsHTML(st) {
   return `<div class="a-scrim" data-opts></div>
   <aside class="a-opts ${anim ? "slide" : ""}" role="dialog" aria-label="Transcription options">
     <div class="a-opts-h"><b>Transcription options</b><button class="icon-btn" data-opts aria-label="Close options">✕</button></div>
+    <label class="a-opt"><span class="a-num"><b>Run on</b><select data-wopt="device">
+        <option value="auto" ${st.device !== "cpu" ? "selected" : ""}>GPU when available</option>
+        <option value="cpu" ${st.device === "cpu" ? "selected" : ""}>CPU only</option></select></span>
+      <span><small>CPU only leaves the graphics card to other apps (LM Studio, games) while you transcribe, but is several times slower.</small></span></label>
+    ${chk("free_gpu", "Free the GPU when done", "Unloads the Whisper model once nothing is left to transcribe, so other apps get the video memory back. The next job takes a few seconds longer to start.")}
     ${chk("next_to_audio", "Save .srt next to the audio (recommended)", "Writes <i>track.srt</i> beside <i>track.mp3</i> in the CD's own folder. Off keeps them in the app's data\\transcripts folder instead.")}
     ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
     ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}

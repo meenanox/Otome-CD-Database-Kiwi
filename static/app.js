@@ -1015,6 +1015,9 @@ function renderColl() {
   const { settings: s, job, metadata: md, bulk, meta_job: mj } = collData;
   const running = job && job.state === "running";
   const metaRun = mj && mj.state === "running";
+  // this round's folders left for review or not found (and still in the library), for Search for metadata
+  const missed = [...new Set(((mj && mj.items) || []).filter(it => (it.how === "review" || it.how === "none")
+    && state.cds.some(c => c.id === it.id)).map(it => it.id))];
   const pill = $("#collectionPill");
   pill.hidden = !running;
   if (running) pill.textContent = `Scanning… ${job.added} added`;
@@ -1077,12 +1080,14 @@ function renderColl() {
           <button class="btn primary" data-coll="meta" data-n="10">10 folders</button>
           <button class="btn ghost" data-coll="meta-no">Not now</button></div></div>` : ""}
       <p class="hint">${md.folder_imports ? `${md.with_code} of ${md.folder_imports} imported folders have a DLsite code (RJ / BJ / VJ) that is matched to their store page first.${md.without_code ? ` The other ${md.without_code} (and any code DLsite doesn't list) are searched by title, 10 folders at a time, and only filled in automatically when the match is above 85%.` : ""} A match replaces the folder-name title with the official one; track lists and anything else already filled in are kept.` : "Imported folders with a DLsite code in their name can be matched to their store page."}</p>
-      <p class="hint">Matched so far: ${bulk.dlsite} by DLsite code · ${bulk.title} by title · ${bulk.review} need a look (use <i>Search for metadata</i> on them) · ${bulk.none} not found · ${bulk.pending} not tried yet</p>
+      <p class="hint">Matched so far: ${bulk.dlsite} by DLsite code · ${bulk.title} by title${bulk.manual ? ` · ${bulk.manual} by hand` : ""} · ${bulk.review} need a look (use <i>Search for metadata</i> on them) · ${bulk.none} not found · ${bulk.pending} not tried yet</p>
+      ${bulk.unmatched != null ? `<p class="hint"><b>${bulk.unmatched} of ${bulk.folders}</b> imported folders are still unmatched (the same folders the library's <i>Data unmatched</i> filter shows, alongside hand-typed CDs and import-file rows).</p>` : ""}
       ${mj ? `${metaRun ? `<div class="progress"><div style="width:${mj.total ? Math.round(100 * mj.done / mj.total) : 100}%"></div></div>` : ""}
         <p class="hint">${metaRun ? `${esc(mj.phase)}` : mj.state === "done" ? "Round finished" : mj.state === "cancelled" ? "Stopped" : "Failed"}:
           ${mj.done} of ${mj.total} folders · ${mj.dlsite} by code · ${mj.title} by title · ${mj.review} to review · ${mj.none} not found</p>
         ${metaRun && mj.current ? `<p class="hint">Now: ${esc(mj.current)}</p>` : ""}
         ${(mj.items || []).length ? `<div class="meta-items">${mj.items.map(it => `<div class="hint"><b>${esc(HOW[it.how] || it.how)}${it.pct ? ` (${it.pct}%)` : ""}</b> · ${esc(it.title || "(deleted)")}${it.was && it.was !== it.title ? `<br><span style="opacity:.7">was: ${esc(it.was)}</span>` : ""}</div>`).join("")}</div>` : ""}
+        ${!metaRun && missed.length ? `<div class="crawl-h"><button class="btn" data-coll="meta-find">Find entries for the ${missed.length} not matched</button></div>` : ""}
         ${!metaRun && mj.state === "done" && !metaAsk && (bulk.pending || mj.remaining) ? `<p class="hint">Check the list above (open each CD in the library to fix any you disagree with), then:</p>
           <div class="crawl-h"><button class="btn primary" data-coll="meta" data-n="${mj.limit}">Next ${Math.min(mj.limit, bulk.pending || mj.remaining)} folders</button>
           <button class="btn ghost" data-coll="meta-ask">Choose how many</button></div>` : ""}
@@ -1117,6 +1122,11 @@ $("#collOv").addEventListener("click", async e => {
     if (b.dataset.coll === "meta-ask") { metaAsk = true; renderColl(); }
     if (b.dataset.coll === "meta-no") { metaAsk = false; renderColl(); }
     if (b.dataset.coll === "meta") { metaAsk = false; await api("/api/collection/metadata", { method: "POST", body: { retry: !collData.bulk.pending, limit: +b.dataset.n || 10 } }); pollColl(); }
+    if (b.dataset.coll === "meta-find") {    // straight to the results: the panel stays open underneath
+      const ids = ((collData.meta_job || {}).items || []).filter(it => it.how === "review" || it.how === "none").map(it => it.id);
+      openMeta([...new Set(ids)].filter(id => state.cds.some(c => c.id === id)));
+      startMeta();
+    }
     if (b.dataset.coll === "meta-cancel") { await api("/api/collection/metadata/cancel", { method: "POST", body: {} }); setTimeout(pollColl, 500); }
   } catch (err) { toast(err.message, true); }
 });
@@ -1761,7 +1771,9 @@ function openMeta(ids) {
 function closeMeta() {
   clearTimeout(meta.timer);
   if (meta.job && meta.job.state === "running") api("/api/metadata/cancel", { method: "POST", body: { job_id: meta.job.id } }).catch(() => {});
-  $("#metaOv").hidden = true; document.body.style.overflow = "";
+  $("#metaOv").hidden = true;
+  if ($("#collOv").hidden) document.body.style.overflow = "";
+  else pollColl();      // opened from the Main Collection panel: refresh its counts after any matches applied
 }
 async function startMeta() {
   busy($("#metaOut"), `Starting the search…`);

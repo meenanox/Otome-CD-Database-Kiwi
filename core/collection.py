@@ -409,7 +409,8 @@ def start_scan():
 
 def fetch_metadata_status():
     """How many folder imports carry a DLsite code, i.e. can be matched to their store page."""
-    con = db.db()
-    with_code = con.execute("SELECT COUNT(*) FROM cds WHERE source = 'folder' AND catalog_no IS NOT NULL").fetchone()[0]
-    total = con.execute("SELECT COUNT(*) FROM cds WHERE source = 'folder'").fetchone()[0]
+    rows = db.db().execute("SELECT catalog_no FROM cds WHERE source = 'folder'").fetchall()
+    # a DLsite code, not just any catalogue no. (title matches fill in other shops' numbers too)
+    with_code = sum(1 for (cat,) in rows if CODE_RE.fullmatch(db.norm_catalog(cat)))
+    total = len(rows)
     return {"folder_imports": total, "with_code": with_code, "without_code": total - with_code}

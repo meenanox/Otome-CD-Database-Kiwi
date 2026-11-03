@@ -8,6 +8,7 @@ starting again resumes with the next folders. Filling only touches empty fields,
 title and notes are kept; matches below the bar stay as "needs review" for the Search for metadata button.
 """
 import difflib
+import json
 import re
 import threading
 import time
@@ -44,16 +45,33 @@ def active_job():
     return j if j and j["state"] == "running" else None
 
 
+def linked(links_json):
+    """A folder import counts as matched once a match has added a "… entry" link (as the library's filter does)."""
+    try:
+        links = json.loads(links_json or "[]")
+    except ValueError:
+        return False
+    return any((l.get("label") or "").endswith(" entry") for l in links)
+
+
 def status():
-    """Counts for the Collection panel: how the folder imports stand."""
+    """Counts for the Collection panel: how the folder imports stand. A folder left for review or not found
+    that was matched later by hand (Search for metadata) counts as "manual", so "unmatched" agrees with the
+    library's Data unmatched filter."""
     done = collection.get_settings().get("meta_done") or {}
-    rows = db.db().execute("SELECT id, catalog_no FROM cds WHERE source = 'folder'").fetchall()
+    rows = db.db().execute("SELECT id, links FROM cds WHERE source = 'folder'").fetchall()
     by = {}
-    for cid, _ in rows:
+    unmatched = 0
+    for cid, links in rows:
         k = (done.get(str(cid)) or {}).get("how") or "pending"
+        is_linked = linked(links)
+        if k in ("review", "none", "pending") and is_linked:
+            k = "manual"
+        unmatched += not is_linked
         by[k] = by.get(k, 0) + 1
     return {"folders": len(rows), "dlsite": by.get("dlsite", 0), "title": by.get("title", 0),
-            "review": by.get("review", 0), "none": by.get("none", 0), "pending": by.get("pending", 0)}
+            "manual": by.get("manual", 0), "review": by.get("review", 0), "none": by.get("none", 0),
+            "pending": by.get("pending", 0), "unmatched": unmatched}
 
 
 # ---------------------------------------------------------------- matching

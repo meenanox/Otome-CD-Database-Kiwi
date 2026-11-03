@@ -29,7 +29,7 @@ def main():
                     choices=["all", "names"] + CATALOG_ORDER)
     ap.add_argument("--details", action="store_true", help="also read every CD page (slow)")
     ap.add_argument("--fresh", action="store_true", help="read the whole site again from the start (CDs already saved are kept)")
-    ap.add_argument("--offline", action="store_true", help="rejet: only load JSONS/rejet_unshared_catalog.json, no web")
+    ap.add_argument("--offline", action="store_true", help="rejet: only load the offline copies in JSONS/ (rejet_works_catalog.json, rejet_unshared_catalog.json), no web")
     args = ap.parse_args()
     status = 0
     if args.source in ("all", "names"):

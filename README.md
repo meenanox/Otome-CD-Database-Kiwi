@@ -405,7 +405,7 @@ or "start over" build never loses what was already saved.
 | Catalog | What's read | Kept |
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
-| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus the friend's scrape in `JSONS/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). `tools\build_catalog.py rejet --offline` loads only the scrape (no covers, no web) |
+| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus two offline copies: `JSONS/rejet_works_catalog.json` (a series tracker's copy of rejet.jp/works — covers, blurbs, prices, official sites; refresh it with `tools\rejet_works_import.py catalog_data.js`) and the friend's search scrape in `JSONS/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). A series the works copy has complete isn't read from the web again. `tools\build_catalog.py rejet --offline` loads only the two copies (no web) |
 
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
 importer is kept in `importers/pokedora.py` to switch back on later.

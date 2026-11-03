@@ -36,6 +36,9 @@ WAYBACK = "https://web.archive.org"
 # A friend's scrape of rejet.jp's search (title, date, type, series — no covers or blurbs)
 SCRAPE_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "JSONS", "rejet_unshared_catalog.json")
+# A Rejet series tracker's copy of rejet.jp/works (covers, blurbs, prices, official sites),
+# converted from its catalog_data.js by tools/rejet_works_import.py
+WORKS_FILE = os.path.join(os.path.dirname(SCRAPE_FILE), "rejet_works_catalog.json")
 KEEP_TYPES = re.compile(r"^\s*(CD|配信)", re.I)
 ADULT_RE = re.compile(r"R-?18|18禁|成人向け|18歳以上")
 CV_RE = re.compile(r"(?:CV|ＣＶ|cv)\s*[.:：．]?\s*([^\s、,／/）)」』【】]+(?:\s[^\s、,／/）)」』【】A-Za-z]+)?)")
@@ -126,14 +129,94 @@ def same_key(rec):
     return rec.get("series_id"), rec.get("release_date"), norm(rec.get("title"))
 
 
-def scrape_records(raw, series_list):
+def works_series_id(name, info):
+    from tools.rejet_validate import norm
+    return str(info["catId"]) if info.get("catId") else "name:" + norm(name)
+
+
+def works_records(raw):
+    """The tracker's copy of rejet.jp/works → catalog records (CD / 配信 only), the same
+    shape and ids as records read from the site itself."""
+    from tools import rejet_validate as rv
+    out = []
+    for sname, info in (raw.get("series") or {}).items():
+        sid = works_series_id(sname, info)
+        for it in info.get("items") or []:
+            typ = clean(it.get("type") or "")
+            title = clean(it.get("title") or "")
+            if not title or not KEEP_TYPES.match(typ):
+                continue
+            blurb = (it.get("summary") or "").strip() or None
+            cast = rv.parse_cv(title) or rv.parse_cv((blurb or "")[:400])
+            rec = {"source": "rejet", "source_id": work_id(sid, title), "title": title, "title_jp": title,
+                   "label": "Rejet", "series": sname, "series_id": sid, "tags": ["Otome"],
+                   "voice_actors": [{"name": n, "name_jp": n, "character": None} for n in cast],
+                   "tracks": [], "bonuses": [], "links": [], "synopsis": blurb, "format": typ,
+                   "release_date": it.get("iso") or rv.jp_date(it.get("release")),
+                   "price": clean(it.get("price") or "") or None,
+                   "cd_type": rv.cd_type_of(title, rv.kind_of(title)),
+                   "source_url": info.get("url") or f"{SITE}/works/", "series_order": kanji_order(title)}
+            if (it.get("site") or "").startswith("http"):
+                rec["links"].append({"label": "Official Site", "url": it["site"], "note": None})
+            if it.get("image"):
+                src = it["image"].replace("http://", "https://", 1)
+                rec["cover_url"] = src
+                rec["cover_alt_urls"] = [f"{WAYBACK}/web/2026im_/{src}"]
+            if ADULT_RE.search(title + " " + (blurb or "")):
+                rec["tags"].append("Adult")
+            out.append({k: v for k, v in rec.items() if v not in (None, "")})
+    return out
+
+
+def seed_from_works(cat, path=None, log=None):
+    """Add the tracker's copy of rejet.jp/works to the catalog. It is the official list, so its
+    details replace what the search scrape gave a CD (a cover already found is kept), and its
+    series join the series list. A series it has complete is not read from the web again.
+    → number of CDs added."""
+    from tools.rejet_validate import norm
+    path = path or WORKS_FILE
+    if not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8-sig") as f:
+        raw = json.load(f)
+    prog = cat.progress
+    series_list = prog.setdefault("series_list", {})
+    done = prog.setdefault("series_done", {})
+    # the same CD may already be here from the scrape, filed under a name: id
+    have = {(r.get("release_date"), norm(r.get("title"))): rid for rid, r in cat.records.items()}
+    added = 0
+    for rec in works_records(raw):
+        rid = have.get((rec.get("release_date"), norm(rec["title"])), rec["source_id"])
+        if not cat.get(rid):
+            added += 1
+        cat.put(rid, rec)
+    for sname, info in (raw.get("series") or {}).items():
+        sid = works_series_id(sname, info)
+        cat.series[sid] = {"id": sid, "name": sname, "url": info.get("url")}
+        if sid.isdigit():
+            series_list.setdefault(sid, sname)
+            items = info.get("items") or []
+            if items and info.get("expected") == len(items) and not done.get(sid):
+                done[sid] = sum(1 for it in items if KEEP_TYPES.match(it.get("type") or ""))
+    prog["series_alias"] = dict(raw.get("alias") or {})
+    prog["works_scraped"] = raw.get("scraped")
+    cat.save()
+    if log:
+        log("works", 1, 1, f"{added} CDs added from {os.path.basename(path)} (rejet.jp/works, {raw.get('scraped')})")
+    return added
+
+
+def scrape_records(raw, series_list, aliases=None):
     """The friend's search scrape → catalog records. series_list ({cat id: name}) gives each
-    official series its rejet.jp id, so the records line up with the ones read from the site."""
+    official series its rejet.jp id, so the records line up with the ones read from the site.
+    aliases ({scrape's name: official name}) covers series the two spell differently."""
     from tools import rejet_validate as rv
     ids = {rv.norm(name): sid for sid, name in (series_list or {}).items()}
+    official = {rv.norm(a): o for a, o in (aliases or {}).items()}
     out = []
     for m in rv.merge_listings(raw):        # one record per CD, in its official series
         e, sname = m["entry"], m["series"]
+        sname = official.get(rv.norm(sname), sname)
         sid = ids.get(rv.norm(sname)) or "name:" + rv.norm(sname)
         title = clean(e.get("title") or "")
         kind = rv.kind_of(title)
@@ -160,7 +243,7 @@ def seed_from_scrape(cat, path=None, log=None):
         raw = json.load(f)
     have = {same_key(r): rid for rid, r in cat.records.items()}
     added = 0
-    for rec in scrape_records(raw, cat.progress.get("series_list")):
+    for rec in scrape_records(raw, cat.progress.get("series_list"), cat.progress.get("series_alias")):
         rid = have.get(same_key(rec), rec["source_id"])
         old = cat.get(rid)
         if old:
@@ -278,11 +361,14 @@ class RejetSource(Source):
         return out
 
     def build_catalog(self, cat, details=False, log=print, should_stop=lambda: False, offline=False):
-        """offline=True only adds the friend's scrape (JSONS/rejet_unshared_catalog.json)."""
+        """offline=True only adds the offline copies (JSONS/rejet_works_catalog.json, then
+        JSONS/rejet_unshared_catalog.json for what it lacks)."""
         prog = cat.progress
+        seed_from_works(cat, log=log)
         seed_from_scrape(cat, log=log)
         if offline:
-            log("done", 1, 1, f"{len(cat.records)} CD works (offline: from the scrape only, no covers)")
+            covers = sum(1 for r in cat.records.values() if r.get("cover_url"))
+            log("done", 1, 1, f"{len(cat.records)} CD works, {covers} with covers (offline copies only)")
             return
         live = self.live_up()
         log("start", 0, 0, "rejet.jp works is online" if live else "rejet.jp works is down — reading the Wayback Machine copy")

@@ -150,10 +150,10 @@ def _roman(s):
 
 
 def volume(text, leading=True):
-    """Volume number in a folder name or title: Vol.2, 2nd Night, #02, No.3, Ch.1, 第二巻, Vol.Ⅲ. None if there's none.
+    """Volume number in a folder name or title: Vol.2, vol,2, 2nd Night, #02, No.3, Ch.1, 第二巻, 第5日目, Vol.Ⅲ. None if there's none.
     leading=False ignores a bare number in front ("01 Criminale!" is a list number, not volume 1)."""
     t = unicodedata.normalize("NFKC", text or "")
-    m = re.search(r"(?i)(?<![a-z])(?:vol(?:ume)?|no|night|story|episode|ep|act|file|case|chapter|ch|#)\s*\.?\s*(\d{1,3})(?!\d)", t)
+    m = re.search(r"(?i)(?<![a-z])(?:vol(?:ume)?|no|night|story|episode|ep|act|file|case|chapter|ch|#)\s*[.,]?\s*(\d{1,3})(?!\d)", t)
     if m:
         return int(m.group(1))
     m = re.search(r"(?i)vol(?:ume)?\s*\.?\s*([ivx]{1,5})(?![a-z])", t)
@@ -163,7 +163,7 @@ def volume(text, leading=True):
         n = int(m.group(1))
         if m.group(2).lower() == ("th" if 10 <= n % 100 <= 20 else ORDINAL_SUFFIX.get(n % 10, "th")):
             return n
-    m = re.search(r"第\s*(\d{1,3}|[一二三四五六七八九十]{1,3})\s*[巻話夜弾章幕号集]", t)
+    m = re.search(r"第\s*(\d{1,3}|[一二三四五六七八九十]{1,3})\s*(?:[巻話夜弾章幕号集]|日目)", t)
     if m:
         return _kanji_number(m.group(1))
     m = re.match(r"\s*(\d{1,2})(?:[\s._\-)]|$)", t) if leading else None

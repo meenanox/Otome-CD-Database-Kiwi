@@ -280,8 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.orphan_archives()
         if path == "/api/maintenance/split-works":
             return maintenance.split_works()
-        if path == "/api/maintenance/fill-series":
-            return series_fill.fill_missing()
+        if path == "/api/maintenance/fix-series":
+            return series_fill.fix_series_plan()
         if path == "/api/maintenance/export":
             return maintenance.export_library()
         if path == "/api/seiyuu/suggestions":
@@ -894,8 +894,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.orphan_archives(dry)
             if path == "/api/maintenance/split-works":
                 return maintenance.split_works(dry)
-            if path == "/api/maintenance/fill-series":
-                return series_fill.fill_missing(dry)
+            if path == "/api/maintenance/fix-series":
+                return series_fill.fix_series_apply(data.get("fill") or [], data.get("merge") or [], data.get("order") or [])
             if path == "/api/maintenance/import":
                 return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
             if path == "/api/seiyuu/merge":

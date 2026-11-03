@@ -9,8 +9,11 @@ Only CDs with no series are touched. Tried in order:
    (…\パンデモニウム\パンデモニウム volume1 …\). Folders naming one volume, generic folders and the
    Main Collection folders themselves are skipped.
 
-Runs when metadata is applied, when folder imports (Main Collection, Scan folder) add CDs, and from
-Maintenance → Fill in missing series for CDs already in the library.
+Runs when metadata is applied and when folder imports (Main Collection, Scan folder) add CDs.
+
+Maintenance → Fix series (fix_series_plan / fix_series_apply, below) goes further for CDs already in the
+library and shows everything for review first: DLsite's series for RJ / BJ codes, titles that start with a
+known series name, CDs that share a title stem, one series under several spellings, and volume order.
 """
 import os
 import re
@@ -159,17 +162,297 @@ def fill(cd_id, roots=None):
     return [f"Series: {s['series'][:50]} (from {s['how']})"]
 
 
-def fill_missing(dry_run=True):
-    """Every CD without a series that one can be found for. Applies them unless dry_run."""
-    rows = db.db().execute("SELECT id FROM cds WHERE (series IS NULL OR series = '') AND COALESCE(hidden, 0) = 0").fetchall()
-    roots = collection_roots()
+# ---------------------------------------------------------------- Maintenance → Fix series
+#
+# A preview in three parts, each item ticked off by the user before anything is written:
+#   fill   CDs with no series: the matches above, then DLsite's own series for an RJ / BJ code, then a series
+#          name (library or catalog) the title starts with, then CDs in the library that share a title stem
+#   merge  one series under several spellings: 『やさしい楽園』 / やさしい楽園, 渇愛軍人 / 渇愛軍人 特典トラック付
+#   order  volume numbers read from titles (Vol.2, Act.01, 第5日目) for CDs in a series with no order yet
+
+# series names that say what kind of work it is, not which series (a circle's catch-all, a shop heading)
+GENERIC_SERIES = {"シチュエーションボイス", "シチュエーションcd", "ドラマcd", "situationcd", "dramacd", "situationvoice",
+                  "asmr", "ボイス", "音声作品", "バイノーラル", "ダミーヘッド", "特典", "特典cd", "tokuten", "cd", "drama",
+                  "ボイスドラマ", "音声ドラマ", "voicedrama"}
+UMBRELLA = 25       # a series this big is a franchise of sub-lines (DIABOLIK LOVERS): its "Vol.1"s don't order it
+SERIES_SUFFIX = re.compile(r"\s*[(（【\[]?\s*(?:特典(?:トラック|CD|音声)?付き?|(?:初回)?限定版|通常版|完全版|豪華版|初回(?:限定)?盤)"
+                           r"\s*[)）】\]]?\s*$")
+# where a title's series name ends: a volume marker or the start of its subtitle
+STEM_END = re.compile(r"(?i)\s*(?:(?<![a-z])(?:vol(?:ume)?|act|case|file|episode|ep|night|ch(?:apter)?)\s*[.,]?\s*\d"
+                      r"|#\s*\d|第\s*[\d一二三四五六七八九十]|[〜～~―–—「『(（]|\s-\s|\s\d{1,2}(?:\s|$)).*$")
+
+
+def series_key(name):
+    """A series name compared loosely: no punctuation, no shop suffix (特典トラック付, 限定版)."""
+    from scanning import scanner
+    return scanner.skey(SERIES_SUFFIX.sub("", unicodedata.normalize("NFKC", name or "")))
+
+
+def _min_len(k):
+    from scanning import scanner
+    return 3 if scanner.JAPANESE.search(k) else 5
+
+
+def _usable(k):
+    return k and len(k) >= _min_len(k) and k not in GENERIC_SERIES
+
+
+def _volume(cd):
+    from scanning import scanner
+    for t in (cd.get("title_jp"), cd.get("title")):
+        n = scanner.volume(t, leading=False)
+        if n is not None:
+            return n
+    return None
+
+
+def _title(cd):
+    return cd.get("title_jp") or cd.get("title") or ""
+
+
+def from_dlsite(cds):
+    """{cd id: suggestion} from DLsite's series ("title") for CDs with an RJ / BJ code. Asks DLsite in batches of 50."""
+    from importers import SOURCES, dlsite
+    pids = {}
+    for cd in cds:
+        text = " ".join(str(cd.get(f) or "") for f in ("source_id", "catalog_no", "local_path", "audio_dir", "title"))
+        text += " " + " ".join(l.get("url") or "" for l in cd.get("links") or [])
+        pid = dlsite.product_id(text)
+        if pid:
+            pids[cd["id"]] = pid
+    info = {}
+    for key, prefix in (("dlsite-girls", "RJ"), ("dlsite-garumani", "BJ")):
+        ids = sorted({p for p in pids.values() if p.startswith(prefix)})
+        if ids and key in SOURCES:
+            info.update(SOURCES[key].product_info(ids))
+    out = {}
+    for cid, pid in pids.items():
+        i = info.get(pid)
+        name = isinstance(i, dict) and i.get("title_id") and (i.get("title_name") or "").strip()
+        if name and _usable(series_key(name)):
+            out[cid] = {"series": name, "series_order": i.get("title_volumn"), "how": f"DLsite series ({pid})"}
+    return out, len(set(pids.values()))
+
+
+def _series_pool(lib_rows):
+    """Two {series key: (name, series_jp)} a title may start with: the library's series, and catalog series with 2+ CDs."""
+    pool, counts = {}, {}
+    for _src, cat in _catalogs():
+        for r in cat.records.values():
+            if r.get("series"):
+                for k in {series_key(r["series"]), series_key(r.get("series_jp"))} - {""}:
+                    counts[k] = counts.get(k, 0) + 1
+                    pool.setdefault(k, (r["series"], r.get("series_jp")))
+    lib = {}
+    for s, sjp in lib_rows:
+        for k in {series_key(s), series_key(sjp)} - {""}:
+            lib.setdefault(k, (s, sjp))
+    return ({k: v for k, v in lib.items() if _usable(k)},
+            {k: v for k, v in pool.items() if counts[k] >= 2 and _usable(k) and k not in lib})
+
+
+def _script(ch):
+    if ch.isdigit():
+        return "digit"
+    if "぀" <= ch <= "ゟ":
+        return "hira"
+    if "゠" <= ch <= "ヿ":
+        return "kata"
+    if "㐀" <= ch <= "鿿":
+        return "kanji"
+    return "latin" if ch.isalpha() else "other"
+
+
+def starts_with_series(text, k):
+    """Does the title start with series key k and end it at a word break? (not "禁忌のドキュメンタ|リー")"""
+    from scanning import scanner
+    t = unicodedata.normalize("NFKC", text or "").lower()
+    if not scanner.skey(t).startswith(k) or len(scanner.skey(t)) <= len(k) + 1:
+        return False
+    n, last = 0, None
+    for i, ch in enumerate(t):
+        if scanner.skey(ch):
+            n += 1
+            last = ch
+            if n == len(k):
+                nxt = t[i + 1:i + 2]
+                return not nxt or not scanner.skey(nxt) or _script(nxt) != _script(last)
+    return False
+
+
+def _title_parts(cd):
+    """The title, the title without 【shop tags】, and what's inside its 「」『』 (ドラマCD「Monthly 冬ノ熊肉」)."""
     out = []
-    for (cid,) in rows:
-        cd = db.get_cd(cid)
-        s = suggest(cd, roots)
-        if not s:
+    for t in (cd.get("title"), cd.get("title_jp")):
+        if t:
+            t = unicodedata.normalize("NFKC", t)
+            out += [t, re.sub(r"【[^】]*】|\[[^\]]*\]", "", t).strip()]
+            out += re.findall(r"[「『]([^」』]+)[」』]", t)
+    return list(dict.fromkeys(x for x in out if x))
+
+
+def from_prefix(cd, pools):
+    """The longest series name the CD's title starts with, the library's own series before a catalog's
+    (Beat#Mix vol.1 浦紬 晃哉 → Beat#Mix)."""
+    parts = _title_parts(cd)
+    for pool, how in zip(pools, ("title starts with a series in your library", "title starts with a catalog series")):
+        best = max((k for k in pool if any(starts_with_series(t, k) for t in parts)), key=len, default=None)
+        if best:
+            s, sjp = pool[best]
+            return {"series": s, "series_jp": sjp, "how": how}
+    return None
+
+
+def title_stem(title):
+    """A title cut where its series name probably ends: "Enemy Coupling Vol. 01" → "Enemy Coupling"."""
+    t = unicodedata.normalize("NFKC", title or "")
+    t = re.sub(r"【[^】]*】|\[[^\]]*\]", " ", t)
+    t = re.sub(r"[(（][^)）]*(?:CV|出演)[^)）]*[)）]", " ", t, flags=re.I).strip()
+    return STEM_END.sub("", t).strip(" 　-_:：、,.・")
+
+
+def from_shared_stems(cds):
+    """{cd id: suggestion} for CDs without a series whose titles share a stem with another such CD."""
+    from scanning import scanner
+    groups = {}
+    for cd in cds:
+        stem = title_stem(_title(cd))
+        k = scanner.skey(stem)
+        if _usable(k) and len(k) < len(scanner.skey(_title(cd))):
+            groups.setdefault(k, []).append((cd, stem))
+    out = {}
+    for members in groups.values():
+        if len({work_key(_title(cd)) for cd, _ in members}) < 2:     # one work twice (editions), not a series
             continue
-        out.append({"id": cid, "title": cd.get("title_jp") or cd.get("title"), "series": s["series"], "how": s["how"]})
-        if not dry_run:
-            fill(cid, roots)
-    return {"dry_run": dry_run, "count": len(out), "checked": len(rows), "items": out}
+        name = min((stem for _, stem in members), key=len)
+        for cd, _ in members:
+            out[cd["id"]] = {"series": name, "how": f"shares its title with {len(members) - 1} other CD{'s' if len(members) > 2 else ''}"}
+    return out
+
+
+def _plain(name):
+    """No shop suffix and no brackets or tildes around it: やさしい楽園, not 『やさしい楽園』 or 渇愛軍人 特典トラック付."""
+    t = unicodedata.normalize("NFKC", name or "").strip()
+    return not SERIES_SUFFIX.search(t) and not re.match(r"^[「『【\[(]|.*[」』】\])~〜～]$", t)
+
+
+def split_series(lib_counts):
+    """Series names that are one series spelled differently. lib_counts: {(series, series_jp): CDs}."""
+    groups = {}
+    for (s, sjp), n in lib_counts.items():
+        groups.setdefault(series_key(s), {}).setdefault(s, 0)
+        groups[series_key(s)][s] += n
+    out = []
+    for names in groups.values():
+        if len(names) < 2:
+            continue
+        into = max(names, key=lambda s: (_plain(s), names[s], -len(s)))
+        out.append({"into": into, "names": [{"name": s, "cds": n} for s, n in sorted(names.items(), key=lambda x: -x[1])],
+                    "cds": sum(names.values())})
+    return sorted(out, key=lambda g: g["into"].lower())
+
+
+def missing_order(cds):
+    """CDs in a series of 2+ with no series_order whose title gives a volume number."""
+    sizes = {}
+    for cd in cds:
+        if cd.get("series"):
+            sizes[cd["series"]] = sizes.get(cd["series"], 0) + 1
+    out = []
+    for cd in cds:
+        if cd.get("series") and 1 < sizes[cd["series"]] < UMBRELLA and cd.get("series_order") is None:
+            n = _volume(cd)
+            if n is not None:
+                out.append({"id": cd["id"], "title": _title(cd), "series": cd["series"], "order": n})
+    return sorted(out, key=lambda i: (i["series"].lower(), i["order"]))
+
+
+def fix_series_plan():
+    """What Fix series would change. Nothing is written."""
+    con = db.db()
+    ids = [r[0] for r in con.execute("SELECT id FROM cds WHERE COALESCE(hidden, 0) = 0")]
+    cds = [db.get_cd(i) for i in ids]
+    lib_counts = {}
+    for cd in cds:
+        if (cd.get("series") or "").strip():
+            key = (cd["series"], cd.get("series_jp"))
+            lib_counts[key] = lib_counts.get(key, 0) + 1
+    missing = [cd for cd in cds if not (cd.get("series") or "").strip()]
+    roots = collection_roots()
+    notes, found = [], {}
+    for cd in missing:
+        s = suggest(cd, roots)
+        if s:
+            found[cd["id"]] = s
+    try:
+        dl, asked = from_dlsite([cd for cd in missing if cd["id"] not in found])
+        found.update(dl)
+        if asked:
+            notes.append(f"Asked DLsite about {asked} RJ / BJ code{'s' if asked != 1 else ''}: {len(dl)} belong to a series.")
+    except Exception as e:      # offline: the rest still works
+        notes.append(f"Couldn't ask DLsite ({e}). The other matches below don't need it.")
+    pools = _series_pool(list(lib_counts))
+    for cd in missing:
+        if cd["id"] not in found:
+            s = from_prefix(cd, pools)
+            if s:
+                found[cd["id"]] = s
+    found.update(from_shared_stems([cd for cd in missing if cd["id"] not in found]))
+
+    merge = split_series(lib_counts)
+    merged_into = {n["name"]: g["into"] for g in merge for n in g["names"]}
+    sizes = {}
+    for (s, _sjp), n in lib_counts.items():
+        sizes[s] = sizes.get(s, 0) + n
+    by_id = {cd["id"]: cd for cd in missing}
+    fill_items = []
+    for cid, s in found.items():
+        cd = by_id[cid]
+        name = s["series"]
+        if s.get("series_jp") and db.JAPANESE.search(cd.get("title") or "") and not db.JAPANESE.search(name):
+            name = s["series_jp"]
+        name = _library_spelling(name)
+        name = merged_into.get(name, name)
+        order = s.get("series_order") if isinstance(s.get("series_order"), (int, float)) else _volume(cd)
+        if sizes.get(name, 0) >= UMBRELLA:
+            order = None
+        fill_items.append({"id": cid, "title": _title(cd), "owned": bool(cd.get("owned")), "series": name,
+                           "series_jp": s.get("series_jp") if s.get("series_jp") != name else None,
+                           "series_order": order, "how": s["how"]})
+    fill_items.sort(key=lambda i: (i["series"].lower(), i["series_order"] if i["series_order"] is not None else 1e9))
+    return {"checked": len(missing), "fill": fill_items, "merge": merge,
+            "order": missing_order(cds), "notes": notes}
+
+
+def fix_series_apply(fill_items=(), merge=(), order=()):
+    """Write the ticked parts of a plan. Never overwrites a series or order the CD already has."""
+    filled = merged = ordered = 0
+    for it in fill_items:
+        cd = db.get_cd(int(it["id"]))
+        name = (it.get("series") or "").strip()
+        if not cd or (cd.get("series") or "").strip() or not name:
+            continue
+        data = {"series": name}
+        if it.get("series_jp") and not cd.get("series_jp"):
+            data["series_jp"] = it["series_jp"]
+        if isinstance(it.get("series_order"), (int, float)) and cd.get("series_order") is None:
+            data["series_order"] = it["series_order"]
+        db.update_cd(cd["id"], data)
+        filled += 1
+    con = db.db()
+    for g in merge:
+        into = (g.get("into") or "").strip()
+        others = [n["name"] if isinstance(n, dict) else n for n in g.get("names") or []]
+        for name in others:
+            if not into or name == into:
+                continue
+            for (cid,) in con.execute("SELECT id FROM cds WHERE series = ?", (name,)).fetchall():
+                db.update_cd(cid, {"series": into})
+                merged += 1
+    for it in order:
+        cd = db.get_cd(int(it["id"]))
+        if cd and cd.get("series_order") is None and isinstance(it.get("order"), (int, float)):
+            db.update_cd(cd["id"], {"series_order": it["order"]})
+            ordered += 1
+    reset()
+    return {"filled": filled, "merged": merged, "ordered": ordered}

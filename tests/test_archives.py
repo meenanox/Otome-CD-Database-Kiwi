@@ -37,8 +37,6 @@ assert set(tracks) == {"01 憑かれた男.mp3", "02 Birthday.wav"}, tracks
 assert tracks["01 憑かれた男.mp3"]["transcript"] and not tracks["02 Birthday.wav"]["transcript"]
 assert transcribe.resolve(z, os.path.join("憑かれた男", "01 憑かれた男.mp3"))
 assert not transcribe.resolve(z, os.path.join("..", "cd.zip"))
-from audio import player
-assert sorted(t["name"] for t in player.scan_folder(z)) == ["01 憑かれた男.mp3", "02 Birthday.wav"]
 assert archives.folder(z) == d
 
 # zip-slip is refused

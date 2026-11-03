@@ -343,42 +343,6 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
   </section>
 </div>
 
-<!-- player: stays at the bottom while you browse -->
-<div class="player" id="player" hidden>
-  <div class="pl-panel" id="plPanel" hidden>
-    <video id="plMedia" playsinline preload="metadata"></video>
-    <div class="pl-mini" id="plMini" hidden>
-      <div class="pl-mini-v"></div>
-      <p class="hint">Firefox: click the picture-in-picture button on this video (or right-click it → <b>Watch in Picture-in-Picture</b>) to keep it on top.</p>
-    </div>
-    <div class="pl-tools">
-      <select data-pl="lang" aria-label="Subtitle language"></select>
-      <label><input type="checkbox" data-pl="second"> Show the second language</label>
-      <label><input type="checkbox" data-pl="speakers"> Show speakers</label>
-      <span class="pl-off">Timing <button class="link-btn" data-pl="off-" aria-label="Subtitles earlier">−</button><b id="plOffset">0.0 s</b><button class="link-btn" data-pl="off+" aria-label="Subtitles later">+</button></span>
-    </div>
-    <ol class="pl-transcript" id="plTranscript"></ol>
-  </div>
-  <div class="pl-bar">
-    <button class="pl-cover" data-pl="cd" aria-label="Open this CD"></button>
-    <div class="pl-meta"><b class="pl-title"></b><span class="pl-track"></span></div>
-    <div class="pl-ctl">
-      <button data-pl="prev" aria-label="Previous track">⏮</button>
-      <button data-pl="back" aria-label="Back 10 seconds">↺</button>
-      <button data-pl="toggle" class="big" aria-label="Play">▶</button>
-      <button data-pl="fwd" aria-label="Forward 10 seconds">↻</button>
-      <button data-pl="next" aria-label="Next track">⏭</button>
-    </div>
-    <div class="pl-seek"><input type="range" id="plSeek" min="0" max="1" step="0.1" value="0" aria-label="Position"><span id="plTime">0:00</span></div>
-    <div class="pl-line" id="plLine" aria-live="off"></div>
-    <div class="pl-btns">
-      <button data-pl="panel" title="Subtitles and options" aria-label="Subtitles and options">💬</button>
-      <button data-pl="pip" title="Pop out a mini player that stays on top" aria-label="Pop out mini player">⧉</button>
-      <button data-pl="close" title="Stop and close" aria-label="Close player">×</button>
-    </div>
-  </div>
-</div>
-
 <div class="act-scrim" id="activityScrim" hidden></div>
 <aside class="act-panel" id="activityPanel" aria-label="Activity" hidden>
   <div class="act-head">

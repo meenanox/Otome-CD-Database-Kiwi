@@ -149,47 +149,26 @@ BRIDE of PRINCE\Vol.02\Disc 1\ Disc 2\   disc folders belong to their release
   lossless rips (WAV/FLAC) or **WEB RIP** for MP3/AAC. A missing cover comes from the
   folder. Nothing is ever marked not-owned, even when a folder disappears.
 
-## Playing from your folders
+## The Player tab
 
-Every CD added with **Scan folder** can play right in the app. Its page gets a
-**Play from your folder** list:
-- every audio and video file in the folder, in order, with disc folders shown as
-  headings
-- the catalog's track titles, when the file count matches the tracklist
-- a **CC** badge for subtitles
-- a bar showing how far you got on each track
-
-- **Where you paused** is saved for every track (every few seconds, on pause, and
-  when you close the page). **▶ Resume** on the CD page picks up the last track at
-  that spot; a finished track moves you on to the next one.
-- **The player bar** stays at the bottom while you browse. It has previous/next,
-  ±10 s, a seek bar and the current subtitle line. Click the cover to go back to the
-  CD. Media keys and the Windows media overlay work too.
-- **💬 Subtitles:**
-  - the whole transcript scrolls along with the audio; click a line to jump there
-  - **Timing − / +** shifts the subtitles by 0.5 s, saved per CD
-  - speaker labels (`[SPEAKER_00]:`, `ネス：`, `<v Name>`) are hidden unless you tick
-    **Show speakers**
-  - when a track has two languages (`.ja.srt` + `.en.srt`), both lines show; pick
-    which comes first
-- **Subtitle files** are matched by name, with an optional language part:
-  `01.srt`, `01.ja.srt`, `01.English.srt`, `01.wav.vtt`, or the same name without a
-  `00.` list number. SRT and WebVTT are read, in UTF-8, UTF-16 or Shift-JIS.
-- **⧉ Pop out**: a mini player that stays on top of other windows.
-  - **Chrome / Edge / Opera:** a small themed window with the cover, the current
-    line, the controls and a progress bar.
-  - **Safari:** a picture-in-picture video of the cover, the current line and the
-    progress bar. Its play/pause button controls the track.
-  - **Firefox:** the same video appears in the 💬 panel. Firefox only lets *you*
-    start picture-in-picture, so click its PiP button on the video (or right-click →
-    *Watch in Picture-in-Picture*).
-  - Video files (PVs) pop out as the video itself, with subtitles.
-- **Formats:** MP3, M4A/AAC/M4B, WAV, FLAC, OGG/Opus and MP4 play in current
-  browsers (older Safari versions can't play OGG). With **FFmpeg** installed (see
-  below), APE, WMA, WavPack, TTA and DSF play too: the first play makes a FLAC copy
-  (MP3 for lossy sources) in `data\cache\converted`, and later plays use that copy.
-  Without FFmpeg they're marked *can't play in this browser*. Videos in MKV/AVI/WMV
-  aren't converted. Archives need unpacking first.
+Any CD with a linked audio folder (from **Scan folder**, or linked on the
+Transcription tab) plays in the **Player** tab; ▶ on a Library card opens it there.
+- Pick the CD at the top left; its tracks are listed under the cover. Click one to
+  play it, with its transcript following along.
+- **Read along** shows the whole transcript and keeps the current line centred
+  (**Follow**); click a line to jump to it. **Listen** shows one large line at a time
+  with the next one underneath.
+- **日本語 / JP + EN / English** appears once a track has English subtitles.
+- **A− / A+** text size, **⛶ Full screen**, speed (0.75×–2×) and volume.
+- Keys: **Space** play/pause, **← / →** 5 s (with Shift 15 s), **[ / ]** previous/next
+  line, **N / P** next/previous track, **F** full screen.
+- A small player follows you to the other tabs while a track is loaded.
+- The app remembers the CD, track and spot you were on, and opens there next time.
+- **Transcripts** are the track's `.srt`, `.vtt`, `.lrc`, `.ass` or script `.txt`
+  (the same name, beside it or in a folder under it), read in UTF-8, UTF-16 or
+  Shift-JIS. Make missing ones on the **Transcription** tab.
+- **Formats:** whatever the browser plays: MP3, M4A/AAC/M4B, WAV, FLAC and OGG/Opus
+  in current browsers. Archives are unpacked the first time the CD is opened.
 
 ## Optional tools
 

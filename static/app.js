@@ -2705,6 +2705,6 @@ $("#sugOv").addEventListener("change", e => {
   if (e.target.dataset.sug === "unowned") { sug.unowned = e.target.checked; sugFind(); }
 });
 
-// shared with player.js
+// shared with tour.js
 window.otome = { $, $$, esc, api, store, toast, openDetail, NOTE_SVG, get current() { return current; } };
 })();

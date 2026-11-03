@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
-            or request.startswith("GET /api/activity ") or "/files/" in request             or request.startswith("POST /api/playback")     # the player streams in pieces
+            or request.startswith("GET /api/activity ") or request.startswith("GET /media/")     # the player streams in pieces
         ok = status.startswith(("2", "3"))
         if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
@@ -320,35 +320,6 @@ class Handler(BaseHTTPRequestHandler):
             return {"options": suggest.options(cd)}
         if path == "/api/duplicates":
             return {"groups": dupes.scan(), "decided": len(dupes.decided())}
-        m = re.fullmatch(r"/api/cds/(\d+)/files(?:/(\d+)(?:/subs/(\d+))?)?", path)
-        if m:
-            cd_id = int(m.group(1))
-            if m.group(3) is not None:
-                subs = player.subtitles(cd_id, m.group(2), m.group(3))
-                if subs is None:
-                    raise ApiError("No such subtitle file", 404)
-                return subs
-            if m.group(2) is not None:
-                t = player.track_path(cd_id, m.group(2))
-                if not t:
-                    raise ApiError("No such track", 404)
-                if q.get("convert") and not t["video"]:     # a format this browser can't play: FFmpeg copy
-                    try:
-                        conv, ctype = tools.converted(t["path"], os.path.join(db.DATA_DIR, "cache", "converted"))
-                    except RuntimeError as e:
-                        raise ApiError(str(e), 502)
-                    self.send_range(conv, ctype)
-                    return False
-                self.send_range(t["path"], player.mime(t["path"]))
-                return False
-            cd, tracks = player.files(cd_id)
-            if not cd:
-                raise ApiError("This CD has no folder on this PC — add it with Scan folder.", 404)
-            if not os.path.exists(cd["local_path"]):
-                raise ApiError(f"The folder isn't there any more: {cd['local_path']}", 404)
-            return {"tracks": player.public(tracks), "positions": player.positions(cd_id), "folder": cd["local_path"]}
-        if path == "/api/playback/recent":
-            return {"recent": player.recent()}
         if path == "/api/tools":
             return {"tools": tools.status()}
         m = re.fullmatch(r"/api/scan/(\w+)/cover/(\d+)", path)
@@ -582,13 +553,6 @@ class Handler(BaseHTTPRequestHandler):
             except (RuntimeError, OSError) as e:
                 raise ApiError(str(e))
             return {"ok": True}
-        if path == "/api/playback":
-            try:
-                ok = player.save_position(int(data["cd_id"]), str(data["track"]), float(data.get("position") or 0),
-                                          float(data["duration"]) if data.get("duration") else None)
-            except (KeyError, TypeError, ValueError):
-                raise ApiError("cd_id, track and position are needed.")
-            return {"ok": ok}
         if path == "/api/scan":
             try:
                 return scanner.start_scan(data.get("path"))

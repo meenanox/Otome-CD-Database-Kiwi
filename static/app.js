@@ -2327,12 +2327,6 @@ const MACTIONS = {
     fmt: r => [r.count ? `${r.dry_run ? "Found" : "Deleted"} ${plural(r.count, "unpacked archive")} no CD uses (${r.mb} MB). The archive files themselves are not touched.` : "No unused unpacked archives.",
       ...r.folders.map(f => `${f.key} — ${f.mb} MB`)],
   },
-  series: {
-    run: d => d ? api("/api/maintenance/fill-series", { timeout: 120000 }) : api("/api/maintenance/fill-series", { method: "POST", body: { dry_run: false }, timeout: 120000 }),
-    has: r => r.dry_run && r.count > 0,
-    fmt: r => [r.count ? `${r.dry_run ? "Can fill" : "Filled"} the series of ${plural(r.count, "CD")} (of ${r.checked} without one): from another site's entry for the same CD, or the folder it's in.` : `No series found for the ${plural(r.checked, "CD")} without one.`,
-      ...r.items.map(i => `${i.title} → ${i.series}  (${i.how})`)],
-  },
   orphans: {
     run: d => d ? api("/api/maintenance/orphan-transcripts") : api("/api/maintenance/orphan-transcripts", { method: "POST", body: { dry_run: false } }),
     has: r => r.dry_run && r.count > 0,
@@ -2382,7 +2376,7 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fill in missing series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}
@@ -2391,6 +2385,7 @@ async function renderHealth() {
 
 async function mAction(act) {
   if (act === "refresh") return renderHealth();
+  if (act === "series") return fixSeries();
   if (act === "rebuild") {
     const r = await api("/api/maintenance/rebuild-indexes", { method: "POST", body: {} });
     toast(`Indexes rebuilt · removed ${plural(r.removed_voice_actors, "voice actor")}, ${plural(r.removed_tags, "tag")}`);
@@ -2407,6 +2402,46 @@ async function mApply() {
   const r = await MACTIONS[act].run(false);
   M.pending = null;
   toast(MACTIONS[act].fmt(r)[0]);
+  await renderHealth();
+  load().catch(() => {});
+}
+
+// --- Fix series: every suggestion gets a tick box; only ticked ones are written
+async function fixSeries() {
+  M.pending = null;
+  mOut(`<div class="m-box"><p class="hint" style="margin:0">Looking for series… (DLsite is asked about RJ / BJ codes)</p></div>`);
+  const r = M.fix = await api("/api/maintenance/fix-series", { timeout: 300000 });
+  const box = (sec, i) => `<input type="checkbox" data-fs="${sec}" value="${i}" checked>`;
+  const no = v => v == null ? "" : ` <span class="x1">#${v}</span>`;
+  const head = (sec, title, n, hint) => `<h3 style="margin-top:14px"><label><input type="checkbox" data-fs-all="${sec}" checked> ${title} · ${n}</label></h3><p class="hint">${hint}</p>`;
+  const fill = r.fill.map((it, i) => `<div class="m-group"><label>${box("fill", i)}</label><div>${esc(it.title)}${it.owned ? "" : ` <span class="x1">(not owned)</span>`}
+      <div>→ <b>${esc(it.series)}</b>${no(it.series_order)} <span class="x1">${esc(it.how)}</span></div></div></div>`);
+  const merge = r.merge.map((g, i) => `<div class="m-group"><label>${box("merge", i)}</label><div>
+      ${g.names.map((n, j) => `<label><input type="radio" name="fsm${i}" value="${j}" ${n.name === g.into ? "checked" : ""}> ${esc(n.name)} <span class="x1">×${n.cds}</span></label>`).join("")}</div></div>`);
+  const order = r.order.map((it, i) => `<div class="m-group"><label>${box("order", i)}</label><div>${esc(it.title)}
+      <div>→ <b>${esc(it.series)}</b>${no(it.order)}</div></div></div>`);
+  const any = fill.length + merge.length + order.length;
+  mOut(`<div class="m-box" id="fixSeries"><h3>Fix series</h3>
+    <p class="hint">Untick anything that's wrong, then Apply. A series or order a CD already has is never overwritten.</p>
+    ${r.notes.map(n => `<p class="hint">${esc(n)}</p>`).join("")}
+    ${fill.length ? head("fill", "Missing series", fill.length, `Found for ${fill.length} of the ${plural(r.checked, "CD")} without one.`) + fill.join("") : `<p class="hint">No series found for the ${plural(r.checked, "CD")} without one.</p>`}
+    ${merge.length ? head("merge", "One series, several spellings", merge.length, "Pick the spelling to keep; the others are renamed to it.") + merge.join("") : ""}
+    ${order.length ? head("order", "Volume order", order.length, "Read from the title (Vol.2, Act.01, 第5日目) for CDs in a series with no order yet.") + order.join("") : ""}
+    ${any ? `<p style="margin:12px 0 0"><button class="btn primary" data-m="fs-apply">Apply ticked</button></p>` : ""}</div>`);
+}
+async function fixSeriesApply() {
+  const r = M.fix; if (!r) return;
+  const ticked = sec => [...document.querySelectorAll(`#fixSeries input[data-fs="${sec}"]:checked`)].map(b => +b.value);
+  const merge = ticked("merge").map(i => {
+    const g = r.merge[i], pick = +(document.querySelector(`#fixSeries input[name="fsm${i}"]:checked`)?.value ?? 0);
+    return { into: g.names[pick].name, names: g.names.map(n => n.name) };
+  });
+  const body = { fill: ticked("fill").map(i => r.fill[i]), merge, order: ticked("order").map(i => r.order[i]) };
+  if (!body.fill.length && !merge.length && !body.order.length) return toast("Nothing is ticked.", true);
+  const d = await api("/api/maintenance/fix-series", { method: "POST", body, timeout: 120000 });
+  M.fix = null;
+  mOut("");
+  toast(`Series filled for ${plural(d.filled, "CD")}, ${plural(d.merged, "CD")} renamed, ${plural(d.ordered, "order number")} set`);
   await renderHealth();
   load().catch(() => {});
 }
@@ -2501,6 +2536,7 @@ $("#viewMaintenance").addEventListener("click", async e => {
   try {
     const m = b.dataset.m;
     if (m === "apply") await mApply();
+    else if (m === "fs-apply") await fixSeriesApply();
     else if (m === "cv-use") await cvUse(+b.dataset.i);
     else if (m === "cv-fill-prev") await cvFill(true);
     else if (m === "cv-fill") await cvFill(false);
@@ -2511,6 +2547,10 @@ $("#viewMaintenance").addEventListener("click", async e => {
     else await mAction(m);
   } catch (err) { toast(err.message, true); }
   finally { b.disabled = false; }
+});
+$("#viewMaintenance").addEventListener("change", e => {
+  const all = e.target.dataset?.fsAll;
+  if (all) document.querySelectorAll(`#fixSeries input[data-fs="${all}"]`).forEach(b => { b.checked = e.target.checked; });
 });
 $("#viewMaintenance").addEventListener("submit", async e => {
   if (e.target.id !== "pinForm") return;

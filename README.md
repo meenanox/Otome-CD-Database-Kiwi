@@ -581,6 +581,15 @@ CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
 
 - **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**.
+- **Fix series** (on Health & fixes) gathers three kinds of series fixes into one preview with a tick box per item:
+  - *Missing series*: the same CD on another site, its folder, DLsite's own series for an RJ / BJ code, a series in your
+    library (or with 2+ CDs in a catalog) that the title starts with, or other CDs without a series that share the title
+    (Enemy Coupling Vol. 01 + vol. 03).
+  - *One series, several spellings*: 『やさしい楽園』 / やさしい楽園, 渇愛軍人 / 渇愛軍人 特典トラック付. Pick the spelling to keep.
+  - *Volume order*: Vol.2, Act.01, 第5日目… read from titles for CDs in a series with no order yet (not for franchises of
+    25+ CDs such as DIABOLIK LOVERS, whose sub-lines each have their own Vol.1).
+
+  Only ticked items are written, and a series or order a CD already has is never overwritten. Code: `meta/series_fill.py`.
 - **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
 - **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
 - **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).

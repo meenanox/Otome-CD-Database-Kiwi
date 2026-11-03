@@ -25,7 +25,7 @@ from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 
-from core import genre_tags
+from core import db, genre_tags
 from .base import Source, SourceError
 from .rukoji import clean
 
@@ -367,9 +367,9 @@ class DLsiteSource(Source):
         infos = self.product_info(ids)
         # DLsite also matches descriptions and tags; when some hits name the query in
         # their title or series, keep just those (a voice actor search matches none, so keeps all)
-        q = re.sub(r"\s+", "", query).lower()
-        named = [i for i in ids if q in re.sub(r"\s+", "", (infos.get(i, {}).get("work_name") or "")
-                                               + (infos.get(i, {}).get("title_name") or "")).lower()]
+        q = db.norm(query)      # ～ = ~, dashes and spaces ignored
+        named = [i for i in ids if q and q in db.norm((infos.get(i, {}).get("work_name") or "")
+                                                     + (infos.get(i, {}).get("title_name") or ""))]
         if named:
             ids, infos = named, {i: infos[i] for i in named if i in infos}
         recs = self.fetch_many(ids[:self.search_limit], infos) if releases else []

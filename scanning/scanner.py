@@ -452,7 +452,8 @@ def online_sources(pool):
 
 def _online_search(src, query):
     """Releases one site finds for a typed search; a site that only lists series gives its best series."""
-    res = src.search(query, src.quick_search)
+    from importers.base import site_query
+    res = src.search(site_query(query), src.quick_search)
     recs = list(res.get("releases") or [])
     if not recs and res.get("series") and "series" in src.supports:
         k = skey(query)
@@ -888,6 +889,19 @@ def search_item(scan_id, item_id, query, online=True):
     the library and, unless online=False, every online source too."""
     scan = get_scan(scan_id)
     it = scan["items"][int(item_id)]
+    if re.match(r"^https?://", query.strip(), re.I):     # a pasted page link: that page's CDs, ranked as usual
+        from importers import source_for_url
+        try:
+            res = source_for_url(query.strip()).fetch_url(query.strip())
+        except Exception as e:
+            return {"item": it["id"], "candidates": [], "errors": [str(e)]}
+        ranked, _ = match(it["info"], [catalog_candidate(r) for r in res["releases"]], None, in_series=False)
+        for pts, why, c in ranked:
+            scan["records"][c["key"]] = c
+        found = [dict(_client(c), score=pts, why=why) for pts, why, c in ranked]
+        have = {c["key"] for c in it["candidates"]}
+        it["candidates"] += [c for c in found if c["key"] not in have]
+        return {"item": it["id"], "candidates": found, "errors": []}
     info = dict(it["info"], title=query, catalog_nos=CATNO.findall(unicodedata.normalize("NFKC", query).upper()),
                 tags=dict(it["info"]["tags"], album=None))
     cands, notes = scan["pool"].search_candidates(info, limit=30), []
@@ -971,7 +985,11 @@ def start_add(scan_id, picks, set_format=True):
                     action = "marked"
                     if not cd_id:
                         action, cd_id = library.save_record(c["record"], update_existing=False)
+                        if action == "skipped":     # already in the library under another source: just mark it
+                            action = "marked"
                     cd = db.get_cd(cd_id)
+                    if not cd:
+                        raise KeyError("That CD is no longer in the library — scan again.")
                     db.update_cd(cd_id, _owned_patch(cd, it, set_format))
                 from meta import series_fill
                 series_fill.fill(cd_id)

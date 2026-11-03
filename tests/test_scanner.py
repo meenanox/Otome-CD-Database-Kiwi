@@ -183,3 +183,27 @@ def test_pick_folder_keeps_japanese_folder_names(monkeypatch):
     monkeypatch.setattr(scanner.subprocess, "run", fake_run)
     assert scanner.pick_folder() == os.path.normpath("E:\AUDIO-CD\我が掌で眠れ")
     assert seen["cmd"][1:3] == ["-X", "utf8"]
+
+
+def test_find_accepts_a_page_link(lib, monkeypatch):
+    import importers
+
+    class Page:
+        def fetch_url(self, url):
+            return {"kind": "release", "series": None, "releases": [
+                {"title": "Dance with Devils -Charming Book- Vol.1 レム", "source": "shop", "source_id": "p1",
+                 "tracks": [], "voice_actors": []}]}
+    monkeypatch.setattr(importers, "source_for_url", lambda url: Page())
+    scan = _scan(os.path.join(TREE, "Dance with Devils"))
+    rem = _by_name(scan)["Vol.01 レム"]
+    r = scanner.search_item(scan["id"], rem["id"], "https://shop.example/p1")
+    assert [c["key"] for c in r["candidates"]] == ["shop:p1"] and r["errors"] == []
+    assert "shop:p1" in scan["records"]
+
+
+def test_catalog_search_ignores_symbol_only_queries():
+    cat = catalogs.Catalog("t")
+    cat.series["1"] = {"id": "1", "name": "Corpse†Heart"}
+    cat.put("a", {"title": "Corpse†Heart 1st Night", "series_id": "1"})
+    assert cat.search_records("☆") == [] and cat.search_series("☆") == []
+    assert len(cat.search_records("corpse ☆ night")) == 1

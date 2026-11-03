@@ -19,6 +19,7 @@ from urllib.parse import urljoin, urlparse, unquote, quote_plus
 
 from bs4 import BeautifulSoup
 
+from core import db
 from .base import Source, SourceError
 from .rukoji import clean
 
@@ -323,9 +324,9 @@ class TeamEntertainmentSource(Source):
         return "team-e.co.jp" in (urlparse(url).netloc or "")
 
     def search(self, query, releases=True):
-        q = re.sub(r"\s+", "", query).lower()
+        q = db.norm(query)      # ～ = ~, dashes and spaces ignored
         series = [s for s in self.all_series()
-                  if q in re.sub(r"\s+", "", s["name"]).lower() or q in s["id"].lower()]
+                  if q and (q in db.norm(s["name"]) or q in db.norm(s["id"]))]
         if not releases:
             return {"series": series[:30], "releases": []}
         items = [i for i in parse_list_items(self.page(f"/?s={quote_plus(query)}")) if i["kind"] != "Music"]

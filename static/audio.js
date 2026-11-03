@@ -134,7 +134,8 @@ function buildPlayer() {
     P.seeking = false;
     syncLine(true);
   });
-  q("#plRate").addEventListener("change", e => { audio.playbackRate = +e.target.value; savePlayer(); });
+  // defaultPlaybackRate too: loading the next track resets playbackRate to it
+  q("#plRate").addEventListener("change", e => { audio.playbackRate = audio.defaultPlaybackRate = +e.target.value; savePlayer(); });
   q("#plVol").addEventListener("input", e => { audio.volume = +e.target.value; savePlayer(); });
   q("#plSmaller").addEventListener("click", () => setSize(P.size - 4));
   q("#plBigger").addEventListener("click", () => setSize(P.size + 4));
@@ -160,7 +161,7 @@ function buildPlayer() {
 
   const saved = store.get("otome.player", {});
   P.size = saved.size || 30; P.follow = saved.follow !== false;
-  audio.playbackRate = saved.rate || 1; audio.volume = saved.vol ?? 1;
+  audio.playbackRate = audio.defaultPlaybackRate = saved.rate || 1; audio.volume = saved.vol ?? 1;
   q("#plRate").value = String(audio.playbackRate); q("#plVol").value = audio.volume;
   P.mode = saved.mode === "listen" ? "listen" : "read";
   P.lang = ["ja", "en", "both"].includes(saved.lang) ? saved.lang : "both";
@@ -350,7 +351,8 @@ function playTrack(path, { t = 0, autoplay = true } = {}) {
   if (P.path === path && audio.src) { if (autoplay) togglePlay(); return; }
   P.path = path; P.idx = -1;
   audio.src = `/media/${P.cdId}?path=${encodeURIComponent(path)}`;
-  if (t) audio.addEventListener("loadedmetadata", () => { audio.currentTime = t; }, { once: true });
+  // only if this is still the track: another click before it loaded must not jump the new one to t
+  if (t) audio.addEventListener("loadedmetadata", () => { if (P.path === path) audio.currentTime = t; }, { once: true });
   renderPlayerNow(); renderPlayerTracks();
   loadLines();
   if (autoplay) audio.play().catch(() => toast("Your browser can't play this file type.", true));
@@ -435,6 +437,9 @@ audio.addEventListener("pause", () => {
 });
 audio.addEventListener("loadedmetadata", () => { if (P.built) tick(); });
 audio.addEventListener("ended", () => stepTrack(1));
+// tick() (which saves every 5 s) only runs on the Player tab: closing the app while listening elsewhere keeps the spot too
+window.addEventListener("pagehide", () => { if (P.built && P.path) savePlayer(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && P.built && P.path) savePlayer(); });
 audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("Couldn't play that file.", true); });
 
 // ---- English subtitles (Transcription tab): translate each track's transcript with a local LLM server or a

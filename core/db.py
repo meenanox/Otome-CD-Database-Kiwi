@@ -189,7 +189,7 @@ def norm(s):
     if not s:
         return ""
     s = unicodedata.normalize("NFKC", s).lower()
-    return re.sub(r"[\s\-_・·.,:;!?~〜～\"'()\[\]【】「」『』/]+", "", s)
+    return re.sub(r"[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰\"'()\[\]【】「」『』/]+", "", s)
 
 
 JAPANESE = re.compile(r"[぀-ヿ㐀-鿿]")
@@ -286,24 +286,29 @@ def find_existing(record):
     """Find the library CD matching an imported record.
 
     Order: same source+id, then catalogue number, then Japanese/romaji title.
+    A title match with another catalogue number is another edition or volume, not this CD.
     """
-    con = db()
-    if record.get("source") and record.get("source_id"):
-        row = con.execute("SELECT id FROM cds WHERE source = ? AND source_id = ?",
-                          (record["source"], str(record["source_id"]))).fetchone()
-        if row:
-            return row[0]
-    cat = norm_catalog(record.get("catalog_no"))
-    if cat:
-        for row in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL"):
-            if norm_catalog(row[1]) == cat:
+    with _lock:
+        con = db()
+        if record.get("source") and record.get("source_id"):
+            row = con.execute("SELECT id FROM cds WHERE source = ? AND source_id = ?",
+                              (record["source"], str(record["source_id"]))).fetchone()
+            if row:
                 return row[0]
-    keys = {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k}
-    if keys:
-        for row in con.execute("SELECT id, title, title_jp FROM cds"):
-            if norm(row[1]) in keys or (row[2] and norm(row[2]) in keys):
-                return row[0]
-    return None
+        cat = norm_catalog(record.get("catalog_no"))
+        if cat:
+            for row in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL").fetchall():
+                if norm_catalog(row[1]) == cat:
+                    return row[0]
+        keys = {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k}
+        if keys:
+            for row in con.execute("SELECT id, title, title_jp, catalog_no FROM cds").fetchall():
+                theirs = norm_catalog(row[3])
+                if cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)):
+                    continue        # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
+                if norm(row[1]) in keys or (row[2] and norm(row[2]) in keys):
+                    return row[0]
+        return None
 
 
 # ---------------------------------------------------------------- writing

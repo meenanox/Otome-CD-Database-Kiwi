@@ -133,3 +133,32 @@ if __name__ == "__main__":
     test_merge_picks_count_as_your_edits()
     test_removed_cds_take_their_memories_with_them()
     print("ok")
+
+
+def test_same_title_other_catalogue_no_is_another_cd():
+    first = db.insert_cd({"title": "Edition Test ～通常盤～", "catalog_no": "KDSD-00881"})
+    rec = {"title": "Edition Test ～通常盤～", "catalog_no": "KDSD-00882", "source": "rukoji", "source_id": "ed2"}
+    assert db.find_existing(rec) is None            # another volume/edition, not an update of the first
+    assert db.find_existing(dict(rec, catalog_no="KDSD-00881~2")) == first     # the set's range is still one CD
+    assert db.find_existing(dict(rec, catalog_no=None)) == first
+
+
+def test_preview_keys_stay_unique():
+    recs = [{"title": f"No id {n}", "source": "rukoji", "source_id": None} for n in range(2)]
+    keys = [i["key"] for i in library.make_preview(None, recs)["items"]]
+    assert len(set(keys)) == 2
+
+
+def test_site_query_drops_wave_and_edge_dashes():
+    from importers.base import site_query
+    assert site_query("Dance with Devils -Charming Book-") == "Dance with Devils Charming Book"
+    assert site_query("BODY ESCAPE～紺碧のDIVA～") == "BODY ESCAPE 紺碧のDIVA"
+    assert site_query("ニル・アドミラリの天秤 〜帝都幻惑綺譚〜") == "ニル・アドミラリの天秤 帝都幻惑綺譚"
+    assert site_query("DIG-ROCK KDSD-00881") == "DIG-ROCK KDSD-00881"     # dashes inside a word stay
+    assert site_query("～") == "～"
+
+
+def test_wave_dash_spellings_match():
+    assert db.norm("A～B～") == db.norm("A~B~") == db.norm("A〜B〜") == db.norm("A∼B∼")
+    from core import catalogs
+    assert catalogs.squash("–Charming Book–") == catalogs.squash("-Charming Book-")

@@ -295,20 +295,22 @@ _model_key = None
 _model = None
 
 
-def _get_model(key, device_pref="auto"):
+def _get_model(key, device_pref="auto", workers=1):
     """Load a model once and keep it on the GPU; a different model replaces it
-    (two large models don't fit in VRAM together). device_pref "cpu" skips the GPU."""
+    (two large models don't fit in VRAM together). device_pref "cpu" skips the GPU.
+    workers: tracks it may decode at the same time; with 1 (faster-whisper's default),
+    calls from several threads wait for each other, so "Concurrent tracks" needs this."""
     global _model_key, _model
     from faster_whisper import WhisperModel
     import ctranslate2
     gpu = device_pref != "cpu" and ctranslate2.get_cuda_device_count() > 0
     device, compute = ("cuda", "float16") if gpu else ("cpu", "int8")
     with _model_lock:
-        if _model_key != (key, device):
-            _model = None
+        if _model_key != (key, device, workers):
+            _model, _model_key = None, None     # a failed load must not leave the old key pointing at nothing
             _model = WhisperModel(MODELS[key]["repo"], device=device, compute_type=compute,
-                                  local_files_only=True)
-            _model_key = (key, device)
+                                  num_workers=workers, local_files_only=True)
+            _model_key = (key, device, workers)
         return _model, device
 
 
@@ -390,10 +392,12 @@ def scan(audio_dir, settings=None):
         # a subtitle belongs to the track if it's in the track's folder or below it (Script\)
         here = os.path.dirname(path) + os.sep
         found = [p for p in subs.get(_base(os.path.basename(path)), []) if p.startswith(here)]
-        if os.path.isfile(beside):
+        # both exist after a re-transcribe with "Save next to the audio" switched off: the newer one wins
+        if os.path.isfile(beside) and not (os.path.isfile(stored)
+                                           and os.path.getmtime(stored) > os.path.getmtime(beside)):
             transcript = os.path.relpath(beside, audio_dir)
-        elif os.path.isfile(stored):      # resolve() also looks in our store
-            transcript = os.path.relpath(stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+        elif os.path.isfile(stored):
+            transcript = _stored_rel(stored, audio_dir)
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
         en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)
@@ -401,7 +405,7 @@ def scan(audio_dir, settings=None):
         if os.path.isfile(en_beside):
             translation = os.path.relpath(en_beside, audio_dir)
         elif os.path.isfile(en_stored):
-            translation = os.path.relpath(en_stored, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+            translation = _stored_rel(en_stored, audio_dir)
         # every language it has subtitles in: ours (JP, EN) plus any track.<lang>.srt beside it
         langs = {"JP"} if transcript else set()
         if translation:
@@ -443,13 +447,29 @@ def _dir_key(audio_dir):
     return hashlib.sha1(os.path.normcase(os.path.abspath(audio_dir)).encode("utf-8")).hexdigest()[:12]
 
 
+STORE_TAG = "[app data]"      # a transcript path that starts with this folder name is in our store, not the CD's
+
+
+def _stored_rel(path, audio_dir):
+    """How scan() names a file in our store: "01.srt" alone would mean the one beside the audio."""
+    return os.path.join(STORE_TAG, os.path.relpath(path, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir))))
+
+
 def resolve(audio_dir, rel):
     """A path inside audio_dir (or our transcript store for it) — never outside."""
     audio_dir = archives.effective(audio_dir)
-    base = os.path.abspath(audio_dir)
-    for root in (base, os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir))):
+    base, store = os.path.abspath(audio_dir), os.path.abspath(os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+    roots = (base, store)
+    head, _, rest = (rel or "").replace("/", os.sep).partition(os.sep)
+    if head == STORE_TAG:
+        roots, rel = (store,), rest
+    for root in roots:
         full = os.path.abspath(os.path.join(root, rel))
-        if os.path.commonpath([full, root]) == root and os.path.isfile(full):
+        try:
+            inside = os.path.commonpath([full, root]) == root
+        except ValueError:      # another drive (path=E:\…): outside, not a server error
+            inside = False
+        if inside and os.path.isfile(full):
             return full
     return None
 
@@ -473,10 +493,13 @@ _TIME = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
 
 
 def read_subtitles(path):
-    """Parse .srt / .vtt / .lrc into [{start, end, text}] (best effort)."""
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        text = f.read()
+    """Parse .srt / .vtt / .lrc / .ass into [{start, end, text}] (best effort)."""
+    from audio.player import decode
+    with open(path, "rb") as f:
+        text = decode(f.read())         # UTF-8, UTF-16 or Shift-JIS (older Japanese subs)
     ext = os.path.splitext(path)[1].lower()
+    if ext in (".ass", ".ssa"):
+        return _read_ass(text)
 
     def sec(m, off=0):
         h, mi, s, frac = m.group(1 + off), m.group(2 + off), m.group(3 + off), m.group(4 + off)
@@ -503,6 +526,34 @@ def read_subtitles(path):
         if body:
             out.append({"start": sec(m), "end": sec(m, 4), "text": body})
     return out
+
+
+def _read_ass(text):
+    """ASS / SSA "Dialogue:" lines; the header, styles and {\\override} tags aren't text."""
+    fields, out = None, []
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        key = key.strip().lower()
+        if key == "format" and fields is None and "text" in rest.lower():
+            fields = [f.strip().lower() for f in rest.split(",")]
+        elif key == "dialogue":
+            names = fields or ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
+            parts = rest.split(",", len(names) - 1)
+            if len(parts) < len(names):
+                continue
+            row = dict(zip(names, parts))
+            start, end = _ass_time(row.get("start")), _ass_time(row.get("end"))
+            body = re.sub(r"\{[^}]*\}", "", row.get("text", "")).replace("\\N", "\n").replace("\\n", "\n").strip()
+            if body and start is not None:
+                out.append({"start": start, "end": end, "text": body})
+    out.sort(key=lambda s: s["start"])
+    return out
+
+
+def _ass_time(t):
+    m = re.fullmatch(r"\s*(\d+):(\d{2}):(\d{2})[.,](\d{1,3})\s*", t or "")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4).ljust(3, "0")) / 1000 \
+        if m else None
 
 
 # ---------------------------------------------------------------- decoding
@@ -578,7 +629,7 @@ def load_audio(path):
 
 
 def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False):
-    model, device = _get_model(settings["model"], settings["device"])
+    model, device = _get_model(settings["model"], settings["device"], settings["concurrency"])
     audio = load_audio(audio_path)
     hot = _hotwords(cd) if settings["hotwords"] else None
     t0 = time.time()
@@ -673,7 +724,8 @@ def start(cd, paths=None, overrides=None):
     else:
         todo = [t["path"] for t in tracks if not t["transcript"] and not t["alt_mix"]]
     if not todo:
-        raise ValueError("Every track already has a transcript.")
+        raise ValueError("Those tracks aren't in the folder any more — reopen the CD." if paths
+                         else "Every track already has a transcript.")
     with _queue_lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD is already being transcribed.")
@@ -683,7 +735,7 @@ def start(cd, paths=None, overrides=None):
         _jobs[job["id"]] = job
 
     def run():
-        job["state"] = "running"
+        # stays "queued" until a track gets a slot: with another CD decoding, the tab says it's waiting
         pending = list(reversed(todo))          # workers pop from the end, so tracks start in order
         active = {}                             # track -> progress, for the ones decoding right now
         lock = threading.Lock()
@@ -704,6 +756,7 @@ def start(cd, paths=None, overrides=None):
                     if job["cancel"]:
                         return
                     with lock:
+                        job["state"] = "running"
                         active[rel] = 0
                         show()
 
@@ -730,7 +783,7 @@ def start(cd, paths=None, overrides=None):
 
         try:
             job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
-            _get_model(settings["model"], settings["device"])
+            _get_model(settings["model"], settings["device"], settings["concurrency"])
             job["phase"] = None
             # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
             threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]

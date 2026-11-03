@@ -82,7 +82,7 @@ def compare(record):
         if (cross or f in mine) and f != "tags" and ours not in (None, "", []):
             continue        # another source owns this field, or you set it yourself; only fill gaps
         if f == "tags":   # only report tags we don't have yet
-            if not set(map(str.lower, theirs)) - set(map(str.lower, ours or [])):
+            if not {(t or "").lower() for t in theirs} - {(t or "").lower() for t in ours or []}:
                 continue
         if _cmp_value(f, ours) != _cmp_value(f, theirs):
             diff.append({"field": f, "label": FIELD_LABELS.get(f, f),
@@ -101,10 +101,14 @@ def is_cross_source(cd, record):
 
 def make_preview(series, records, kind="series"):
     pid = uuid.uuid4().hex[:12]
-    items = []
-    for r in records:
+    items, seen = [], set()
+    for n, r in enumerate(records):
         c = compare(r)
-        items.append({"key": f"{r['source']}:{r['source_id']}", "record": r, **c})
+        key = f"{r['source']}:{r['source_id']}"
+        if key in seen:     # no source id, or listed twice: each row is still ticked on its own
+            key = f"{key}#{n}"
+        seen.add(key)
+        items.append({"key": key, "record": r, **c})
     with _lock:
         _previews[pid] = {"series": series, "items": items, "created": time.time()}
         for k in [k for k, v in _previews.items() if time.time() - v["created"] > 3600]:
@@ -229,7 +233,7 @@ def _download_one(url, stem, picked=False):
 def save_record(record, update_existing=True):
     """Insert a new CD or refresh an existing one. Returns (action, cd_id)."""
     existing_id = db.find_existing(record)
-    stem = f"{record.get('source', 'manual')}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
+    stem = f"{record.get('source') or 'manual'}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
     if existing_id is None:
         data = {k: record.get(k) for k in db.SOURCE_FIELDS if record.get(k) not in (None, "")}
         if record.get("title_en"):
@@ -278,7 +282,7 @@ def save_record(record, update_existing=True):
         data["links"] = links
     if record.get("tags"):
         merged = list(cd["tags"])
-        merged += [t for t in record["tags"] if t.lower() not in {x.lower() for x in merged}]
+        merged += [t for t in record["tags"] if t and t.lower() not in {x.lower() for x in merged}]
         data["tags"] = merged
     cover_missing = not cd.get("cover_path") or not os.path.exists(
         os.path.join(db.COVERS_DIR, cd["cover_path"]))

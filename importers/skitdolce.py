@@ -36,7 +36,7 @@ SET_RE = re.compile(r"全\d+巻|セット|まとめ買い")
 
 
 def norm(s):
-    return re.sub(r"[\s　・\-‐=＝!！?？]+", "", clean(s)).casefold()
+    return re.sub(r"[\s　・\-‐–—―=＝!！?？~〜～∼⁓〰]+", "", clean(s)).casefold()
 
 
 def catalog_no(code):
@@ -213,7 +213,7 @@ class SkitDolceSource(Source):
     def search(self, query, releases=True):
         q = norm(query)
         series = [self._series_info(sid, name) for sid, name in self.series_names().items()
-                  if q and (q in norm(name) or norm(name) in q)]
+                  if q and norm(name) and (q in norm(name) or norm(name) in q)]
         recs = []
         if releases:
             # no keyword_condition=ITEM.ZAIKO_TOTAL (在庫ありに絞り込み): sold-out CDs are wanted too

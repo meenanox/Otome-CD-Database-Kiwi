@@ -17,9 +17,23 @@ the keys below — so the rest of the app never cares where data came from.
 To add a new site: subclass Source, implement the methods it supports, and
 register an instance in importers/__init__.py.
 """
+import re
 import time
 
 import requests
+
+WAVES = "~〜～∼⁓〰"             # one character to a reader, spelled six ways across sites
+_EDGE_DASH = re.compile(r"(?:^|(?<=\s))[\-‐‑–—―－]+|[\-‐‑–—―－]+(?=\s|$)")
+
+
+def site_query(query):
+    """A typed search as a website should get it: 〜/～/~ and dashes around a word become spaces.
+    "-Charming Book-" would otherwise mean "without Charming" to WordPress and most shop searches,
+    and "A～B" misses a listing written "A~B". Dashes inside a word (DIG-ROCK, KDSD-00881) stay."""
+    q = re.sub(f"[{WAVES}]", " ", query or "")
+    q = " ".join(_EDGE_DASH.sub(" ", q).split())
+    return q or (query or "").strip()
+
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/130.0 Safari/537.36 OtomeCDCollection/1.0")

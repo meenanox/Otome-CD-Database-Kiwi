@@ -50,6 +50,7 @@ from audio import vocab
 from audio import transcribe
 from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
+from importers.base import site_query
 
 STATIC = os.path.join(db.ROOT, "static")
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
@@ -199,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
             full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], q.get("path") or "")
             if not full or os.path.splitext(full)[1].lower() not in transcribe.AUDIO_EXTS:
                 return self.send_error(HTTPStatus.NOT_FOUND)
-            return self.send_range(full, mimetypes.guess_type(full)[0] or "application/octet-stream")
+            return self.send_range(full, player.mime(full))     # fixed table: Windows' registry types vary
         if path.startswith("/static/"):
             rel = os.path.normpath(path[len("/static/"):])
             if rel.startswith(".."):
@@ -405,7 +406,8 @@ class Handler(BaseHTTPRequestHandler):
                 if key == "all" else [get_source(key)]
             series, releases, errors = [], [], []
             # Ask every source at once; a slow site can't hold up the others.
-            futures = {SEARCH_POOL.submit(src.search, query, key != "all" or src.quick_search): src
+            # -Sub Title- would read as "without Sub" to a site; ～ vs ~ would miss its listing
+            futures = {SEARCH_POOL.submit(src.search, site_query(query), key != "all" or src.quick_search): src
                        for src in srcs}
             done, pending = wait(futures, timeout=SEARCH_BUDGET if key == "all" else 90)
             for fut, src in futures.items():   # keep a stable source order
@@ -678,7 +680,9 @@ class Handler(BaseHTTPRequestHandler):
             if cover:
                 rec["cover_path"] = save_data_url(cover)
             elif rec.get("cover_url"):
-                rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8])
+                # typed in by you, so never treated as a repeated "no image" placeholder
+                rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8],
+                                                           picked=True)
             cd = db.get_cd(db.insert_cd(rec))
             activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
             return cd

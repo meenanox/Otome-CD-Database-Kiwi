@@ -101,10 +101,14 @@ done_by_hand = db.insert_cd({"title": "Enemy Coupling Vol. 01", "source": "folde
 still_open = db.insert_cd({"title": "Unknown Vol. 01", "source": "folder", "source_id": "u1"})
 collection.save_settings(meta_done={str(i): {"how": "none", "pct": 0, "at": "2026-11-03T00:00:00+00:00"}
                                     for i in (done_by_hand, still_open)})
+real_pool, real_title_match = bulkmeta.scanner.Pool, bulkmeta.title_match
 bulkmeta.scanner.Pool = lambda: None
 bulkmeta.title_match = lambda cd, pool, notes: ("none", 0, [])
-job = bulkmeta.start(retry=True, limit=10)
-while job["state"] == "running":
-    time.sleep(0.05)
+try:
+    job = bulkmeta.start(retry=True, limit=10)
+    while job["state"] == "running":
+        time.sleep(0.05)
+finally:    # scanner.Pool is shared: later test files scan for real
+    bulkmeta.scanner.Pool, bulkmeta.title_match = real_pool, real_title_match
 assert [it["id"] for it in job["items"]] == [still_open], job["items"]
 print("ok")

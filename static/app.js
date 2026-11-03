@@ -257,6 +257,10 @@ document.addEventListener("mousedown", e => { if (!$("#tagPop").hidden && !e.tar
 $("#tagPop").addEventListener("keydown", e => { if (e.key === "Escape") { closeTagPop(); $("#fTag").focus(); } });
 
 // ------------------------------------------------------------ filtering
+// ＤＩＡＢＯＬＩＫ = diabolik, and 〜 ～ ∼ ⁓ are all ~ (sites spell the wave dash differently); ‐ – — ― are -
+const searchText = s => s.normalize("NFKC").toLowerCase().replace(/[〜～∼⁓〰]/g, "~").replace(/[‐‑–—―]/g, "-");
+// "-Charming Book-" or "～Charming～": the marks around a word aren't part of it
+const searchWords = q => searchText(q).split(/\s+/).map(w => w.replace(/^[~-]+|[~-]+$/g, "")).filter(Boolean);
 function matches(cd) {
   const f = state.f;
   if (state.hideTokuten && isTokuten(cd)) return false;
@@ -273,8 +277,10 @@ function matches(cd) {
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
       ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
       ...(cd.credits || []).map(c => c.name),
-      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as])].join(" ").toLowerCase();
-    if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
+      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as]),
+      (cd.catalog_no || "").replace(/[\s-]/g, "")].join(" ");    // KDSD00881 finds KDSD-00881
+    const text = searchText(hay);
+    if (!searchWords(f.q).every(w => text.includes(w))) return false;
   }
   return true;
 }

@@ -247,7 +247,7 @@ class Catalog:
     def search_records(self, query, limit=60):
         if self._index is None:
             self._build_index()
-        words = [squash(w) for w in query.split() if w.strip()]
+        words = [w for w in (squash(w) for w in query.split()) if w]     # "☆" alone squashes to nothing
         if not words:
             return []
         out = [rid for rid, hay in self._index if all(w in hay for w in words)]
@@ -256,6 +256,8 @@ class Catalog:
 
     def search_series(self, query, limit=40):
         q = squash(query)
+        if not q:       # an empty key is "in" every name
+            return []
         hits = [s for s in self.series.values()
                 if q in squash(s.get("name")) or q in squash(s.get("description"))]
         return hits[:limit]
@@ -269,7 +271,7 @@ class Catalog:
 
 def squash(s):
     s = unicodedata.normalize("NFKC", s or "").lower()
-    return re.sub(r"[\s・·☆★♪!！?？~〜～\-–—_.,、。:：;；'\"()（）\[\]【】「」『』/]+", "", s)
+    return re.sub(r"[\s・·☆★♪!！?？~〜～∼⁓〰\-‐‑–—―_.,、。:：;；'\"()（）\[\]【】「」『』/]+", "", s)
 
 
 def public(record):

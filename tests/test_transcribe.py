@@ -136,3 +136,56 @@ def test_subtitle_languages():
     t = next(t for t in transcribe.scan(AUDIO) if t["name"] == "04 Lang.mp3")
     assert t["langs"] == ["JP", "ZH"]
     assert transcribe.overview([{"id": 9, "audio_dir": AUDIO}])[9]["translated"] == 1
+
+
+def test_shift_jis_and_ass_subtitles():
+    p = os.path.join(d, "sjis.srt")
+    with open(p, "wb") as f:
+        f.write("1\n00:00:01,000 --> 00:00:02,000\nおはよう\n".encode("cp932"))
+    assert transcribe.read_subtitles(p)[0]["text"] == "おはよう"
+    a = os.path.join(d, "fan.ass")
+    with open(a, "w", encoding="utf-8") as f:
+        f.write("[Script Info]\nTitle: x\n\n[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                r"Dialogue: 0,0:00:03.50,0:00:05.00,Default,,0,0,0,,{\i1}二行目{\i0}" "\n"
+                r"Dialogue: 0,0:00:01.00,0:00:02.00,Default,ネス,0,0,0,,一行目, です\N改行" "\n")
+    assert transcribe.read_subtitles(a) == [
+        {"start": 1.0, "end": 2.0, "text": "一行目, です\n改行"},
+        {"start": 3.5, "end": 5.0, "text": "二行目"}]
+
+
+def test_newer_stored_transcript_wins(tmp_path):
+    import time
+    folder = tmp_path / "cd"
+    folder.mkdir()
+    (folder / "01.mp3").write_bytes(b"x")
+    (folder / "01.srt").write_text("old", encoding="utf-8")
+    stored = transcribe._transcript_paths(str(folder / "01.mp3"), str(folder))[1]
+    os.makedirs(os.path.dirname(stored), exist_ok=True)
+    with open(stored, "w", encoding="utf-8") as f:
+        f.write("new")
+    later = time.time() + 5
+    os.utime(stored, (later, later))
+    t = transcribe.scan(str(folder))[0]
+    assert transcribe.resolve(str(folder), t["transcript"]) == os.path.abspath(stored)
+
+
+def test_failed_model_load_forgets_the_old_one(monkeypatch):
+    import types, faster_whisper, ctranslate2
+
+    class Boom:
+        def __init__(self, *a, **kw):
+            raise RuntimeError("out of memory")
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Boom)
+    monkeypatch.setattr(ctranslate2, "get_cuda_device_count", lambda: 0)
+    transcribe._model, transcribe._model_key = types.SimpleNamespace(), ("large-v2", "cpu", 1)
+    try:
+        transcribe._get_model("large-v3", "cpu")
+    except RuntimeError:
+        pass
+    assert transcribe._model_key is None
+    try:
+        transcribe._get_model("large-v2", "cpu")     # retried, not handed back as None
+    except RuntimeError:
+        pass
+    assert transcribe._model is None and transcribe._model_key is None

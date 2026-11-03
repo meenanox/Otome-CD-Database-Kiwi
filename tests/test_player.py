@@ -106,3 +106,9 @@ def test_files_and_positions(lib):
     assert not player.save_position(99999, "x.wav", 1)
     db.delete_cd(cd_id)
     assert player.positions(cd_id) == {}                       # deleting the CD drops its positions
+
+
+def test_resolve_refuses_another_drive_without_crashing(tmp_path):
+    from audio import transcribe
+    other = "Z:/x.mp3" if os.name == "nt" else "/x.mp3"
+    assert transcribe.resolve(str(tmp_path), other) is None

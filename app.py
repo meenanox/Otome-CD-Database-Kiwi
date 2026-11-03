@@ -279,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.orphan_transcripts()
         if path == "/api/maintenance/orphan-archives":
             return maintenance.orphan_archives()
+        if path == "/api/maintenance/invalid-paths":
+            return maintenance.invalid_paths()
         if path == "/api/maintenance/split-works":
             return maintenance.split_works()
         if path == "/api/maintenance/fix-series":
@@ -865,6 +867,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.orphan_transcripts(dry)
             if path == "/api/maintenance/orphan-archives":
                 return maintenance.orphan_archives(dry)
+            if path == "/api/maintenance/invalid-paths":
+                return maintenance.invalid_paths(dry)
             if path == "/api/maintenance/split-works":
                 return maintenance.split_works(dry)
             if path == "/api/maintenance/fix-series":

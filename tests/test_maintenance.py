@@ -127,6 +127,36 @@ def test_orphan_archives():
     assert os.path.isdir(archives.effective(z))
 
 
+def test_invalid_paths_skip_offline_drives():
+    import zipfile
+    here = os.path.join(d, "here")
+    os.makedirs(here)
+    z = os.path.join(d, "packed.zip")                       # an archive is a valid audio path, not a folder
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("01.mp3", b"x")
+    ok = cd("Ok", [], audio_dir=z)
+    gone = cd("Gone", [], audio_dir=os.path.join(d, "moved-away"), local_path=os.path.join(d, "moved-away"))
+    fallback = cd("Fallback", [], audio_dir=os.path.join(d, "old-sub"), local_path=here)
+    away = os.path.join("Q:" + os.sep, "Drama CDs", "X") if os.name == "nt" else "/media/usb/X"
+    off = cd("Unplugged", [], audio_dir=away)
+    real_online, real_root = mt._online, mt._root
+    mt._root = lambda p: "OFF" if p == away else real_root(p)
+    mt._online = lambda r: r != "OFF" and real_online(r)
+    try:
+        rep = mt.integrity()
+        assert {(g["id"], g["field"]) for g in rep["missing_paths"]["sample"]} == {
+            (gone, "audio_dir"), (gone, "local_path"), (fallback, "audio_dir")}
+        assert rep["offline_drives"] == [{"root": "OFF", "cds": 1}]
+        pv = mt.invalid_paths(True)
+        assert pv["count"] == 3 and db.get_cd(gone)["audio_dir"]           # preview writes nothing
+        mt.invalid_paths(False)
+    finally:
+        mt._online, mt._root = real_online, real_root
+    assert not db.get_cd(gone)["audio_dir"] and not db.get_cd(gone)["local_path"]
+    assert db.get_cd(fallback)["audio_dir"] == here
+    assert db.get_cd(off)["audio_dir"] == away and db.get_cd(ok)["audio_dir"] == z
+
+
 def test_backup_roundtrip():
     snap = mt.export_library()
     n = len(snap["cds"])

@@ -211,14 +211,29 @@ function searchView() {
       <input name="q" type="search" placeholder="Search for game — Japanese or romaji title, or a VNDB link / id (v1234)" autocomplete="off" required>
       <button class="btn primary" type="submit" ${M.busy ? "disabled" : ""}>${M.busy ? "Searching…" : "Search VNDB"}</button></form>
     <p class="hint">The game, its cover, developer and official page come from VNDB. <a data-manual>Game not on VNDB? Enter it by hand.</a>
-      ${M.mode === "folder" ? `<a data-back>← Back</a>` : ""}</p>
+      ${M.mode === "folder" || M.prevGame ? `<a data-back>← Back</a>` : ""}</p>
     ${M.err ? `<div class="err">${esc(M.err)}</div>` : ""}
     ${M.results ? (M.results.length ? M.results.map((g, i) => `<button class="tk-result" data-pick="${i}">${gameCard(g)}</button>`).join("") : `<p class="hint">VNDB has no game matching that.</p>`) : ""}`;
   const q = $("[name=q]", body); q.value = M.q; q.focus();
 }
 
 /* "Add by folder": pick a folder, each sub-folder with audio (or the folder itself) is one tokuten of the chosen game. */
+function keepFolderEdits() {          // what was typed survives a VNDB search / game change, which redraw the dialog
+  const f = $("form[data-save-folders]", body);
+  if (!f || !M.scan) return;
+  const v = new FormData(f);
+  M.scan.items.forEach((it, i) => {
+    it.title = (v.get("title" + i) || "").trim() || it.title;
+    it.store = (v.get("store" + i) || "").trim();
+    it.edition = (v.get("edition" + i) || "").trim();
+    it.on = v.has("on" + i);
+  });
+  M.status = v.get("status") || M.status;
+  if (M.manual) for (const k of ["game_title", "game_title_jp", "brand", "game_released"]) if (v.has(k)) M.game = { ...M.game, [k]: v.get(k) };
+}
+
 function folderView() {
+  keepFolderEdits();
   if (M.choosing && !M.game && !M.manual) return searchView();
   const sc = M.scan, g = M.game || {};
   const field = (name, label, val, attrs = "") => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(val || "")}" ${attrs}></label>`;
@@ -233,13 +248,13 @@ function folderView() {
           <a data-manual>Not on VNDB? Enter it by hand.</a> <span class="muted">Looks like: ${esc(sc.game_guess)}</span></p>`}
       <p class="hint" style="margin:0">${sc.items.length} found, by sub-folder or file name. Tick the ones to add; the store and edition are filled in from the name when it has one.</p>
       <div class="tk-rel-list">${sc.items.map((it, i) => `<div class="tk-rel" style="display:grid;grid-template-columns:auto 1fr 150px 130px;gap:8px;align-items:center">
-        <input type="checkbox" name="on${i}" ${it.imported || it.dup ? "" : "checked"}>
+        <input type="checkbox" name="on${i}" ${(it.on ?? !(it.imported || it.dup)) ? "checked" : ""}>
         <input name="title${i}" value="${esc(it.title)}" title="${esc(it.path)}">
         <input name="store${i}" value="${esc(it.store)}" placeholder="Store">
-        <input name="edition${i}" value="" placeholder="Edition" list="tkEdSug">
+        <input name="edition${i}" value="${esc(it.edition || "")}" placeholder="Edition" list="tkEdSug">
         <span></span><span class="muted" style="grid-column:2/5">${it.tracks} track${it.tracks === 1 ? "" : "s"}${it.imported ? " · already added" : ""}${it.dup ? " · another copy of the same tokuten" : ""}${it.subs ? " · has subtitles" : ""} · ${esc(it.path.slice(sc.path.length + 1))}</span></div>`).join("")}</div>
       <datalist id="tkEdSug"><option value="予約特典"><option value="初回限定版"><option value="通常版"></datalist>
-      <label class="field"><span>Status</span><select name="status"><option value="have">Have</option><option value="want">Want</option></select></label>
+      <label class="field"><span>Status</span><select name="status"><option value="have" ${M.status === "want" ? "" : "selected"}>Have</option><option value="want" ${M.status === "want" ? "selected" : ""}>Want</option></select></label>
       <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
         <button class="btn primary" type="submit" ${M.busy || (!M.game && !M.manual) ? "disabled" : ""}>Add tokuten</button></div></form>` : ""}`;
 }
@@ -256,15 +271,20 @@ async function pickFolder() {
 
 function formView() {
   if (M.mode === "folder") { M.choosing = false; return folderView(); }
+  const open = $("form[data-save]", body);
+  if (open) {                         // keep what was typed through a VNDB search / game change
+    M.draft = Object.fromEntries(new FormData(open));
+    if (M.manual) M.game = { ...M.game, ...Object.fromEntries(["game_title", "game_title_jp", "brand", "game_released"].filter(k => k in M.draft).map(k => [k, M.draft[k]])) };
+  }
   if (!M.game && !M.manual) return searchView();
-  const e = M.entry || {}, g = M.game || {};
+  const e = { ...(M.entry || {}), ...(M.draft || {}) }, g = M.game || {};
   const relName = r => r.title_jp || r.title;
   const releases = M.releases.map((r, i) => `<div class="tk-rel"><div><b>${esc(relName(r))}</b>
       <span class="muted">${esc([fmtDate(r.released), r.platforms.join("/").toUpperCase(), r.publisher, r.catalog].filter(Boolean).join(" · "))}</span>
       <button type="button" class="link-btn" data-edition="${i}">Use as edition</button></div>
       ${r.hints.length ? `<div class="chips">${r.hints.map((h, j) => `<button type="button" class="chip tag" data-hint="${i}:${j}" title="Use as the tokuten title">${esc(h)}</button>`).join("")}</div>` : ""}</div>`).join("");
   const field = (name, label, val, attrs = "") => `<label class="field"><span>${label}</span><input name="${name}" value="${esc(val || "")}" ${attrs}></label>`;
-  body.innerHTML = `${M.game && !M.manual ? gameCard(g, M.entry ? "" : `<button type="button" class="link-btn" data-change>Change game</button>`) : ""}
+  body.innerHTML = `${M.game && !M.manual ? gameCard(g, `<button type="button" class="link-btn" data-change>${M.entry && !g.vndb_id ? "Link to VNDB" : "Change game"}</button>`) : ""}
     ${M.err ? `<div class="err">${esc(M.err)}</div>` : ""}
     <form data-save class="tk-form">
       ${M.manual ? `<div class="tk-grid">${field("game_title", "Game title", g.game_title, "required")}${field("game_title_jp", "Japanese title", g.game_title_jp)}
@@ -278,7 +298,7 @@ function formView() {
       ${field("official_url", "Official game / product page", e.official_url || g.official_url, 'type="url" placeholder="https://…"')}
       <div class="tk-grid">
         <label class="field"><span>Status</span><select name="status">
-          ${[["want", "Want"], ["have", "Have"], ["", "Not marked"]].map(([v, l]) => `<option value="${v}" ${(M.entry ? e.status : "want") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          ${[["want", "Want"], ["have", "Have"], ["", "Not marked"]].map(([v, l]) => `<option value="${v}" ${(e.status ?? "want") === v ?"selected" : ""}>${l}</option>`).join("")}</select></label>
         ${field("folder", "File path", e.folder, 'placeholder="Folder with the audio, if you have it"')}
       </div>
       ${field("note", "Note", e.note)}
@@ -310,7 +330,10 @@ ov.addEventListener("click", ev => {
   if (t.closest("[data-close]")) return closeForm();
   if (t.closest("[data-pick-folder]")) return pickFolder();
   if (t.closest("[data-choose-game]")) { M.choosing = true; M.q = M.q || M.scan.game_guess; return folderView(); }
-  if (t.closest("[data-back]")) { M.choosing = false; return folderView(); }
+  if (t.closest("[data-back]")) {
+    if (M.mode !== "folder") { M.game = M.prevGame; M.prevGame = null; return formView(); }
+    M.choosing = false; return folderView();
+  }
   if (t.closest("[data-remove]")) {
     const e = M.entry, btn = t.closest("[data-remove]");
     if (!btn.dataset.sure) {           // two clicks instead of a browser pop-up, which some browsers block
@@ -321,7 +344,14 @@ ov.addEventListener("click", ev => {
       .then(() => { closeForm(); toast("Tokuten removed"); return load(); }).catch(err => toast(err.message, true));
   }
   if (t.closest("[data-manual]")) { M.manual = true; M.game = M.game || {}; M.err = ""; return formView(); }
-  if (t.closest("[data-change]")) { M.game = null; M.releases = []; M.err = ""; if (M.mode === "folder") { M.choosing = true; return folderView(); } return formView(); }
+  if (t.closest("[data-change]")) {
+    if (M.mode !== "folder") {
+      const open = $("form[data-save]", body);          // keep the typed values while the game is searched for
+      if (open) M.draft = Object.fromEntries(new FormData(open));
+      M.prevGame = M.game; M.manual = false;
+    }
+    M.game = null; M.releases = []; M.err = ""; if (M.mode === "folder") { M.choosing = true; return folderView(); } return formView();
+  }
   const pk = t.closest("[data-pick]");
   if (pk) return fetchGame(M.results[+pk.dataset.pick].vndb_id);
   const h = t.closest("[data-hint]");
@@ -362,8 +392,14 @@ ov.addEventListener("submit", async ev => {
   const payload = { ...(M.game || {}), ...v };
   M.busy = true;
   try {
-    if (editing) await api("/api/tokuten/update", { method: "POST", body: { ...payload, id: editing.id } });
-    else await api("/api/tokuten/add", { method: "POST", body: payload });
+    if (editing) {
+      await api("/api/tokuten/update", { method: "POST", body: { ...payload, id: editing.id } });
+      if (M.game && M.game.vndb_id !== editing.vndb_id) {     // linking / changing the game carries to this game's other tokuten
+        const old = gameKey(editing);
+        for (const x of T.data.entries.filter(x => x.id !== editing.id && gameKey(x) === old))
+          await api("/api/tokuten/update", { method: "POST", body: { id: x.id, ...pickGame(M.game) } });
+      }
+    } else await api("/api/tokuten/add", { method: "POST", body: payload });
     closeForm(); toast(editing ? "Saved" : "Game tokuten added");
     await load();
   } catch (e) { M.busy = false; M.err = e.message; formView(); }

@@ -1033,14 +1033,70 @@ def pick_folder():
     return os.path.normpath(out.stdout.strip()) if out.stdout.strip() else None
 
 
+def _explorer_windows():
+    """{hwnd: title} of every visible File Explorer window."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value == "CabinetWClass" and user32.IsWindowVisible(hwnd):
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title, 512)
+            found[hwnd] = title.value
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def _raise_explorer(before, folder):
+    # The server isn't the foreground app, so Windows opens Explorer behind the browser and only flashes
+    # its taskbar button. Borrowing the foreground app's input queue lets SetForegroundWindow through
+    # (a synthetic Alt press would too, but browsers react to Alt and take focus back).
+    import ctypes
+    user32 = ctypes.windll.user32
+    for _ in range(30):
+        time.sleep(0.1)
+        windows = _explorer_windows()
+        fresh = [h for h in windows if h not in before]
+        # Explorer may reuse an open window instead of making a new one; that one's title is the folder's
+        # name, or its full path when "Display the full path in the title bar" is on
+        reused = [h for h, t in windows.items()
+                  if t.split(" - File Explorer")[0] in (folder, os.path.basename(folder))]
+        hwnd = (fresh or reused or [None])[0]
+        if hwnd:
+            break
+    else:
+        return
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    fg_thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    me = ctypes.windll.kernel32.GetCurrentThreadId()
+    attached = fg_thread and fg_thread != me and user32.AttachThreadInput(me, fg_thread, True)
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(me, fg_thread, False)
+
+
 def open_folder(path):
     target = path if os.path.isdir(path) else os.path.dirname(path)
     if not os.path.isdir(target):
         raise FileNotFoundError("That folder isn't there any more.")
     if os.name == "nt":
+        before = set(_explorer_windows())
         if os.path.isfile(path):
             subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
         else:
             os.startfile(target)
+        threading.Thread(target=_raise_explorer, args=(before, os.path.normpath(target)),
+                         daemon=True).start()
     else:
         subprocess.Popen(["xdg-open" if sys.platform != "darwin" else "open", target])

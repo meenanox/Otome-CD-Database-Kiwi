@@ -40,6 +40,22 @@ function toast(msg, bad = false) {
   $("#toasts").append(t);
   setTimeout(() => t.remove(), 3800);
 }
+// "Gamers: Gamers: HTTP 403 for https://…" → "Gamers (HTTP 403)"; the full text stays in the console.
+function sourceErrors(errs) {
+  console.warn("Source errors", errs);
+  return errs.map(e => {
+    e = String(e);
+    const slow = /^(.+?) didn't answer within/.exec(e);
+    if (slow) return `${slow[1]} (too slow)`;
+    const name = (/^([^:]{1,40}):/.exec(e) || [])[1]?.trim();
+    const code = /HTTP (\d{3})/.exec(e)?.[1];
+    const why = code ? `HTTP ${code}`
+      : /timed? ?out|timeout/i.test(e) ? "timed out"
+      : /connect|resolve|refused|unreachable|SSL/i.test(e) ? "unreachable"
+      : e.replace(/^([^:]{1,40}:\s*)+/, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 50) || "error";
+    return name ? `${name} (${why})` : why;
+  }).join(", ");
+}
 function fmtDate(d) {
   if (!d) return "—";
   const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(d);
@@ -809,7 +825,7 @@ async function runCoverFind(more = false) {
   coverFind.busy = true;
   try {
     const res = await api(`/api/cover-search?q=${encodeURIComponent(coverFind.q)}&source=${coverFind.src}&page=${coverFind.page + 1}`, { timeout: 60000 });
-    if (res.errors.length) toast(res.errors.join(" "), true);   // one shop failing doesn't stop the rest
+    if (res.errors.length) toast(`No answer from ${sourceErrors(res.errors)}`, true);   // one shop failing doesn't stop the rest
     const seen = new Set(coverFind.results.map(r => r.image));
     const fresh = res.results.filter(r => !seen.has(r.image));
     coverFind.results.push(...fresh);
@@ -1150,7 +1166,7 @@ $("#seriesForm").addEventListener("submit", async e => {
     if (res.preview_id) return renderPreview(out, res);
     const series = res.series || [];
     const rel = res.releases;
-    const warn = (res.errors || []).length ? `<p class="hint">⚠ ${esc(res.errors.join(" "))}</p>` : "";
+    const warn = (res.errors || []).length ? `<p class="hint">⚠ No answer from ${esc(sourceErrors(res.errors))}</p>` : "";
     if (!series.length && !(rel && rel.items.length)) { out.innerHTML = `<div class="err">Nothing found for “${esc(q)}”.</div>${warn}`; return; }
     out.innerHTML = `<div class="s-list">
       ${series.length ? `<h4>Series</h4>` + series.map(s => `<button class="s-item" data-series="${esc(s.id)}" data-src="${esc(s.source)}">
@@ -1401,7 +1417,7 @@ $("#scanOut").addEventListener("click", async e => {
     t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
     try {
       const r = await api("/api/scan/search", { method: "POST", body: { scan_id: scan.data.scan_id, item: id, q }, timeout: 60000 });
-      if (r.errors?.length) toast(`Some sources didn't answer: ${r.errors.join(" ")}`, true);
+      if (r.errors?.length) toast(`No answer from ${sourceErrors(r.errors)}`, true);
       if (!r.candidates.length) return toast("Nothing found — try fewer words or the Japanese title.", true);
       const have = new Set(it.candidates.map(c => c.key));
       it.candidates = [...r.candidates.filter(c => !have.has(c.key)), ...it.candidates];
@@ -1934,7 +1950,7 @@ async function findMeta(id, btn) {
   try {
     const res = await api("/api/metadata/find", { method: "POST", timeout: 60000,
       body: { job_id: meta.job.id, cd_id: id, q: q.trim(), online: meta.online } });
-    if (res.errors?.length) toast(`Some sources didn't answer: ${res.errors.join(" ")}`, true);
+    if (res.errors?.length) toast(`No answer from ${sourceErrors(res.errors)}`, true);
     meta.job.results = meta.job.results.map(x => x.cd_id === id ? res.row : x);
     meta.choice[id] = 0;
     for (const k of Object.keys(meta.fields)) if (k.startsWith(`${id}:`)) delete meta.fields[k];

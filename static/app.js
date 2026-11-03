@@ -2374,6 +2374,13 @@ const MACTIONS = {
     fmt: r => [r.works ? `${r.dry_run ? "Found" : "Fixed"} ${plural(r.works, "work")} that Main Collection split into sub-folder entries (with SE / without SE, main story, bonus…). ${r.dry_run ? "Applying" : "This"} points each at its work folder and folds ${r.cds_removed} extra ${r.cds_removed === 1 ? "entry" : "entries"} into it, keeping ratings, notes and tags.` : "No works split into sub-folder entries.",
       ...r.plan.map(p => `${p.title}  ←  ${p.parts.join(" + ")}`)],
   },
+  paths: {
+    run: d => d ? api("/api/maintenance/invalid-paths") : api("/api/maintenance/invalid-paths", { method: "POST", body: { dry_run: false } }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Found" : "Cleared"} ${plural(r.count, "path")} that no longer exist${r.count === 1 ? "s" : ""} on ${plural(r.cds, "CD")}. A cleared audio folder falls back to the CD's linked folder when that one still exists; transcripts stay in data/transcripts.` : "No paths that no longer exist.",
+      ...r.offline.map(o => `skipped: ${o.root} isn't connected (${plural(o.cds, "CD")}), checked again once it's back`),
+      ...r.items.map(i => `${i.title} · ${i.field === "audio_dir" ? "audio" : "linked"}: ${i.path}`)],
+  },
   archives: {
     run: d => d ? api("/api/maintenance/orphan-archives") : api("/api/maintenance/orphan-archives", { method: "POST", body: { dry_run: false } }),
     has: r => r.dry_run && r.count > 0,
@@ -2419,7 +2426,8 @@ async function renderHealth() {
       <div>Duplicate catalogue numbers: ${n(d.duplicate_catalog.count)}</div>
       <div>Missing cover files: ${n(d.missing_covers.count)}</div>
       <div>Unused cover files: ${n(d.stale_covers.count)}</div>
-      <div>Audio folders not found: ${n(d.missing_audio_dirs.count)}</div>
+      <div>Paths that no longer exist: ${n(d.missing_paths.count)}</div>
+      ${d.offline_drives.length ? `<div>Drives not connected (skipped): ${n(d.offline_drives.map(o => o.root).join(" "), false)}</div>` : ""}
       <div>Unused voice actors / tags: ${n(d.orphan_voice_actors + d.orphan_tags)}</div>
       <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
       <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
@@ -2429,10 +2437,10 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("split", "Fix works split into sub-folders")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
-    ${d.missing_audio_dirs.count ? `<div class="m-box"><h3>Audio folders that no longer exist</h3>${pre(d.missing_audio_dirs.sample.map(x => `${x.title} → ${x.audio_dir}`))}</div>` : ""}
+    ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}
     <div id="mOut"></div>`;
 }
 

@@ -48,10 +48,60 @@ def _orphan_transcript_dirs():
     return [n for n in _key_dirs() if n not in keys]
 
 
+PATH_FIELDS = ("audio_dir", "local_path")
+
+
+def _root(p):
+    """The drive (D:\\) or network share (\\\\nas\\music) a path lives on; "/" elsewhere."""
+    drive = os.path.splitdrive(os.path.abspath(p))[0]
+    return drive + os.sep if drive else os.sep
+
+
+def _online(root):
+    return os.path.isdir(root)
+
+
+def _scan_paths():
+    """CD folders / archives / files that don't exist, split into those on a drive that's there
+    (really gone) and those on a drive that isn't (unplugged or offline: left alone until it's back)."""
+    with db._lock:
+        rows = db.db().execute(f"SELECT id, title, {', '.join(PATH_FIELDS)} FROM cds").fetchall()
+    online, gone, offline = {}, [], {}
+    for r in rows:
+        for f in PATH_FIELDS:
+            p = r[f]
+            if not p or os.path.exists(p):
+                continue
+            root = _root(p)
+            if root not in online:
+                online[root] = _online(root)
+            if online[root]:
+                gone.append({"id": r["id"], "title": r["title"], "field": f, "path": p})
+            else:
+                offline.setdefault(root, set()).add(r["id"])
+    return gone, [{"root": k, "cds": len(v)} for k, v in sorted(offline.items())]
+
+
+def invalid_paths(dry_run=True):
+    """Forget audio folders / linked paths that no longer exist. Paths on a drive that isn't
+    connected right now are skipped, so unplugging a drive never unlinks its CDs. A cleared
+    audio folder falls back to the CD's linked path when that one still exists."""
+    gone, offline = _scan_paths()
+    if not dry_run and gone:
+        with db._lock:
+            con = db.db()
+            for g in gone:
+                con.execute(f"UPDATE cds SET {g['field']} = NULL WHERE id = ?", (g["id"],))
+            con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
+            con.commit()
+    return {"dry_run": dry_run, "count": len(gone), "cds": len({g["id"] for g in gone}),
+            "items": gone, "offline": offline}
+
+
 def integrity():
     with db._lock:
         con = db.db()
-        rows = con.execute("SELECT id, title, catalog_no, cover_path, audio_dir FROM cds").fetchall()
+        rows = con.execute("SELECT id, title, catalog_no, cover_path FROM cds").fetchall()
         orphan_va = con.execute(
             "SELECT COUNT(*) FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)").fetchone()[0]
         orphan_tag = con.execute(
@@ -68,14 +118,14 @@ def integrity():
     missing = [{"id": r["id"], "title": r["title"], "cover_path": r["cover_path"]}
                for r in rows if r["cover_path"] and r["cover_path"] not in files]
     stale = sorted(files - refs)
-    bad_dirs = [{"id": r["id"], "title": r["title"], "audio_dir": r["audio_dir"]}
-                for r in rows if r["audio_dir"] and not os.path.isdir(r["audio_dir"])]
+    gone, offline = _scan_paths()
     return {
         "total": len(rows),
         "duplicate_catalog": {"count": len(dup), "sample": dup[:SAMPLE]},
         "missing_covers": {"count": len(missing), "sample": missing[:SAMPLE]},
         "stale_covers": {"count": len(stale), "sample": stale[:SAMPLE]},
-        "missing_audio_dirs": {"count": len(bad_dirs), "sample": bad_dirs[:SAMPLE]},
+        "missing_paths": {"count": len(gone), "sample": gone[:SAMPLE]},
+        "offline_drives": offline,
         "orphan_voice_actors": orphan_va,
         "orphan_tags": orphan_tag,
         "orphan_transcripts": len(_orphan_transcript_dirs()),

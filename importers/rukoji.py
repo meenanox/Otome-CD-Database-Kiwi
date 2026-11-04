@@ -39,6 +39,7 @@ AGE_TAGS = [
 TAG_PREFIXES = {"series": "series", "va": "va", "label": "label",
                 "scenario": "scenario", "illust": "illust", "illustration": "illust"}
 CATALOG_RE = re.compile(r"\b([A-Z]{2,6})\s*-\s*(\d{3,6}[A-Z]?)\b")
+NAV_LINK = re.compile(r"^(?:<<|«)|(?:>>|»)$|^(?:previous|next|prev)\b", re.I)
 DURATION_RE = re.compile(r"[\(（]\s*(\d{1,3}:\d{2}(?::\d{2})?)\s*[\)）]\s*$")
 DATE_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%Y/%m/%d", "%Y-%m-%d", "%d/%m/%Y", "%Y.%m.%d",
                 "%B %Y", "%Y年%m月%d日")
@@ -216,7 +217,7 @@ def parse_post(post, tagmap=None, catmap=None):
         h = soup.find(lambda t: t.name in ("h2", "h3") and clean(t.get_text()).lower() == "series")
         if h:
             a = h.find_next("a")
-            if a:
+            if a and not NAV_LINK.search(clean(a.get_text())):   # "<< Previous" / "Next >>" aren't a series
                 rec["series"] = clean(a.get_text())
 
     img = soup.find("img")
@@ -389,6 +390,31 @@ class RukojiSource(Source):
         records.sort(key=lambda r: (r.get("series_order") is None, r.get("series_order") or 0,
                                     r.get("release_date") or "", r["title"]))
         return self._series_info(tag), records
+
+    def changed_since(self, since, max_pages=10):
+        """Releases posted or edited on rukoji after `since` (the site's own clock, "YYYY-MM-DDTHH:MM:SS").
+        Oldest first, so when there are more than max_pages*100 the rest follow on the next check.
+        Notices, guides and monthly release lists are left out. Returns
+        {"records", "posted": {source_id: True if first posted after since}, "newest", "total", "truncated"}."""
+        posts, page, pages, total = [], 1, 1, 0
+        while True:
+            r = self.api("posts", modified_after=since, orderby="modified", order="asc",
+                         per_page=100, page=page, _fields=POST_FIELDS)
+            posts += r.json()
+            pages = int(r.headers.get("X-WP-TotalPages", "1") or 1)
+            total = int(r.headers.get("X-WP-Total", "0") or 0)
+            if page >= pages or page >= max_pages:
+                break
+            page += 1
+        newest = max((p.get("modified") or "" for p in posts), default="") or None
+        records, posted = [], {}
+        for p, rec in zip(posts, self._records(posts)):
+            if not (rec.get("cd_type") or rec.get("voice_actors") or rec.get("catalog_no")):
+                continue
+            records.append(rec)
+            posted[rec["source_id"]] = (p.get("date") or "") > since
+        return {"records": records, "posted": posted, "newest": newest, "total": total,
+                "truncated": pages > max_pages}
 
     def fetch_url(self, url):
         path = unquote(urlparse(url).path).strip("/").split("/")

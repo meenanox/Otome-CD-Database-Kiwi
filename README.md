@@ -48,6 +48,13 @@ Every release in a preview gets a status:
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 
+**Maintenance → Check rukoji for updates** asks rukoji for every release posted or edited since
+the last check (the first check goes 30 days back; pick any date to look further). The usual
+preview opens, grouped: new CDs in a series you already have and edits to CDs you imported are
+ticked; brand-new series are listed but left unticked. Notices, guides and monthly release lists
+are left out. The checkpoint (`data/rukoji_updates.json`) only moves forward once you import, so
+closing the preview shows the same releases next time. Code: `core/rukoji_updates.py`.
+
 ## Wishlist (price watcher)
 
 The **🛒 Shopping** menu has two lists; **🛍️ Library wishlist** (switch at its top) watches the prices of CDs you want to buy. In a CD's detail panel press

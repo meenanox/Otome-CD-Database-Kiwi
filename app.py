@@ -31,6 +31,7 @@ from meta import cover_search
 from core import db
 from scanning import dupes
 from core import library
+from core import rukoji_updates
 from core import suggest
 from core import tag_suggest
 
@@ -301,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
             return series_fill.fix_series_plan()
         if path == "/api/maintenance/export":
             return maintenance.export_library()
+        if path == "/api/maintenance/rukoji-updates":
+            return rukoji_updates.status()
         if path == "/api/seiyuu/suggestions":
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
         if path == "/api/tokuten":
@@ -900,6 +903,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.split_works(dry)
             if path == "/api/maintenance/fix-series":
                 return series_fill.fix_series_apply(data.get("fill") or [], data.get("merge") or [], data.get("order") or [])
+            if path == "/api/maintenance/rukoji-updates":
+                return rukoji_updates.check(get_source("rukoji"), data.get("since"))
             if path == "/api/maintenance/import":
                 return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
             if path == "/api/seiyuu/merge":

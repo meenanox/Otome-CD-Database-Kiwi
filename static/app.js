@@ -1461,7 +1461,9 @@ const STATUS = { new: "New", in_library: "In library", changed: "Updates availab
 function renderPreview(out, p, opts = {}) {
   const items = p.items;
   const isMusic = i => i.record.cd_type === "Music";
-  const selectable = i => i.status !== "in_library" && i.status !== "ignored" && !isMusic(i);
+  const selectable = i => i.status !== "in_library" && i.status !== "ignored" && !isMusic(i) && !i.untick;
+  const groupHead = (it, n) => p.groups && (n === 0 || items[n - 1].group !== it.group)
+    ? `<h4 class="rel-group">${esc(p.group_labels[it.group])} · ${p.groups[it.group]}</h4>` : "";
   const title = opts.banner || (p.series ? `Series “${p.series.name}”` : (items.length === 1 ? items[0].record.title : "Results"));
   const music = items.filter(isMusic).length;
   const cnt = st => items.filter(i => i.status === st && !isMusic(i)).length;
@@ -1480,7 +1482,7 @@ function renderPreview(out, p, opts = {}) {
     <div class="progress" hidden><div></div></div>
     <div class="rel-list">${items.map((it, n) => {
       const r = it.record;
-      return `<div class="rel ${it.status === "in_library" || it.status === "ignored" || isMusic(it) ? "dim" : ""}" data-n="${n}">
+      return `${groupHead(it, n)}<div class="rel ${it.status === "in_library" || it.status === "ignored" || isMusic(it) ? "dim" : ""}" data-n="${n}">
         <input type="checkbox" data-key="${esc(it.key)}" ${selectable(it) ? "checked" : ""} aria-label="Select ${esc(r.title)}">
         ${safeUrl(r.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(r.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
         <div><div class="t">${esc(r.title)}</div>
@@ -1536,7 +1538,8 @@ function renderPreview(out, p, opts = {}) {
       if (errs.length) console.warn("Import errors", errs);
       await load();
       btn.textContent = "Imported ✓";
-      setTimeout(() => { closeAdd(); }, 700);
+      if (opts.onDone) opts.onDone(job);
+      else setTimeout(() => { closeAdd(); }, 700);
     } catch (err) {
       toast(err.message, true);
       btn.disabled = false; updateBtn();
@@ -2437,7 +2440,7 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}
@@ -2447,6 +2450,8 @@ async function renderHealth() {
 async function mAction(act) {
   if (act === "refresh") return renderHealth();
   if (act === "series") return fixSeries();
+  if (act === "rukoji") return rukojiUpdates();
+  if (act === "rk-check") return rukojiCheck();
   if (act === "rebuild") {
     const r = await api("/api/maintenance/rebuild-indexes", { method: "POST", body: {} });
     toast(`Indexes rebuilt · removed ${plural(r.removed_voice_actors, "voice actor")}, ${plural(r.removed_tags, "tag")}`);
@@ -2457,6 +2462,35 @@ async function mAction(act) {
   M.pending = a.has(r) ? act : null;
   mOut(`<div class="m-box">${pre(a.fmt(r))}${M.pending ? `<p style="margin:10px 0 0"><button class="btn primary" data-m="apply">Apply</button></p>` : ""}</div>`);
 }
+// --- rukoji: releases posted or edited since the last check, through the usual import preview
+async function rukojiUpdates() {
+  const s = await api("/api/maintenance/rukoji-updates");
+  mOut(`<div class="m-box"><h3>Check rukoji for updates</h3>
+    <p class="hint">Lists rukoji releases posted or edited since the date below: new CDs in series you already have (ticked), edits to CDs you imported (ticked), and new series (left for you to tick). ${s.first ? `First check, so it starts 30 days back.` : `Last checked ${esc(fmtDate(s.checked_at.slice(0, 10)))}; the date moves on once you import.`}</p>
+    <div class="m-btns" style="align-items:center"><label>Since <input type="date" id="rkSince" value="${esc(s.since.slice(0, 10))}"></label>
+      <button class="btn primary" data-m="rk-check">Check</button></div></div><div id="rkOut"></div>`);
+  M.rkSince = s.since;
+}
+async function rukojiCheck() {
+  const out = $("#rkOut"); if (!out) return;
+  const day = $("#rkSince").value;
+  busy(out, "Asking rukoji…");
+  try {
+    // the saved checkpoint has a time of day; picking another date starts at midnight
+    const since = day && day === M.rkSince.slice(0, 10) ? M.rkSince : day;
+    const p = await api("/api/maintenance/rukoji-updates", { method: "POST", body: { since }, timeout: 180000 });
+    const extra = [p.truncated && "More than 1,000 posts changed; the rest come on the next check.",
+      p.skipped_posts && `${plural(p.skipped_posts, "notice, guide or release-list post")} left out.`].filter(Boolean).join(" ");
+    if (!p.items.length) {
+      out.innerHTML = `<div class="m-box"><p class="hint">No releases changed on rukoji since ${esc(fmtDate(since.slice(0, 10)))}.${extra ? " " + esc(extra) : ""}</p></div>`;
+      return;
+    }
+    renderPreview(out, p, { banner: `rukoji since ${fmtDate(since.slice(0, 10))}`,
+      onDone: () => { load().catch(() => {}); setTimeout(rukojiUpdates, 900); } });
+    if (extra) out.insertAdjacentHTML("afterbegin", `<p class="hint">${esc(extra)}</p>`);
+  } catch (err) { out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+}
+
 async function mApply() {
   const act = M.pending; if (!act) return;
   if (act === "orphans" && !confirm("Delete these transcript folders? Transcripts you made with Whisper in them can't be recovered.")) return;

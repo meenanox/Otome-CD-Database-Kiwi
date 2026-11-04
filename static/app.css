@@ -422,6 +422,8 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .opts label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .opts input, .rel input[type=checkbox] { accent-color: var(--rose); width: 17px; height: 17px; }
 .rel-list { display: grid; gap: 8px; }
+.rel-group { margin: 10px 2px 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.rel-group:first-child { margin-top: 0; }
 .rel { display: grid; grid-template-columns: 22px 64px 1fr auto; gap: 14px; align-items: center; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .rel.dim { opacity: .62; }
 .rel img, .rel .noimg { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--cover-bg); }

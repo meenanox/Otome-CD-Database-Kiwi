@@ -1044,7 +1044,9 @@ function renderColl() {
     && state.cds.some(c => c.id === it.id && isUnmatched(c))).map(it => it.id))];
   const pill = $("#collectionPill");
   pill.hidden = !running;
-  if (running) pill.textContent = `Scanning… ${job.added} added`;
+  if (running) pill.textContent = job.phase === "unpacking"
+    ? `Unpacking archives… ${job.unpacked} done${job.added ? ` · ${job.added} added` : ""}`
+    : `Scanning… ${job.added} added`;
   if (!body.dataset.ready) {
     body.dataset.ready = "1";
     body.innerHTML = `<p class="hint">Pick the folders your downloads live in (DLsite or anything else), one per line. Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
@@ -2675,7 +2677,7 @@ applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
 api("/api/wishlist").then(r => { state.wish = new Set(r.items.map(i => i.cd_id)); }).catch(() => {});
-load().then(loadOverview).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+load().then(loadOverview).then(() => pollColl()).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // ------------------------------------------------------------ suggest similar CDs
 const sug = { cd: null, opts: null, steps: [], i: 0, ans: {}, unowned: true, results: null, busy: false };

@@ -1119,6 +1119,7 @@ function renderTxWork() {
     const queued = job && !here && !t.transcript;   // approximate: part of a running job's todo list
     const chip = here ? `<span class="pill planned" data-pct="${esc(t.path)}">${Math.round(100 * (job.track_progress || 0))}%</span>` :
       t.transcript ? srtTags(t) :
+      t.format_of ? `<span class="pill planned" title="Same track as ${esc(t.format_of)} in another format — that copy is the one transcribed">${esc((t.name.split(".").pop() || "").toUpperCase())} copy</span>` :
       t.alt_mix ? `<span class="pill planned" title="The other mix of this track is the one transcribed (Options → Prefer the no-SFX mix)">${t.nosfx ? "No-SFX copy" : "SFX copy"}</span>` :
       `<span class="pill missing">${queued ? "Waiting" : "No SRT"}</span>`;
     return `<tr class="${here ? "on" : ""}">

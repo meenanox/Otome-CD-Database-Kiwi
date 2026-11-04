@@ -431,7 +431,48 @@ def scan(audio_dir, settings=None):
         if len({t["nosfx"] for t in group}) == 2:
             for t in group:
                 t["alt_mix"] = t["nosfx"] != settings["prefer_nosfx"]
+    _mark_format_copies(tracks)
     return tracks
+
+
+# lossless first: the best copy to hand Whisper when a disc comes as both WAV and MP3
+FORMAT_RANK = [".wav", ".flac", ".aiff", ".aif", ".wv", ".ape", ".tta", ".dsf",
+               ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".mp3", ".wma"]
+_FORMAT_WORD = (r"wav|wave|mp3|flac|alac|aac|m4a|ogg|opus|ape|wv|aiff?|lossless|lossy|hi-?res|cbr|vbr|v0|v2"
+                r"|\d{2,3}\s*k(?:bps)?|\d{2}\s*bits?|\d{2,3}(?:\.\d)?\s*khz")
+_FORMAT_DIR = re.compile(rf"[\W_]*(?:(?:{_FORMAT_WORD})[\W_]*)+", re.I)
+
+
+def _format_free_folder(folder):
+    """'Disc1\\WAV' / 'Disc1\\MP3 320kbps' → 'disc1': drop folder names that only say which format is inside."""
+    parts = [p for p in folder.replace("/", os.sep).split(os.sep) if p and not _FORMAT_DIR.fullmatch(p)]
+    return os.sep.join(parts).lower()
+
+
+def _mark_format_copies(tracks):
+    """The same track in two formats (01.wav + 01.mp3, side by side or in WAV\\ and MP3\\ folders): only one
+    copy is transcribed. The rest are marked alt_mix (so "transcribe missing", vocab, summaries… skip them),
+    say which copy they follow (format_of), and show that copy's transcript when they have none of their own."""
+    groups = {}
+    for t in tracks:
+        key = (_format_free_folder(t["folder"]), _base(t["name"]), t["nosfx"])
+        groups.setdefault(key, []).append(t)
+    rank = lambda t: (not t["transcript"], t["alt_mix"],
+                      FORMAT_RANK.index(os.path.splitext(t["name"])[1].lower())
+                      if os.path.splitext(t["name"])[1].lower() in FORMAT_RANK else len(FORMAT_RANK), t["path"])
+    for group in groups.values():
+        if len({os.path.splitext(t["name"])[1].lower() for t in group}) < 2:
+            continue
+        keep = min(group, key=rank)
+        for t in group:
+            if t is keep:
+                continue
+            t["alt_mix"] = True
+            t["format_of"] = keep["path"]
+            if not t["transcript"] and keep["transcript"]:
+                t["transcript"], t["langs"] = keep["transcript"], list(keep["langs"])
+                if not t["translation"]:
+                    t["translation"] = keep["translation"]
 
 
 def _transcript_paths(audio_path, audio_dir, ext=".srt"):
@@ -721,7 +762,8 @@ def start(cd, paths=None, overrides=None):
     tracks = scan(audio_dir, settings)
     if paths:
         wanted = set(paths)
-        todo = [t["path"] for t in tracks if t["path"] in wanted]
+        # picking both the WAV and the MP3 of a track still transcribes it once
+        todo = [t["path"] for t in tracks if t["path"] in wanted and t.get("format_of") not in wanted]
     else:
         todo = [t["path"] for t in tracks if not t["transcript"] and not t["alt_mix"]]
     if not todo:

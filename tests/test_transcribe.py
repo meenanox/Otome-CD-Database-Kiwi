@@ -189,3 +189,39 @@ def test_failed_model_load_forgets_the_old_one(monkeypatch):
     except RuntimeError:
         pass
     assert transcribe._model is None and transcribe._model_key is None
+
+
+def test_same_track_in_two_formats_is_transcribed_once(tmp_path, monkeypatch):
+    folder = tmp_path / "cd"
+    for rel in ["Disc1/WAV/01 Track.wav", "Disc1/MP3 320kbps/01 Track.mp3",     # format folders
+                "Disc1/02 Talk.wav", "Disc1/02 Talk.mp3",                         # side by side
+                "Disc1/03 Free.mp3", "Disc2/MP3/01 Track.mp3"]:                    # no twin / another disc
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_bytes(b"x")
+    j = os.path.join
+    tracks = {t["path"]: t for t in transcribe.scan(str(folder))}
+    # the lossless copy is the one transcribed, the other follows it
+    assert not tracks[j("Disc1", "WAV", "01 Track.wav")]["alt_mix"]
+    assert tracks[j("Disc1", "MP3 320kbps", "01 Track.mp3")]["format_of"] == j("Disc1", "WAV", "01 Track.wav")
+    assert tracks[j("Disc1", "02 Talk.mp3")]["alt_mix"] and not tracks[j("Disc1", "02 Talk.wav")]["alt_mix"]
+    assert not tracks[j("Disc1", "03 Free.mp3")]["alt_mix"] and not tracks[j("Disc2", "MP3", "01 Track.mp3")]["alt_mix"]
+    assert transcribe.overview([{"id": 1, "audio_dir": str(folder)}])[1]["tracks"] == 4
+    # a transcript made from the MP3 earlier counts as done for the WAV too
+    (folder / "Disc1" / "02 Talk.mp3.srt").write_text("", encoding="utf-8")
+    (folder / "Disc1" / "02 Talk.srt").unlink(missing_ok=True)
+    tracks = {t["path"]: t for t in transcribe.scan(str(folder))}
+    assert tracks[j("Disc1", "02 Talk.wav")]["transcript"]      # .srt next to both copies counts for both
+    # picking both copies by hand still queues one
+    monkeypatch.setattr(transcribe, "is_installed", lambda k: True)
+    monkeypatch.setattr(transcribe.threading, "Thread", lambda **kw: type("T", (), {"start": lambda s: None})())
+    job = transcribe.start({"id": 99, "title": "x", "audio_dir": str(folder)},
+                           paths=[j("Disc1", "WAV", "01 Track.wav"), j("Disc1", "MP3 320kbps", "01 Track.mp3")])
+    assert job["total"] == 1
+    transcribe._jobs.clear()
+
+
+def test_format_folder_names():
+    f = transcribe._format_free_folder
+    assert f(os.path.join("Disc1", "WAV")) == f(os.path.join("Disc1", "[MP3 320k]")) == f("Disc1") == "disc1"
+    assert f(os.path.join("CD2", "FLAC 24bit 96kHz")) == "cd2"
+    assert f("Bonus Track") == "bonus track" and f("SEなし") == "seなし"

@@ -431,7 +431,7 @@ def start_scan():
     unpack, delete = bool(opts.get("unpack_archives")), bool(opts.get("unpack_archives") and opts.get("delete_archives"))
     job = {"id": uuid.uuid4().hex[:12], "kind": "collection", "state": "running", "roots": roots,
            "found": 0, "added": 0, "skipped_known": 0, "no_audio": 0, "errors": [], "current": None,
-           "unpack": unpack, "unpacked": 0, "password": 0, "password_files": [], "deleted": 0,
+           "unpack": unpack, "unpacked": 0, "password": 0, "password_files": [], "deleted": 0, "phase": "scanning",
            "titles": [], "started": time.time(), "cancel": False}
     _state["job"] = job
     library._jobs[job["id"]] = job
@@ -447,7 +447,9 @@ def start_scan():
                     job["errors"] = (job["errors"] + [f"{root}: folder not found (drive disconnected?)"])[-20:]
                     continue
                 if unpack:
+                    job["phase"] = "unpacking"
                     _unpack_all(root, known, job, delete)
+                job["phase"] = "scanning"
                 for path, entries in walk_works(root, known, lambda: job["cancel"]):
                     job["found"] += 1
                     job["current"] = os.path.basename(path)

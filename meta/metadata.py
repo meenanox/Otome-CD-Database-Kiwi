@@ -146,8 +146,9 @@ def _taken_elsewhere(cd, existing_id):
     return not (other and cd.get("source") == "folder" == other.get("source"))
 
 
-def candidates_for(cd, pool, online, notes):
-    """[(points, reasons, candidate)] best first, and the scanner's confidence ("sure" / "maybe" / None)."""
+def candidates_for(cd, pool, online, notes, taken=None):
+    """[(points, reasons, candidate)] best first, and the scanner's confidence ("sure" / "maybe" / None).
+    `taken` (a set) collects the ids of other library CDs that already are a found entry."""
     info = info_for(cd)
     cands, series_name = [], None
     if cd.get("series"):
@@ -179,11 +180,24 @@ def candidates_for(cd, pool, online, notes):
             continue        # already linked to this one
         c["existing_id"] = db.find_existing(rec)
         if _taken_elsewhere(cd, c["existing_id"]):
+            if taken is not None:
+                taken.add(c["existing_id"])
             continue        # another library CD already is this entry
         keep.append(c)
     ranked, conf = scanner.match(info, keep, series_name, in_series=bool(series_name))
     ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
     return ranked, conf if ranked else None
+
+
+def in_library(ids):
+    """[{id, title}] for the library CDs that already are what a search found: shown on a row with no
+    match, so "nothing found" doesn't hide that the CD is a duplicate (and can be merged into one of them)."""
+    out = []
+    for i in sorted(ids):
+        other = db.get_cd(i)
+        if other:
+            out.append({"id": other["id"], "title": other.get("title_jp") or other["title"]})
+    return out
 
 
 def manual_info(cd, query):
@@ -225,7 +239,7 @@ def search_manual(job_id, cd_id, query, online=True):
         for e in errs:
             notes[e.split(":")[0]] = e
     links = {cd.get("source_url"), *[l.get("url") for l in cd.get("links") or []]} - {None}
-    keep = []
+    keep, taken = [], set()
     for c in cands:
         rec = c.get("record")
         if not rec or (rec.get("source"), str(rec.get("source_id"))) == (cd.get("source"), str(cd.get("source_id"))):
@@ -234,6 +248,7 @@ def search_manual(job_id, cd_id, query, online=True):
             continue
         c["existing_id"] = db.find_existing(rec)
         if _taken_elsewhere(cd, c["existing_id"]):
+            taken.add(c["existing_id"])
             continue
         keep.append(c)
     ranked, _ = scanner.match(info, keep, None, in_series=False)
@@ -243,7 +258,7 @@ def search_manual(job_id, cd_id, query, online=True):
     store[cd["id"]] = [c["record"] for _, _, c in ranked]
     # the user picked these by hand: show them as possible matches, never pre-ticked as "sure"
     row = {"cd_id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "cover_path": cd.get("cover_path"),
-           "confidence": "maybe" if ranked else None, "manual": query,
+           "confidence": "maybe" if ranked else None, "manual": query, "in_library": in_library(taken),
            "candidates": [_summary(cd, pts, why, c, False) for pts, why, c in ranked]}
     job["results"] = [row if r["cd_id"] == cd["id"] else r for r in job["results"]]
     if not any(r["cd_id"] == cd["id"] for r in job["results"]):
@@ -364,7 +379,9 @@ def start_search(cd_ids, online=True):
                 row = {"cd_id": cd_id, "title": cd["title"], "title_jp": cd.get("title_jp"),
                        "cover_path": cd.get("cover_path"), "candidates": []}
                 try:
-                    ranked, conf = candidates_for(cd, pool, online, job["notes"])
+                    taken = set()
+                    ranked, conf = candidates_for(cd, pool, online, job["notes"], taken)
+                    row["in_library"] = in_library(taken)
                     store[cd_id] = [c["record"] for _, _, c in ranked]
                     row["confidence"] = conf
                     row["candidates"] = [_summary(cd, pts, why, c, conf == "sure" and n == 0)

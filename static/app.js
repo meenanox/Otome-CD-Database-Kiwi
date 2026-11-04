@@ -1857,6 +1857,10 @@ function metaRowHTML(r) {
   const ours = `<div class="m-ours">${r.cover_path ? `<img src="/covers/${encodeURIComponent(r.cover_path)}" alt="">` : `<div class="noimg"></div>`}
     <div><div class="t">${esc(r.title)}</div>${r.title_jp && r.title_jp !== r.title ? `<div class="m">${esc(r.title_jp)}</div>` : ""}</div></div>`;
   const find = `<button class="link-btn m-find" data-mfind="${r.cd_id}" ${meta.applying ? "disabled" : ""}>🔎 Search myself</button>`;
+  const dupOf = (r.in_library || [])[0];
+  if (!c && dupOf && !r.error) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">
+    Already in your library as “${esc(dupOf.title)}”${r.in_library.length > 1 ? ` (+${r.in_library.length - 1} more)` : ""}
+    <button class="link-btn" data-mremove="${r.cd_id}" data-into="${dupOf.id}" ${meta.applying ? "disabled" : ""}>Remove this entry</button> ${find}</div></div>`;
   if (!c) return `<div class="mrow dim"><span></span>${ours}<div class="m-none">${r.error ? `<span class="err-inline">${esc(r.error)}</span>` : r.manual ? `Nothing found for “${esc(r.manual)}”` : "No match found"} ${find}</div></div>`;
   const nothing = !c.changes.length && !(c.conflicts || []).length, rep = replacing(r);
   const badge = c.sure ? `<span class="score sure">Match</span>` : `<span class="score maybe">Possible match</span>`;
@@ -1921,6 +1925,8 @@ $("#metaOv").addEventListener("click", async e => {
   }
   const find = e.target.closest("button[data-mfind]");
   if (find && !find.disabled) return findMeta(+find.dataset.mfind, find);
+  const rm = e.target.closest("button[data-mremove]");
+  if (rm && !rm.disabled) return removeDuplicateEntry(+rm.dataset.mremove, +rm.dataset.into, rm);
   const b = e.target.closest("button[data-mact]");
   if (!b || b.disabled) return;
   if (b.dataset.mact === "start") return startMeta();
@@ -1966,6 +1972,26 @@ async function findMeta(id, btn) {
     else toast(`${res.row.candidates.length} found — check the match, then tick it.`);
   } catch (err) { toast(err.message, true); }
   finally { btn.disabled = false; btn.textContent = label; renderMeta(); }
+}
+// "Already in library": merge this CD into the one that already is the found entry. Its folder, links,
+// notes and rating move over; no files are deleted.
+async function removeDuplicateEntry(id, into, btn) {
+  const r = meta.job.results.find(x => x.cd_id === id), other = (r.in_library || []).find(x => x.id === into);
+  if (!confirm(`Remove “${r.title}” and keep “${other ? other.title : "the library CD"}”?
+
+` +
+               "Its audio folder, links, notes and rating move over to the kept CD. No files are deleted.")) return;
+  btn.disabled = true;
+  try {
+    const cd = await api("/api/duplicates/merge", { method: "POST", body: { ids: [into, id], keep: into } });
+    delete cd.folder_report;
+    state.cds = state.cds.filter(c => c.id !== id);
+    patchLocal(cd);
+    meta.job.results = meta.job.results.filter(x => x.cd_id !== id);
+    meta.ticked.delete(id);
+    toast(`Removed — merged into “${cd.title}”.`);
+  } catch (err) { toast(err.message, true); btn.disabled = false; }
+  finally { renderMeta(); }
 }
 async function applyMeta() {
   const choices = [...meta.ticked].map(id => ({ cd_id: id, index: meta.choice[id] || 0,

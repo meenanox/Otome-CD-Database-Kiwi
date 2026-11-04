@@ -41,6 +41,7 @@ from core import shopping
 from scanning import maintenance
 from meta import metadata
 from meta import series_fill
+from audio import convert
 from audio import player
 from scanning import scanner
 from audio import optional_tools as tools
@@ -304,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
             return maintenance.export_library()
         if path == "/api/maintenance/rukoji-updates":
             return rukoji_updates.status()
+        if path == "/api/convert":
+            return convert.options()
         if path == "/api/seiyuu/suggestions":
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
         if path == "/api/tokuten":
@@ -473,7 +476,8 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1)))
+                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
+                   or convert.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -497,6 +501,21 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path in ("/api/convert/plan", "/api/convert/start"):
+            # Maintenance > Convert audio: WAV -> FLAC, or lossless -> Opus/MP3 (audio/convert.py)
+            args = (data.get("root"), data.get("mode"), data.get("preset") or "flac", data.get("target") or "replace",
+                    data.get("out_dir"))
+            try:
+                if path.endswith("/plan"):
+                    return convert.summary(convert.plan(*args))
+                return convert.start(*args, originals=data.get("originals") or "move")
+            except convert.ConvertError as e:
+                raise ApiError(str(e))
+        if path == "/api/convert/cancel":
+            job = convert.active_job()
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         if path.startswith("/api/secondhand/"):
             return self.secondhand_post(path[len("/api/secondhand/"):], data)
         if path.startswith("/api/shopping/"):

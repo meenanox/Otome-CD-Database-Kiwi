@@ -1,0 +1,553 @@
+"""Convert audio to save space: WAV -> FLAC (lossless), or WAV/FLAC/AIFF -> Opus or MP3 (lossy).
+
+Every file is written to a .part file first, checked, and only then given its real name:
+  - lossless (FLAC): the decoded audio must match the WAV sample for sample (MD5 of the PCM)
+  - lossy (Opus/MP3): it must decode without errors, be as long as the source, have the same
+    channels, not be silent when the source isn't, and follow the source's loudness over time
+    (catches a wrong, garbled or cut-off track)
+  - tags (title, artist, album, track) and embedded cover art are copied and checked
+
+Originals are never deleted: they are kept, or moved to a "<folder> (converted originals)" folder
+beside the one being converted, with the same layout, so they can be put back by hand. Every run
+writes a log (one JSON line per file) to data/convert_logs.
+
+Transcripts are matched by file name without the extension, so 01.wav -> 01.flac keeps them.
+"""
+import array
+import base64
+import json
+import math
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from audio import optional_tools as tools
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG_DIR = os.path.join(ROOT, "data", "convert_logs")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+MODES = {
+    "flac": {"label": "WAV → FLAC (lossless)", "sources": {".wav"}},
+    "lossy": {"label": "WAV / FLAC / AIFF → Opus or MP3 (lossy)", "sources": {".wav", ".flac", ".aiff", ".aif"}},
+}
+PRESETS = {
+    "flac": {"label": "FLAC", "ext": ".flac", "fmt": "flac", "lossless": True,
+             "args": ["-c:a", "flac", "-compression_level", "8"]},
+    "opus96": {"label": "Opus 96 kbps · speech, drama CDs", "ext": ".opus", "fmt": "opus", "kbps": 96,
+               "args": ["-c:a", "libopus", "-b:a", "96k", "-vbr", "on"]},
+    "opus128": {"label": "Opus 128 kbps · speech and songs", "ext": ".opus", "fmt": "opus", "kbps": 128,
+                "args": ["-c:a", "libopus", "-b:a", "128k", "-vbr", "on"]},
+    "opus160": {"label": "Opus 160 kbps · music, OST", "ext": ".opus", "fmt": "opus", "kbps": 160,
+                "args": ["-c:a", "libopus", "-b:a", "160k", "-vbr", "on"]},
+    "mp3v2": {"label": "MP3 V2 (~190 kbps) · plays anywhere", "ext": ".mp3", "fmt": "mp3", "kbps": 190,
+              "args": ["-c:a", "libmp3lame", "-q:a", "2"]},
+    "mp3v0": {"label": "MP3 V0 (~245 kbps) · plays anywhere", "ext": ".mp3", "fmt": "mp3", "kbps": 245,
+              "args": ["-c:a", "libmp3lame", "-q:a", "0"]},
+    "mp3320": {"label": "MP3 320 kbps CBR · old players", "ext": ".mp3", "fmt": "mp3", "kbps": 320,
+               "args": ["-c:a", "libmp3lame", "-b:a", "320k"]},
+}
+LOSSY_PRESETS = [k for k, p in PRESETS.items() if not p.get("lossless")]
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+TAG_KEYS = ("title", "artist", "album", "track")
+FLAC_PCM = {"pcm_u8", "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_s32be"}
+
+# checks, tuned on speech and music: envelope blocks are 20 ms of a 1 kHz mono decode
+ENV_RATE, ENV_BLOCK = 1000, 20
+DURATION_TOLERANCE = 0.2        # seconds
+MIN_CORRELATION = 0.9
+SILENT_RMS = 30                 # 16-bit RMS of a block; about -60 dBFS
+
+_jobs = {}
+
+
+class ConvertError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- planning
+
+def originals_dir(root):
+    """Where moved originals go: beside the folder being converted, never inside it (the Player and
+    Scan folder would otherwise list them as tracks)."""
+    root = os.path.abspath(root)
+    parent, name = os.path.split(root.rstrip("\\/"))
+    if not name:                    # a drive root: there's nothing beside it
+        return os.path.join(root, "_converted originals")
+    return os.path.join(parent, name + " (converted originals)")
+
+
+def _check_options(root, mode, preset, target, out_dir):
+    if mode not in MODES:
+        raise ConvertError("Choose a conversion.")
+    if mode == "flac":
+        preset, target = "flac", "replace"
+    if preset not in PRESETS or (mode == "lossy" and preset not in LOSSY_PRESETS):
+        raise ConvertError("Choose an output format.")
+    if not root or not os.path.isdir(root):
+        raise ConvertError(f"Folder not found: {root or '(none chosen)'}")
+    root = os.path.abspath(root)
+    if target not in ("replace", "export"):
+        raise ConvertError("Choose whether to replace the files or export copies.")
+    if target == "export":
+        if not out_dir:
+            raise ConvertError("Choose a folder for the copies.")
+        out_dir = os.path.abspath(out_dir)
+        if os.path.normcase(out_dir) == os.path.normcase(root):
+            raise ConvertError("The copies need a different folder from the originals.")
+    return root, mode, preset, target, out_dir if target == "export" else None
+
+
+def _inside(path, folder):
+    if not folder:
+        return False
+    p, f = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
+    return p == f or p.startswith(f.rstrip("\\/") + os.sep)
+
+
+def _length(path):
+    try:
+        import mutagen
+        f = mutagen.File(path)
+        return float(f.info.length) if f and f.info else None
+    except Exception:
+        return None
+
+
+def plan(root, mode, preset="flac", target="replace", out_dir=None):
+    """What a run would do: [{src, dst, size, est, skip}] plus totals. Reads headers only."""
+    root, mode, preset, target, out_dir = _check_options(root, mode, preset, target, out_dir)
+    p = PRESETS[preset]
+    sources, quarantine = MODES[mode]["sources"], originals_dir(root)
+    items = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not _inside(os.path.join(dirpath, d), quarantine)
+                         and not _inside(os.path.join(dirpath, d), out_dir))
+        for fn in sorted(files):
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in sources or fn.endswith(".part"):
+                continue
+            src = os.path.join(dirpath, fn)
+            rel = os.path.relpath(src, root)
+            stem = os.path.splitext(rel)[0]
+            dst = os.path.join(out_dir or root, stem + p["ext"])
+            if ext == p["ext"] and target == "replace":
+                continue                # FLAC -> FLAC is never asked for
+            size = os.path.getsize(src)
+            skip = None
+            if os.path.exists(dst):
+                skip = "already converted" if target == "export" else f"a {p['ext']} file with that name is already there"
+            if p.get("lossless"):
+                est = int(size * 0.6)   # speech-heavy WAVs usually shrink a bit more than this
+            else:
+                length = _length(src)
+                est = int(length * p["kbps"] * 125) if length else int(size * 0.12)
+            items.append({"src": src, "rel": rel, "dst": dst, "size": size, "est": est, "skip": skip})
+    todo = [i for i in items if not i["skip"]]
+    by_ext = {}
+    for i in todo:
+        e = os.path.splitext(i["src"])[1].lower()
+        by_ext.setdefault(e, {"files": 0, "bytes": 0})
+        by_ext[e]["files"] += 1
+        by_ext[e]["bytes"] += i["size"]
+    return {"root": root, "mode": mode, "preset": preset, "target": target, "out_dir": out_dir,
+            "originals_dir": quarantine if target == "replace" else None, "items": items,
+            "files": len(todo), "skipped": len(items) - len(todo), "by_ext": by_ext,
+            "bytes_in": sum(i["size"] for i in todo), "bytes_est": sum(i["est"] for i in todo)}
+
+
+# ---------------------------------------------------------------- ffmpeg helpers
+
+def _ffmpeg():
+    ff = tools.find("ffmpeg")
+    if not ff:
+        raise ConvertError("FFmpeg isn't installed (Maintenance → Tools & catalogs).")
+    probe = os.path.join(os.path.dirname(ff), "ffprobe" + os.path.splitext(ff)[1])
+    if not os.path.isfile(probe):
+        probe = shutil.which("ffprobe")
+    if not probe:
+        raise ConvertError("ffprobe.exe isn't next to ffmpeg.exe — install the full FFmpeg build "
+                           "(Maintenance → Tools & catalogs).")
+    return ff, probe
+
+
+def _run(cmd, timeout=3600, text=True):
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
+                       **({"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}))
+    return r
+
+
+def probe(path, ffprobe):
+    """First audio stream: codec, sample_rate, channels, duration, tags (lower-case keys), has_art."""
+    r = _run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path], timeout=120)
+    if r.returncode:
+        raise ConvertError(f"FFmpeg can't read it: {r.stderr.strip()[-200:] or 'unknown error'}")
+    d = json.loads(r.stdout or "{}")
+    streams = d.get("streams") or []
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not a:
+        raise ConvertError("No audio stream in the file.")
+    tags = {}
+    for t in ((d.get("format") or {}).get("tags") or {}, a.get("tags") or {}):
+        tags.update({k.lower(): v for k, v in t.items()})
+    dur = a.get("duration") or (d.get("format") or {}).get("duration")
+    return {"codec": a.get("codec_name"), "sample_rate": int(a.get("sample_rate") or 0),
+            "channels": int(a.get("channels") or 0), "duration": float(dur) if dur else None,
+            "bits": int(a.get("bits_per_raw_sample") or a.get("bits_per_sample") or 0), "tags": tags,
+            "has_art": any(s.get("codec_type") == "video" for s in streams)}
+
+
+def pcm_md5(path, ffmpeg):
+    """MD5 of the decoded audio as 32-bit PCM, so 16/24-bit WAV and FLAC compare like for like."""
+    r = _run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
+              "-c:a", "pcm_s32le", "-f", "md5", "-"])
+    if r.returncode or r.stderr.strip():
+        raise ConvertError(f"decode error: {r.stderr.strip()[-200:]}")
+    return r.stdout.strip().removeprefix("MD5=")
+
+
+def envelope(path, ffmpeg):
+    """Loudness over time (RMS per 20 ms of a 1 kHz mono decode). Decoding the whole file also
+    proves it plays through; its length is the true decoded duration."""
+    r = _run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0", "-ac", "1",
+              "-ar", str(ENV_RATE), "-f", "s16le", "-"], text=False)
+    err = r.stderr.decode("utf-8", "replace").strip()
+    if r.returncode or err:
+        raise ConvertError(f"decode error: {err[-200:]}")
+    pcm = array.array("h")
+    pcm.frombytes(r.stdout[:len(r.stdout) // 2 * 2])
+    env = [math.sqrt(sum(x * x for x in pcm[i:i + ENV_BLOCK]) / ENV_BLOCK)
+           for i in range(0, len(pcm) - ENV_BLOCK + 1, ENV_BLOCK)]
+    return env, len(pcm) / ENV_RATE
+
+
+def correlation(a, b, max_lag=5):
+    """Best Pearson correlation of two envelopes within a few blocks' shift (encoder delay)."""
+    best = -1.0
+    for lag in range(-max_lag, max_lag + 1):
+        x, y = (a[lag:], b) if lag >= 0 else (a, b[-lag:])
+        n = min(len(x), len(y))
+        if n < 10:
+            continue
+        x, y = x[:n], y[:n]
+        mx, my = sum(x) / n, sum(y) / n
+        sxy = sum((p - mx) * (q - my) for p, q in zip(x, y))
+        sxx = sum((p - mx) ** 2 for p in x)
+        syy = sum((q - my) ** 2 for q in y)
+        if sxx and syy:
+            best = max(best, sxy / math.sqrt(sxx * syy))
+    return best
+
+
+# ---------------------------------------------------------------- cover art (FFmpeg can't put it in Opus)
+
+def _pictures(path):
+    """Embedded pictures as mutagen.flac.Picture objects (from FLAC, or ID3 in WAV/AIFF)."""
+    try:
+        import mutagen
+        from mutagen.flac import Picture
+        f = mutagen.File(path)
+    except Exception:
+        return []
+    if f is None:
+        return []
+    if getattr(f, "pictures", None):
+        return list(f.pictures)
+    out = []
+    for frame in (f.tags.getall("APIC") if f.tags is not None and hasattr(f.tags, "getall") else []):
+        p = Picture()
+        p.data, p.mime, p.type, p.desc = frame.data, frame.mime or "image/jpeg", int(frame.type), frame.desc or ""
+        out.append(p)
+    return out
+
+
+def _add_opus_art(src, dst):
+    pics = _pictures(src)
+    if not pics:
+        return False
+    from mutagen.oggopus import OggOpus
+    f = OggOpus(dst)
+    f["metadata_block_picture"] = [base64.b64encode(p.write()).decode("ascii") for p in pics]
+    f.save()
+    return True
+
+
+# ---------------------------------------------------------------- one file
+
+def _encode_args(preset, info):
+    p = PRESETS[preset]
+    args = list(p["args"])
+    if p["fmt"] == "flac":
+        if info["codec"] not in FLAC_PCM:
+            raise ConvertError(f"skipped: {info['codec']} audio can't go into FLAC unchanged"
+                               + (" (32-bit float WAV)" if info["codec"] and "f32" in info["codec"] else ""))
+        if info["bits"] > 24:
+            args += ["-strict", "experimental"]
+    elif p["fmt"] == "opus":
+        args += ["-ar", "48000"]        # Opus always runs at 48 kHz
+    elif p["fmt"] == "mp3" and info["sample_rate"] > 48000:
+        args += ["-ar", "44100" if info["sample_rate"] % 44100 == 0 else "48000"]
+    art = info["has_art"] and p["fmt"] in ("flac", "mp3")
+    maps = ["-map", "0:a:0"] + (["-map", "0:v:0", "-c:v", "copy", "-disposition:v", "attached_pic"] if art else [])
+    meta = ["-map_metadata", "0"] + (["-id3v2_version", "3"] if p["fmt"] == "mp3" else [])
+    return maps + args + meta
+
+
+def verify(src, dst, preset, src_info, ffmpeg, ffprobe):
+    """Raises ConvertError if dst isn't a good copy of src; returns (checks, warnings)."""
+    p = PRESETS[preset]
+    out = probe(dst, ffprobe)
+    checks, warnings = {}, []
+    if out["channels"] != src_info["channels"]:
+        raise ConvertError(f"channels changed ({src_info['channels']} → {out['channels']})")
+    if p.get("lossless"):
+        if out["sample_rate"] != src_info["sample_rate"]:
+            raise ConvertError("sample rate changed")
+        if pcm_md5(src, ffmpeg) != pcm_md5(dst, ffmpeg):
+            raise ConvertError("the decoded audio doesn't match the original")
+        checks["bit_exact"] = True
+    else:
+        a, da = envelope(src, ffmpeg)
+        b, db = envelope(dst, ffmpeg)
+        checks["decodes"] = True
+        if abs(da - db) > DURATION_TOLERANCE:
+            raise ConvertError(f"length changed ({da:.2f} s → {db:.2f} s)")
+        checks["duration"] = round(db, 2)
+        loud_a, loud_b = max(a, default=0), max(b, default=0)
+        if loud_a >= SILENT_RMS:
+            if loud_b < SILENT_RMS:
+                raise ConvertError("the copy is silent")
+            c = correlation(a, b)
+            if c < MIN_CORRELATION:
+                raise ConvertError(f"the copy doesn't follow the original (match {c:.2f})")
+            checks["match"] = round(c, 3)
+    for k in TAG_KEYS:
+        want = (src_info["tags"].get(k) or "").strip()
+        got = (out["tags"].get(k) or "").strip()
+        if want and got != want:
+            warnings.append(f"tag {k} not copied" if not got else f"tag {k} changed: {want} → {got}")
+    if src_info["has_art"] and not out["has_art"] and p["fmt"] != "opus":
+        warnings.append("cover art not copied")
+    return checks, warnings
+
+
+def _free_name(path):
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{base} ({n}){ext}"):
+        n += 1
+    return f"{base} ({n}){ext}"
+
+
+def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe):
+    """Convert, check, then rename into place. Returns a result dict; never leaves a .part behind."""
+    src, dst = item["src"], item["dst"]
+    res = {"src": src, "dst": dst, "bytes_in": item["size"], "bytes_out": 0, "warnings": []}
+    p = PRESETS[preset]
+    part = dst + ".part"
+    try:
+        info = probe(src, ffprobe)
+        cmd = [ffmpeg, "-nostdin", "-v", "error", "-y", "-i", src] + _encode_args(preset, info) + ["-f", p["fmt"], part]
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        r = _run(cmd)
+        if r.returncode or not os.path.exists(part):
+            raise ConvertError(f"FFmpeg failed: {r.stderr.strip()[-300:] or 'no output'}")
+        art = p["fmt"] == "opus" and info["has_art"] and _add_opus_art(src, part)
+        res["checks"], res["warnings"] = verify(src, part, preset, info, ffmpeg, ffprobe)
+        if p["fmt"] == "opus" and info["has_art"] and not art:
+            res["warnings"].append("cover art not copied")
+        st = os.stat(src)
+        os.utime(part, (st.st_atime, st.st_mtime))
+        if os.path.exists(dst):
+            raise ConvertError(f"{os.path.basename(dst)} appeared while converting")
+        os.replace(part, dst)
+        res["bytes_out"] = os.path.getsize(dst)
+        if target == "replace" and originals == "move":
+            moved = _free_name(os.path.join(originals_dir(root), os.path.relpath(src, root)))
+            os.makedirs(os.path.dirname(moved), exist_ok=True)
+            shutil.move(src, moved)
+            res["original"] = moved
+        res["status"] = "converted"
+    except ConvertError as e:
+        msg = str(e)
+        res["status"], res["reason"] = ("skipped", msg[len("skipped: "):]) if msg.startswith("skipped: ") else ("failed", msg)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        res["status"], res["reason"] = "failed", str(e)
+    finally:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    return res
+
+
+# ---------------------------------------------------------------- folder files: CUE sheets and covers
+
+def _read_text(raw):
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", "replace"), "utf-8-sig"
+    for enc in ("utf-8", "cp932"):
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("latin-1"), "latin-1"
+
+
+def rewrite_cues(folder, renamed, root, originals):
+    """Point CUE sheets in folder at the new files ({old name lower: new name}). The old sheet is
+    moved with the originals (or kept as .cue.bak when originals stay). Returns files changed."""
+    changed = []
+    for fn in os.listdir(folder):
+        if not fn.lower().endswith(".cue"):
+            continue
+        path = os.path.join(folder, fn)
+        try:
+            raw = open(path, "rb").read()
+        except OSError:
+            continue
+        text, enc = _read_text(raw)
+        lines, hit = [], False
+        for line in text.splitlines(keepends=True):
+            s = line.strip()
+            if s.upper().startswith("FILE "):
+                q = s.find('"'), s.rfind('"')
+                name = s[q[0] + 1:q[1]] if q[0] >= 0 and q[1] > q[0] else s.split()[1]
+                new = renamed.get(os.path.basename(name).lower())
+                if new:
+                    line = line.replace(os.path.basename(name), new, 1)
+                    hit = True
+            lines.append(line)
+        if not hit:
+            continue
+        if originals == "move":
+            keep = _free_name(os.path.join(originals_dir(root), os.path.relpath(path, root)))
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            shutil.copy2(path, keep)
+        else:
+            shutil.copy2(path, _free_name(path + ".bak"))
+        with open(path, "wb") as f:
+            f.write("".join(lines).encode("utf-8-sig" if enc == "utf-8-sig" else enc, "replace"))
+        changed.append(path)
+    return changed
+
+
+def copy_images(src_dir, dst_dir):
+    """Folder art (cover.jpg, scans) goes with exported copies so they show a cover too."""
+    n = 0
+    for fn in os.listdir(src_dir):
+        if os.path.splitext(fn)[1].lower() in IMAGE_EXTS and os.path.isfile(os.path.join(src_dir, fn)):
+            dst = os.path.join(dst_dir, fn)
+            if not os.path.exists(dst):
+                os.makedirs(dst_dir, exist_ok=True)
+                shutil.copy2(os.path.join(src_dir, fn), dst)
+                n += 1
+    return n
+
+
+# ---------------------------------------------------------------- background job
+
+def active_job():
+    return next((j for j in _jobs.values() if j["state"] == "running"), None)
+
+
+def get_job(job_id):
+    return _jobs.get(job_id)
+
+
+def latest_job():
+    return next(reversed(_jobs.values()), None) if _jobs else None
+
+
+def workers():
+    return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def start(root, mode, preset="flac", target="replace", out_dir=None, originals="move"):
+    if active_job():
+        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    ffmpeg, ffprobe = _ffmpeg()
+    pl = plan(root, mode, preset, target, out_dir)
+    if originals not in ("move", "keep"):
+        raise ConvertError("Choose what happens to the originals.")
+    todo = [i for i in pl["items"] if not i["skip"]]
+    os.makedirs(LOG_DIR, exist_ok=True)
+    job = {"id": uuid.uuid4().hex[:12], "kind": "convert", "state": "running", "root": pl["root"],
+           "mode": pl["mode"], "preset": pl["preset"], "target": pl["target"], "out_dir": pl["out_dir"],
+           "originals": originals, "originals_dir": pl["originals_dir"] if originals == "move" else None,
+           "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": pl["skipped"],
+           "bytes_in": 0, "bytes_out": 0, "current": "", "cancel": False, "started": time.time(),
+           "problems": [i | {"status": "skipped", "reason": i["skip"]} for i in pl["items"] if i["skip"]][:200],
+           "recent": [], "cues": 0, "images": 0,
+           "log": os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}.jsonl")}
+    _jobs[job["id"]] = job
+    lock = threading.Lock()
+    renamed = {}                    # folder -> {old name lower: new name}, for CUE sheets
+
+    def one(item):
+        if job["cancel"]:
+            return
+        job["current"] = item["rel"]
+        res = convert_file(item, job["preset"], job["target"], originals, job["root"], ffmpeg, ffprobe)
+        with lock:
+            job["done"] += 1
+            if res["status"] == "converted":
+                job["converted"] += 1
+                job["bytes_in"] += res["bytes_in"]
+                job["bytes_out"] += res["bytes_out"]
+                if job["target"] == "replace":
+                    renamed.setdefault(os.path.dirname(item["src"]), {})[
+                        os.path.basename(item["src"]).lower()] = os.path.basename(res["dst"])
+            else:
+                job["failed" if res["status"] == "failed" else "skipped"] += 1
+            if res["status"] != "converted" or res["warnings"]:
+                if len(job["problems"]) < 500:
+                    job["problems"].append({k: res.get(k) for k in ("src", "status", "reason", "warnings")})
+            job["recent"] = (job["recent"] + [os.path.basename(res["dst"])])[-8:]
+            with open(job["log"], "a", encoding="utf-8") as f:
+                f.write(json.dumps(res, ensure_ascii=False) + "\n")
+
+    def run():
+        try:
+            with ThreadPoolExecutor(max_workers=workers()) as pool:
+                list(pool.map(one, todo))
+            for folder, names in renamed.items():
+                job["cues"] += len(rewrite_cues(folder, names, job["root"], originals))
+            if job["target"] == "export":
+                for folder in sorted({os.path.dirname(i["src"]) for i in todo}):
+                    rel = os.path.relpath(folder, job["root"])
+                    if os.path.isdir(os.path.join(job["out_dir"], rel)):
+                        job["images"] += copy_images(folder, os.path.join(job["out_dir"], rel))
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as e:      # shown in the page; every finished file is already in the log
+            job["state"], job["error"] = "error", str(e)
+        job["current"] = ""
+        job["finished"] = time.time()
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def summary(pl, limit=40):
+    """plan() trimmed for the page."""
+    out = {k: v for k, v in pl.items() if k != "items"}
+    out["sample"] = [{"rel": i["rel"], "size": i["size"], "est": i["est"], "skip": i["skip"]} for i in pl["items"][:limit]]
+    return out
+
+
+def options():
+    try:
+        _ffmpeg()
+        ready, why = True, None
+    except ConvertError as e:
+        ready, why = False, str(e)
+    return {"modes": {k: v["label"] for k, v in MODES.items()},
+            "presets": {k: PRESETS[k]["label"] for k in LOSSY_PRESETS}, "ready": ready, "why": why,
+            "job": active_job() or latest_job(), "workers": workers()}

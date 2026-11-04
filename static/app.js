@@ -2408,6 +2408,7 @@ async function setMTab(t) {
     else if (t === "cv") await renderCv();
     else if (t === "ignored") await renderIgnored();
     else if (t === "tools") await renderToolsTab();
+    else if (t === "convert") await window.OtomeConvert.render();
     else renderBackup();
   } catch (e) { $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
@@ -2659,7 +2660,7 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 });
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
-  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr };
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

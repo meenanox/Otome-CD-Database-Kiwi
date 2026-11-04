@@ -1121,6 +1121,14 @@ body.mini-pip { margin: 0; background: var(--card); }
 .m-group .x1 { color: var(--muted); font-size: 13px; }
 .m-group label { cursor: pointer; margin-right: 10px; display: inline-block; }
 .m-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink-2); font-size: 14px; }
+.conv-row { padding: 10px 0; border-top: 1px dashed var(--line-strong); }
+.conv-row > b { display: block; margin-bottom: 4px; }
+.conv-row .m-check { margin-top: 6px; align-items: flex-start; }
+.conv-row .m-check input { margin-top: 3px; }
+.conv-row select { height: 36px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 10px; max-width: 100%; }
+.conv-sub { color: var(--muted); font-size: 13px; }
+.conv-row > .conv-sub { display: block; margin-top: 4px; }
+.conv-indent { margin: 6px 0 4px 26px; }
 @media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }
 
 /* ---------- Tokuten ---------- */

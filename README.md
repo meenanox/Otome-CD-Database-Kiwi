@@ -187,7 +187,7 @@ status is under **Maintenance → Tools & catalogs**.
 
 | Tool | Adds |
 | --- | --- |
-| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
+| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari), and **Maintenance → Convert audio**. |
 | **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing). Free. |
 | **WinRAR** | The same for `.rar`, if you already use it instead of 7-Zip (trial software). |
 
@@ -568,7 +568,7 @@ CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
 ## Maintenance tab
 
-The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
+The **Maintenance** tab (beside Library / Player / Transcription) has these pages:
 
 - **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**.
 - **Fix series** (on Health & fixes) gathers three kinds of series fixes into one preview with a tick box per item:
@@ -582,6 +582,20 @@ The **Maintenance** tab (beside Library / Player / Transcription) has four pages
   Only ticked items are written, and a series or order a CD already has is never overwritten. Code: `meta/series_fill.py`.
 - **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
 - **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
+- **Convert audio** — makes audio smaller (needs FFmpeg). Pick a folder, then:
+  - **WAV → FLAC**: lossless. Each FLAC is decoded and compared with its WAV sample for sample before it's kept.
+    32-bit float WAVs are skipped (FLAC can't hold them unchanged). CUE sheets are pointed at the new files.
+  - **WAV / FLAC / AIFF → Opus or MP3**: lossy, with presets (Opus 96/128/160 kbps, MP3 V2/V0/320). Either
+    **export copies** to another folder with the same layout (the library isn't touched; folder covers are copied too)
+    or **replace the originals**. Each copy must decode without errors, be as long as the original (±0.2 s), have the
+    same channels, not be silent, and follow the original's loudness over time (catches a wrong or garbled track).
+    MP3s get ID3v2.3 tags so Japanese titles show in Windows Explorer; cover art goes into Opus too.
+
+  Tags and embedded cover art are copied and checked. Files are written as `.part` and renamed only once they pass.
+  Replaced originals are never deleted: they're moved to `<folder> (converted originals)` beside the folder, with the
+  same layout, or left where they are. **Preview** shows sizes before anything runs; every run writes one JSON line
+  per file to `data\convert_logs`. Transcripts keep working (they're matched by file name without the extension).
+  Code: `audio/convert.py`.
 - **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).
 
 ## Folder layout

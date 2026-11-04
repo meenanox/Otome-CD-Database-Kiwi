@@ -294,6 +294,13 @@ def save_record(record, update_existing=True):
     return "updated", existing_id
 
 
+def on_import(preview_id, fn):
+    """Run fn() once an import from this preview finishes."""
+    with _lock:
+        if preview_id in _previews:
+            _previews[preview_id]["after_import"] = fn
+
+
 def start_import(preview_id, keys=None, update_existing=True, owned=False):
     with _lock:
         prev = _previews.get(preview_id)
@@ -322,6 +329,12 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
                 console(f"[import  ] {job['done'] + 1}/{len(items)}  ERROR {name}: {e}")
             job["done"] += 1
         job["current"] = None
+        after = prev.pop("after_import", None)
+        if after:
+            try:
+                after()
+            except Exception as e:
+                console(f"[import  ] couldn't save the rukoji checkpoint: {e}")
         job["state"] = "done"
         console(f"[import  ] finished: " + ", ".join(
             f"{sum(1 for r in job['results'] if r['action'] == a)} {a}" for a in ("added", "updated", "skipped", "error")

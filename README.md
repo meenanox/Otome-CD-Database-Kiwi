@@ -48,6 +48,13 @@ Every release in a preview gets a status:
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
 
+**Maintenance → Check rukoji for updates** asks rukoji for every release posted or edited since
+the last check (the first check goes 30 days back; pick any date to look further). The usual
+preview opens, grouped: new CDs in a series you already have and edits to CDs you imported are
+ticked; brand-new series are listed but left unticked. Notices, guides and monthly release lists
+are left out. The checkpoint (`data/rukoji_updates.json`) only moves forward once you import, so
+closing the preview shows the same releases next time. Code: `core/rukoji_updates.py`.
+
 ## Wishlist (price watcher)
 
 The **🛒 Shopping** menu has two lists; **🛍️ Library wishlist** (switch at its top) watches the prices of CDs you want to buy. In a CD's detail panel press
@@ -180,8 +187,8 @@ status is under **Maintenance → Tools & catalogs**.
 
 | Tool | Adds |
 | --- | --- |
-| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari). |
-| **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing). Free. |
+| **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari), and **Maintenance → Convert audio**. |
+| **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing), and password-protected zips from **Zip and Export**. Free. |
 | **WinRAR** | The same for `.rar`, if you already use it instead of 7-Zip (trial software). |
 
 To install one, click **Install…** there, or double-click **bats\install\install_tools.bat** in the
@@ -489,6 +496,23 @@ Password-protected archives ask for the password. `.zip` needs nothing extra;
 (or run `bats\install\install-archive-tools.bat`).
 Maintenance > Health lists unpacked copies no CD uses any more, to free space.
 
+## Zip and Export
+
+In a CD's detail panel, **🗜 Zip and Export…** (shown when the CD has a folder or archive linked) makes a `.zip`
+of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行` → `CHCD-0003.zip`.
+
+- **Folder to zip**: the CD's linked folder, or **Choose another folder…**. A CD linked to an archive zips its
+  unpacked copy. The folder or archive is only read: **nothing is moved, changed or deleted.**
+- **Name**: catalogue number, title + date (`Title (2019-05-22)`), your tag + title (`[tag] Title`), or a custom
+  name. Characters Windows doesn't allow in file names become full-width (`／ ： ？`). A name that's taken gets
+  ` (2)`, ` (3)` … — an existing zip is never overwritten.
+- **Password** (optional, needs 7-Zip): **AES-256** (strong; opens in 7-Zip, WinRAR, Bandizip, macOS — not Windows
+  Explorer) or **ZipCrypto** (opens in Windows Explorer, but weak). Zip passwords must be plain ASCII (letters,
+  digits, spaces, keyboard symbols). The password is never saved.
+- **Save in**: beside the folder by default, or any folder outside it.
+- The zip is written as `<name>.zip.tmp`, every file is checked (sizes, CRC, and the password with 7-Zip), and
+  only then renamed. Stopping or an error leaves nothing behind. Code: `core/zip_export.py`, `static/zipexport.js`.
+
 ## Shop and database sources
 
 BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
@@ -561,7 +585,7 @@ CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
 ## Maintenance tab
 
-The **Maintenance** tab (beside Library / Player / Transcription) has four pages:
+The **Maintenance** tab (beside Library / Player / Transcription) has these pages:
 
 - **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**.
 - **Fix series** (on Health & fixes) gathers three kinds of series fixes into one preview with a tick box per item:
@@ -575,6 +599,20 @@ The **Maintenance** tab (beside Library / Player / Transcription) has four pages
   Only ticked items are written, and a series or order a CD already has is never overwritten. Code: `meta/series_fill.py`.
 - **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
 - **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
+- **Convert audio** — makes audio smaller (needs FFmpeg). Pick a folder, then:
+  - **WAV → FLAC**: lossless. Each FLAC is decoded and compared with its WAV sample for sample before it's kept.
+    32-bit float WAVs are skipped (FLAC can't hold them unchanged). CUE sheets are pointed at the new files.
+  - **WAV / FLAC / AIFF → Opus or MP3**: lossy, with presets (Opus 96/128/160 kbps, MP3 V2/V0/320). Either
+    **export copies** to another folder with the same layout (the library isn't touched; folder covers are copied too)
+    or **replace the originals**. Each copy must decode without errors, be as long as the original (±0.2 s), have the
+    same channels, not be silent, and follow the original's loudness over time (catches a wrong or garbled track).
+    MP3s get ID3v2.3 tags so Japanese titles show in Windows Explorer; cover art goes into Opus too.
+
+  Tags and embedded cover art are copied and checked. Files are written as `.part` and renamed only once they pass.
+  Replaced originals are never deleted: they're moved to `<folder> (converted originals)` beside the folder, with the
+  same layout, or left where they are. **Preview** shows sizes before anything runs; every run writes one JSON line
+  per file to `data\convert_logs`. Transcripts keep working (they're matched by file name without the extension).
+  Code: `audio/convert.py`.
 - **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).
 
 ## Folder layout

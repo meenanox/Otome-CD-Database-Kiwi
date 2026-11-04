@@ -24,7 +24,7 @@ TOOLS = {
         "exe": "ffmpeg",
         "winget": "Gyan.FFmpeg",
         "used_for": "Plays APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari) by converting them "
-                    "once to FLAC or MP3 when first played. Your files aren't changed.",
+                    "once to FLAC or MP3 when first played. Your files aren't changed. Also used by Maintenance → Convert audio.",
         "manual": "https://www.gyan.dev/ffmpeg/builds/ — download the essentials zip and put ffmpeg.exe in tools\\bin",
     },
     "7zip": {

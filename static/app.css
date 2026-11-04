@@ -422,6 +422,8 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .opts label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .opts input, .rel input[type=checkbox] { accent-color: var(--rose); width: 17px; height: 17px; }
 .rel-list { display: grid; gap: 8px; }
+.rel-group { margin: 10px 2px 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.rel-group:first-child { margin-top: 0; }
 .rel { display: grid; grid-template-columns: 22px 64px 1fr auto; gap: 14px; align-items: center; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .rel.dim { opacity: .62; }
 .rel img, .rel .noimg { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--cover-bg); }
@@ -1119,6 +1121,18 @@ body.mini-pip { margin: 0; background: var(--card); }
 .m-group .x1 { color: var(--muted); font-size: 13px; }
 .m-group label { cursor: pointer; margin-right: 10px; display: inline-block; }
 .m-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--ink-2); font-size: 14px; }
+.conv-row { padding: 10px 0; border-top: 1px dashed var(--line-strong); }
+.conv-row > b { display: block; margin-bottom: 4px; }
+.conv-row .m-check { margin-top: 6px; align-items: flex-start; }
+.conv-row .m-check input { margin-top: 3px; }
+.conv-row select { height: 36px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 10px; max-width: 100%; }
+.conv-sub { color: var(--muted); font-size: 13px; }
+.conv-row > .conv-sub { display: block; margin-top: 4px; }
+.conv-indent { margin: 6px 0 4px 26px; }
+#zipOv .modal { width: min(640px, 100%); }
+#zipOv .mbody { padding: 16px 22px 20px; }
+.zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }
+.m-check .zip-path { display: inline; }
 @media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }
 
 /* ---------- Tokuten ---------- */

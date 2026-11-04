@@ -29,7 +29,7 @@ def main():
                     choices=["all", "names"] + CATALOG_ORDER)
     ap.add_argument("--details", action="store_true", help="also read every CD page (slow)")
     ap.add_argument("--fresh", action="store_true", help="read the whole site again from the start (CDs already saved are kept)")
-    ap.add_argument("--offline", action="store_true", help="rejet: only load the offline copies in JSONS/ (rejet_works_catalog.json, rejet_unshared_catalog.json), no web")
+    ap.add_argument("--offline", action="store_true", help=argparse.SUPPRESS)   # old flag: rejet is always offline now
     args = ap.parse_args()
     status = 0
     if args.source in ("all", "names"):
@@ -70,10 +70,7 @@ def build_one(src, args):
             last[0] = line
 
     try:
-        if args.offline and src.key == "rejet":
-            src.build_catalog(cat, details=args.details, log=log, offline=True)
-        else:
-            src.build_catalog(cat, details=args.details, log=log)
+        src.build_catalog(cat, details=args.details, log=log)
     except KeyboardInterrupt:
         cat.save()
         print(f"\n  Stopped. {len(cat.records)} CDs saved so far — run again to resume.")

@@ -1,8 +1,9 @@
-"""Turn a Rejet series tracker's catalog_data.js (window.REJET_CATALOG = {...}) into
-JSONS/rejet_works_catalog.json, the offline copy of rejet.jp/works that the REJET catalog
-is seeded from (covers, blurbs, prices, official sites).
+"""Turn the friend's REJET DRAMA CD TRACKER (its catalog_data.js, or the single-file
+drama_cd_collection_tracker.html with the catalog inlined) into JSONS/rejet_works_catalog.json,
+the offline copy of rejet.jp/works the REJET catalog is built from (covers, blurbs, prices,
+official sites). Then rebuild: python tools/build_catalog.py rejet
 
-Usage: python tools/rejet_works_import.py <catalog_data.js> [out.json]
+Usage: python tools/rejet_works_import.py <catalog_data.js | drama_cd_collection_tracker.html> [out.json]
 """
 import json
 import os
@@ -13,7 +14,14 @@ OUT = os.path.join(ROOT, "JSONS", "rejet_works_catalog.json")
 
 
 def read_js(text):
-    """The object literal assigned in the .js file (it is plain JSON)."""
+    """The object literal assigned to window.REJET_CATALOG (it is plain JSON), in the .js
+    file or inlined in the tracker's HTML."""
+    mark = text.find("REJET_CATALOG")
+    if mark >= 0:
+        text = text[mark:]
+        stop = text.find("</script")
+        text = text[:stop] if stop >= 0 else text
+    text = text.replace(r"<\/script", "</script")
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError("No catalog object in the file.")

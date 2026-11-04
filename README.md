@@ -394,7 +394,7 @@ or "start over" build never loses what was already saved.
 | Catalog | What's read | Kept |
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
-| REJET | every series on rejet.jp/works (Wayback copy while /works is down), plus two offline copies: `JSONS/rejet_works_catalog.json` (a series tracker's copy of rejet.jp/works — covers, blurbs, prices, official sites; refresh it with `tools\rejet_works_import.py catalog_data.js`) and the friend's search scrape in `JSONS/rejet_unshared_catalog.json` | CD and 配信 releases — games, DVDs, books skipped (the works list has no track listings). A series the works copy has complete isn't read from the web again. `tools\build_catalog.py rejet --offline` loads only the two copies (no web) |
+| REJET | offline only, never the web (no rejet.jp, no Wayback Machine): a friend's **REJET DRAMA CD TRACKER** — her scrape of every rejet.jp/works series, kept as `JSONS/rejet_works_catalog.json` (titles, dates, prices, blurbs, official sites, cover links) — plus her search scrape in `JSONS/rejet_unshared_catalog.json` for the few CDs the tracker lacks. Refresh the tracker with `toolsejet_works_import.py <catalog_data.js or drama_cd_collection_tracker.html>`, then rebuild | CD and 配信 releases — games, DVDs, books skipped (no track listings). Cover links point at rejet.jp, so they stay blank while it is down; search for those by hand |
 
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
 importer is kept in `importers/pokedora.py` to switch back on later.
@@ -404,7 +404,7 @@ them have cast, synopsis, tracks, series, label and a cover link stored.
 
 Build them with **bats\metadata\build_catalog.bat** (all of them; or `bats\metadata\build_catalog.bat otomex`
 for one) or **Maintenance → Tools & catalogs → Build all catalogs**. Builds save after every
-page: stop any time and run again to resume. Rough times: REJET minutes,
+page: stop any time and run again to resume. Rough times: REJET seconds,
 otomex several hours (every CD page is read). The Wayback
 Machine blocks for a while when asked too often (HTTP 429); builds wait it out
 and the console shows each wait and each CD as it is saved.

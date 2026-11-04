@@ -1,8 +1,9 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
-    python tools/build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex
+    python tools/build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex, otome18x
     python tools/build_catalog.py stellaplayer        from JSONS/stellaplayer_all_cds.json (downloads it first if missing)
     python tools/build_catalog.py otomex              list pages + series + every CD page (hours)
+    python tools/build_catalog.py otome18x            女性向けシチュエーションCD Wiki (~5 pages a minute: most of a day)
     python tools/build_catalog.py otomex --fresh      start over instead of resuming
     python tools/build_catalog.py names               only the voice actor name list (rukoji.com/va/)
 
@@ -20,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 from core import catalogs
 from importers import SOURCES
 
-CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex"]      # quickest first
+CATALOG_ORDER = ["hibiki", "stellaplayer", "rejet", "otomex", "otome18x"]      # quickest first
 
 
 def main():

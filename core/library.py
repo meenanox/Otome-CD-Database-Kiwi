@@ -28,7 +28,8 @@ FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": 
 JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
                 "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに",
-                "stellaplayer": "ステラプレイヤー", "skitdolce": "SKiT Dolce"}
+                "stellaplayer": "ステラプレイヤー", "skitdolce": "SKiT Dolce",
+                "otome18x": "女性向けシチュエーションCD Wiki"}
 _previews = {}
 _jobs = {}
 _lock = threading.Lock()

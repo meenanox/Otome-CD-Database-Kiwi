@@ -12,13 +12,14 @@ from .myimport import MyImportSource
 from .dlsite import DLsiteSource, DLsiteGarumaniSource
 from .stellaplayer import StellaPlayerSource
 from .skitdolce import SkitDolceSource
+from .otome18x import Otome18xSource
 from .shop_sources import shop_sources
 
 
 SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(),
                               RejetSource(), HibikiForumSource(), MyImportSource(),
                               DLsiteSource(), DLsiteGarumaniSource(), StellaPlayerSource(),
-                              SkitDolceSource(), *shop_sources())}
+                              SkitDolceSource(), Otome18xSource(), *shop_sources())}
 
 
 def get_source(key):
@@ -34,4 +35,4 @@ def source_for_url(url):
     for src in SOURCES.values():
         if src.status == "ready" and src.handles_url(url):
             return src
-    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp, skitdolce.jp, booth.pm, melonbooks.co.jp, animate-onlineshop.jp, gamers.co.jp, stellaworth.co.jp, chil-chil.net, digiket.com, gyutto.com, dmm.co.jp, lovecul.dmm.co.jp, candybibinba.com, hvdb.me).")
+    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp, skitdolce.jp, wikiwiki.jp/otome18x, booth.pm, melonbooks.co.jp, animate-onlineshop.jp, gamers.co.jp, stellaworth.co.jp, chil-chil.net, digiket.com, gyutto.com, dmm.co.jp, lovecul.dmm.co.jp, candybibinba.com, hvdb.me).")

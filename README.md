@@ -379,7 +379,7 @@ with no connection; a product newer than the catalog is still found by its
 link. Re-running the dump updates the file, and the catalog picks it up on the
 next search.
 
-## Local catalogs (otomex, REJET)
+## Local catalogs (otomex, REJET, otome18x wiki)
 
 These sources are scraped **once** into a permanent database on your PC,
 `data/catalogs/catalogs.db`, and from then on searched and imported **without
@@ -394,6 +394,7 @@ or "start over" build never loses what was already saved.
 | Catalog | What's read | Kept |
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
+| 女性向けシチュエーションCD Wiki (wikiwiki.jp/otome18x) | the page list, then every CD and シリーズ page's wiki source (voice actor, staff, label and genre pages are skipped) | 18+ women's situation CDs: staff (P / D / scenario / illustration), cast with characters, runtime, track list, shop bonuses, genres, story and character profiles, and the DLsite / pokedora / FANZA / Amazon ids each CD is sold under. The wiki has no covers; the cover link comes from the CD's DLsite or Amazon listing |
 | REJET | offline only, never the web (no rejet.jp, no Wayback Machine): a friend's **REJET DRAMA CD TRACKER** — her scrape of every rejet.jp/works series, kept as `JSONS/rejet_works_catalog.json` (titles, dates, prices, blurbs, official sites, cover links) — plus her search scrape in `JSONS/rejet_unshared_catalog.json` for the few CDs the tracker lacks. Refresh the tracker with `toolsejet_works_import.py <catalog_data.js or drama_cd_collection_tracker.html>`, then rebuild | CD and 配信 releases — games, DVDs, books skipped (no track listings). Cover links point at rejet.jp, so they stay blank while it is down; search for those by hand |
 
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
@@ -408,6 +409,20 @@ page: stop any time and run again to resume. Rough times: REJET seconds,
 otomex several hours (every CD page is read). The Wayback
 Machine blocks for a while when asked too often (HTTP 429); builds wait it out
 and the console shows each wait and each CD as it is saved.
+
+The otome18x wiki answers only about 5 page reads a minute (then HTTP 429,
+"アクセス確認中", for a while), so its build reads one page every 10 s and takes
+most of a day for its ~5,000 CD and series pages. Pages whose name matches a CD in
+your library are read first, so your own CDs are covered within the first minutes;
+stop it whenever you like and run it again later to carry on. Build it on its own
+with `bats\metadata\build_catalog.bat otome18x`.
+
+**Matching by store id.** A CD's DLsite code, pokedora product id (new store and old
+r.pokedora), FANZA id or Amazon ASIN — read from its links, source and catalogue
+no. — is matched against the same ids in every catalog, so Search for metadata
+and Scan folder find the wiki's entry for a CD you bought on pokedora even when the
+titles are written differently. Nothing contacts pokedora for this, so it works
+without the VPN.
 
 Covers aren't downloaded while building — only when you import a CD. Missing or
 placeholder covers ("no image" pictures, or the same picture showing up for

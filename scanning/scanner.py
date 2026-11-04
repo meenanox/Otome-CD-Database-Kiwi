@@ -31,7 +31,7 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 
-from core import db
+from core import db, store_ids
 from scanning import folderparts
 from core import library
 
@@ -328,7 +328,7 @@ def describe(item):
     images = [p for p in item["extra"] if os.path.splitext(p)[1].lower() in IMAGE_EXT]
     cover = next((p for p in images if COVER_NAMES.match(os.path.basename(p))), images[0] if len(images) == 1 else None)
     return {"title": title, "volume": volume(title),
-            "catalog_nos": catnos, "tracks": len(files), "discs": item.get("discs", 0),
+            "catalog_nos": catnos, "ids": sorted(store_ids.from_text(" ".join(texts))), "tracks": len(files), "discs": item.get("discs", 0),
             "formats": [e.lstrip(".").upper() for e in exts], "format": audio_format(exts),
             "subtitles": len(subs), "tags": tags, "cover_file": cover,
             "size": sum(_size(p) for p in files) if files else _size(item["path"])}
@@ -367,6 +367,22 @@ class Pool:
                         for c in self.library if c.get("local_path")}
         self._series_cache = {}
         self._records = {}
+        self._by_id = None
+
+    def by_ids(self, ids):
+        """Catalog records that carry one of these store ids ("dlsite:RJ223122", "pokedora:133091")."""
+        if not ids:
+            return []
+        if self._by_id is None:
+            self._by_id = collections.defaultdict(list)
+            for src, cat, _ in self.sources:
+                for r in cat.records.values():
+                    for i in store_ids.of(r):
+                        self._by_id[i].append((src, r))
+        out = []
+        for i in sorted(ids):
+            out += [(src, r) for src, r in self._by_id.get(i, ()) if not any(r is o for _, o in out)]
+        return out
 
     def find_series(self, name):
         """Series matching a folder name: [{source, id, name, score, count}], best first, one per source."""
@@ -410,6 +426,12 @@ class Pool:
     def search_candidates(self, info, limit=12):
         """No series folder: look the release up by catalogue number, then by title, everywhere."""
         out, queries = [], list(info["catalog_nos"])
+        for src, r in self.by_ids(info_ids(info)):     # same DLsite / pokedora / Amazon id: the same CD
+            try:
+                out.append(catalog_candidate(_public(src, r)))
+            except Exception:
+                pass
+        found_by_id = len(out)
         words = [w for w in re.split(r"\s+", info["title"]) if len(skey(w)) >= 2 and not CATNO.fullmatch(w)]
         if words:
             queries.append(" ".join(words[:6]))
@@ -426,7 +448,7 @@ class Pool:
                         out.append(catalog_candidate(_public(src, r)))
                     except Exception:
                         pass
-            if out:
+            if len(out) > found_by_id:
                 break
         keys = [k for k in (db.norm(info["title"]), db.norm(info["tags"].get("album"))) if len(k) >= 4]
         cats = {db.norm_catalog(c) for c in info["catalog_nos"]}
@@ -497,6 +519,14 @@ def _public(src, rec):
     return catalogs.public(rec)
 
 
+def info_ids(info):
+    """The store ids a scanned release or library CD is known by (its own, and DLsite codes in its catalogue nos.)."""
+    ids = set(info.get("ids") or ())
+    for c in info.get("catalog_nos") or ():
+        ids |= store_ids.from_text(c)
+    return ids
+
+
 def library_candidate(cd):
     return {"key": f"cd:{cd['id']}", "kind": "library", "title": cd["title"], "title_jp": cd.get("title_jp"),
             "series": cd.get("series"), "series_order": cd.get("series_order"), "catalog_no": cd.get("catalog_no"),
@@ -551,6 +581,15 @@ def score(info, c, series_name=None):
             db.norm_catalog(c["catalog_no"]) in {db.norm_catalog(x) for x in info["catalog_nos"]}:
         pts += 10
         why.append("catalogue no.")
+    ours = info_ids(info)
+    if ours and c.get("record"):
+        theirs = c.setdefault("ids", sorted(store_ids.of(c["record"])))
+        shared = ours & set(theirs)
+        if shared:
+            pts += 12
+            why.append(store_ids.label(min(shared)))
+        elif any(i.startswith("dlsite:") for i in ours) and any(i.startswith("dlsite:") for i in theirs):
+            pts -= 4        # both are on DLsite, as different works
     keys = [k for k in (db.norm(info["title"]), db.norm(info["tags"].get("album"))) if len(k) >= 3]
     names = [db.norm(c.get("title")), db.norm(c.get("title_jp"))]
     if any(k == n for k in keys for n in names if n):
@@ -650,7 +689,7 @@ def match(info, cands, series_name=None, in_series=False):
     best = out[0]
     rival = next((r for r in out[1:] if not _same_cd(r[2], best[2], series_name)), None)
     clear = rival is None or best[0] - rival[0] >= 2
-    strong = {"catalogue no.", "same title", "title"} & set(best[1])
+    strong = ({"catalogue no.", "same title", "title"} | set(store_ids.LABELS.values())) & set(best[1])
     # a volume number alone could be any series' Vol.3: a name, title or catalogue no. must agree too
     named = [w for w in best[1] if not w.startswith("vol. ") and not w.endswith(" tracks")]
     if info.get("extra"):

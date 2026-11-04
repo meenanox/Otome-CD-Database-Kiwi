@@ -17,7 +17,7 @@ import uuid
 
 from core import db
 from scanning import dupes
-from core import library
+from core import library, store_ids
 from scanning import scanner
 from importers import SOURCES, source_for_url
 from meta import series_fill
@@ -67,7 +67,7 @@ def info_for(cd):
     sub = scanner.variant(latin, cd["series"]) if cd.get("series") and latin else None
     circle, date = shop_tags(cd.get("title"))
     cvs = [n for t in texts[:2] for n in dupes.CV_NAME.findall(unicodedata.normalize("NFKC", t))]
-    return {"name": name, "title": title, "volume": vol, "catalog_nos": catnos,
+    return {"name": name, "title": title, "volume": vol, "catalog_nos": catnos, "ids": sorted(store_ids.of(cd)),
             "cores": [c for c in (core_title(cd.get("title_jp")), core_title(cd.get("title"))) if len(c) >= 4],
             "circle": circle, "date": date, "cvs": cvs,
             "tracks": len(cd.get("tracks") or []), "subfolders": [], "variants": [sub] if sub else [], "extra": False,

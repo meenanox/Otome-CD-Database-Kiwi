@@ -239,7 +239,8 @@ class Catalog:
         idx = []
         for rid, r in self.records.items():
             hay = " ".join(filter(None, [r.get("title"), r.get("title_jp"), r.get("series"), r.get("label"),
-                                         r.get("catalog_no"), *[v.get("name") or "" for v in r.get("voice_actors", [])],
+                                         r.get("catalog_no"), *(r.get("ids") or []),     # "RJ223122" finds it
+                                         *[v.get("name") or "" for v in r.get("voice_actors", [])],
                                          *[v.get("name_jp") or "" for v in r.get("voice_actors", [])]]))
             idx.append((rid, squash(hay)))
         self._index = idx

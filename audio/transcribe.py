@@ -475,6 +475,36 @@ def _mark_format_copies(tracks):
                     t["translation"] = keep["translation"]
 
 
+_lengths = {}       # (path, size, mtime) -> seconds, so the Transcription tab's refreshes don't reread headers
+
+
+def track_length(path):
+    """A track's length in seconds from its header (mutagen), or None when it can't be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime)
+    if key not in _lengths:
+        try:
+            import mutagen
+            f = mutagen.File(path)
+            # `f is not None`, not `f`: a file without tags is falsy
+            length = getattr(getattr(f, "info", None), "length", None) if f is not None else None
+            _lengths[key] = round(float(length), 2) if length else None
+        except Exception:
+            _lengths[key] = None
+    return _lengths[key]
+
+
+def add_lengths(audio_dir, tracks):
+    """Fill each scan() track's "duration" (seconds or None)."""
+    base = archives.effective(audio_dir)
+    for t in tracks:
+        t["duration"] = track_length(os.path.join(base, t["path"]))
+    return tracks
+
+
 def _transcript_paths(audio_path, audio_dir, ext=".srt"):
     """Where our .srt (or, with ext=TRANSLATION_EXT, the English .en.srt) for this audio file lives:
     beside it, or in data/transcripts."""

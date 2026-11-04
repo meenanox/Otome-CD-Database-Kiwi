@@ -461,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             if cd.get("audio_dir"):
                 try:
                     archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
-                    out["tracks"] = transcribe.scan(cd["audio_dir"])
+                    out["tracks"] = transcribe.add_lengths(cd["audio_dir"], transcribe.scan(cd["audio_dir"]))
                     for t in out["tracks"]:
                         t["summary"] = summarize.read(cd["audio_dir"], t["path"]) if t["transcript"] else None
                 except FileNotFoundError as e:

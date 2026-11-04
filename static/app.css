@@ -973,6 +973,7 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .tx-tracks .nm { font-size: 15px; color: var(--ink); } .tx-tracks .nm small { color: var(--muted); }
 .tx-tracks .srt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .tx-tracks .act { text-align: right; white-space: nowrap; }
+.tx-tracks .len { text-align: right; white-space: nowrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tx-queue { margin-top: 28px; }
 .tx-queue h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
 .q-job { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; background: var(--card); }

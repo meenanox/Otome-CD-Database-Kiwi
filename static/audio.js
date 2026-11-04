@@ -1125,6 +1125,7 @@ function renderTxWork() {
     return `<tr class="${here ? "on" : ""}">
       <td><input type="checkbox" data-track="${esc(t.path)}" ${T.sel.has(t.path) ? "checked" : ""} ${job ? "disabled" : ""} aria-label="Select ${esc(t.name)}"></td>
       <td class="nm" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</td>
+      <td class="len">${t.duration ? fmtClock(t.duration) : ""}</td>
       <td>${chip}</td>
       <td class="srt">${t.transcript ? esc(t.transcript) : ""}</td>
       <td class="act"><button class="link-btn" data-act="play" data-path="${esc(t.path)}" title="Play with its transcript">▶ Play</button></td></tr>`;
@@ -1134,7 +1135,7 @@ function renderTxWork() {
   box.innerHTML = head + `<div class="tx-actions" id="txActions"></div>
     <table class="tx-tracks"><thead><tr>
       <th><input type="checkbox" data-all ${T.sel.size === d.tracks.length ? "checked" : ""} ${job ? "disabled" : ""} aria-label="Select all tracks"></th>
-      <th>Track</th><th>Subtitles</th><th>File</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <th>Track</th><th class="len">Length</th><th>Subtitles</th><th>File</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${last && !live(last) && (last.results.length || last.error) ? `<div class="crawl a-job"><div class="crawl-h"><b>${last.state === "done" ? "Last run finished" : last.state === "cancelled" ? "Last run stopped" : "Last run failed"}</b>
         <span class="muted">${last.done}/${last.total}</span></div>
       ${last.results.filter(r => r.ok).map(r => `<p class="hint">${esc(r.path)}: ${r.segments} lines in ${r.seconds} s</p>`).join("")}

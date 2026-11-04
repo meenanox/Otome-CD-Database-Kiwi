@@ -225,3 +225,14 @@ def test_format_folder_names():
     assert f(os.path.join("Disc1", "WAV")) == f(os.path.join("Disc1", "[MP3 320k]")) == f("Disc1") == "disc1"
     assert f(os.path.join("CD2", "FLAC 24bit 96kHz")) == "cd2"
     assert f("Bonus Track") == "bonus track" and f("SEなし") == "seなし"
+
+
+def test_track_lengths(tmp_path):
+    import wave
+    folder = tmp_path / "cd"
+    folder.mkdir()
+    with wave.open(str(folder / "01.wav"), "wb") as w:          # 2.5 s of silence
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 20000)
+    (folder / "02.mp3").write_bytes(b"not audio")
+    tracks = {t["path"]: t for t in transcribe.add_lengths(str(folder), transcribe.scan(str(folder)))}
+    assert tracks["01.wav"]["duration"] == 2.5 and tracks["02.mp3"]["duration"] is None

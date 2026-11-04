@@ -188,7 +188,7 @@ status is under **Maintenance → Tools & catalogs**.
 | Tool | Adds |
 | --- | --- |
 | **FFmpeg** | Playing APE, WMA, WavPack, TTA and DSF files (and OGG in older Safari), and **Maintenance → Convert audio**. |
-| **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing). Free. |
+| **7-Zip** | Unpacking `.7z` and `.rar` CDs (`.zip` needs nothing), and password-protected zips from **Zip and Export**. Free. |
 | **WinRAR** | The same for `.rar`, if you already use it instead of 7-Zip (trial software). |
 
 To install one, click **Install…** there, or double-click **bats\install\install_tools.bat** in the
@@ -495,6 +495,23 @@ Password-protected archives ask for the password. `.zip` needs nothing extra;
 `.7z` / `.rar` need 7-Zip or WinRAR: install one under **Maintenance → Tools & catalogs**
 (or run `bats\install\install-archive-tools.bat`).
 Maintenance > Health lists unpacked copies no CD uses any more, to free space.
+
+## Zip and Export
+
+In a CD's detail panel, **🗜 Zip and Export…** (shown when the CD has a folder or archive linked) makes a `.zip`
+of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行` → `CHCD-0003.zip`.
+
+- **Folder to zip**: the CD's linked folder, or **Choose another folder…**. A CD linked to an archive zips its
+  unpacked copy. The folder or archive is only read: **nothing is moved, changed or deleted.**
+- **Name**: catalogue number, title + date (`Title (2019-05-22)`), your tag + title (`[tag] Title`), or a custom
+  name. Characters Windows doesn't allow in file names become full-width (`／ ： ？`). A name that's taken gets
+  ` (2)`, ` (3)` … — an existing zip is never overwritten.
+- **Password** (optional, needs 7-Zip): **AES-256** (strong; opens in 7-Zip, WinRAR, Bandizip, macOS — not Windows
+  Explorer) or **ZipCrypto** (opens in Windows Explorer, but weak). Zip passwords must be plain ASCII (letters,
+  digits, spaces, keyboard symbols). The password is never saved.
+- **Save in**: beside the folder by default, or any folder outside it.
+- The zip is written as `<name>.zip.tmp`, every file is checked (sizes, CRC, and the password with 7-Zip), and
+  only then renamed. Stopping or an error leaves nothing behind. Code: `core/zip_export.py`, `static/zipexport.js`.
 
 ## Shop and database sources
 

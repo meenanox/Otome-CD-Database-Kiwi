@@ -42,6 +42,7 @@ from scanning import maintenance
 from meta import metadata
 from meta import series_fill
 from audio import convert
+from core import zip_export
 from audio import player
 from scanning import scanner
 from audio import optional_tools as tools
@@ -477,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
                    or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
-                   or convert.get_job(m.group(1)))
+                   or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -511,6 +512,27 @@ class Handler(BaseHTTPRequestHandler):
                 return convert.start(*args, originals=data.get("originals") or "move")
             except convert.ConvertError as e:
                 raise ApiError(str(e))
+        if path in ("/api/zip-export/plan", "/api/zip-export/start"):
+            # CD detail > Zip and Export: zip a folder's contents, optionally with a password (core/zip_export.py)
+            args = (data.get("cd_id"), data.get("source"), data.get("scheme"), data.get("tag"), data.get("custom"),
+                    data.get("out_dir") or None)
+            try:
+                if path.endswith("/plan"):
+                    return zip_export.plan(*args, password=data.get("password"))
+                return zip_export.start(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
+            except zip_export.ZipExportError as e:
+                raise ApiError(str(e))
+        if path == "/api/zip-export/cancel":
+            return zip_export.cancel()
+        if path == "/api/zip-export/reveal":
+            job = zip_export.get_job(data.get("job") or "")
+            if not job or job["state"] != "done":
+                raise ApiError("That zip isn't ready.", 404)
+            try:
+                scanner.open_folder(job["path"])
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            return {"ok": True}
         if path == "/api/convert/cancel":
             job = convert.active_job()
             if job:

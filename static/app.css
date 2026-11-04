@@ -1129,6 +1129,10 @@ body.mini-pip { margin: 0; background: var(--card); }
 .conv-sub { color: var(--muted); font-size: 13px; }
 .conv-row > .conv-sub { display: block; margin-top: 4px; }
 .conv-indent { margin: 6px 0 4px 26px; }
+#zipOv .modal { width: min(640px, 100%); }
+#zipOv .mbody { padding: 16px 22px 20px; }
+.zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }
+.m-check .zip-path { display: inline; }
 @media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }
 
 /* ---------- Tokuten ---------- */

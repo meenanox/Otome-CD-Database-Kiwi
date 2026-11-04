@@ -1,0 +1,309 @@
+"""Zip and Export: pack a CD's folder into a .zip (optionally password-protected) beside it or anywhere else.
+
+The source folder (or archive) is only read, never changed, moved or deleted. When the CD is linked to an
+archive (.rar / .7z ...), its unpacked copy in data/archives is what gets zipped; the archive stays as it is.
+
+The zip holds the folder's contents (no extra top folder). It's written as "<name>.zip.tmp", checked, and
+only then renamed to "<name>.zip"; a name that's taken gets " (2)", " (3)" ... so nothing is overwritten.
+
+With a password the zip is made with 7-Zip: AES-256 (strong; opens in 7-Zip, WinRAR, Bandizip, macOS
+Archive Utility doesn't) or ZipCrypto (weak, but opens in Windows Explorer). Without a password Python's
+zipfile is enough. The password (plain ASCII; 7-Zip refuses others for .zip) is passed to 7-Zip and never stored or logged.
+
+Names: catalogue number, title + date, "[tag] title", or a custom name; characters Windows doesn't allow
+in file names become their full-width forms (／ ： ？ ...).
+"""
+import os
+import re
+import subprocess
+import threading
+import time
+import uuid
+import zipfile
+
+from core import db
+from scanning import archives
+
+SCHEMES = ("catalog", "title_date", "tag", "custom")
+ENCRYPTIONS = {"aes256": "AES256", "zipcrypto": "ZipCrypto"}
+_BAD = str.maketrans({'<': '＜', '>': '＞', ':': '：', '"': '＂', '/': '／', '\\': '＼', '|': '｜', '?': '？', '*': '＊'})
+_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+MAX_NAME = 150
+SKIP = {archives.DONE}          # the "unpacked" marker in data/archives copies
+
+_jobs = {}
+
+
+class ZipExportError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- naming
+
+def clean_name(name):
+    """A file name Windows accepts, made from name (without .zip)."""
+    s = re.sub(r"[\x00-\x1f]", "", (name or "").translate(_BAD))
+    s = re.sub(r"\s+", " ", s).strip()
+    if s.lower().endswith(".zip"):
+        s = s[:-4]
+    s = s[:MAX_NAME].rstrip(" .")
+    if s.split(".")[0].upper() in _RESERVED:
+        s = "_" + s
+    return s
+
+
+def base_name(cd, scheme, tag=None, custom=None):
+    title = (cd.get("title") or cd.get("title_jp") or "").strip()
+    if scheme == "catalog":
+        raw = (cd.get("catalog_no") or "").strip()
+        if not raw:
+            raise ZipExportError("This CD has no catalogue number — pick another name.")
+    elif scheme == "title_date":
+        if not title:
+            raise ZipExportError("This CD has no title — pick another name.")
+        date = (cd.get("release_date") or "").strip()
+        raw = f"{title} ({date})" if date else title
+    elif scheme == "tag":
+        tag = (tag or "").strip()
+        if not tag:
+            raise ZipExportError("Type the tag to put in the name.")
+        raw = f"[{tag}] {title}".strip()
+    elif scheme == "custom":
+        raw = (custom or "").strip()
+        if not raw:
+            raise ZipExportError("Type a name for the zip.")
+    else:
+        raise ZipExportError("Choose how to name the zip.")
+    name = clean_name(raw)
+    if not name:
+        raise ZipExportError("That name has no usable characters.")
+    return name
+
+
+def free_path(out_dir, name):
+    """out_dir/name.zip, or name (2).zip ... when that's taken."""
+    path, n = os.path.join(out_dir, name + ".zip"), 2
+    while os.path.exists(path) or os.path.exists(path + ".tmp"):
+        path, n = os.path.join(out_dir, f"{name} ({n}).zip"), n + 1
+    return path
+
+
+# ---------------------------------------------------------------- source
+
+def source_folder(source, unpack=False):
+    """The folder whose contents go into the zip: source itself, or the unpacked copy of an archive."""
+    if not source:
+        raise ZipExportError("Choose the folder to zip.")
+    source = os.path.normpath(source)
+    if archives.is_archive(source):
+        try:
+            return archives.folder(source, unpack=unpack)
+        except archives.ArchiveError as e:
+            raise ZipExportError(str(e))
+    if not os.path.isdir(source):
+        raise ZipExportError("That folder isn't there (is the drive connected?).")
+    return source
+
+
+def default_out_dir(source):
+    """Beside the folder (or the archive) being zipped."""
+    return os.path.dirname(os.path.normpath(source)) if source else ""
+
+
+def list_files(folder):
+    """[(full path, path inside the zip, size)] for every file under folder, sorted."""
+    out = []
+    for dirpath, dirs, files in os.walk(folder):
+        dirs.sort()
+        for f in sorted(files):
+            if f in SKIP and dirpath == folder:
+                continue
+            full = os.path.join(dirpath, f)
+            out.append((full, os.path.relpath(full, folder).replace("\\", "/"), os.path.getsize(full)))
+    return out
+
+
+def _inside(path, folder):
+    p, f = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
+    return p == f or p.startswith(f.rstrip("\\/") + os.sep)
+
+
+def seven_zip():
+    t = archives.find_tool()
+    return t[1] if t and t[0] == "7z" else None
+
+
+def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None):
+    check_password(password)
+    cd = db.get_cd(int(cd_id or 0))
+    if not cd:
+        raise ZipExportError("No such CD.")
+    name = base_name(cd, scheme, tag, custom)
+    out_dir = os.path.normpath(out_dir) if out_dir else default_out_dir(source)
+    if not out_dir or not os.path.isdir(out_dir):
+        raise ZipExportError("The folder to save the zip in isn't there.")
+    unpacked = archives.is_archive(source) and os.path.isfile(os.path.join(archives.effective(source), archives.DONE))
+    try:
+        folder = source_folder(source)
+    except ZipExportError:
+        if archives.is_archive(source) and not unpacked:     # unpacked when the export starts
+            folder = None
+        else:
+            raise
+    if folder and _inside(out_dir, folder):
+        raise ZipExportError("Save the zip outside the folder being zipped.")
+    files = list_files(folder) if folder else []
+    if folder and not files:
+        raise ZipExportError("That folder is empty.")
+    path = free_path(out_dir, name)
+    return {"cd_id": cd["id"], "source": os.path.normpath(source), "folder": folder, "is_archive": archives.is_archive(source),
+            "name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != name + ".zip",
+            "files": len(files), "bytes": sum(f[2] for f in files), "sample": [f[1] for f in files[:12]],
+            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+
+
+# ---------------------------------------------------------------- writing
+
+def _zip_stdlib(job, folder, files, tmp):
+    done = 0
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6) as z:
+        for full, arc, size in files:
+            if job["cancel"]:
+                return
+            job["current"] = arc
+            z.write(full, arc)
+            done += size
+            job["pct"] = int(done * 100 / max(1, job["bytes"]))
+
+
+def _zip_7z(job, exe, folder, tmp, password, encryption):
+    cmd = [exe, "a", "-tzip", "-mcu=on", "-mx=5", "-y", "-bsp1", "-bso0", "-bse2", "-x!" + archives.DONE]
+    if password:
+        cmd += ["-p" + password, "-mem=" + ENCRYPTIONS[encryption]]
+    cmd += [tmp, "*"]
+    proc = subprocess.Popen(cmd, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    job["_proc"] = proc
+    err = []
+    t = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+    t.start()
+    buf = b""
+    while True:
+        chunk = proc.stdout.read(256)
+        if not chunk:
+            break
+        buf = (buf + chunk)[-512:]
+        hits = re.findall(rb"(\d{1,3})%", buf)
+        if hits:
+            job["pct"] = min(99, int(hits[-1]))
+        if job["cancel"] and proc.poll() is None:
+            proc.kill()
+    proc.wait()
+    t.join(5)
+    job.pop("_proc", None)
+    if job["cancel"]:
+        return
+    if proc.returncode:
+        msg = (err[0] if err else b"").decode("utf-8", "replace").strip()
+        raise ZipExportError(f"7-Zip couldn't make the zip: {msg[-300:] or 'exit code ' + str(proc.returncode)}")
+
+
+def verify(path, files, password=None, exe=None):
+    """The zip lists every file with its size, and (with 7-Zip) every file decrypts and passes its CRC."""
+    with zipfile.ZipFile(path) as z:
+        got = {i.filename: i.file_size for i in z.infolist() if not i.is_dir()}
+        if not password:
+            bad = z.testzip()
+            if bad:
+                raise ZipExportError(f"The zip didn't check out ({bad} is damaged).")
+    want = {arc: size for _, arc, size in files}
+    if got != want:
+        missing = sorted(set(want) - set(got))
+        raise ZipExportError(f"The zip doesn't match the folder ({len(got)} of {len(want)} files"
+                             + (f"; missing {missing[0]}" if missing else "") + ").")
+    if password and exe:
+        r = subprocess.run([exe, "t", "-y", "-bso0", "-bsp0", "-p" + password, path], capture_output=True,
+                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode:
+            raise ZipExportError("The zip didn't pass 7-Zip's test with that password.")
+
+
+def check_password(password):
+    """Zip passwords have no agreed text encoding, so 7-Zip only takes plain ASCII ones (letters, digits,
+    spaces and symbols on a US keyboard); anything else would also fail to open in other programs."""
+    if password and not all(32 <= ord(c) < 127 for c in password):
+        raise ZipExportError("Zip passwords can only use English letters, digits, spaces and keyboard symbols "
+                             "(no Japanese or accented characters).")
+
+
+def active_job():
+    return next((j for j in _jobs.values() if j["state"] == "running"), None)
+
+
+def get_job(job_id):
+    j = _jobs.get(job_id)
+    return {k: v for k, v in j.items() if not k.startswith("_")} if j else None
+
+
+def cancel():
+    j = active_job()
+    if j:
+        j["cancel"] = True
+        p = j.get("_proc")
+        if p and p.poll() is None:
+            p.kill()
+    return {"ok": True}
+
+
+def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256"):
+    if active_job():
+        raise ZipExportError("A zip is already being made — wait for it or stop it first.")
+    password = password or None
+    if encryption not in ENCRYPTIONS:
+        raise ZipExportError("Choose the encryption.")
+    check_password(password)
+    exe = seven_zip()
+    if password and not exe:
+        raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
+    pl = plan(cd_id, source, scheme, tag, custom, out_dir, password)
+    job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cd_id": pl["cd_id"],
+           "source": pl["source"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
+           "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
+           "phase": "unpacking" if pl["is_archive"] and not pl["folder"] else "zipping", "cancel": False,
+           "started": time.time()}
+    _jobs[job["id"]] = job
+
+    def run():
+        tmp = job["path"] + ".tmp"
+        try:
+            folder = source_folder(pl["source"], unpack=True)
+            if _inside(pl["out_dir"], folder):
+                raise ZipExportError("Save the zip outside the folder being zipped.")
+            files = list_files(folder)
+            if not files:
+                raise ZipExportError("That folder is empty.")
+            job.update(files=len(files), bytes=sum(f[2] for f in files), phase="zipping")
+            if exe:
+                _zip_7z(job, exe, folder, tmp, password, encryption)
+            else:
+                _zip_stdlib(job, folder, files, tmp)
+            if not job["cancel"]:
+                job["phase"], job["current"] = "checking", ""
+                verify(tmp, files, password, exe)
+                os.replace(tmp, job["path"])
+                job["size"] = os.path.getsize(job["path"])
+                job["pct"] = 100
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as e:      # shown in the dialog
+            job["state"], job["error"] = "error", str(e)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)      # only ever our own half-written zip
+                except OSError:
+                    pass
+            job["current"] = ""
+            job["finished"] = time.time()
+
+    threading.Thread(target=run, daemon=True).start()
+    return get_job(job["id"])

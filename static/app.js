@@ -440,6 +440,7 @@ function renderDetail() {
     <div class="d-actions">
       ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
       ${cd.local_path ? `<button class="btn ghost" data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
+      ${cd.local_path || cd.audio_dir ? `<button class="btn ghost" data-act="zip-export" title="Make a .zip of this CD's folder, optionally with a password">🗜 Zip and Export…</button>` : ""}
       <button class="btn ghost${state.wish.has(cd.id) ? " on" : ""}" data-act="wish" aria-pressed="${state.wish.has(cd.id)}" title="Watch this CD's price in the Wishlist tab">${state.wish.has(cd.id) ? "🛍️ On wishlist" : "🛍️ Add to wishlist"}</button>
       <button class="btn ghost danger" data-act="delete">Delete</button>
     </div>
@@ -740,6 +741,7 @@ $("#detail").addEventListener("click", async e => {
     case "meta-search": { const id = current.id; closeDetail(); return openMeta([id]); }
     case "suggest": return openSuggest(current);
     case "cover-find": return openCoverFind(current);
+    case "zip-export": return window.OtomeZip.open(current);
     case "open-folder":
       try { await api(`/api/cds/${current.id}/open-folder`, { method: "POST", body: {} }); }
       catch (err) { toast(err.message, true); }

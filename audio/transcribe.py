@@ -401,6 +401,12 @@ def scan(audio_dir, settings=None):
             transcript = _stored_rel(stored, audio_dir)
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if not transcript:
+            # a Japanese subtitle under a language tag (01 Track.ja.srt / .jpn.vtt) is the transcript too
+            ja = next((fn for fn in all_subs.get(os.path.dirname(path), []) if _sub_lang(stem, fn) == "JP"), None)
+            if ja:
+                transcript = os.path.relpath(os.path.join(os.path.dirname(path), ja), audio_dir)
         en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)
         translation = None
         if os.path.isfile(en_beside):
@@ -411,7 +417,6 @@ def scan(audio_dir, settings=None):
         langs = {"JP"} if transcript else set()
         if translation:
             langs.add("EN")
-        stem = os.path.splitext(os.path.basename(path))[0]
         for fn in all_subs.get(os.path.dirname(path), []):
             code = _sub_lang(stem, fn)
             if code:

@@ -216,10 +216,13 @@ function toggleFull() {
   else if (P.root.requestFullscreen) P.root.requestFullscreen().catch(() => toast("Full screen isn't available here.", true));
 }
 
-function fillPlayerCds() {
+function fillPlayerCds(extra) {
   const sel = $("#plCd", P.root);
   const cds = state.cds.filter(c => c.audio_dir).sort((a, b) => a.title.localeCompare(b.title, "en", { numeric: true, sensitivity: "base" }));
-  sel.innerHTML = cds.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join("");
+  // a game tokuten's CD is kept out of the library (hidden); list it while it's the one being played
+  const tk = (state.hiddenCds || []).filter(c => c.audio_dir && (c.id === extra || c.id === P.cdId));
+  sel.innerHTML = [...tk, ...cds].map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join("");
+  cds.unshift(...tk);
   if (P.cdId && cds.some(c => c.id === P.cdId)) sel.value = P.cdId;
   return cds;
 }
@@ -808,7 +811,7 @@ views.player = {
       return renderPlayerEmpty();
     }
     if (!P.built) buildPlayer();
-    fillPlayerCds();
+    linked.push(...fillPlayerCds(opts.cd).filter(c => !linked.includes(c)));
     let cdId = opts.cd;
     let resume = null;
     if (!cdId && !P.cdId && P.resume && linked.some(c => c.id === P.resume.cd)) { cdId = P.resume.cd; resume = P.resume; }

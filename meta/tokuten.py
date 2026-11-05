@@ -184,7 +184,8 @@ def _cd_id(data):
 def listing():
     """Every game tokuten with its linked CD, plus the library CDs that look like tokuten CDs."""
     cds = db.list_cds()
-    by_id = {c["id"]: c for c in cds}
+    # a tokuten's own CD is usually hidden (made by transcription_cd), so look those up too
+    by_id = {c["id"]: c for c in cds + db.list_cds(hidden=True)}
     with db._lock:
         rows = [dict(r) for r in _con().execute("SELECT * FROM game_tokuten ORDER BY game_title COLLATE NOCASE, edition, title")]
     linked = set()

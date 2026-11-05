@@ -488,8 +488,8 @@ def _combine_cast(group):
 def _merged_list(group, field):
     lists = [cd.get(field) for cd in group]
     if field == "links":
-        from core.library import SOURCE_NAMES
-        lists.append([{"label": f"{SOURCE_NAMES.get(cd.get('source'), cd.get('source') or 'Source')} entry",
+        from core.library import source_label
+        lists.append([{"label": f"{source_label(cd['source']) if cd.get('source') else 'Source'} entry",
                        "url": cd["source_url"], "note": None}
                       for cd in group[1:] if cd.get("source_url")])
         return _union(lists, lambda l: (l.get("url") or "").rstrip("/").lower())

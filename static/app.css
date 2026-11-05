@@ -990,6 +990,11 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 }
 
 /* transcription options: right-hand slide-in panel */
+.scan-srcs { margin: 2px 4px 10px; font-size: 14px; color: var(--ink-2); }
+.scan-src-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 6px; }
+.scan-src-head { font-weight: 600; min-width: 110px; }
+.scan-src-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.scan-src-row input { accent-color: var(--rose); width: 16px; height: 16px; }
 .opts-btn { margin-left: auto; border: 1.5px solid var(--rose); color: var(--rose-ink); background: var(--rose-soft); }
 .opts-btn:hover, .opts-btn.on { background: var(--rose); color: #fff; border-color: var(--rose); }
 .help-btn { min-width: 40px; padding: 9px 0; font-size: 16px; font-weight: 700; border: 1.5px solid var(--rose); color: var(--rose-ink); background: var(--rose-soft); }

@@ -1252,7 +1252,7 @@ function scanCompare(it, c) {
   rows.push(["Cover", i.cover_file ? "image in folder" : "—", c && c.cover ? "yes" : "—"]);
   return `<table class="scan-cmp"><tr><th></th><th>Your files</th><th>${c ? esc(c.kind === "library" ? "Your library" : sourceName(c.source)) : "Match"}</th></tr>${rows.map(([k, a, b, bad]) =>
     `<tr class="${bad ? "bad" : ""}"><td>${esc(k)}</td><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>
-    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}</p>`;
+    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}${c && c.match != null ? `<br>Data agreeing: ${c.match}% (title, catalogue no., volume, voice actor, track count, release date — whichever both sides have)` : ""}</p>`;
 }
 const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
 
@@ -1261,7 +1261,7 @@ function scanRowHTML(it) {
   // your own folder's cover first, then the match's
   const img = it.info.cover_file ? `/api/scan/${scan.data.scan_id}/cover/${it.id}`
     : c && c.cover ? (c.cover.startsWith("/covers/") ? c.cover : safeUrl(c.cover)) : "";
-  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
+  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${x.match != null ? `${x.match}% · ` : ""}${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
   return `<div class="rel scan-row ${["owned", "linked"].includes(st) ? "dim" : ""}" data-id="${it.id}">
     <input type="checkbox" data-scan="${it.id}" ${scan.checked.has(it.id) ? "checked" : ""} ${["owned", "linked"].includes(st) || (!scan.picks[it.id]) ? "disabled" : ""} aria-label="Add ${esc(it.name)}">
     ${img ? `<img loading="lazy" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
@@ -1331,7 +1331,7 @@ async function runScan(path) {
   const out = $("#scanOut");
   out.innerHTML = `<div class="loading"><span class="scan-msg">Starting…</span> <button class="link-btn" data-act="scan-cancel">Stop</button></div>`;
   try {
-    let job = await api("/api/scan", { method: "POST", body: { path, sources: scanSources() } });
+    let job = await api("/api/scan", { method: "POST", body: { path, sources: scanSources(), web: scanWeb() } });
     scan.job = job.id;
     while (job.state === "running") {
       const msg = $(".scan-msg", out);
@@ -1348,19 +1348,29 @@ async function runScan(path) {
     renderScan();
   } catch (err) { scan.job = null; out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 }
-// Which local catalogs a folder scan matches against (your library is always checked). Fewer = faster.
+// Which local catalogs a folder scan matches against (your library is always checked), and which
+// websites it asks about releases the catalogs couldn't settle. Fewer = faster; websites are off by default.
+const scanBoxes = attr => [...document.querySelectorAll(`#scanSrcs input[${attr}]`)];
 function scanSources() {
-  const boxes = [...document.querySelectorAll("#scanSrcs input[data-scan-src]")];
+  const boxes = scanBoxes("data-scan-src");
   return boxes.length ? boxes.filter(b => b.checked).map(b => b.dataset.scanSrc) : null;
 }
+function scanWeb() { return scanBoxes("data-scan-web").filter(b => b.checked).map(b => b.dataset.scanWeb); }
 function renderScanSources() {
-  const off = new Set(store.get("otome.scanSrcsOff", []));
-  const srcs = state.sources.filter(s => s.status === "ready" && s.supports.includes("catalog"));
-  $("#scanSrcs").innerHTML = srcs.length ? `<span class="muted">Match against:</span> <label><input type="checkbox" checked disabled> Your library</label>` +
-    srcs.map(s => `<label><input type="checkbox" data-scan-src="${esc(s.key)}" ${off.has(s.key) ? "" : "checked"}> ${esc(s.name)}</label>`).join("") : "";
+  const off = new Set(store.get("otome.scanSrcsOff", [])), web = new Set(store.get("otome.scanWeb", []));
+  const ready = state.sources.filter(s => s.status === "ready");
+  const cats = ready.filter(s => s.supports.includes("catalog"));
+  const sites = ready.filter(s => s.supports.includes("search") && !s.supports.includes("catalog"));
+  const box = (attr, s, on) => `<label><input type="checkbox" ${attr}="${esc(s.key)}" ${on ? "checked" : ""}> ${esc(s.name)}</label>`;
+  $("#scanSrcs").innerHTML =
+    (cats.length ? `<div class="scan-src-row"><span class="scan-src-head">Catalogs</span><span class="muted">Your library (always)</span>
+      ${cats.map(s => box("data-scan-src", s, !off.has(s.key))).join("")}</div>` : "") +
+    (sites.length ? `<div class="scan-src-row"><span class="scan-src-head" title="Only asked about releases the catalogs couldn't match for sure. Each one takes a few seconds.">Search the web</span>
+      ${sites.map(s => box("data-scan-web", s, web.has(s.key))).join("")}</div>` : "");
 }
 $("#scanSrcs").addEventListener("change", () => {
-  store.set("otome.scanSrcsOff", [...document.querySelectorAll("#scanSrcs input[data-scan-src]")].filter(b => !b.checked).map(b => b.dataset.scanSrc));
+  store.set("otome.scanSrcsOff", scanBoxes("data-scan-src").filter(b => !b.checked).map(b => b.dataset.scanSrc));
+  store.set("otome.scanWeb", scanWeb());
 });
 $("#scanForm").addEventListener("submit", e => { e.preventDefault(); runScan($("#scanPath").value.trim()); });
 $("#scanPick").addEventListener("click", async e => {

@@ -173,7 +173,7 @@ def volume(text, leading=True):
 def clean_title(name):
     """A folder or file name without its extension, part number and [FLAC]-style format tags."""
     t = re.sub(r"(?i)\.part0*1$", "", os.path.splitext(name)[0]) if os.path.splitext(name)[1].lower() in \
-        AUDIO_EXT | ARCHIVE_EXT else name
+        AUDIO_EXT | folderparts.VIDEO_EXTS | ARCHIVE_EXT else name
     t = FORMAT_WORDS.sub(" ", t)
     return re.sub(r"\s+", " ", t).strip(" -_.") or name
 
@@ -197,9 +197,10 @@ def _entries(path):
     dirs = sorted((e for e in ents if e.is_dir(follow_symlinks=False)
                    and e.name.lower() not in SKIP_DIRS and not e.name.startswith(".")), key=lambda e: e.name.lower())
     ext = lambda e: os.path.splitext(e.name)[1].lower()
-    audio = sorted((e.path for e in files if ext(e) in AUDIO_EXT), key=str.lower)
+    tracks = set(folderparts.tracks_in(path, [e.name for e in files]))
+    audio = sorted((e.path for e in files if e.name in tracks), key=str.lower)
     archives = sorted((e.path for e in files if ext(e) in ARCHIVE_EXT and not _later_part(e.name)), key=str.lower)
-    other = [e.path for e in files if ext(e) not in AUDIO_EXT | ARCHIVE_EXT]
+    other = [e.path for e in files if e.name not in tracks and ext(e) not in ARCHIVE_EXT]
     return audio, archives, dirs, other
 
 
@@ -229,7 +230,7 @@ def _audio_under(path):
     out = []
     for dp, dns, fns in os.walk(path):
         dns.sort()
-        out += sorted((os.path.join(dp, f) for f in fns if os.path.splitext(f)[1].lower() in AUDIO_EXT), key=str.lower)
+        out += sorted((os.path.join(dp, f) for f in folderparts.tracks_in(dp, fns)), key=str.lower)
     return out
 
 

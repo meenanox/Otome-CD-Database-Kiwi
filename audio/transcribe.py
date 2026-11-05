@@ -14,6 +14,7 @@ no faster-whisper build, so the installer converts the official weights to
 CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
 from scanning import archives
+from scanning.folderparts import VIDEO_EXTS, tracks_in
 import json
 import os
 import re
@@ -338,7 +339,7 @@ def _base(name):
     name = name.lower()
     while True:
         stem, ext = os.path.splitext(name)
-        if ext in SUB_EXTS or ext in AUDIO_EXTS or ext == ".txt":
+        if ext in SUB_EXTS or ext in AUDIO_EXTS or ext in VIDEO_EXTS or ext == ".txt":
             name = stem
         else:
             return name.strip()
@@ -349,7 +350,7 @@ def _sub_lang(stem, sub_name):
     "JP" for a plain match (01.srt, 01.wav.srt — drama CDs are Japanese), the code from 01.en.srt / 01.zh-CN.vtt,
     or None when it's another track's subtitle."""
     base = sub_name.lower()
-    while os.path.splitext(base)[1] in SUB_EXTS or os.path.splitext(base)[1] in AUDIO_EXTS:
+    while os.path.splitext(base)[1] in SUB_EXTS | AUDIO_EXTS | VIDEO_EXTS:
         base = os.path.splitext(base)[0]
     stem = stem.lower()
     if base == stem:
@@ -398,10 +399,11 @@ def scan(audio_dir, settings=None):
     audio, subs, all_subs = [], {}, {}
     for root, dirs, files in os.walk(audio_dir):
         dirs.sort()
+        tracks = set(tracks_in(root, files))
         for fn in sorted(files):
             ext = os.path.splitext(fn)[1].lower()
             full = os.path.join(root, fn)
-            if ext in AUDIO_EXTS:
+            if fn in tracks:
                 audio.append(full)
             elif ext in SUB_EXTS or ext == ".txt":
                 subs.setdefault(_base(fn), []).append(full)
@@ -469,7 +471,7 @@ def scan(audio_dir, settings=None):
 
 # lossless first: the best copy to hand Whisper when a disc comes as both WAV and MP3
 FORMAT_RANK = [".wav", ".flac", ".aiff", ".aif", ".wv", ".ape", ".tta", ".dsf",
-               ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".mp3", ".wma"]
+               ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".mp3", ".wma", ".mp4", ".m4v"]
 _FORMAT_WORD = (r"wav|wave|mp3|flac|alac|aac|m4a|ogg|opus|ape|wv|aiff?|lossless|lossy|hi-?res|cbr|vbr|v0|v2"
                 r"|\d{2,3}\s*k(?:bps)?|\d{2}\s*bits?|\d{2,3}(?:\.\d)?\s*khz")
 _FORMAT_DIR = re.compile(rf"[\W_]*(?:(?:{_FORMAT_WORD})[\W_]*)+", re.I)

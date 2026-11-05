@@ -112,7 +112,7 @@ def _is_work(path, entries):
     if find_code(name):
         return True
     dirs = [e for e in entries if e.is_dir(follow_symlinks=False)]
-    if any(os.path.splitext(e.name)[1].lower() in transcribe.AUDIO_EXTS for e in entries if e.is_file()):
+    if folderparts.tracks_in(path, [e.name for e in entries if e.is_file()]):
         return True
     if not dirs:
         return bool(entries)            # a bare folder of files (booklet, images) still counts
@@ -142,8 +142,9 @@ def _audio_files(path):
     out = []
     for dp, dns, fns in os.walk(path):
         dns.sort()
+        tracks = set(folderparts.tracks_in(dp, fns))
         for fn in sorted(fns, key=lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]):
-            if os.path.splitext(fn)[1].lower() in transcribe.AUDIO_EXTS:
+            if fn in tracks:
                 out.append(os.path.join(dp, fn))
     return out
 

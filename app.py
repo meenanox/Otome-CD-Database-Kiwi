@@ -65,7 +65,8 @@ SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
 def media_file(cd, rel):
     """Full path of one of a CD's audio files (rel is relative to its folder), or None."""
     full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
-    return full if full and os.path.splitext(full)[1].lower() in transcribe.AUDIO_EXTS else None
+    ext = full and os.path.splitext(full)[1].lower()
+    return full if ext and (ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS) else None
 
 
 class ApiError(Exception):

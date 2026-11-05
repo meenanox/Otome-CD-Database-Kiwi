@@ -21,6 +21,24 @@ import re
 
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wma", ".ape", ".aiff",
               ".aif", ".wv", ".tta", ".dsf", ".alac"}
+# drama tracks sometimes come as video (a still image over the audio, e.g. ripped uploads)
+VIDEO_EXTS = {".mp4", ".m4v"}
+# videos that are extras, not the drama: PVs, trailers, samples, opening/ending movies
+VIDEO_EXTRA = re.compile(r"(?i)(?<![a-z])(?:pv|mv|cm|trailer|teaser|sample|preview|promo(?:tion)?|op|ed|movie)(?![a-z])"
+                         r"|特典映像|映像|試聴|予告")
+
+
+def tracks_in(folder, names):
+    """Which of the file names in one folder are tracks. Audio files when there are any; otherwise two or more
+    .mp4/.m4v files (a disc ripped as video), unless the folder or the file names say they are PVs or trailers."""
+    ext = lambda n: os.path.splitext(n)[1].lower()
+    audio = [n for n in names if ext(n) in AUDIO_EXTS]
+    if audio:
+        return audio
+    if VIDEO_EXTRA.search(os.path.basename(folder.rstrip("\\/"))):
+        return []
+    video = [n for n in names if ext(n) in VIDEO_EXTS and not VIDEO_EXTRA.search(os.path.splitext(n)[0])]
+    return video if len(video) >= 2 else []
 
 PART = re.compile(
     r"本編|本篇|本体|特典|おまけ|オマケ|omake|ボーナス|bonus|tokuten|extra|おまけトーク"
@@ -73,7 +91,7 @@ def has_audio(path, depth=0, limit=3):
             ents = list(it)
     except OSError:
         return False
-    if any(e.is_file() and os.path.splitext(e.name)[1].lower() in AUDIO_EXTS for e in ents):
+    if tracks_in(path, [e.name for e in ents if e.is_file()]):
         return True
     return depth < limit and any(has_audio(e.path, depth + 1, limit) for e in ents if e.is_dir(follow_symlinks=False))
 

@@ -149,9 +149,26 @@ def skit_offer(html):
     return offer(price, was, "", not SOLD_OUT.search(cart.get_text() if cart else ""))
 
 
+_AMOUNT = r"\d[\d,]*"
+
+
+def shop_price(text):
+    """The yen amount in a shop's price text. Some shops put two amounts in one string
+    (Stellaworth: '税抜￥2,200（税込￥2,420）'), so take the tax-included one when it is
+    marked, else the first amount ('1,100円' -> 1100). Stripping every non-digit would
+    glue them together into 22002420."""
+    text = str(text if text is not None else "")
+    m = (re.search(rf"税込[^\d税]{{0,4}}({_AMOUNT})", text)           # 税込￥2,420 / 税込: 2,420円
+         or re.search(rf"({_AMOUNT})\s*円?\s*[（(]\s*税込", text)    # 2,420円（税込）
+         or re.search(_AMOUNT, text))
+    if not m:
+        return 0
+    return _num(m.group(m.lastindex or 0))
+
+
 def shop_offer(meta):
     """A shop parser's metadata dict (importers/shops): price is text like '1,100円'."""
-    return offer(meta.get("price"))
+    return offer(shop_price(meta.get("price")))
 
 
 # ---------------------------------------------------------------- store links

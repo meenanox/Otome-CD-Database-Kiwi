@@ -38,6 +38,13 @@ assert (o["price"], o["list_price"], o["pct"], o["in_stock"]) == (3080, 3850, 20
 assert pw.skit_offer(html.replace("カートに入れる", "SOLD OUT"))["in_stock"] == 0
 
 assert pw.shop_offer({"price": "1,320円"})["price"] == 1320
+# Stellaworth puts both amounts in one string: take the tax-included one, never glue them.
+assert pw.shop_offer({"price": "税抜￥2,200（税込￥2,420）"})["price"] == 2420
+assert pw.shop_price("税抜￥4,000 (税込￥4,400)") == 4400
+assert pw.shop_price("2,420円（税込）") == 2420
+assert pw.shop_price("1,100円") == 1100
+assert pw.shop_price("¥1,100") == 1100
+assert pw.shop_price(None) == 0
 try:
     pw.shop_offer({"price": None})
     assert False

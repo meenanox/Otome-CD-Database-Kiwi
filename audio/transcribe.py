@@ -363,6 +363,27 @@ def _sub_lang(stem, sub_name):
     return key.upper() if key.isalpha() and len(key) <= 3 else None
 
 
+def _loose_key(name):
+    """(track number, title) of a file name, ignoring how the number is written and repeated:
+    '2. 02 Title.mp3', '02 Title.srt' and '2 - Title.srt' → (2, 'title'). None if there's nothing to go on."""
+    m = re.match(r"^((?:\d+\s*[.\-_)]?\s*)*)(.*)$", _base(name))
+    nums = re.findall(r"\d+", m.group(1))
+    title = re.sub(r"\s+", " ", m.group(2)).strip(" .-_")
+    if not nums and not title:
+        return None
+    return (int(nums[-1]) if nums else None, title)
+
+
+def _loose_sub(folder, audio_name, audio_by_dir, all_subs):
+    """The subtitle in folder whose loose key is the audio file's, when exactly one subtitle and one audio
+    file there have that key (so two tracks can never share a subtitle)."""
+    key = _loose_key(audio_name)
+    if not key or sum(_loose_key(a) == key for a in audio_by_dir.get(folder, [])) != 1:
+        return None
+    hits = [fn for fn in all_subs.get(folder, []) if _loose_key(fn) == key]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _is_nosfx(path):
     return bool(re.search(r"(no|non|without|w/o)[ _-]?(sfx|se)\b|se\s*(なし|無し)|seなし|効果音なし",
                           path, re.I))
@@ -386,6 +407,9 @@ def scan(audio_dir, settings=None):
                 subs.setdefault(_base(fn), []).append(full)
                 if ext in SUB_EXTS:
                     all_subs.setdefault(root, []).append(fn)
+    audio_by_dir = {}
+    for path in audio:
+        audio_by_dir.setdefault(os.path.dirname(path), []).append(os.path.basename(path))
     tracks = []
     for path in audio:
         rel = os.path.relpath(path, audio_dir)
@@ -405,6 +429,9 @@ def scan(audio_dir, settings=None):
         if not transcript:
             # a Japanese subtitle under a language tag (01 Track.ja.srt / .jpn.vtt) is the transcript too
             ja = next((fn for fn in all_subs.get(os.path.dirname(path), []) if _sub_lang(stem, fn) == "JP"), None)
+            if not ja:
+                # or one named a little differently: "2. 02 Title.mp3" with "02 Title.srt"
+                ja = _loose_sub(os.path.dirname(path), os.path.basename(path), audio_by_dir, all_subs)
             if ja:
                 transcript = os.path.relpath(os.path.join(os.path.dirname(path), ja), audio_dir)
         en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)

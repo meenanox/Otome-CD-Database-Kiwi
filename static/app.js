@@ -1256,17 +1256,19 @@ function scanCompare(it, c) {
 }
 const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
 
+// Scan matches in Japanese (rukoji's "Alt name", otomex's kanji title …) or romaji, whichever the site has.
+const scanTitle = x => (store.get("otome.scanLang", "ja") === "ja" ? x.title_jp || x.title : x.title || x.title_jp) || "";
 function scanRowHTML(it) {
   const st = scanState(it), c = scanCand(it);
   // your own folder's cover first, then the match's
   const img = it.info.cover_file ? `/api/scan/${scan.data.scan_id}/cover/${it.id}`
     : c && c.cover ? (c.cover.startsWith("/covers/") ? c.cover : safeUrl(c.cover)) : "";
-  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${x.match != null ? `${x.match}% · ` : ""}${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
+  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${x.match != null ? `${x.match}% · ` : ""}${esc(scanTitle(x))}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
   return `<div class="rel scan-row ${["owned", "linked"].includes(st) ? "dim" : ""}" data-id="${it.id}">
     <input type="checkbox" data-scan="${it.id}" ${scan.checked.has(it.id) ? "checked" : ""} ${["owned", "linked"].includes(st) || (!scan.picks[it.id]) ? "disabled" : ""} aria-label="Add ${esc(it.name)}">
     ${img ? `<img loading="lazy" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
     <div class="scan-main">
-      <div class="t">${esc(c ? c.title : it.name)}</div>
+      <div class="t">${esc(c ? scanTitle(c) : it.name)}</div>
       <div class="m"><span class="path" title="${esc(it.path)}">📁 ${esc(it.rel)}</span> · ${esc(scanFiles(it))}</div>
       <div class="scan-pick">
         <select data-pick="${it.id}" aria-label="Match for ${esc(it.name)}">
@@ -1316,6 +1318,8 @@ function renderScan() {
     <div class="opts">
       <label><input type="checkbox" data-opt="scanfmt" ${store.get("otome.scanFormat", true) ? "checked" : ""}> Set CD / WEB RIP from the audio format (lossless = CD)</label>
       <span class="seg scan-filter">${SCAN_FILTERS.map(([k, l]) => `<button data-filter-scan="${k}" class="${scan.filter === k ? "on" : ""}">${l}</button>`).join("")}</span>
+      <span class="seg" title="Show matched titles in Japanese or romaji (when the site has both)">${[["ja", "日本語"], ["romaji", "Romaji"]].map(([k, l]) =>
+        `<button data-scan-lang="${k}" class="${store.get("otome.scanLang", "ja") === k ? "on" : ""}">${l}</button>`).join("")}</span>
     </div>
     <div class="progress" hidden><div></div></div>
     ${groups || `<p class="hint">Nothing to show here.</p>`}`;
@@ -1423,11 +1427,12 @@ $("#scanOut").addEventListener("change", async e => {
   }
 });
 $("#scanOut").addEventListener("click", async e => {
-  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-act]");
+  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-scan-lang],[data-act]");
   if (!t) return;
   if (t.dataset.act === "scan-cancel") { if (scan.job) await api("/api/scan/cancel", { method: "POST", body: { job_id: scan.job } }); return; }
   if (t.dataset.cmp) { const id = +t.dataset.cmp; scan.open.has(id) ? scan.open.delete(id) : scan.open.add(id); return redrawScanRow(id); }
   if (t.dataset.filterScan) { scan.filter = t.dataset.filterScan; return renderScan(); }
+  if (t.dataset.scanLang) { store.set("otome.scanLang", t.dataset.scanLang); return renderScan(); }
   if (t.dataset.accept !== undefined) {
     const g = scan.data.groups.find(x => x.key === t.closest("[data-group]").dataset.group);
     for (const id of g.items) {

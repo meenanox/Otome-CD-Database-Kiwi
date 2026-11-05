@@ -84,6 +84,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String add(int index) {
+            return bridge.callAttr("add", index).toString();
+        }
+
+        @JavascriptInterface
         public void search(String source, String query) {
             py.execute(() -> {
                 String out;

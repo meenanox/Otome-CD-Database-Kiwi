@@ -95,6 +95,9 @@ work and transcription belong at the desk.
     library" statuses away.
   - Wishlist, Shopping list and their price history.
   - **Outbox**: CDs added, notes and quick edits made away, waiting to sync.
+  - Built in M2 as `mobile/android/app/src/main/python/phone/store.py`: index copies live in
+    the ordinary `cds` table (so `db.find_existing` and the Wishlist work unchanged), mapped
+    to PC ids in `pc_ids`; `pending()` / `ack()` / `load_index()` are the sync data side.
 - Which sources are offered away is decided in one place: the phone's own
   `importers/__init__.py` (`mobile/android/app/src/stub/`) registers the "live online, needs
   no scraped data" sources (rukoji, TEAM, DLsite Girls/がるまに, STELLA PLAYER, SKiT Dolce,

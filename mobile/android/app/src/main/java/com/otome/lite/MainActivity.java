@@ -11,6 +11,9 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
@@ -24,6 +27,7 @@ import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -31,8 +35,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The app shell: one WebView showing mobile/web, and one bridge into the phone's Python
@@ -83,6 +90,7 @@ public class MainActivity extends Activity {
             if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
             api = Python.getInstance().getModule("phone.api");
             api.callAttr("init", getFilesDir().getAbsolutePath());
+            api.callAttr("set_renderer", new MercariReader());
         });
         web.loadUrl("file:///android_asset/index.html");
     }
@@ -140,6 +148,67 @@ public class MainActivity extends Activity {
             }
         } catch (IOException e) {
             Log.e(TAG, "copying json assets", e);
+        }
+    }
+
+    /**
+     * Mercari's results only exist once its page has run, so Python (core/mercari.py, via
+     * phone/api.py) asks for one page at a time here. A WebView sits behind the app's own page
+     * for a moment, loads the search, and hands back the HTML once result cells appear (or after
+     * RESULT_WAIT_MS, so an empty search or a challenge page can be told apart in Python).
+     */
+    public class MercariReader {
+        private static final long RESULT_WAIT_MS = 20_000, POLL_MS = 800;
+        private static final String PROBE = "(function(){var ready=!!document.querySelector('li[data-testid=\"item-cell\"]');"
+                + "return JSON.stringify({ready:ready, html:document.documentElement.outerHTML});})()";
+
+        public String render(String url) throws Exception {
+            CountDownLatch done = new CountDownLatch(1);
+            AtomicReference<String> html = new AtomicReference<>();
+            AtomicReference<WebView> view = new AtomicReference<>();
+            Handler ui = new Handler(Looper.getMainLooper());
+            long until = SystemClock.uptimeMillis() + RESULT_WAIT_MS;
+            ui.post(() -> {
+                WebView w = new WebView(MainActivity.this);
+                w.getSettings().setJavaScriptEnabled(true);
+                w.getSettings().setDomStorageEnabled(true);
+                w.setWebViewClient(new WebViewClient());         // stay inside this view
+                frame.addView(w, 0, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));  // underneath the app's page, never seen
+                view.set(w);
+                // Mercari picks its currency from the visitor's language; ask for Japanese so prices stay in yen
+                w.loadUrl(url, java.util.Collections.singletonMap("Accept-Language", "ja-JP,ja;q=0.9"));
+                Runnable poll = new Runnable() {
+                    @Override
+                    public void run() {
+                        w.evaluateJavascript(PROBE, v -> {
+                            try {
+                                JSONObject o = new JSONObject(new JSONArray("[" + v + "]").getString(0));
+                                if (o.getBoolean("ready") || SystemClock.uptimeMillis() > until) {
+                                    html.set(o.getString("html"));
+                                    done.countDown();
+                                    return;
+                                }
+                            } catch (Exception ignored) {
+                                // page not ready to answer yet
+                            }
+                            if (SystemClock.uptimeMillis() > until + 5_000) done.countDown();
+                            else ui.postDelayed(this, POLL_MS);
+                        });
+                    }
+                };
+                ui.postDelayed(poll, POLL_MS);
+            });
+            boolean finished = done.await(RESULT_WAIT_MS + 15_000, TimeUnit.MILLISECONDS);
+            ui.post(() -> {
+                WebView w = view.get();
+                if (w != null) {
+                    frame.removeView(w);
+                    w.destroy();
+                }
+            });
+            if (!finished || html.get() == null) throw new IOException("Mercari didn't finish loading");
+            return html.get();
         }
     }
 

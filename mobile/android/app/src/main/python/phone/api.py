@@ -110,17 +110,84 @@ def bought(id):
 
 # ---------------------------------------------------------------- shopping
 
-def wishlist():
+def _wish_item(item):
     import importers
-    from core import db, pricewatch
+    from core import db
+    found = db.get_cd(item["cd_id"])   # the phone shows web covers; the PC's cover files aren't here
+    item["cover_url"] = found and found.get("cover_url")
+    def name(store):
+        src = importers.SOURCES.get(store)
+        return src.name if src else store
+    for row in [*item["links"], *item["history"], item.get("best") or {}]:
+        if row.get("store"):
+            row["store_name"] = name(row["store"])
+    return item
+
+
+def wishlist():
+    from core import pricewatch
     out = pricewatch.listing()
-    for item in out["items"]:          # the phone shows web covers; the PC's cover files aren't here
-        found = db.get_cd(item["cd_id"])
-        item["cover_url"] = found and found.get("cover_url")
-        for link in item["links"]:
-            src = importers.SOURCES.get(link["store"])
-            link["store_name"] = src.name if src else link["store"]
+    out["items"] = [_wish_item(i) for i in out["items"]]
     return out
+
+
+def refresh_wish(id):
+    """Check one wishlist CD's stores now (the screen goes through stale ones one by one)."""
+    from core import pricewatch
+    return _wish_item(pricewatch.refresh(int(id)))
+
+
+def refresh_shop(id):
+    from core import shopping
+    return shopping.refresh(int(id))
+
+
+def secondhand(query="", cd_id=None, force=False, mercari=False):
+    """Second-hand search: only ever run from a button press, like on the PC."""
+    from core import db, secondhand as sh
+    vas = []
+    if cd_id:
+        found = db.get_cd(int(cd_id))
+        if not found:
+            raise ValueError("That CD isn't on the phone any more")
+        query, vas = found["title"], [v["name"] for v in found.get("voice_actors") or [] if v.get("name")]
+    return sh.search(query, vas, force=bool(force), with_mercari=bool(mercari and _renderer))
+
+
+# Mercari only shows results once its page has run in a browser. On the PC that's Playwright;
+# here the app hands over a hidden WebView (MainActivity.MercariReader). core/mercari.py keeps its
+# own pacing and block handling; only the page-loading step is swapped.
+_renderer = None
+
+
+def set_renderer(reader):
+    global _renderer
+    from core import mercari
+    _renderer = reader
+
+    def render(url, error):
+        html = str(reader.render(url))
+        if mercari.looks_blocked(html):
+            raise mercari.Blocked("challenge page")
+        currency = foreign_currency(html)
+        if currency:
+            raise error(f"Mercari showed prices in {currency}, not yen (it goes by where you are), "
+                        f"so they're left out. Use the Mercari link to look by hand.")
+        return html
+    mercari._render = render
+
+
+def foreign_currency(html):
+    """The currency Mercari priced the results in, when it isn't yen (it converts for visitors abroad)."""
+    import re
+    m = re.search(r'data-testid="item-tile-price"[^>]*>(.*?)</span></span>', html, re.S)
+    if not m:
+        return None
+    text = re.sub(r"<[^>]+>", " ", m.group(1))
+    if "¥" in text or "￥" in text or "円" in text:
+        return None
+    sym = re.search(r"[A-Z]{1,3}\$|[A-Z]{3}|[€£$]", text)
+    return sym.group(0) if sym else "another currency"
 
 
 def shopping_list():
@@ -141,18 +208,49 @@ def shop_remove(id):
 
 # ---------------------------------------------------------------- add (series search)
 
-def search(source, query):
+def _results(series, records, source, title=None):
+    """Releases as the Add screen shows them, each marked new / in_library / added_away."""
     global _last_search
-    from importers import get_source
     from phone import store
-    res = get_source(source).search(query, releases=True)
-    _last_search = res.get("releases") or []
+    _last_search = records or []
     keep = ("title", "title_jp", "series", "catalog_no", "release_date", "cover_url", "source_url")
-    return {"series": res.get("series") or [],
+    return {"source": source, "title": title, "series": series or [],
             "releases": [{k: r.get(k) for k in keep if r.get(k)} |
                          {"cast": [v.get("name") for v in r.get("voice_actors") or []][:4],
                           "i": i, **store.check(r)}
                          for i, r in enumerate(_last_search)]}
+
+
+def search(source, query):
+    """A series search on one live source, or, when the query is a link or an RJ/BJ code, that page."""
+    from core import shopping
+    query = query.strip()
+    if "://" in query or shopping.CODE_RE.match(query):
+        return link(query)
+    from importers import get_source
+    res = get_source(source).search(query, releases=True)
+    return _results(res.get("series"), res.get("releases"), source)
+
+
+def link(url):
+    """Import from a pasted link or a bare DLsite RJ/BJ code (the code becomes its DLsite page)."""
+    from importers import source_for_url
+    from core import shopping
+    url = url.strip()
+    if shopping.CODE_RE.match(url):
+        hit = shopping.normalise(url)
+        url = hit[1] if hit else url
+    src = source_for_url(url)
+    res = src.fetch_url(url)
+    info = res.get("series") or {}
+    return _results([], res.get("releases"), src.key, title=info.get("name"))
+
+
+def series(source, id):
+    """Every release in one series from a search result."""
+    from importers import get_source
+    info, records = get_source(source).series_releases(id)
+    return _results([], records, source, title=info.get("name"))
 
 
 def add_result(i):
@@ -160,5 +258,13 @@ def add_result(i):
     return store.add(_last_search[int(i)]) | {"summary": store.summary()}
 
 
-METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, shopping_list,
-                                    shop_add, shop_remove, search, add_result)}
+def add_all_new():
+    """Add every release from the last search or series that isn't in the library yet."""
+    from phone import store
+    added = [i for i, r in enumerate(_last_search) if store.check(r)["status"] == "new" and store.add(r)]
+    return {"added": len(added), "summary": store.summary()}
+
+
+METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
+                                    refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
+                                    add_result, add_all_new)}

@@ -6,7 +6,7 @@
     <application
         android:label="Otome Lite"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/AppTheme">
         <!-- configChanges: folding/unfolding resizes the page instead of restarting it,
              so an open screen keeps its place. -->
         <activity

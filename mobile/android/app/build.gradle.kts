@@ -37,6 +37,8 @@ tasks.named("preBuild") { dependsOn(buildSharedPython) }
 tasks.matching { it.name.startsWith("merge") && (it.name.endsWith("PythonSources") || it.name.endsWith("Assets")) }
     .configureEach { dependsOn(buildSharedPython) }
 android.sourceSets.getByName("main").assets.srcDir(sharedOut.resolve("assets"))
+// The screens: mobile/web (index.html, app.css, app.js) at the asset root.
+android.sourceSets.getByName("main").assets.srcDir(repo.resolve("mobile/web"))
 
 chaquopy {
     defaultConfig {

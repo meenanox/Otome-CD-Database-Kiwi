@@ -41,7 +41,7 @@ const TOURS = {
     { title: "How to make subtitles (.srt)",
       body: "Whisper listens to each track on your PC and writes timed Japanese subtitles as an <b>.srt</b> file. The Player shows them as a transcript that follows the audio. Here's how, step by step." },
     { sel: "#viewTranscribe .tx-lib", title: "1. Pick a CD",
-      body: "Choose a CD from your library on the left. <b>With audio</b> shows only CDs linked to a folder; <b>Needs SRT</b> shows the ones still missing subtitles." },
+      body: "Choose a CD from your library on the left. It starts on <b>Owned</b> (CDs you own or have files for); <b>All</b> shows the whole library. <b>With audio</b> shows only CDs linked to a folder; <b>Needs SRT</b> shows the ones still missing subtitles." },
     { sel: "#viewTranscribe .tx-head", title: "2. Link its audio folder",
       body: "Whisper needs the CD's audio files. Press <b>Choose folder…</b> or paste the folder path. Already linked? The folder is shown here, and you can open or change it." },
     { sel: "#txBar .field", title: "3. Choose a model",

@@ -475,11 +475,20 @@ FORMAT_RANK = [".wav", ".flac", ".aiff", ".aif", ".wv", ".ape", ".tta", ".dsf",
 _FORMAT_WORD = (r"wav|wave|mp3|flac|alac|aac|m4a|ogg|opus|ape|wv|aiff?|lossless|lossy|hi-?res|cbr|vbr|v0|v2"
                 r"|\d{2,3}\s*k(?:bps)?|\d{2}\s*bits?|\d{2,3}(?:\.\d)?\s*khz")
 _FORMAT_DIR = re.compile(rf"[\W_]*(?:(?:{_FORMAT_WORD})[\W_]*)+", re.I)
+# a format named at the end or start of a longer folder name: "Sheep09_mp3", "Disc 1 (FLAC)", "[WAV] Disc 1"
+_FORMAT_TAIL = re.compile(rf"(?:[\W_]+(?:{_FORMAT_WORD}))+[\W_]*$", re.I)
+_FORMAT_HEAD = re.compile(rf"^[\W_]*(?:(?:{_FORMAT_WORD})[\W_]+)+", re.I)
 
 
 def _format_free_folder(folder):
-    """'Disc1\\WAV' / 'Disc1\\MP3 320kbps' → 'disc1': drop folder names that only say which format is inside."""
-    parts = [p for p in folder.replace("/", os.sep).split(os.sep) if p and not _FORMAT_DIR.fullmatch(p)]
+    """'Disc1\\WAV' / 'Disc1\\MP3 320kbps' → 'disc1': drop folder names that only say which format is inside,
+    and 'Sheep09_mp3' / 'Sheep09_wav' → 'sheep09': the format word tacked onto a folder name."""
+    parts = []
+    for p in folder.replace("/", os.sep).split(os.sep):
+        if not p or _FORMAT_DIR.fullmatch(p):
+            continue
+        p = _FORMAT_HEAD.sub("", _FORMAT_TAIL.sub("", p)) or p
+        parts.append(p.strip())
     return os.sep.join(parts).lower()
 
 

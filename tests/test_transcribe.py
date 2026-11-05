@@ -225,6 +225,21 @@ def test_format_folder_names():
     assert f(os.path.join("Disc1", "WAV")) == f(os.path.join("Disc1", "[MP3 320k]")) == f("Disc1") == "disc1"
     assert f(os.path.join("CD2", "FLAC 24bit 96kHz")) == "cd2"
     assert f("Bonus Track") == "bonus track" and f("SEなし") == "seなし"
+    # the format tacked onto the folder name
+    assert f("Sleepless Night Sheep09_mp3") == f("Sleepless Night Sheep09_wav") == "sleepless night sheep09"
+    assert f("Disc 1 (FLAC)") == f("[WAV] Disc 1") == "disc 1"
+    assert f("Sheep09") != f("Sheep10_mp3")
+
+
+def test_format_copies_in_suffixed_folders(tmp_path):
+    folder = tmp_path / "cd"
+    for sub, ext in (("Sheep09_mp3", ".mp3"), ("Sheep09_wav", ".wav")):
+        (folder / sub).mkdir(parents=True)
+        for n in ("SNS09_tr01_静かさ", "SNS09_tr02_温かさ"):
+            (folder / sub / (n + ext)).write_bytes(b"x")
+    tracks = transcribe.scan(str(folder))
+    wanted = [t["name"] for t in tracks if not t["alt_mix"]]
+    assert sorted(wanted) == ["SNS09_tr01_静かさ.wav", "SNS09_tr02_温かさ.wav"]
 
 
 def test_track_lengths(tmp_path):

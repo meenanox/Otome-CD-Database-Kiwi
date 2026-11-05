@@ -65,7 +65,8 @@ SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
 def media_file(cd, rel):
     """Full path of one of a CD's audio files (rel is relative to its folder), or None."""
     full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
-    return full if full and os.path.splitext(full)[1].lower() in transcribe.AUDIO_EXTS else None
+    ext = full and os.path.splitext(full)[1].lower()
+    return full if ext and (ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS) else None
 
 
 class ApiError(Exception):
@@ -461,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
             if cd.get("audio_dir"):
                 try:
                     archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
-                    out["tracks"] = transcribe.scan(cd["audio_dir"])
+                    out["tracks"] = transcribe.add_lengths(cd["audio_dir"], transcribe.scan(cd["audio_dir"]))
                     for t in out["tracks"]:
                         t["summary"] = summarize.read(cd["audio_dir"], t["path"]) if t["transcript"] else None
                 except FileNotFoundError as e:
@@ -615,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/scan":
             try:
-                return scanner.start_scan(data.get("path"))
+                return scanner.start_scan(data.get("path"), data.get("sources"), data.get("web"))
             except ValueError as e:
                 raise ApiError(str(e))
         if path == "/api/scan/pick":
@@ -932,6 +933,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.rebuild_indexes()
             if path == "/api/maintenance/fix-titles":
                 return maintenance.fix_titles(dry)
+            if path == "/api/maintenance/rukoji-titles":
+                return maintenance.rukoji_titles(dry)
             if path == "/api/maintenance/fix-mojibake":
                 return maintenance.scan_mojibake(apply=True)
             if path == "/api/maintenance/orphan-transcripts":

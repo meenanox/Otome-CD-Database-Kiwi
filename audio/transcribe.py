@@ -14,6 +14,7 @@ no faster-whisper build, so the installer converts the official weights to
 CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
 from scanning import archives
+from scanning.folderparts import VIDEO_EXTS, tracks_in
 import json
 import os
 import re
@@ -338,7 +339,7 @@ def _base(name):
     name = name.lower()
     while True:
         stem, ext = os.path.splitext(name)
-        if ext in SUB_EXTS or ext in AUDIO_EXTS or ext == ".txt":
+        if ext in SUB_EXTS or ext in AUDIO_EXTS or ext in VIDEO_EXTS or ext == ".txt":
             name = stem
         else:
             return name.strip()
@@ -349,7 +350,7 @@ def _sub_lang(stem, sub_name):
     "JP" for a plain match (01.srt, 01.wav.srt — drama CDs are Japanese), the code from 01.en.srt / 01.zh-CN.vtt,
     or None when it's another track's subtitle."""
     base = sub_name.lower()
-    while os.path.splitext(base)[1] in SUB_EXTS or os.path.splitext(base)[1] in AUDIO_EXTS:
+    while os.path.splitext(base)[1] in SUB_EXTS | AUDIO_EXTS | VIDEO_EXTS:
         base = os.path.splitext(base)[0]
     stem = stem.lower()
     if base == stem:
@@ -361,6 +362,27 @@ def _sub_lang(stem, sub_name):
     if key in LANG_CODES:
         return LANG_CODES[key]
     return key.upper() if key.isalpha() and len(key) <= 3 else None
+
+
+def _loose_key(name):
+    """(track number, title) of a file name, ignoring how the number is written and repeated:
+    '2. 02 Title.mp3', '02 Title.srt' and '2 - Title.srt' → (2, 'title'). None if there's nothing to go on."""
+    m = re.match(r"^((?:\d+\s*[.\-_)]?\s*)*)(.*)$", _base(name))
+    nums = re.findall(r"\d+", m.group(1))
+    title = re.sub(r"\s+", " ", m.group(2)).strip(" .-_")
+    if not nums and not title:
+        return None
+    return (int(nums[-1]) if nums else None, title)
+
+
+def _loose_sub(folder, audio_name, audio_by_dir, all_subs):
+    """The subtitle in folder whose loose key is the audio file's, when exactly one subtitle and one audio
+    file there have that key (so two tracks can never share a subtitle)."""
+    key = _loose_key(audio_name)
+    if not key or sum(_loose_key(a) == key for a in audio_by_dir.get(folder, [])) != 1:
+        return None
+    hits = [fn for fn in all_subs.get(folder, []) if _loose_key(fn) == key]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _is_nosfx(path):
@@ -377,15 +399,19 @@ def scan(audio_dir, settings=None):
     audio, subs, all_subs = [], {}, {}
     for root, dirs, files in os.walk(audio_dir):
         dirs.sort()
+        tracks = set(tracks_in(root, files))
         for fn in sorted(files):
             ext = os.path.splitext(fn)[1].lower()
             full = os.path.join(root, fn)
-            if ext in AUDIO_EXTS:
+            if fn in tracks:
                 audio.append(full)
             elif ext in SUB_EXTS or ext == ".txt":
                 subs.setdefault(_base(fn), []).append(full)
                 if ext in SUB_EXTS:
                     all_subs.setdefault(root, []).append(fn)
+    audio_by_dir = {}
+    for path in audio:
+        audio_by_dir.setdefault(os.path.dirname(path), []).append(os.path.basename(path))
     tracks = []
     for path in audio:
         rel = os.path.relpath(path, audio_dir)
@@ -401,6 +427,15 @@ def scan(audio_dir, settings=None):
             transcript = _stored_rel(stored, audio_dir)
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if not transcript:
+            # a Japanese subtitle under a language tag (01 Track.ja.srt / .jpn.vtt) is the transcript too
+            ja = next((fn for fn in all_subs.get(os.path.dirname(path), []) if _sub_lang(stem, fn) == "JP"), None)
+            if not ja:
+                # or one named a little differently: "2. 02 Title.mp3" with "02 Title.srt"
+                ja = _loose_sub(os.path.dirname(path), os.path.basename(path), audio_by_dir, all_subs)
+            if ja:
+                transcript = os.path.relpath(os.path.join(os.path.dirname(path), ja), audio_dir)
         en_beside, en_stored = _transcript_paths(path, audio_dir, TRANSLATION_EXT)
         translation = None
         if os.path.isfile(en_beside):
@@ -411,7 +446,6 @@ def scan(audio_dir, settings=None):
         langs = {"JP"} if transcript else set()
         if translation:
             langs.add("EN")
-        stem = os.path.splitext(os.path.basename(path))[0]
         for fn in all_subs.get(os.path.dirname(path), []):
             code = _sub_lang(stem, fn)
             if code:
@@ -437,15 +471,24 @@ def scan(audio_dir, settings=None):
 
 # lossless first: the best copy to hand Whisper when a disc comes as both WAV and MP3
 FORMAT_RANK = [".wav", ".flac", ".aiff", ".aif", ".wv", ".ape", ".tta", ".dsf",
-               ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".mp3", ".wma"]
+               ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".mp3", ".wma", ".mp4", ".m4v"]
 _FORMAT_WORD = (r"wav|wave|mp3|flac|alac|aac|m4a|ogg|opus|ape|wv|aiff?|lossless|lossy|hi-?res|cbr|vbr|v0|v2"
                 r"|\d{2,3}\s*k(?:bps)?|\d{2}\s*bits?|\d{2,3}(?:\.\d)?\s*khz")
 _FORMAT_DIR = re.compile(rf"[\W_]*(?:(?:{_FORMAT_WORD})[\W_]*)+", re.I)
+# a format named at the end or start of a longer folder name: "Sheep09_mp3", "Disc 1 (FLAC)", "[WAV] Disc 1"
+_FORMAT_TAIL = re.compile(rf"(?:[\W_]+(?:{_FORMAT_WORD}))+[\W_]*$", re.I)
+_FORMAT_HEAD = re.compile(rf"^[\W_]*(?:(?:{_FORMAT_WORD})[\W_]+)+", re.I)
 
 
 def _format_free_folder(folder):
-    """'Disc1\\WAV' / 'Disc1\\MP3 320kbps' → 'disc1': drop folder names that only say which format is inside."""
-    parts = [p for p in folder.replace("/", os.sep).split(os.sep) if p and not _FORMAT_DIR.fullmatch(p)]
+    """'Disc1\\WAV' / 'Disc1\\MP3 320kbps' → 'disc1': drop folder names that only say which format is inside,
+    and 'Sheep09_mp3' / 'Sheep09_wav' → 'sheep09': the format word tacked onto a folder name."""
+    parts = []
+    for p in folder.replace("/", os.sep).split(os.sep):
+        if not p or _FORMAT_DIR.fullmatch(p):
+            continue
+        p = _FORMAT_HEAD.sub("", _FORMAT_TAIL.sub("", p)) or p
+        parts.append(p.strip())
     return os.sep.join(parts).lower()
 
 
@@ -473,6 +516,36 @@ def _mark_format_copies(tracks):
                 t["transcript"], t["langs"] = keep["transcript"], list(keep["langs"])
                 if not t["translation"]:
                     t["translation"] = keep["translation"]
+
+
+_lengths = {}       # (path, size, mtime) -> seconds, so the Transcription tab's refreshes don't reread headers
+
+
+def track_length(path):
+    """A track's length in seconds from its header (mutagen), or None when it can't be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime)
+    if key not in _lengths:
+        try:
+            import mutagen
+            f = mutagen.File(path)
+            # `f is not None`, not `f`: a file without tags is falsy
+            length = getattr(getattr(f, "info", None), "length", None) if f is not None else None
+            _lengths[key] = round(float(length), 2) if length else None
+        except Exception:
+            _lengths[key] = None
+    return _lengths[key]
+
+
+def add_lengths(audio_dir, tracks):
+    """Fill each scan() track's "duration" (seconds or None)."""
+    base = archives.effective(audio_dir)
+    for t in tracks:
+        t["duration"] = track_length(os.path.join(base, t["path"]))
+    return tracks
 
 
 def _transcript_paths(audio_path, audio_dir, ext=".srt"):

@@ -67,7 +67,8 @@ function fmtDate(d) {
 // Only real web addresses become clickable links (never javascript:, data:, file: …).
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
-const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
+  : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
 // the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
 const TYPE_TAGS = ["All-Ages", "Adult", "Music"];
 const NO_SERIES = "__none__";  // series filter value for CDs with no series
@@ -289,7 +290,7 @@ function matches(cd) {
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.q) {
-    const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
+    const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
       ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
       ...(cd.credits || []).map(c => c.name),
@@ -1252,21 +1253,23 @@ function scanCompare(it, c) {
   rows.push(["Cover", i.cover_file ? "image in folder" : "—", c && c.cover ? "yes" : "—"]);
   return `<table class="scan-cmp"><tr><th></th><th>Your files</th><th>${c ? esc(c.kind === "library" ? "Your library" : sourceName(c.source)) : "Match"}</th></tr>${rows.map(([k, a, b, bad]) =>
     `<tr class="${bad ? "bad" : ""}"><td>${esc(k)}</td><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join("")}</table>
-    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}</p>`;
+    <p class="hint">Folder: ${esc(it.path)}${c && c.why && c.why.length ? `<br>Matched on: ${esc(c.why.join(", "))}` : ""}${c && c.match != null ? `<br>Data agreeing: ${c.match}% (title, catalogue no., volume, voice actor, track count, release date — whichever both sides have)` : ""}</p>`;
 }
 const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
 
+// Scan matches in Japanese (rukoji's "Alt name", otomex's kanji title …) or romaji, whichever the site has.
+const scanTitle = x => (store.get("otome.scanLang", "ja") === "ja" ? x.title_jp || x.title : x.title_romaji || x.title || x.title_jp) || "";
 function scanRowHTML(it) {
   const st = scanState(it), c = scanCand(it);
   // your own folder's cover first, then the match's
   const img = it.info.cover_file ? `/api/scan/${scan.data.scan_id}/cover/${it.id}`
     : c && c.cover ? (c.cover.startsWith("/covers/") ? c.cover : safeUrl(c.cover)) : "";
-  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${esc(x.title)}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
+  const opts = it.candidates.map(x => `<option value="${esc(x.key)}" ${scan.picks[it.id] === x.key ? "selected" : ""}>${x.match != null ? `${x.match}% · ` : ""}${esc(scanTitle(x))}${x.why && x.why.length ? ` — ${esc(x.why.join(", "))}` : ""}${x.kind === "library" ? " (in library)" : ""}</option>`).join("");
   return `<div class="rel scan-row ${["owned", "linked"].includes(st) ? "dim" : ""}" data-id="${it.id}">
     <input type="checkbox" data-scan="${it.id}" ${scan.checked.has(it.id) ? "checked" : ""} ${["owned", "linked"].includes(st) || (!scan.picks[it.id]) ? "disabled" : ""} aria-label="Add ${esc(it.name)}">
     ${img ? `<img loading="lazy" src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
     <div class="scan-main">
-      <div class="t">${esc(c ? c.title : it.name)}</div>
+      <div class="t">${esc(c ? scanTitle(c) : it.name)}</div>
       <div class="m"><span class="path" title="${esc(it.path)}">📁 ${esc(it.rel)}</span> · ${esc(scanFiles(it))}</div>
       <div class="scan-pick">
         <select data-pick="${it.id}" aria-label="Match for ${esc(it.name)}">
@@ -1316,6 +1319,8 @@ function renderScan() {
     <div class="opts">
       <label><input type="checkbox" data-opt="scanfmt" ${store.get("otome.scanFormat", true) ? "checked" : ""}> Set CD / WEB RIP from the audio format (lossless = CD)</label>
       <span class="seg scan-filter">${SCAN_FILTERS.map(([k, l]) => `<button data-filter-scan="${k}" class="${scan.filter === k ? "on" : ""}">${l}</button>`).join("")}</span>
+      <span class="seg" title="Show matched titles in Japanese or romaji (when the site has both)">${[["ja", "日本語"], ["romaji", "Romaji"]].map(([k, l]) =>
+        `<button data-scan-lang="${k}" class="${store.get("otome.scanLang", "ja") === k ? "on" : ""}">${l}</button>`).join("")}</span>
     </div>
     <div class="progress" hidden><div></div></div>
     ${groups || `<p class="hint">Nothing to show here.</p>`}`;
@@ -1331,7 +1336,7 @@ async function runScan(path) {
   const out = $("#scanOut");
   out.innerHTML = `<div class="loading"><span class="scan-msg">Starting…</span> <button class="link-btn" data-act="scan-cancel">Stop</button></div>`;
   try {
-    let job = await api("/api/scan", { method: "POST", body: { path } });
+    let job = await api("/api/scan", { method: "POST", body: { path, sources: scanSources(), web: scanWeb() } });
     scan.job = job.id;
     while (job.state === "running") {
       const msg = $(".scan-msg", out);
@@ -1348,6 +1353,30 @@ async function runScan(path) {
     renderScan();
   } catch (err) { scan.job = null; out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 }
+// Which local catalogs a folder scan matches against (your library is always checked), and which
+// websites it asks about releases the catalogs couldn't settle. Fewer = faster; websites are off by default.
+const scanBoxes = attr => [...document.querySelectorAll(`#scanSrcs input[${attr}]`)];
+function scanSources() {
+  const boxes = scanBoxes("data-scan-src");
+  return boxes.length ? boxes.filter(b => b.checked).map(b => b.dataset.scanSrc) : null;
+}
+function scanWeb() { return scanBoxes("data-scan-web").filter(b => b.checked).map(b => b.dataset.scanWeb); }
+function renderScanSources() {
+  const off = new Set(store.get("otome.scanSrcsOff", [])), web = new Set(store.get("otome.scanWeb", []));
+  const ready = state.sources.filter(s => s.status === "ready");
+  const cats = ready.filter(s => s.supports.includes("catalog"));
+  const sites = ready.filter(s => s.supports.includes("search") && !s.supports.includes("catalog"));
+  const box = (attr, s, on) => `<label><input type="checkbox" ${attr}="${esc(s.key)}" ${on ? "checked" : ""}> ${esc(s.name)}</label>`;
+  $("#scanSrcs").innerHTML =
+    (cats.length ? `<div class="scan-src-row"><span class="scan-src-head">Catalogs</span><span class="muted">Your library (always)</span>
+      ${cats.map(s => box("data-scan-src", s, !off.has(s.key))).join("")}</div>` : "") +
+    (sites.length ? `<div class="scan-src-row"><span class="scan-src-head" title="Only asked about releases the catalogs couldn't match for sure. Each one takes a few seconds.">Search the web</span>
+      ${sites.map(s => box("data-scan-web", s, web.has(s.key))).join("")}</div>` : "");
+}
+$("#scanSrcs").addEventListener("change", () => {
+  store.set("otome.scanSrcsOff", scanBoxes("data-scan-src").filter(b => !b.checked).map(b => b.dataset.scanSrc));
+  store.set("otome.scanWeb", scanWeb());
+});
 $("#scanForm").addEventListener("submit", e => { e.preventDefault(); runScan($("#scanPath").value.trim()); });
 $("#scanPick").addEventListener("click", async e => {
   const b = e.currentTarget; b.disabled = true;
@@ -1399,11 +1428,12 @@ $("#scanOut").addEventListener("change", async e => {
   }
 });
 $("#scanOut").addEventListener("click", async e => {
-  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-act]");
+  const t = e.target.closest("[data-cmp],[data-find],[data-accept],[data-filter-scan],[data-scan-lang],[data-act]");
   if (!t) return;
   if (t.dataset.act === "scan-cancel") { if (scan.job) await api("/api/scan/cancel", { method: "POST", body: { job_id: scan.job } }); return; }
   if (t.dataset.cmp) { const id = +t.dataset.cmp; scan.open.has(id) ? scan.open.delete(id) : scan.open.add(id); return redrawScanRow(id); }
   if (t.dataset.filterScan) { scan.filter = t.dataset.filterScan; return renderScan(); }
+  if (t.dataset.scanLang) { store.set("otome.scanLang", t.dataset.scanLang); return renderScan(); }
   if (t.dataset.accept !== undefined) {
     const g = scan.data.groups.find(x => x.key === t.closest("[data-group]").dataset.group);
     for (const id of g.items) {
@@ -1562,6 +1592,7 @@ function buildManual(cd = null) {
   f.innerHTML = `
     <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
     <label>Japanese title<input name="title_jp" value="${v("title_jp")}"></label>
+    <label>Romaji title<input name="title_romaji" value="${v("title_romaji")}"></label>
     <label>English title<input name="title_en" value="${v("title_en")}"></label>
     <label>Series<input name="series" list="dlSeries" value="${v("series")}"></label>
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
@@ -1591,7 +1622,7 @@ $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
                    "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
@@ -2395,6 +2426,14 @@ const MACTIONS = {
     fmt: r => [`${r.dry_run ? "Would tidy" : "Tidied"} ${plural(r.count, "CD")} (stray spaces, zero-width characters).`,
       ...r.sample.flatMap(c => Object.entries(c.fields).map(([f, [a, b]]) => `${f}: "${a}" → "${b}"`))],
   },
+  rktitles: {
+    run: d => api("/api/maintenance/rukoji-titles", { method: "POST", body: { dry_run: d }, timeout: 120000 }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Would retitle" : "Retitled"} ${plural(r.count, "rukoji CD")}: the Japanese "Alt name" becomes the title and the page name is kept as the romaji title.`
+      : "Every rukoji CD already has its Japanese title.",
+      ...r.errors, ...r.skipped.map(t => `skipped (you edited the title): ${t}`),
+      ...r.items.map(i => `${i.romaji}  →  ${i.title}`)],
+  },
   mojibake: {
     run: d => d ? api("/api/maintenance/mojibake") : api("/api/maintenance/fix-mojibake", { method: "POST", body: {} }),
     has: r => r.count > 0 && !r.applied,
@@ -2471,7 +2510,7 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}${btn("rktitles", "Japanese titles for rukoji CDs")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}
@@ -2700,7 +2739,7 @@ state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderScanSources(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
 api("/api/wishlist").then(r => { state.wish = new Set(r.items.map(i => i.cd_id)); }).catch(() => {});
 load().then(loadOverview).then(() => pollColl()).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });

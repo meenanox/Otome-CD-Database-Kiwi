@@ -308,6 +308,8 @@ def parse_post(post, tagmap=None, catmap=None):
             rec[field] = "\n\n".join(parts)
 
     rec["series_order"] = series_order(post.get("slug"), rec["title"])
+    if rec.get("title_jp") and rec["title_jp"] != rec.get("title"):
+        rec["title_romaji"], rec["title"] = rec.get("title"), rec["title_jp"]
     return {k: v for k, v in rec.items() if v not in (None, "")}
 
 

@@ -173,7 +173,7 @@ def volume(text, leading=True):
 def clean_title(name):
     """A folder or file name without its extension, part number and [FLAC]-style format tags."""
     t = re.sub(r"(?i)\.part0*1$", "", os.path.splitext(name)[0]) if os.path.splitext(name)[1].lower() in \
-        AUDIO_EXT | ARCHIVE_EXT else name
+        AUDIO_EXT | folderparts.VIDEO_EXTS | ARCHIVE_EXT else name
     t = FORMAT_WORDS.sub(" ", t)
     return re.sub(r"\s+", " ", t).strip(" -_.") or name
 
@@ -197,9 +197,10 @@ def _entries(path):
     dirs = sorted((e for e in ents if e.is_dir(follow_symlinks=False)
                    and e.name.lower() not in SKIP_DIRS and not e.name.startswith(".")), key=lambda e: e.name.lower())
     ext = lambda e: os.path.splitext(e.name)[1].lower()
-    audio = sorted((e.path for e in files if ext(e) in AUDIO_EXT), key=str.lower)
+    tracks = set(folderparts.tracks_in(path, [e.name for e in files]))
+    audio = sorted((e.path for e in files if e.name in tracks), key=str.lower)
     archives = sorted((e.path for e in files if ext(e) in ARCHIVE_EXT and not _later_part(e.name)), key=str.lower)
-    other = [e.path for e in files if ext(e) not in AUDIO_EXT | ARCHIVE_EXT]
+    other = [e.path for e in files if e.name not in tracks and ext(e) not in ARCHIVE_EXT]
     return audio, archives, dirs, other
 
 
@@ -229,7 +230,7 @@ def _audio_under(path):
     out = []
     for dp, dns, fns in os.walk(path):
         dns.sort()
-        out += sorted((os.path.join(dp, f) for f in fns if os.path.splitext(f)[1].lower() in AUDIO_EXT), key=str.lower)
+        out += sorted((os.path.join(dp, f) for f in folderparts.tracks_in(dp, fns)), key=str.lower)
     return out
 
 
@@ -346,11 +347,15 @@ def _size(p):
 class Pool:
     """Library CDs and local catalog CDs, indexed by series, for one scan."""
 
-    def __init__(self):
+    def __init__(self, only=None):
+        """only: the source keys whose catalogs to match against (None = every catalog)."""
         from importers import SOURCES
-        self.sources = []
+        self.sources, self.skipped = [], set()
         for src in SOURCES.values():
             if src.status != "ready" or not hasattr(src, "catalog"):
+                continue
+            if only is not None and src.key not in only:
+                self.skipped.add(src.key)
                 continue
             try:
                 cat = src.catalog()
@@ -467,7 +472,7 @@ _online_pool = ThreadPoolExecutor(max_workers=8)
 def online_sources(pool):
     """Connected sources that look things up on their website (local catalogs are already in the pool)."""
     from importers import SOURCES
-    local = {src.key for src, _, _ in pool.sources}
+    local = {src.key for src, _, _ in pool.sources} | getattr(pool, "skipped", set())
     return [s for s in SOURCES.values() if s.status == "ready" and "search" in s.supports
             and s.key not in local and not getattr(s, "catalog_only", False)]
 
@@ -529,6 +534,7 @@ def info_ids(info):
 
 def library_candidate(cd):
     return {"key": f"cd:{cd['id']}", "kind": "library", "title": cd["title"], "title_jp": cd.get("title_jp"),
+            "title_romaji": cd.get("title_romaji"),
             "series": cd.get("series"), "series_order": cd.get("series_order"), "catalog_no": cd.get("catalog_no"),
             "release_date": cd.get("release_date"), "runtime": cd.get("runtime"),
             "track_titles": [t.get("title") for t in cd.get("tracks") or []][:80],
@@ -540,7 +546,8 @@ def library_candidate(cd):
 
 def catalog_candidate(rec):
     return {"key": f"{rec.get('source')}:{rec.get('source_id')}", "kind": "catalog", "record": rec,
-            "title": rec.get("title"), "title_jp": rec.get("title_jp"), "series": rec.get("series"),
+            "title": rec.get("title"), "title_jp": rec.get("title_jp"), "title_romaji": rec.get("title_romaji"),
+            "series": rec.get("series"),
             "series_order": rec.get("series_order"), "catalog_no": rec.get("catalog_no"),
             "release_date": rec.get("release_date"), "runtime": rec.get("runtime"),
             "track_titles": [t.get("title") for t in rec.get("tracks") or []][:80],
@@ -777,7 +784,7 @@ def _apply_match(scan, item, hits, series_name, folder):
     else:       # no series folder: look it up everywhere by catalogue no. and title
         ranked, conf = match(info, pool.search_candidates(info), None, in_series=False)
     item["confidence"] = conf
-    item["candidates"] = [dict(_client(c), score=pts, why=why) for pts, why, c in ranked[:8]]
+    item["candidates"] = [_row(info, c, pts, why, series_name) for pts, why, c in ranked[:8]]
     item["pick"] = item["candidates"][0]["key"] if conf else None
     for pts, why, c in ranked[:8]:
         scan["records"][c["key"]] = c
@@ -788,11 +795,43 @@ def _apply_match(scan, item, hits, series_name, folder):
         if not any(c["key"] == item["pick"] for c in item["candidates"]):
             c = library_candidate(known)
             scan["records"][c["key"]] = c
-            item["candidates"].insert(0, dict(_client(c), score=99, why=["this folder"]))
+            item["candidates"].insert(0, _row(info, c, 99, ["this folder"], series_name))
         item["confidence"] = "sure"
     if folder and info["volume"] is not None and not info["cover_file"]:
         info["cover_file"] = scan["covers"].setdefault(folder, _series_covers(folder)).get(info["volume"])
     item["status"] = status_of(item)
+
+
+def agreement(info, c, series_name=None):
+    """How much of what both sides know agrees, as a whole percent (None when there's nothing to compare):
+    title, catalogue no., volume, voice actor, track count and release date."""
+    checks = []
+    keys = [k for k in (db.norm(info["title"]), db.norm(info["tags"].get("album")),
+                        *(db.norm(x) for x in info.get("cores") or ())) if k and len(k) >= 3]
+    names = [n for n in (db.norm(c.get("title")), db.norm(c.get("title_jp"))) if n]
+    if keys and names:
+        checks.append(any(k == n or (len(k) >= 4 and (k in n or n in k)) for k in keys for n in names))
+    if info["catalog_nos"] and c.get("catalog_no"):
+        checks.append(db.norm_catalog(c["catalog_no"]) in {db.norm_catalog(x) for x in info["catalog_nos"]})
+    v, cv = info.get("volume"), cand_volume(c, series_name)
+    if v is not None and cv is not None:
+        checks.append(v == cv)
+    ours = {db.norm(x) for x in info.get("cvs") or ()}
+    theirs = {db.norm(x) for va in c.get("voice_actors") or [] for x in (va.get("name"), va.get("name_jp")) if x}
+    theirs |= {db.norm(x) for t in (c.get("title"), c.get("title_jp")) for x in CV_IN_TITLE.findall(t or "")}
+    if ours and theirs:
+        checks.append(any(a in b or b in a for a in ours for b in theirs if a and b))
+    n = len([t for t in c.get("track_titles") or [] if t])
+    if info.get("tracks") and n:
+        checks.append(abs(info["tracks"] - n) <= max(1, n // 10))
+    if info.get("date") and c.get("release_date"):
+        checks.append(c["release_date"] == info["date"])
+    return round(100 * sum(checks) / len(checks)) if checks else None
+
+
+def _row(info, c, pts, why, series_name=None):
+    """A candidate as the page shows it: its points, the reasons, and how much of its data agrees."""
+    return dict(_client(c), score=pts, why=why, match=agreement(info, c, series_name))
 
 
 def _client(c):
@@ -805,8 +844,61 @@ def cover_file(scan_id, item_id):
     return it["info"].get("cover_file")
 
 
-def run_scan(root, job):
-    pool = Pool()
+WEB_BUDGET = 20         # seconds one release waits for the websites during a scan
+CONF_RANK = {None: 0, "maybe": 1, "sure": 2}
+
+
+def web_queries(info):
+    """What to type into a website's search for a scanned release: its catalogue no., then its title."""
+    out = list(info["catalog_nos"][:1])
+    album = (info["tags"].get("album") or "").strip()
+    words = [w for w in re.split(r"\s+", info["title"]) if len(skey(w)) >= 2 and not CATNO.fullmatch(w)]
+    for q in (album, " ".join(words[:6]), " ".join(words[:2]), words[0] if words and len(skey(words[0])) >= 3 else ""):
+        if q and q not in out:
+            out.append(q)
+    return out
+
+
+def _web_match(scan, item, srcs):
+    """Ask the chosen websites about a release the local catalogs couldn't settle; keep their answer if it's better."""
+    info, found = item["info"], []
+    for q in web_queries(info):
+        found, _ = online_candidates(srcs, q, budget=WEB_BUDGET, label=item["name"])
+        if found:
+            break
+    if not found:
+        return
+    have = [scan["records"][c["key"]] for c in item["candidates"] if c["key"] in scan["records"]]
+    ranked, conf = match(info, have + found, None, in_series=False)
+    if not ranked or (CONF_RANK[conf] <= CONF_RANK[item["confidence"]] and item["candidates"]):
+        return
+    item["confidence"] = conf
+    item["candidates"] = [_row(info, c, pts, why) for pts, why, c in ranked[:8]]
+    item["pick"] = item["candidates"][0]["key"] if conf else None
+    for pts, why, c in ranked[:8]:
+        scan["records"][c["key"]] = c
+    item["status"] = status_of(item)
+
+
+def _web_pass(scan, job, web):
+    from importers import SOURCES
+    srcs = [SOURCES[k] for k in web if k in SOURCES and SOURCES[k].status == "ready"]
+    todo = [it for it in scan["items"] if it["status"] in ("none", "possible")]
+    if not srcs or not todo:
+        return
+    job.update(phase="Searching the web…", total=len(todo), done=0)
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        futures = [ex.submit(lambda it=it: None if job["cancel"] else _web_match(scan, it, srcs)) for it in todo]
+        for fut in futures:
+            try:
+                fut.result()
+            except Exception as e:
+                library.console(f"[scan    ] web lookup failed: {e}")
+            job["done"] += 1
+
+
+def run_scan(root, job, sources=None, web=None):
+    pool = Pool(sources)
     job.update(phase="Reading folders…")
     items = walk(root, should_stop=lambda: job["cancel"],
                  log=lambda n: job.update(current=f"{n} folders read"))
@@ -845,6 +937,8 @@ def run_scan(root, job):
         g["items"].append(n)
         scan["items"].append(item)
         job["done"] = n + 1
+    if web and not job["cancel"]:
+        _web_pass(scan, job, web)
     with _lock:
         _scans[scan["id"]] = scan
         for k in [k for k, v in _scans.items() if time.time() - v["created"] > 7200]:
@@ -873,7 +967,9 @@ def _have_mutagen():
         return False
 
 
-def start_scan(root):
+def start_scan(root, sources=None, web=None):
+    """sources: the catalog source keys to match against (None = all of them);
+    web: websites to search for releases the catalogs couldn't settle (slow, so off unless chosen)."""
     root = os.path.normpath(os.path.expanduser((root or "").strip().strip('"')))
     if not root or not os.path.isdir(root):
         raise ValueError("That folder doesn't exist — check the path.")
@@ -883,7 +979,7 @@ def start_scan(root):
 
     def run():
         try:
-            scan = run_scan(root, job)
+            scan = run_scan(root, job, set(sources) if sources is not None else None, web)
             job["result"] = public_scan(scan)
             job["state"] = "cancelled" if job["cancel"] else "done"
             library.console(f"[scan    ] {root}: {len(scan['items'])} releases")
@@ -937,7 +1033,7 @@ def search_item(scan_id, item_id, query, online=True):
         ranked, _ = match(it["info"], [catalog_candidate(r) for r in res["releases"]], None, in_series=False)
         for pts, why, c in ranked:
             scan["records"][c["key"]] = c
-        found = [dict(_client(c), score=pts, why=why) for pts, why, c in ranked]
+        found = [_row(it["info"], c, pts, why) for pts, why, c in ranked]
         have = {c["key"] for c in it["candidates"]}
         it["candidates"] += [c for c in found if c["key"] not in have]
         return {"item": it["id"], "candidates": found, "errors": []}
@@ -950,7 +1046,7 @@ def search_item(scan_id, item_id, query, online=True):
     ranked, _ = match(info, cands, None, in_series=False)
     for pts, why, c in ranked[:15]:
         scan["records"][c["key"]] = c
-    found = [dict(_client(c), score=pts, why=why) for pts, why, c in ranked[:15]]
+    found = [_row(info, c, pts, why) for pts, why, c in ranked[:15]]
     have = {c["key"] for c in it["candidates"]}
     it["candidates"] += [c for c in found if c["key"] not in have]
     return {"item": it["id"], "candidates": found, "errors": notes}

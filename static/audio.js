@@ -216,10 +216,13 @@ function toggleFull() {
   else if (P.root.requestFullscreen) P.root.requestFullscreen().catch(() => toast("Full screen isn't available here.", true));
 }
 
-function fillPlayerCds() {
+function fillPlayerCds(extra) {
   const sel = $("#plCd", P.root);
   const cds = state.cds.filter(c => c.audio_dir).sort((a, b) => a.title.localeCompare(b.title, "en", { numeric: true, sensitivity: "base" }));
-  sel.innerHTML = cds.map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join("");
+  // a game tokuten's CD is kept out of the library (hidden); list it while it's the one being played
+  const tk = (state.hiddenCds || []).filter(c => c.audio_dir && (c.id === extra || c.id === P.cdId));
+  sel.innerHTML = [...tk, ...cds].map(c => `<option value="${c.id}">${esc(c.title)}</option>`).join("");
+  cds.unshift(...tk);
   if (P.cdId && cds.some(c => c.id === P.cdId)) sel.value = P.cdId;
   return cds;
 }
@@ -808,7 +811,7 @@ views.player = {
       return renderPlayerEmpty();
     }
     if (!P.built) buildPlayer();
-    fillPlayerCds();
+    linked.push(...fillPlayerCds(opts.cd).filter(c => !linked.includes(c)));
     let cdId = opts.cd;
     let resume = null;
     if (!cdId && !P.cdId && P.resume && linked.some(c => c.id === P.resume.cd)) { cdId = P.resume.cd; resume = P.resume; }
@@ -844,7 +847,7 @@ function buildTranscribe() {
           <span class="knob"></span><span>SRT-T</span></button></div>
       <input id="txQ" class="tx-q" type="search" placeholder="Filter your CDs…" autocomplete="off">
       <div class="seg2" id="txFilter" role="group" aria-label="Filter">
-        <button data-f="" class="on">All</button><button data-f="linked">With audio</button><button data-f="todo">Needs SRT</button>
+        <button data-f="owned" class="on" title="CDs you own or have an audio folder for">Owned</button><button data-f="linked">With audio</button><button data-f="todo">Needs SRT</button><button data-f="">All</button>
       </div>
       <div class="tx-list" id="txList"></div>
       <div class="tx-batch">
@@ -869,7 +872,7 @@ function buildTranscribe() {
   q("#txQ").addEventListener("input", e => { T.q = e.target.value.trim().toLowerCase(); renderTxList(); });
   q("#txFilter").addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    T.filter = b.dataset.f; store.set("otome.txFilter", T.filter); renderTxList();
+    T.filter = b.dataset.f; store.set("otome.txFilter2", T.filter); renderTxList();
   });
   q("#txList").addEventListener("click", e => {
     const row = e.target.closest(".tx-cd");
@@ -921,7 +924,7 @@ function buildTranscribe() {
     const sel = e.target.closest("[data-cd]");
     if (sel) selectTxCd(+sel.dataset.cd);
   });
-  T.filter = store.get("otome.txFilter", null);
+  T.filter = store.get("otome.txFilter2", "owned");
   T.showT = store.get("otome.txShowT", true);
 }
 
@@ -950,10 +953,11 @@ function txStatus(cd) {
 function renderTxList() {
   const box = $("#txList", T.root);
   if (!box) return;
-  if (T.filter === null && state.cds.length) T.filter = state.cds.some(c => c.audio_dir) ? "linked" : "";
+  if (T.filter == null) T.filter = "owned";
   $$("#txFilter button", T.root).forEach(b => b.classList.toggle("on", b.dataset.f === (T.filter || "")));
   $("#txShowT", T.root).setAttribute("aria-pressed", String(!!T.showT));
   let cds = state.cds;
+  if (T.filter === "owned") cds = cds.filter(c => c.owned || c.audio_dir);
   if (T.filter === "linked") cds = cds.filter(c => c.audio_dir);
   if (T.filter === "todo") cds = cds.filter(c => c.audio_dir && (!state.overview[c.id] || state.overview[c.id].missing));
   if (T.q) cds = cds.filter(c => [c.title, c.title_jp, c.series, c.label, c.catalog_no].join(" ").toLowerCase().includes(T.q));
@@ -1103,7 +1107,7 @@ function renderTxWork() {
       <div class="tx-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</div>
       <div class="tx-title"><h2>${esc(cd.title)}</h2>${altTitle(cd) ? `<p class="jp">${esc(altTitle(cd))}</p>` : ""}
         ${folder ? `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-          <span class="a-btns"><button class="btn" data-act="open">Open containing folder</button><button class="btn" data-act="pick">Change folder…</button><button class="btn ghost" data-act="unlink">Unlink</button></span></div>` :
+          <span class="a-btns"><button class="btn" data-act="open">Open containing folder</button><button class="btn" data-act="recheck" title="Look in the folder again for subtitle files added since it was opened">Check for subtitles</button><button class="btn" data-act="pick">Change folder…</button><button class="btn ghost" data-act="unlink">Unlink</button></span></div>` :
           `<p class="hint" style="margin:6px 0 10px">Link the folder with this CD's audio files. Subtitles are written there.</p>
            <button class="btn primary" data-act="pick">Choose folder…</button>`}
         ${folder ? "" : `<form class="a-paste" data-paste><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04"><button class="btn ghost">Link</button></form>`}
@@ -1125,6 +1129,7 @@ function renderTxWork() {
     return `<tr class="${here ? "on" : ""}">
       <td><input type="checkbox" data-track="${esc(t.path)}" ${T.sel.has(t.path) ? "checked" : ""} ${job ? "disabled" : ""} aria-label="Select ${esc(t.name)}"></td>
       <td class="nm" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</td>
+      <td class="len">${t.duration ? fmtClock(t.duration) : ""}</td>
       <td>${chip}</td>
       <td class="srt">${t.transcript ? esc(t.transcript) : ""}</td>
       <td class="act"><button class="link-btn" data-act="play" data-path="${esc(t.path)}" title="Play with its transcript">▶ Play</button></td></tr>`;
@@ -1134,7 +1139,7 @@ function renderTxWork() {
   box.innerHTML = head + `<div class="tx-actions" id="txActions"></div>
     <table class="tx-tracks"><thead><tr>
       <th><input type="checkbox" data-all ${T.sel.size === d.tracks.length ? "checked" : ""} ${job ? "disabled" : ""} aria-label="Select all tracks"></th>
-      <th>Track</th><th>Subtitles</th><th>File</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <th>Track</th><th class="len">Length</th><th>Subtitles</th><th>File</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${last && !live(last) && (last.results.length || last.error) ? `<div class="crawl a-job"><div class="crawl-h"><b>${last.state === "done" ? "Last run finished" : last.state === "cancelled" ? "Last run stopped" : "Last run failed"}</b>
         <span class="muted">${last.done}/${last.total}</span></div>
       ${last.results.filter(r => r.ok).map(r => `<p class="hint">${esc(r.path)}: ${r.segments} lines in ${r.seconds} s</p>`).join("")}
@@ -1163,6 +1168,22 @@ async function onWorkClick(e) {
   switch (b.dataset.act) {
     case "open": try { await api(`/api/cds/${cd.id}/open-audio-folder`, { method: "POST", body: {} }); } catch (err) { toast(err.message, true); } return;
     case "pick": { const r = await pickAndLink(cd, b); if (r) { await loadTxData(); renderTxList(); } return; }
+    case "recheck": {
+      const before = (T.data?.tracks || []).filter(t => t.transcript).length;
+      b.disabled = true;
+      try {
+        await loadTxData();
+        const wanted = (T.data?.tracks || []).filter(t => !t.alt_mix);
+        const done = wanted.filter(t => t.transcript).length;
+        state.overview[cd.id] = { tracks: wanted.length, done, missing: wanted.length - done, error: null,
+          translated: wanted.filter(t => (t.langs || []).some(c => c !== "JP")).length };
+        renderTxList();
+        const found = (T.data?.tracks || []).filter(t => t.transcript).length - before;
+        toast(found > 0 ? `Found subtitles for ${found} more track${found === 1 ? "" : "s"}.` : `No new subtitles. ${done}/${wanted.length} tracks have one.`);
+      } catch (err) { toast(err.message, true); }
+      finally { if (b.isConnected) b.disabled = false; }
+      return;
+    }
     case "unlink":
       if (!confirm("Unlink this folder? No audio files or transcripts are deleted.")) return;
       try { await linkFolder(cd.id, null); T.data = null; renderTxList(); renderTxWork(); } catch (err) { toast(err.message, true); }

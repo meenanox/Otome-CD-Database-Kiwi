@@ -11,8 +11,9 @@ def test_parse():
     tags = {t["id"]: t for t in fx["tags"]}
     cats = {c["id"]: c for c in fx["categories"]}
     r = parse_post(fx["post"], tags, cats)
-    assert r["title"] == "Kyuuketsu Darling case.4 Kokusai Kekkon・Patissier Hen"
-    assert r["title_jp"].startswith("吸血ダーリン case.4")
+    # the "Alt name" is the CD's title; the page heading is kept as its romaji
+    assert r["title"].startswith("吸血ダーリン case.4") and r["title"] == r["title_jp"]
+    assert r["title_romaji"] == "Kyuuketsu Darling case.4 Kokusai Kekkon・Patissier Hen"
     assert r["release_date"] == "2013-09-25"
     assert r["label"] == "Marine Entertainment"
     assert r["series"] == "Kyuuketsu Darling" and r["series_jp"] == "吸血ダーリン"

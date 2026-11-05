@@ -32,7 +32,8 @@ function rowHtml(e) {
       <button data-st="have" class="${e.status === "have" ? "on" : ""}">Have</button>
       <button data-st="want" class="${e.status === "want" ? "on" : ""}">Want</button></div>
     <div class="tk-link">
-      ${e.cd_id ? `<button class="btn" data-play="${e.cd_id}" ${e.cd_audio ? "" : "disabled title='Link an audio folder to that CD first'"}>▶ Play</button>` : ""}
+      ${e.folder ? `<button class="btn" data-play-tk ${e.folder_ok ? "" : "disabled title='Folder not found'"}>▶ Play</button>`
+        : e.cd_id ? `<button class="btn" data-play="${e.cd_id}" ${e.cd_audio ? "" : "disabled title='Link an audio folder to that CD first'"}>▶ Play</button>` : ""}
       ${e.folder ? `<button class="btn ghost" data-transcribe title="Open in Transcription">🎙</button>` : ""}
       ${e.folder ? `<button class="btn ghost" data-open-folder title="${e.folder_ok ? "Open its folder" : "Folder not found"}" ${e.folder_ok ? "" : "disabled"}>📁</button>` : ""}
       <button class="btn ghost" data-edit title="Edit">✎</button>
@@ -136,11 +137,13 @@ root.addEventListener("click", ev => {
   if (t.closest("[data-check-folders]")) return checkFolders();
   if (t.closest("[data-add]")) return openForm({});
   if (t.closest("[data-add-folder]")) return openForm({ folder: true });
-  if (t.closest("[data-transcribe]")) {
+  // Play and Transcribe both go through the tokuten's own (hidden) CD, made on first use
+  const viaCd = t.closest("[data-transcribe]") ? "transcribe" : t.closest("[data-play-tk]") ? "player" : null;
+  if (viaCd) {
     const e = entryOf(t);
     if (e) api("/api/tokuten/transcribe-cd", { method: "POST", body: { id: e.id } }).then(r => {
       state.hiddenCds = [...(state.hiddenCds || []).filter(c => c.id !== r.cd.id), r.cd];
-      showView("transcribe", { cd: r.cd.id, path: r.path || undefined });
+      showView(viaCd, { cd: r.cd.id, path: viaCd === "transcribe" ? r.path || undefined : undefined });
     }).catch(err => toast(err.message, true));
     return;
   }

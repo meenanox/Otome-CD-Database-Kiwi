@@ -14,10 +14,10 @@ import requests
 from core import db
 from importers.base import USER_AGENT
 
-COMPARE_FIELDS = ("title", "title_jp", "release_date", "catalog_no", "label", "series",
+COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
                   "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
-FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": "Release",
+FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
                 "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
@@ -30,6 +30,17 @@ SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex"
                 "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに",
                 "stellaplayer": "ステラプレイヤー", "skitdolce": "SKiT Dolce",
                 "otome18x": "女性向けシチュエーションCD Wiki"}
+
+
+def source_label(key):
+    """A source key as people read it: SOURCE_NAMES first, else the registered source's own name."""
+    if key in SOURCE_NAMES:
+        return SOURCE_NAMES[key]
+    from importers import SOURCES     # here, not at the top: importers load late
+    src = SOURCES.get(key)
+    return src.name if src and src.name else key
+
+
 _previews = {}
 _jobs = {}
 _lock = threading.Lock()
@@ -277,7 +288,7 @@ def save_record(record, update_existing=True):
             known.add(l["url"])
     if cross:   # remember the other source's page as an extra link
         if record.get("source_url") and record["source_url"] not in known:
-            links.append({"label": f"{SOURCE_NAMES.get(record.get('source'), record.get('source'))} entry",
+            links.append({"label": f"{source_label(record.get('source'))} entry",
                           "url": record["source_url"], "note": None})
     if len(links) > len(cd.get("links") or []):
         data["links"] = links

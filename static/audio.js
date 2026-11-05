@@ -897,6 +897,8 @@ function buildTranscribe() {
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
   q("#txWork").addEventListener("click", onWorkClick);
+  q("#txWork").addEventListener("input", e => { if (T.pr && e.target.matches("[data-pr]")) T.pr.text = e.target.value; });
+  q("#txWork").addEventListener("change", e => { if (T.pr && e.target.matches("[data-pr-keep]")) T.pr.keep = e.target.checked; });
   q("#txTrBtn").addEventListener("click", () => { T.tr.open = !T.tr.open; renderTr(); if (T.tr.open) loadTrModels(); });
   q("#txTr").addEventListener("click", onTrClick);
   q("#txTr").addEventListener("change", onTrChange);
@@ -1086,7 +1088,8 @@ function optionsHTML(st) {
       <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
     <label class="a-opt"><span class="a-num"><b>Concurrent tracks</b><input type="number" min="1" max="5" data-wopt="concurrency" value="${st.concurrency}"></span>
       <span><small>Tracks transcribed at the same time, 1–5. Default 1; raise it only on a strong GPU with plenty of VRAM / RAM, since each extra track costs memory.</small></span></label>
-    ${chk("hotwords", "Hint names from this CD", "Feeds the Japanese title, series and character names to Whisper so it spells them right.")}
+    ${chk("hotwords", "Hint names from this CD", "Shows Whisper a short line of the CD's character names, terms and pronouns (its <i>Whisper prompt</i>) before every 30 s, so it writes 龍司 rather than りゅうじ.")}
+    ${chk("ask_prompt", "Review the prompt before each run", "Pressing Transcribe first shows the prompt, with <b>Search metadata</b> to draft it from the title, cast, character profiles, synopsis, glossary and VNDB. Off uses the saved prompt (or a fresh draft) straight away.")}
     ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
   </aside>`;
 }
@@ -1153,6 +1156,7 @@ function renderTxActions() {
   const job = liveJobFor(cd.id), rd = whisperReady();
   const n = T.sel.size;
   const missing = d.tracks.filter(t => !t.transcript && !t.alt_mix).length;
+  if (!job && T.pr && T.pr.cd === cd.id) { box.innerHTML = promptPanel(cd); return; }
   box.innerHTML = job ? `<button class="btn ghost" data-act="stop" data-job="${esc(job.id)}">Stop</button>
       <span class="hint" style="margin:0">${job.state === "queued" ? "Waiting for the other transcription to finish…" : esc(job.phase || `Transcribing ${job.track || ""}`)}</span>` :
     `<button class="btn primary" data-act="run" ${n && rd.ok ? "" : "disabled"}>${n ? `Transcribe ${n} selected` : "Select tracks to transcribe"}</button>
@@ -1196,13 +1200,69 @@ async function onWorkClick(e) {
       const paths = [...T.sel];
       const again = T.data.tracks.filter(t => T.sel.has(t.path) && t.transcript).length;
       if (again && !confirm(`${again} selected track${again === 1 ? " already has" : "s already have"} a transcript. Transcribe ${again === 1 ? "it" : "them"} again and write a new .srt?`)) return;
-      try {
-        await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: { paths } });
-        await pollJobs();
-        renderTxList(); renderTxWork(); renderTxQueue();
-      } catch (err) { toast(err.message, true); }
+      const st = J.whisper?.settings || {};
+      if (st.hotwords && st.ask_prompt) {
+        T.pr = { cd: cd.id, paths, text: cd.whisper_prompt || "", names: null, keep: true, busy: false };
+        renderTxActions();
+        if (!cd.whisper_prompt) searchPrompt(cd);     // nothing saved yet: draft one straight away
+        return;
+      }
+      return runTranscribe(cd, paths, {});
+    }
+    case "pr-search": return searchPrompt(cd);
+    case "pr-cancel": T.pr = null; return renderTxActions();
+    case "pr-run": case "pr-none": {
+      const pr = T.pr, none = b.dataset.act === "pr-none", text = pr.text.trim();
+      if (!none && pr.keep && text !== (cd.whisper_prompt || "")) {
+        try {
+          const upd = await api(`/api/cds/${cd.id}`, { method: "PATCH", body: { whisper_prompt: text } });
+          Object.assign(cd, { whisper_prompt: upd.whisper_prompt });
+        } catch (err) { toast(err.message, true); }
+      }
+      T.pr = null;
+      return runTranscribe(cd, pr.paths, none ? { settings: { hotwords: false } } : { prompt: text });
     }
   }
+}
+
+async function runTranscribe(cd, paths, extra) {
+  try {
+    await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: { paths, ...extra } });
+    await pollJobs();
+    renderTxList(); renderTxWork(); renderTxQueue();
+  } catch (err) { toast(err.message, true); renderTxActions(); }
+}
+const PR_SOURCES = { title: "title", "title-cv": "title (CV)", cast: "cast list", characters: "character profile",
+  glossary: "glossary", VNDB: "VNDB", synopsis: "synopsis", recurring: "recurring word", "voice actor": "voice actor" };
+async function searchPrompt(cd) {
+  const pr = T.pr;
+  if (!pr || pr.busy) return;
+  pr.busy = true; renderTxActions();
+  try {
+    const r = await api(`/api/cds/${cd.id}/whisper-prompt`, { method: "POST", body: {}, timeout: 30000 });
+    if (T.pr !== pr) return;
+    Object.assign(pr, { text: r.prompt, names: r.names, thin: r.thin });
+  } catch (err) { toast(err.message, true); }
+  finally { pr.busy = false; if (T.pr === pr) renderTxActions(); }
+}
+function promptPanel(cd) {
+  const pr = T.pr, n = pr.paths.length;
+  const found = pr.names ? (pr.names.length ? `<div class="pr-names">${pr.names.map(x =>
+      `<span class="pill" title="Found in the ${esc(PR_SOURCES[x.source] || x.source)}">${esc(x.name)}<small> · ${esc(PR_SOURCES[x.source] || x.source)}</small></span>`).join("")}</div>` : "") +
+    (pr.thin ? `<p class="hint" style="margin:6px 0 0">No character names in this CD's metadata. Type them in (as written in Japanese), or fill in the CD's cast / character profile first.</p>` : "") : "";
+  return `<div class="pr-box">
+    <div class="pr-h"><b>Whisper prompt</b><span class="muted">${cd.whisper_prompt ? "saved for this CD" : "not saved yet"}</span></div>
+    <p class="hint" style="margin:4px 0 8px">Shown to Whisper before every 30 s of audio. It copies the spelling of these names, terms and pronouns, so write them exactly as the CD does (kanji / katakana). Keep it short: a sentence or two.</p>
+    <textarea data-pr rows="3" spellcheck="false" placeholder="ドラマCD『作品名』。登場人物：名前、名前。呼び方：俺、お前、あなた。" ${pr.busy ? "disabled" : ""}>${esc(pr.text)}</textarea>
+    ${found}
+    <div class="pr-btns">
+      <button class="btn primary" data-act="pr-run" ${pr.busy ? "disabled" : ""}>Transcribe ${n} track${n === 1 ? "" : "s"}</button>
+      <button class="btn" data-act="pr-search" ${pr.busy ? "disabled" : ""}>${pr.busy ? "Searching…" : "Search metadata"}</button>
+      <label class="pr-keep"><input type="checkbox" data-pr-keep ${pr.keep ? "checked" : ""}> Remember for this CD</label>
+      <span style="flex:1"></span>
+      <button class="link-btn" data-act="pr-none" ${pr.busy ? "disabled" : ""} title="Transcribe without any prompt">Run without a prompt</button>
+      <button class="link-btn" data-act="pr-cancel">Cancel</button>
+    </div></div>`;
 }
 
 function renderTxQueue() {

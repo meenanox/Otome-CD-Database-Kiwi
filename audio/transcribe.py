@@ -58,7 +58,8 @@ DEFAULTS = {
     "condition_on_previous_text": False,
     "word_timestamps": False,        # align every word; snaps line edges to speech
     "batch_size": 0,                 # >1 = batched decoding (needs VAD)
-    "hotwords": True,                # bias towards the CD's title and character names
+    "hotwords": True,                # show Whisper the CD's names / pronouns (its Whisper prompt) before each window
+    "ask_prompt": True,              # review that prompt before each run ("Search metadata" drafts it)
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
     "next_to_audio": True,           # write .srt beside the audio file
     "concurrency": 1,                # tracks decoded at the same time (1-5); raise on a strong GPU / many cores
@@ -678,6 +679,46 @@ def _hotwords(cd):
     return "、".join(out)[:128] or None
 
 
+PROMPT_TOKENS = 120     # of the 223 a prompt may use: leaves the decoder room for a full 30 s window
+
+
+def draft_prompt(cd, online=True):
+    """Search the CD's metadata (and VNDB, for a game tokuten) for names → {prompt, names, pronouns, thin}."""
+    from audio import whisper_prompt
+    cast = []
+    if online:
+        try:
+            from meta import tokuten, vndb
+            for vid in tokuten.vndb_ids_for_cd(cd["id"]):
+                for c in vndb.characters(vid):
+                    cast.append(c.get("original") or "")
+                    cast += [v.get("original") or "" for v in c.get("voices") or []]
+        except Exception:
+            pass                 # offline / no tokuten: the library's own metadata still drafts a prompt
+    return whisper_prompt.draft(cd, cast)
+
+
+def prompt_for(cd, override=None):
+    """The prompt a run uses: the one typed for this run, else the CD's saved one, else a fresh draft."""
+    for p in (override, cd.get("whisper_prompt")):
+        if p is not None and str(p).strip():
+            return str(p).strip()
+    return draft_prompt(cd, online=False)["prompt"] or None
+
+
+def fit_prompt(model, text, limit=PROMPT_TOKENS):
+    """Cut the prompt at a 、/。 so it stays under `limit` tokens; an over-long one eats the decode budget."""
+    if not text:
+        return None
+    tok = getattr(model, "hf_tokenizer", None)
+    if tok is None:
+        return text[:128]
+    while text and len(tok.encode(" " + text).ids) > limit:
+        cut = max(text.rfind("、", 0, len(text) - 1), text.rfind("。", 0, len(text) - 1))
+        text = text[:cut] + "。" if cut > 0 else text[:len(text) * 3 // 4]
+    return text or None
+
+
 def _norm(text):
     return re.sub(r"[^\w぀-ヿ一-鿿]", "", text).lower()
 
@@ -734,18 +775,23 @@ def load_audio(path):
     return np.concatenate(chunks).astype(np.float32) / 32768.0
 
 
-def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False):
+def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False,
+                    prompt=None):
     model, device = _get_model(settings["model"], settings["device"], settings["concurrency"])
     audio = load_audio(audio_path)
-    hot = _hotwords(cd) if settings["hotwords"] else None
+    # passed as hotwords, not initial_prompt: faster-whisper repeats hotwords before every 30 s window, while an
+    # initial prompt only reaches the first one when condition_on_previous_text is off (the default here)
+    hot = fit_prompt(model, prompt if prompt is not None else prompt_for(cd)) if settings["hotwords"] else None
     t0 = time.time()
-    try:
-        segs, info = _decode(model, audio, settings, hot, on_progress, should_stop)
-    except ValueError as e:
-        # an over-long hotword prompt can eat the whole decode budget
-        if not hot or "maximum decoding length" not in str(e).lower():
-            raise
-        segs, info = _decode(model, audio, settings, None, on_progress, should_stop)
+    tries = [hot] + ([_hotwords(cd), None] if hot else [])
+    for i, h in enumerate(tries):
+        try:
+            segs, info = _decode(model, audio, settings, h, on_progress, should_stop)
+            break
+        except ValueError as e:
+            # an over-long prompt can still eat the whole decode budget: fall back to the bare names, then none
+            if i == len(tries) - 1 or "maximum decoding length" not in str(e).lower():
+                raise
     srt = to_srt(segs)
     targets = _transcript_paths(audio_path, audio_dir)
     if not settings["next_to_audio"]:
@@ -812,7 +858,7 @@ def overview(cds):
     return out
 
 
-def start(cd, paths=None, overrides=None):
+def start(cd, paths=None, overrides=None, prompt=None):
     """Transcribe the given tracks (relative paths), or every track without a
     transcript. Up to `concurrency` tracks decode at once (default 1), across all jobs."""
     audio_dir = archives.folder(cd.get("audio_dir"), unpack=True)
@@ -823,6 +869,7 @@ def start(cd, paths=None, overrides=None):
     if not is_installed(settings["model"]):
         raise ValueError(f"{MODELS[settings['model']]['name']} isn't installed. "
                          "Run install-whisper.bat and pick it, then try again.")
+    prompt = prompt_for(cd, prompt) if settings["hotwords"] else None
     tracks = scan(audio_dir, settings)
     if paths:
         wanted = set(paths)
@@ -838,7 +885,8 @@ def start(cd, paths=None, overrides=None):
             raise RuntimeError("This CD is already being transcribed.")
         job = {"id": uuid.uuid4().hex[:12], "kind": "transcribe", "cd_id": cd["id"], "title": cd["title"],
                "state": "queued", "model": settings["model"], "total": len(todo), "done": 0, "track": None,
-               "track_progress": 0, "results": [], "error": None, "cancel": False, "started": time.time()}
+               "track_progress": 0, "results": [], "error": None, "cancel": False, "started": time.time(),
+               "prompt": prompt}
         _jobs[job["id"]] = job
 
     def run():
@@ -873,7 +921,8 @@ def start(cd, paths=None, overrides=None):
                             show()
                     try:
                         res = transcribe_file(cd, os.path.join(audio_dir, rel), audio_dir, settings,
-                                              on_progress=progress, should_stop=lambda: job["cancel"])
+                                              on_progress=progress, should_stop=lambda: job["cancel"],
+                                              prompt=prompt or "")
                         result = {"path": rel, "ok": True, **res}
                     except InterruptedError:
                         return

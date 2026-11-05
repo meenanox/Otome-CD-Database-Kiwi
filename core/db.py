@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS cds (
     audio_dir       TEXT,                   -- folder with this CD's audio files
     glossary        TEXT,                   -- translator vocabulary, one 日本語=English per line
     tone_notes      TEXT,                   -- cast, tone and theme notes for the translator
+    whisper_prompt  TEXT,                   -- names / pronouns line Whisper is shown before each window
     source         TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
     source_url      TEXT,
@@ -125,7 +126,7 @@ ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]
                  ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
                  ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
                  ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"),
-                 ("cds", "edited", "TEXT DEFAULT '[]'"))
+                 ("cds", "edited", "TEXT DEFAULT '[]'"), ("cds", "whisper_prompt", "TEXT"))
 # tags that mark what a CD is rather than describe it; the Type filter and importers use them
 SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
 
@@ -139,7 +140,7 @@ SOURCE_FIELDS = (
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
 USER_FIELDS = ("owned", "favorite", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
-               "glossary", "tone_notes")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
+               "glossary", "tone_notes", "whisper_prompt")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()

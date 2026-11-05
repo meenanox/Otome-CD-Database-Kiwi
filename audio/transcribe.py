@@ -719,6 +719,65 @@ def fit_prompt(model, text, limit=PROMPT_TOKENS):
     return text or None
 
 
+LINE_CHARS = 32         # a subtitle longer than this is split at its sentence ends
+# a sentence end, or the space Whisper leaves between two unpunctuated Japanese sentences
+SENTENCE_END = re.compile(r"(?<=[。？！?!…])(?![。？！?!…」』）)])\s*|(?<=[぀-ヿ一-鿿])[ 　]+(?=[぀-ヿ一-鿿「『])")
+
+
+def split_long(segs, limit=LINE_CHARS):
+    """Cut over-long lines at their sentence ends, so a punctuated run doesn't make 120-character subtitles.
+
+    Sentences (and, for a sentence still too long, its clauses at 、) are joined back up to `limit` characters,
+    so short replies stay together (見てろ。はっ、二度も…).
+    Timing comes from the word timestamps when there are any, else is shared out by character count."""
+    out = []
+    for seg in segs:
+        text = seg["text"]
+        if len(text) <= limit:
+            out.append(seg)
+            continue
+        parts = []
+        for p in SENTENCE_END.split(text):
+            if p and p.strip():
+                # a sentence that is still too long on its own is cut at its commas too
+                parts += [q for q in re.split(r"(?<=、)", p) if q] if len(p) > limit else [p]
+        lines = []
+        for p in parts:
+            # sentences Whisper only parted with a space keep it when joined back up
+            gap = "" if not lines or re.search(r"[。？！?!…、」』）)]$", lines[-1]) else " "
+            if lines and len(lines[-1]) + len(gap) + len(p) <= limit:
+                lines[-1] += gap + p
+            else:
+                lines.append(p)
+        if len(lines) < 2:
+            out.append(seg)
+            continue
+        words = seg.get("words") or []
+        total, pos, start = len(text), 0, seg["start"]
+        for i, line in enumerate(lines):
+            pos += len(line)
+            last = i == len(lines) - 1
+            if last:
+                end = seg["end"]
+            elif words:
+                # the end of the last word that finishes inside this line
+                acc, end = 0, start
+                for w in words:
+                    acc += len(w["w"].strip())
+                    if acc > len(re.sub(r"\s", "", text[:pos])):
+                        break
+                    end = w["e"]
+            else:
+                end = seg["start"] + (seg["end"] - seg["start"]) * pos / total
+            end = max(round(end, 3), start)
+            piece = {"start": start, "end": end, "text": line.strip()}
+            if words:
+                piece["words"] = [w for w in words if start <= w["s"] < end or (last and w["s"] >= start)]
+            out.append(piece)
+            start = end
+    return out
+
+
 def _norm(text):
     return re.sub(r"[^\w぀-ヿ一-鿿]", "", text).lower()
 
@@ -792,6 +851,7 @@ def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: N
             # an over-long prompt can still eat the whole decode budget: fall back to the bare names, then none
             if i == len(tries) - 1 or "maximum decoding length" not in str(e).lower():
                 raise
+    segs = split_long(segs)
     srt = to_srt(segs)
     targets = _transcript_paths(audio_path, audio_dir)
     if not settings["next_to_audio"]:

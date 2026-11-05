@@ -56,3 +56,24 @@ def test_prompt_for_order(monkeypatch):
     m = type("M", (), {"hf_tokenizer": Tok()})()
     cut = transcribe.fit_prompt(m, "登場人物：" + "、".join(["ああああ"] * 40) + "。", limit=40)
     assert len(" " + cut) <= 40 and cut.endswith("あ。")
+
+
+def test_split_long_lines():
+    from audio import transcribe
+    short = {"start": 0.0, "end": 1.0, "text": "見てろ。"}
+    assert transcribe.split_long([short]) == [short]
+    text = "俺はリジィ。この学校で俺を知らない奴はいねえ。あんたも覚えておいたほうがいいぜ。"
+    out = transcribe.split_long([{"start": 10.0, "end": 16.0, "text": text}])
+    assert [s["text"] for s in out] == ["俺はリジィ。この学校で俺を知らない奴はいねえ。", "あんたも覚えておいたほうがいいぜ。"]
+    assert out[0]["start"] == 10.0 and out[-1]["end"] == 16.0 and out[0]["end"] == out[1]["start"]
+    # no punctuation, only the space Whisper leaves between sentences; then a comma-only sentence
+    out = transcribe.split_long([{"start": 0.0, "end": 9.0, "text": "ここは俺の部屋みたいなもんだ 授業だけ受けてんのもつまんねーから 学校の最上階を借りてんだよ"}])
+    assert [s["text"] for s in out] == ["ここは俺の部屋みたいなもんだ 授業だけ受けてんのもつまんねーから", "学校の最上階を借りてんだよ"]
+    long = "最初もなんかこう、尊大でね、ちょっと王子様というかリーダーっぽくもあるんだけど、若干のヤンキー臭もするという"
+    out = transcribe.split_long([{"start": 0.0, "end": 8.0, "text": long}])
+    assert "".join(s["text"] for s in out) == long and all(len(s["text"]) <= transcribe.LINE_CHARS for s in out)
+    # word timestamps: the cut lands on the end of the last word of the first line
+    words = [{"w": "俺は", "s": 0.0, "e": 0.5}, {"w": "リジィ。", "s": 0.5, "e": 1.2}, {"w": "この学校で俺を知らない奴はいねえ。", "s": 2.0, "e": 4.0},
+             {"w": "あんたも覚えておいたほうがいいぜ。", "s": 5.0, "e": 7.0}]
+    out = transcribe.split_long([{"start": 0.0, "end": 7.0, "text": text, "words": words}])
+    assert out[0]["end"] == 4.0 and out[1]["start"] == 4.0 and out[1]["words"] == words[3:]

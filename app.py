@@ -616,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/scan":
             try:
-                return scanner.start_scan(data.get("path"))
+                return scanner.start_scan(data.get("path"), data.get("sources"))
             except ValueError as e:
                 raise ApiError(str(e))
         if path == "/api/scan/pick":

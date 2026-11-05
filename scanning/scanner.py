@@ -347,11 +347,15 @@ def _size(p):
 class Pool:
     """Library CDs and local catalog CDs, indexed by series, for one scan."""
 
-    def __init__(self):
+    def __init__(self, only=None):
+        """only: the source keys whose catalogs to match against (None = every catalog)."""
         from importers import SOURCES
-        self.sources = []
+        self.sources, self.skipped = [], set()
         for src in SOURCES.values():
             if src.status != "ready" or not hasattr(src, "catalog"):
+                continue
+            if only is not None and src.key not in only:
+                self.skipped.add(src.key)
                 continue
             try:
                 cat = src.catalog()
@@ -468,7 +472,7 @@ _online_pool = ThreadPoolExecutor(max_workers=8)
 def online_sources(pool):
     """Connected sources that look things up on their website (local catalogs are already in the pool)."""
     from importers import SOURCES
-    local = {src.key for src, _, _ in pool.sources}
+    local = {src.key for src, _, _ in pool.sources} | getattr(pool, "skipped", set())
     return [s for s in SOURCES.values() if s.status == "ready" and "search" in s.supports
             and s.key not in local and not getattr(s, "catalog_only", False)]
 
@@ -806,8 +810,8 @@ def cover_file(scan_id, item_id):
     return it["info"].get("cover_file")
 
 
-def run_scan(root, job):
-    pool = Pool()
+def run_scan(root, job, sources=None):
+    pool = Pool(sources)
     job.update(phase="Reading folders…")
     items = walk(root, should_stop=lambda: job["cancel"],
                  log=lambda n: job.update(current=f"{n} folders read"))
@@ -874,7 +878,8 @@ def _have_mutagen():
         return False
 
 
-def start_scan(root):
+def start_scan(root, sources=None):
+    """sources: the catalog source keys to match against (None = all of them)."""
     root = os.path.normpath(os.path.expanduser((root or "").strip().strip('"')))
     if not root or not os.path.isdir(root):
         raise ValueError("That folder doesn't exist — check the path.")
@@ -884,7 +889,7 @@ def start_scan(root):
 
     def run():
         try:
-            scan = run_scan(root, job)
+            scan = run_scan(root, job, set(sources) if sources is not None else None)
             job["result"] = public_scan(scan)
             job["state"] = "cancelled" if job["cancel"] else "done"
             library.console(f"[scan    ] {root}: {len(scan['items'])} releases")

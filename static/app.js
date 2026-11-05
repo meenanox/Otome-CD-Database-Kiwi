@@ -1331,7 +1331,7 @@ async function runScan(path) {
   const out = $("#scanOut");
   out.innerHTML = `<div class="loading"><span class="scan-msg">Starting…</span> <button class="link-btn" data-act="scan-cancel">Stop</button></div>`;
   try {
-    let job = await api("/api/scan", { method: "POST", body: { path } });
+    let job = await api("/api/scan", { method: "POST", body: { path, sources: scanSources() } });
     scan.job = job.id;
     while (job.state === "running") {
       const msg = $(".scan-msg", out);
@@ -1348,6 +1348,20 @@ async function runScan(path) {
     renderScan();
   } catch (err) { scan.job = null; out.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
 }
+// Which local catalogs a folder scan matches against (your library is always checked). Fewer = faster.
+function scanSources() {
+  const boxes = [...document.querySelectorAll("#scanSrcs input[data-scan-src]")];
+  return boxes.length ? boxes.filter(b => b.checked).map(b => b.dataset.scanSrc) : null;
+}
+function renderScanSources() {
+  const off = new Set(store.get("otome.scanSrcsOff", []));
+  const srcs = state.sources.filter(s => s.status === "ready" && s.supports.includes("catalog"));
+  $("#scanSrcs").innerHTML = srcs.length ? `<span class="muted">Match against:</span> <label><input type="checkbox" checked disabled> Your library</label>` +
+    srcs.map(s => `<label><input type="checkbox" data-scan-src="${esc(s.key)}" ${off.has(s.key) ? "" : "checked"}> ${esc(s.name)}</label>`).join("") : "";
+}
+$("#scanSrcs").addEventListener("change", () => {
+  store.set("otome.scanSrcsOff", [...document.querySelectorAll("#scanSrcs input[data-scan-src]")].filter(b => !b.checked).map(b => b.dataset.scanSrc));
+});
 $("#scanForm").addEventListener("submit", e => { e.preventDefault(); runScan($("#scanPath").value.trim()); });
 $("#scanPick").addEventListener("click", async e => {
   const b = e.currentTarget; b.disabled = true;
@@ -2700,7 +2714,7 @@ state.view = store.get("otome.view", "grid");
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));
-api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderTools(); pollCatalogs(); pollWhisperPill(); });
+api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderScanSources(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
 api("/api/wishlist").then(r => { state.wish = new Set(r.items.map(i => i.cd_id)); }).catch(() => {});
 load().then(loadOverview).then(() => pollColl()).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });

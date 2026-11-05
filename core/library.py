@@ -14,10 +14,10 @@ import requests
 from core import db
 from importers.base import USER_AGENT
 
-COMPARE_FIELDS = ("title", "title_jp", "release_date", "catalog_no", "label", "series",
+COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
                   "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
-FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "release_date": "Release",
+FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
                 "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",

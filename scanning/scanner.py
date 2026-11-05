@@ -534,6 +534,7 @@ def info_ids(info):
 
 def library_candidate(cd):
     return {"key": f"cd:{cd['id']}", "kind": "library", "title": cd["title"], "title_jp": cd.get("title_jp"),
+            "title_romaji": cd.get("title_romaji"),
             "series": cd.get("series"), "series_order": cd.get("series_order"), "catalog_no": cd.get("catalog_no"),
             "release_date": cd.get("release_date"), "runtime": cd.get("runtime"),
             "track_titles": [t.get("title") for t in cd.get("tracks") or []][:80],
@@ -545,7 +546,8 @@ def library_candidate(cd):
 
 def catalog_candidate(rec):
     return {"key": f"{rec.get('source')}:{rec.get('source_id')}", "kind": "catalog", "record": rec,
-            "title": rec.get("title"), "title_jp": rec.get("title_jp"), "series": rec.get("series"),
+            "title": rec.get("title"), "title_jp": rec.get("title_jp"), "title_romaji": rec.get("title_romaji"),
+            "series": rec.get("series"),
             "series_order": rec.get("series_order"), "catalog_no": rec.get("catalog_no"),
             "release_date": rec.get("release_date"), "runtime": rec.get("runtime"),
             "track_titles": [t.get("title") for t in rec.get("tracks") or []][:80],

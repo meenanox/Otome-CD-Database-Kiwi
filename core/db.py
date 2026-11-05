@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS cds (
     id              INTEGER PRIMARY KEY,
     title           TEXT NOT NULL,          -- romaji / display title
     title_jp        TEXT,
+    title_romaji    TEXT,                   -- when the main title is Japanese (rukoji's page name)
     title_en        TEXT,
     release_date    TEXT,                   -- YYYY-MM-DD
     catalog_no      TEXT,
@@ -118,7 +119,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_tags_key ON tags(key);
 """
 
 # Columns added after the first release; older databases get them on start-up.
-ADDED_COLUMNS = (("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
+ADDED_COLUMNS = (("cds", "title_romaji", "TEXT"), ("cds", "runtime", "TEXT"), ("cds", "genres", "TEXT DEFAULT '[]'"), ("cds", "original_work", "TEXT"),
                  ("cds", "original_author", "TEXT"), ("cds", "dummy_head", "INTEGER"),
                  ("cds", "credits", "TEXT DEFAULT '[]'"), ("cd_voice_actors", "credited_as", "TEXT"),
                  ("cds", "local_path", "TEXT"), ("cds", "glossary", "TEXT"), ("cds", "tone_notes", "TEXT"),
@@ -133,7 +134,7 @@ JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres"
 # Fields that come from an online source. User fields (owned, rating, notes,
 # formats, translations) are never overwritten by an import.
 SOURCE_FIELDS = (
-    "title", "title_jp", "release_date", "catalog_no", "jan", "label",
+    "title", "title_jp", "title_romaji", "release_date", "catalog_no", "jan", "label",
     "series", "series_jp", "series_order", "cd_type", "scenario", "illustrator",
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",

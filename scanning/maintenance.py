@@ -342,6 +342,46 @@ def fix_titles(dry_run=True):
     return {"dry_run": dry_run, "count": len(changes), "sample": changes[:SAMPLE]}
 
 
+def rukoji_titles(dry_run=True):
+    """rukoji CDs imported with the page heading (romaji) as their title: make the "Alt name" (Japanese) the
+    title and keep the heading as the romaji title. CDs imported without an Alt name are looked up on rukoji.
+    A title you edited yourself is left alone."""
+    changes, skipped, errors = [], [], []
+    cds = [c for c in db.list_cds() if c.get("source") == "rukoji" and not c.get("title_romaji")]
+    fetch = [c for c in cds if not c.get("title_jp") or c["title_jp"] == c["title"]]
+    fetched = {}
+    if fetch:
+        from importers import SOURCES
+        src = SOURCES["rukoji"]
+        ids = [c["source_id"] for c in fetch if str(c.get("source_id") or "").isdigit()]
+        for i in range(0, len(ids), 100):
+            try:
+                posts = src.api("posts", include=",".join(ids[i:i + 100]), per_page=100, _fields="id,title,content").json()
+            except Exception as e:
+                errors.append(f"rukoji didn't answer: {e}")
+                break
+            from importers.rukoji import parse_post
+            for p in posts:
+                rec = parse_post(p)
+                fetched[str(p.get("id"))] = (rec.get("title_jp"), rec.get("title_romaji"))
+    for c in cds:
+        jp, romaji = c.get("title_jp"), c["title"]
+        if c in fetch:
+            got = fetched.get(str(c.get("source_id")))
+            if not got or not got[0] or not got[1]:
+                continue            # no Alt name on rukoji either (or not reachable): nothing to swap
+            jp, romaji = got
+        if not jp or jp == romaji:
+            continue
+        if "title" in (c.get("edited") or []):
+            skipped.append(c["title"])
+            continue
+        changes.append({"id": c["id"], "before": c["title"], "title": jp, "romaji": romaji})
+        if not dry_run:
+            db.update_cd(c["id"], {"title": jp, "title_jp": jp, "title_romaji": romaji})
+    return {"dry_run": dry_run, "count": len(changes), "items": changes, "skipped": skipped, "errors": errors}
+
+
 _MOJI_MARKS = re.compile(r"[縺繧繝郢驕蜿荳譁]")
 _MOJI_LATIN = re.compile("(?:Ã.|ã[-¿]|â€|�)")
 

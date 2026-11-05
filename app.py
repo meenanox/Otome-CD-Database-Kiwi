@@ -933,6 +933,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.rebuild_indexes()
             if path == "/api/maintenance/fix-titles":
                 return maintenance.fix_titles(dry)
+            if path == "/api/maintenance/rukoji-titles":
+                return maintenance.rukoji_titles(dry)
             if path == "/api/maintenance/fix-mojibake":
                 return maintenance.scan_mojibake(apply=True)
             if path == "/api/maintenance/orphan-transcripts":

@@ -67,7 +67,8 @@ function fmtDate(d) {
 // Only real web addresses become clickable links (never javascript:, data:, file: …).
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
-const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp : "";
+const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
+  : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
 // the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
 const TYPE_TAGS = ["All-Ages", "Adult", "Music"];
 const NO_SERIES = "__none__";  // series filter value for CDs with no series
@@ -289,7 +290,7 @@ function matches(cd) {
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.q) {
-    const hay = [cd.title, cd.title_jp, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
+    const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
       ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
       ...(cd.credits || []).map(c => c.name),
@@ -1257,7 +1258,7 @@ function scanCompare(it, c) {
 const db_norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-_・·.,:;!?~〜～"'()\[\]【】「」『』/]+/g, "");
 
 // Scan matches in Japanese (rukoji's "Alt name", otomex's kanji title …) or romaji, whichever the site has.
-const scanTitle = x => (store.get("otome.scanLang", "ja") === "ja" ? x.title_jp || x.title : x.title || x.title_jp) || "";
+const scanTitle = x => (store.get("otome.scanLang", "ja") === "ja" ? x.title_jp || x.title : x.title_romaji || x.title || x.title_jp) || "";
 function scanRowHTML(it) {
   const st = scanState(it), c = scanCand(it);
   // your own folder's cover first, then the match's
@@ -1591,6 +1592,7 @@ function buildManual(cd = null) {
   f.innerHTML = `
     <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
     <label>Japanese title<input name="title_jp" value="${v("title_jp")}"></label>
+    <label>Romaji title<input name="title_romaji" value="${v("title_romaji")}"></label>
     <label>English title<input name="title_en" value="${v("title_en")}"></label>
     <label>Series<input name="series" list="dlSeries" value="${v("series")}"></label>
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
@@ -1620,7 +1622,7 @@ $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
                    "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
@@ -2424,6 +2426,14 @@ const MACTIONS = {
     fmt: r => [`${r.dry_run ? "Would tidy" : "Tidied"} ${plural(r.count, "CD")} (stray spaces, zero-width characters).`,
       ...r.sample.flatMap(c => Object.entries(c.fields).map(([f, [a, b]]) => `${f}: "${a}" → "${b}"`))],
   },
+  rktitles: {
+    run: d => api("/api/maintenance/rukoji-titles", { method: "POST", body: { dry_run: d }, timeout: 120000 }),
+    has: r => r.dry_run && r.count > 0,
+    fmt: r => [r.count ? `${r.dry_run ? "Would retitle" : "Retitled"} ${plural(r.count, "rukoji CD")}: the Japanese "Alt name" becomes the title and the page name is kept as the romaji title.`
+      : "Every rukoji CD already has its Japanese title.",
+      ...r.errors, ...r.skipped.map(t => `skipped (you edited the title): ${t}`),
+      ...r.items.map(i => `${i.romaji}  →  ${i.title}`)],
+  },
   mojibake: {
     run: d => d ? api("/api/maintenance/mojibake") : api("/api/maintenance/fix-mojibake", { method: "POST", body: {} }),
     has: r => r.count > 0 && !r.applied,
@@ -2500,7 +2510,7 @@ async function renderHealth() {
       <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
     </div>
     <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}</div>
+      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}${btn("rktitles", "Japanese titles for rukoji CDs")}</div>
     <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}

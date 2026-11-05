@@ -24,7 +24,7 @@ CV_TAG = re.compile(r"[(（]?\bCV\s*[.:．：]\s*[^\s,、/)）]+[)）]?", re.I)
 
 # (field, label) — single values; when two copies disagree the user picks one
 SCALARS = (
-    ("title", "Title"), ("title_jp", "Japanese title"), ("title_en", "English title"),
+    ("title", "Title"), ("title_jp", "Japanese title"), ("title_romaji", "Romaji title"), ("title_en", "English title"),
     ("release_date", "Release date"), ("catalog_no", "Catalogue no."), ("jan", "JAN"),
     ("label", "Label"), ("series", "Series"), ("series_jp", "Series (Japanese)"),
     ("series_order", "Series order"), ("cd_type", "Type"), ("scenario", "Scenario"),

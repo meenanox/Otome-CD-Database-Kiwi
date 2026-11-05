@@ -13,6 +13,7 @@
   header b { color:var(--rose); }
   #status { margin-left:auto; font-size:12px; color:var(--muted); }
   form { display:flex; gap:8px; padding:12px 16px; }
+  select { max-width:34%; padding:10px 8px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font-size:14px; }
   input { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); font-size:15px; }
   button { padding:10px 16px; border:1px solid var(--rose); border-radius:999px; background:var(--rose-soft); color:var(--rose); font-size:15px; }
   #meta { padding:0 16px 8px; font-size:12px; color:var(--muted); }
@@ -26,14 +27,23 @@
 </head>
 <body>
 <header><b>Otome Lite</b><span>M0</span><span id="status">Starting Python…</span></header>
-<form id="f"><input id="q" value="Diabolik Lovers" aria-label="Series to search on rukoji"><button>Search rukoji</button></form>
+<form id="f"><select id="src" aria-label="Source"><option value="rukoji">rukoji.com</option></select><input id="q" value="Diabolik Lovers" aria-label="Series to search"><button>Search</button></form>
+<div id="check" class="s" style="padding:0 16px 8px"></div>
 <div id="meta"></div>
 <div id="out"></div>
 <script>
   const $ = id => document.getElementById(id);
   let sent = 0;
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-  function onPyReady(ms) { $("status").textContent = `Python ready in ${ms} ms`; }
+  function onPyReady(ms, json) {
+    $("status").textContent = `Python ready in ${ms} ms`;
+    const c = JSON.parse(json);
+    if (!c.ok) { $("check").innerHTML = `<div class="err">${esc(c.error)}</div>`; return; }
+    const searchable = c.sources.filter(s => s.search);
+    $("src").innerHTML = searchable.map(s => `<option value="${esc(s.key)}">${esc(s.name)}</option>`).join("");
+    $("check").textContent = `${c.sources.length} sources on the phone (${searchable.length} searchable) · PC only: ${c.pc_only.join(", ")}`
+      + ` · PC modules loaded: ${c.pc_modules_loaded.length ? c.pc_modules_loaded.join(", ") : "none"} · ${c.genres} DLsite genres · imports ${c.ms} ms`;
+  }
   function onResult(json) {
     const r = JSON.parse(json), total = Date.now() - sent;
     if (!r.ok) { $("out").innerHTML = `<div class="err">${esc(r.error)}</div>`; $("meta").textContent = ""; return; }
@@ -42,11 +52,13 @@
       <div><div class="t">${esc(x.title)}</div><div class="s">${esc(x.series || "")}${x.catalog_no ? " · " + esc(x.catalog_no) : ""}</div>
       <div class="s">${esc((x.cv || []).join(", "))}</div></div></div>`).join("");
   }
+  const early = Py.ready();               // Python may have finished before this page loaded
+  if (early) onPyReady(...JSON.parse(early));
   $("f").onsubmit = e => {
     e.preventDefault();
     if (!$("q").value.trim()) return;
     sent = Date.now(); $("meta").textContent = "Searching…"; $("out").innerHTML = "";
-    Py.search($("q").value.trim());
+    Py.search($("src").value, $("q").value.trim());
   };
 </script>
 </body>

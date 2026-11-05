@@ -19,20 +19,24 @@ android {
     }
 }
 
-// The Python the phone runs is copied from the repo at build time, never edited here.
-// M0 only needs the rukoji reader; M1 replaces this list with the packaging script.
-val sharedPython = layout.buildDirectory.dir("shared-python")
-val syncSharedPython by tasks.registering(Sync::class) {
-    into(sharedPython)
-    from(rootDir.resolve("../../importers")) {
-        include("base.py", "rukoji.py")
-        into("importers")
-    }
-    from(file("src/stub")) // importers/__init__.py without the PC-only sources
+// The Python the phone runs is copied from the repo at build time, never edited here:
+// mobile/shared_python.txt lists it, mobile/build_shared_python.py copies it.
+val repo = rootDir.resolve("../..")
+val shared = layout.buildDirectory.dir("shared")
+val sharedOut = shared.get().asFile
+val buildSharedPython by tasks.registering(Exec::class) {
+    inputs.files(repo.resolve("mobile/shared_python.txt"), repo.resolve("mobile/build_shared_python.py"))
+    inputs.dir(file("src/stub"))
+    inputs.dir(repo.resolve("core"))
+    inputs.dir(repo.resolve("importers"))
+    inputs.file(repo.resolve("JSONS/dlsite_genres.json"))
+    outputs.dir(shared)
+    commandLine("py", "-3.12", repo.resolve("mobile/build_shared_python.py").path, sharedOut.path)
 }
-tasks.named("preBuild") { dependsOn(syncSharedPython) }
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("PythonSources") }
-    .configureEach { dependsOn(syncSharedPython) }
+tasks.named("preBuild") { dependsOn(buildSharedPython) }
+tasks.matching { it.name.startsWith("merge") && (it.name.endsWith("PythonSources") || it.name.endsWith("Assets")) }
+    .configureEach { dependsOn(buildSharedPython) }
+android.sourceSets.getByName("main").assets.srcDir(sharedOut.resolve("assets"))
 
 chaquopy {
     defaultConfig {
@@ -45,7 +49,7 @@ chaquopy {
     }
     sourceSets {
         getByName("main") {
-            srcDir(sharedPython.get().asFile.path)
+            srcDir(sharedOut.resolve("python").path)
         }
     }
 }

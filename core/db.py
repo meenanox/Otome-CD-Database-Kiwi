@@ -13,9 +13,10 @@ from datetime import datetime, timezone
 from core import va_names
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(ROOT, "data")
+# The phone app (mobile/) points these at its own storage; on the PC they're never set.
+DATA_DIR = os.environ.get("OTOME_DATA_DIR") or os.path.join(ROOT, "data")
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
-JSON_DIR = os.path.join(ROOT, "JSONS")                         # scraped/raw JSON files
+JSON_DIR = os.environ.get("OTOME_JSON_DIR") or os.path.join(ROOT, "JSONS")  # scraped/raw JSON files
 SCRAPE_COVERS_DIR = os.path.join(DATA_DIR, "scrape_covers")    # otomex_covers/, pokedora_covers/
 DB_PATH = os.path.join(DATA_DIR, "collection.db")
 

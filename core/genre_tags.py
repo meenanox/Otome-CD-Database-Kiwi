@@ -9,7 +9,7 @@ import json, os, re, threading
 
 from core import db
 
-SEED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "JSONS", "dlsite_genres.json")
+SEED = os.path.join(db.JSON_DIR, "dlsite_genres.json")
 _lock = threading.Lock()
 _names = None           # {id: {"jp", "en"}}
 

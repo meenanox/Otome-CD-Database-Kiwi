@@ -1,0 +1,30 @@
+# Repo files the phone app runs. mobile/build_shared_python.py copies them into the
+# Android build; they are never edited inside mobile/. Only code that works away from
+# home belongs here: live online sources and shopping. No catalogs, scans or audio.
+# Glob patterns are allowed. "asset:" lines are data files the phone copies to its storage.
+
+core/__init__.py
+core/db.py
+core/genre_tags.py
+core/va_names.py
+core/store_ids.py
+# STELLA PLAYER asks whether it has an offline catalog; the phone never has one, so it reads the site.
+core/catalogs.py
+core/pricewatch.py
+core/shopping.py
+core/secondhand.py
+# Its Playwright reader is PC-only; the phone reads Mercari another way (M4).
+core/mercari.py
+
+importers/base.py
+importers/rukoji.py
+importers/team_e.py
+importers/dlsite.py
+importers/stellaplayer.py
+importers/skitdolce.py
+# SKiT Dolce borrows two text patterns from it; the REJET source itself stays PC-only.
+importers/rejet.py
+importers/shop_sources.py
+importers/shops/*.py
+
+asset:JSONS/dlsite_genres.json

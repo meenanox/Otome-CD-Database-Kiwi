@@ -95,8 +95,14 @@ work and transcription belong at the desk.
     library" statuses away.
   - Wishlist, Shopping list and their price history.
   - **Outbox**: CDs added, notes and quick edits made away, waiting to sync.
-- Which sources are offered away is filtered by a flag per source: "live online, needs no
-  scraped data" (rukoji, TEAM, DLsite Girls/がるまに, STELLA PLAYER, SKiT Dolce, shop readers).
+- Which sources are offered away is decided in one place: the phone's own
+  `importers/__init__.py` (`mobile/android/app/src/stub/`) registers the "live online, needs
+  no scraped data" sources (rukoji, TEAM, DLsite Girls/がるまに, STELLA PLAYER, SKiT Dolce,
+  shop readers) and names the rest in `PC_ONLY`. `tests/test_mobile.py` fails if a PC source
+  is in neither. (Built in M1 instead of a per-class flag, so no PC source file changes.)
+- The phone points the shared code at its own storage with `OTOME_DATA_DIR` /
+  `OTOME_JSON_DIR` (read by `core/db.py`; unset on the PC). Files the phone ships are
+  listed in `mobile/shared_python.txt` and copied by `mobile/build_shared_python.py`.
 
 ### Connecting to the PC at home [my call]
 

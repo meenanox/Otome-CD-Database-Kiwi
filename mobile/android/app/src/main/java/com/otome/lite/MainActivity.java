@@ -14,6 +14,11 @@ import com.chaquo.python.android.AndroidPlatform;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -24,6 +29,7 @@ public class MainActivity extends Activity {
     private final ExecutorService py = Executors.newSingleThreadExecutor();
     private WebView web;
     private PyObject bridge;
+    private volatile String ready;   // [ms, check json] once Python is up
 
     @Override
     protected void onCreate(Bundle state) {
@@ -36,12 +42,35 @@ public class MainActivity extends Activity {
         setContentView(web);
 
         py.execute(() -> {
+            copyJsonAssets();
             if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
             bridge = Python.getInstance().getModule("m0_bridge");
+            bridge.callAttr("init", getFilesDir().getAbsolutePath());
             long ms = SystemClock.elapsedRealtime() - created;
-            Log.i(TAG, "Python ready in " + ms + " ms");
-            js("onPyReady(" + ms + ")");
+            String check = bridge.callAttr("check").toString();
+            Log.i(TAG, "Python ready in " + ms + " ms; check: " + check);
+            // Python can be ready before the page is (a warm start takes ~15 ms), so the page
+            // also asks for this with Py.ready() once it has loaded.
+            ready = "[" + ms + "," + JSONObject.quote(check) + "]";
+            js("onPyReady(" + ms + "," + JSONObject.quote(check) + ")");
         });
+    }
+
+    /** Data files from mobile/shared_python.txt ("asset:" lines) go where the shared code reads them. */
+    private void copyJsonAssets() {
+        File dir = new File(getFilesDir(), "json");
+        dir.mkdirs();
+        try {
+            for (String name : getAssets().list("json")) {
+                try (InputStream in = getAssets().open("json/" + name);
+                     OutputStream out = new FileOutputStream(new File(dir, name))) {
+                    byte[] buf = new byte[16384];
+                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                }
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "copying json assets", e);
+        }
     }
 
     private void js(String code) {
@@ -50,11 +79,16 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
-        public void search(String query) {
+        public String ready() {
+            return ready;
+        }
+
+        @JavascriptInterface
+        public void search(String source, String query) {
             py.execute(() -> {
                 String out;
                 try {
-                    out = bridge.callAttr("search", query).toString();
+                    out = bridge.callAttr("search", source, query).toString();
                 } catch (Exception e) {
                     out = "{\"ok\":false,\"error\":" + JSONObject.quote(e.toString()) + "}";
                 }

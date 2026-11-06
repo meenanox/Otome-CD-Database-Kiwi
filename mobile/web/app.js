@@ -607,7 +607,7 @@ async function pcDetail() {
     <div class="actions"><button class="btn" data-act="pcFind">${state.finding ? "Looking…" : "Find my PC"}</button></div>
     ${found.map(f => `<button class="chip" data-act="pcPick" data-a="${esc(f.address)}">${esc(f.name)} · ${esc(f.address)}</button>`).join(" ")}
     <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
-      <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8765" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
+      <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8779" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
       <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Pairing code" style="flex:0 0 7.5em">
       <button class="btn main">Connect</button></form>`;
 }

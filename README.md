@@ -11,8 +11,8 @@ scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 1. Install Python 3.10+ (tick **Add python.exe to PATH**).
 2. Double-click **run.bat**. The first run installs `requests` and `beautifulsoup4`.
    (Manual: `pip install -r requirements.txt` then `python app.py`.)
-3. Your browser opens at `http://127.0.0.1:8765/`. If that port is busy
-   (e.g. Anki uses 8765), the next free port is picked and printed.
+3. Your browser opens at `http://127.0.0.1:8779/`. If that port is busy
+   (e.g. another program uses 8779), the next free port is picked and printed.
 
 Options: `python app.py --port 8770 --no-browser`
 

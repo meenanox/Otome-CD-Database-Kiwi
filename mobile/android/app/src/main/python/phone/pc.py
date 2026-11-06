@@ -46,11 +46,11 @@ def paired():
 def _url(address):
     address = (address or "").strip().rstrip("/")
     if not address:
-        raise ValueError("Type the PC's address, like 192.168.1.20:8765")
+        raise ValueError("Type the PC's address, like 192.168.1.20:8779")
     if "://" not in address:
         address = "http://" + address
     if address.count(":") < 2:          # no port given
-        address += ":8765"
+        address += ":8779"
     return address
 
 

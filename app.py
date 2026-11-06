@@ -1249,7 +1249,7 @@ def mobile_off():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8779)   # not 8765: that is AnkiConnect's port
     ap.add_argument("--host", default=None)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--mobile", action="store_true",

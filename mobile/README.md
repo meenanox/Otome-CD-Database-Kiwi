@@ -8,7 +8,7 @@ Design: `docs/specs/2026-11-05-mobile-lite-design.md`.
 ## On the PC
 
 In the app, open **Maintenance** and press **📱 Pair mobile**. That switches the phone's calls on
-and opens the **Phone page** (`http://127.0.0.1:8765/mobile`, this PC only) with the pairing code,
+and opens the **Phone page** (`http://127.0.0.1:8779/mobile`, this PC only) with the pairing code,
 paired phones and CDs added on a phone that wait for review. It stays on at later starts until
 **Turn off phone access** on the Phone page. (`python app.py --mobile` still turns it on at start.)
 

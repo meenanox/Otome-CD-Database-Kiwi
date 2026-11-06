@@ -179,6 +179,31 @@ def test_phone_client_pairs_and_checks_in(server, monkeypatch):
     assert pc.status()["paired"] is False
 
 
+def test_phone_reviews_its_own_additions(server):
+    from phone import api, pc
+    pc.forget()
+    pc.connect(server.replace("http://", ""), http(server, "/mobile/pc/state")[1]["code"])
+    device = ms.device_for(store.meta("pc_token"))
+    db.insert_cd({"title": "Clockwork Butler", "catalog_no": "KDSD-00002", "source": "rukoji", "source_id": "2"})
+    ms.apply(device, payload(adds=[
+        {"ref": 1, "record": {"source": "dlsite-girls", "source_id": "RJ1", "title": "Snowfall Shrine"}, "user": {}},
+        {"ref": 2, "record": {"source": "team-e", "source_id": "kdsd-2", "title": "Clockwork Butler",
+                              "catalog_no": "KDSD-00002", "synopsis": "New story text"}, "user": {}}]))
+    other = ms.pair(ms.pairing_code(new=True)["code"], "Someone else's phone")["token"]
+    ms.apply(ms.device_for(other), payload(adds=[{"ref": 9, "record": {"source": "x", "source_id": "9", "title": "Theirs"},
+                                                  "user": {}}]))
+    revs = json.loads(api.call("pc_reviews"))["data"]
+    # the same check + Add CD's preview makes (here: the other phone's addition isn't listed)
+    assert [(r["title"], r["status"]) for r in revs] == [("Snowfall Shrine", "new"), ("Clockwork Butler", "in_library")]
+    assert revs[1]["existing_title"] == "Clockwork Butler" and revs[1]["label"] == "Already in the library"
+    assert json.loads(api.call("pc_decide", json.dumps({"id": revs[0]["id"], "accept": True})))["data"]["status"] == "accepted"
+    assert json.loads(api.call("pc_decide", json.dumps({"id": revs[1]["id"], "accept": False})))["data"]["status"] == "rejected"
+    assert json.loads(api.call("pc_reviews"))["data"] == []
+    assert db.find_existing({"source": "dlsite-girls", "source_id": "RJ1"})
+    assert db.get_cd(db.find_existing({"catalog_no": "KDSD-00002"})).get("synopsis") in (None, "")   # the no left it alone
+    pc.forget()
+
+
 def test_phone_adds_wait_for_review_then_come_back(server):
     token = paired(server)
     rec = {"source": "dlsite-girls", "source_id": "RJ01000001", "title": "Snowfall Shrine", "catalog_no": None}

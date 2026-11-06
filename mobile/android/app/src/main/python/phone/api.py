@@ -339,6 +339,29 @@ def pc_tracks(id):
     return out
 
 
+def pc_reviews():
+    """CDs this phone added that wait for a yes or no, as the PC compares them with its library."""
+    from phone import pc
+    labels = {"new": "New to the library", "changed": "Already in the library; details differ",
+              "in_library": "Already in the library", "ignored": "You deleted this from the library before"}
+    out = []
+    for r in pc.call("/mobile/review")["reviews"]:
+        rec, cmp = r["record"], r.get("compare") or {}
+        out.append({"id": r["id"], "ref": r["ref"], "title": rec.get("title"), "series": rec.get("series"),
+                    "catalog_no": rec.get("catalog_no"), "cover_url": rec.get("cover_url"),
+                    "source": rec.get("source"), "status": cmp.get("status"),
+                    "label": labels.get(cmp.get("status"), cmp.get("status") or ""),
+                    "existing_title": cmp.get("existing_title"),
+                    "diff": [d["label"] for d in cmp.get("diff") or []]})
+    return out
+
+
+def pc_decide(id, accept):
+    """Yes: the PC imports it (as + Add CD would). No: it leaves the phone at the next sync."""
+    from phone import pc
+    return pc.call("/mobile/decide", {"id": int(id), "accept": bool(accept)}, timeout=pc.SLOW)
+
+
 def pc_transcript(id, path):
     from urllib.parse import quote
     pc, pc_id = _on_pc(id)
@@ -348,4 +371,4 @@ def pc_transcript(id, path):
 METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
-                                    pc_cd, player_list, pc_tracks, pc_transcript)}
+                                    pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide)}

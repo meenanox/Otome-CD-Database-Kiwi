@@ -22,11 +22,13 @@ window.__resolve = (id, json) => {
 };
 function call(method, args = {}) {
   if (!window.Py) return Promise.reject(new Error("This page runs inside the Otome Lite app."));
-  return new Promise((res, rej) => {
+  const done = new Promise((res, rej) => {
     const id = ++seq;
     waiting[id] = {res, rej};
     Py.call(method, JSON.stringify(args), id);
   });
+  if (typeof CHANGES !== "undefined" && CHANGES.has(method)) done.then(() => syncSoon(), () => {});
+  return done;
 }
 
 /* ---------------- state (tab, filters and source survive a restart; the open item survives folding) */
@@ -119,15 +121,43 @@ async function checkPc(sync) {
   }
   try { state.pc = await call("pc_status"); } catch (e) { state.pc = {paired: false, online: false}; }
   showConn();
-  if (sync && state.pc.online) {
+  if (sync && state.pc.online) await syncNow();
+}
+
+/* One sync: send what changed, take the library list back, then see what waits for review.
+   The first time this session that something waits, the review opens by itself. */
+let syncing = null, reviewShown = false;
+function syncNow() {
+  if (syncing) return syncing;
+  syncing = (async () => {
     try {
       const r = await call("pc_sync");
       if (r.dropped.length) toast(`${r.dropped.length} CD${r.dropped.length > 1 ? "s" : ""} you added weren't kept on the PC`);
-      renderList(true);
-      if (state.sel && state.sel.kind === "pc") renderDetail();
-    } catch (e) { /* stays as it was; the PC page says why */ }
-  }
+      state.reviews = await call("pc_reviews");
+      if (state.reviews.length && !reviewShown && !state.sel) {
+        reviewShown = true;
+        state.tab = "library";
+        render();
+        openItem("review", 0);
+      } else {
+        renderList(true);
+        if (state.sel && ["pc", "review"].includes(state.sel.kind)) renderDetail();
+      }
+    } catch (e) {
+      if (e.message.includes("reach")) { state.pc.online = false; showConn(); }
+    } finally { syncing = null; }
+  })();
+  return syncing;
 }
+
+/* Changes made at home reach the PC a few seconds later, without a button */
+let syncTimer;
+function syncSoon() {
+  if (!state.pc.online) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 3000);
+}
+const CHANGES = new Set(["edit", "wish", "bought", "add_result", "add_all_new", "shop_add", "shop_remove"]);
 
 function render() {
   app.dataset.tab = state.tab;
@@ -159,7 +189,11 @@ const chips = (name, current, opts) => `<div class="bar">${opts.map(([v, l]) =>
 
 async function libraryList() {
   const rows = await call("library", {query: state.query, show: state.libShow});
-  const bar = chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]]);
+  const waitingN = state.pc.online ? (state.reviews || []).length : 0;
+  const bar = (waitingN ? `<div class="row" data-act="openReview"><div class="cover">✓</div><div class="grow">
+      <div class="t">${waitingN} CD${waitingN > 1 ? "s" : ""} you added ${waitingN > 1 ? "are" : "is"} waiting for review</div>
+      <div class="s">Decide here or on the PC's Phone page</div></div></div>` : "")
+    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]]);
   if (!rows.length) {
     return bar + (state.query || state.libShow !== "all"
       ? `<div class="empty"><b>Nothing matches</b>Try another search or filter.</div>`
@@ -394,7 +428,7 @@ async function renderDetail() {
   if (!sel) { detail.innerHTML = wide() ? `<div class="empty">${placeholder()}</div>` : ""; return; }
   try {
     const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
-                         play: playDetail}[sel.kind])(sel.id);
+                         play: playDetail, review: reviewDetail}[sel.kind])(sel.id);
     if (token === detailToken) {
       detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
       if (sel.kind === "play") showTime();
@@ -406,6 +440,24 @@ async function renderDetail() {
 function placeholder() {
   return {library: "Pick a CD to see it here", shop: "Pick an item to see its prices", add: "Search a source, then add what you find",
           player: state.pc.online ? "Pick a CD to play" : ""}[state.tab] || "";
+}
+
+/* CDs added on the phone, waiting for a yes (the PC imports them) or a no (they leave the phone) */
+async function reviewDetail() {
+  if (!state.pc.online) throw new Error("Reviews happen with your PC: connect on home Wi-Fi first");
+  const list = state.reviews = await call("pc_reviews");
+  if (!list.length) return `<div class="empty"><b>Nothing waiting</b>Everything you added on the phone has been decided.</div>`;
+  return `<div class="dtitle">Added on the phone</div>
+    <div class="s">Yes adds it to the library on ${esc(state.pc.pc_name)}, the same way + Add CD would. No takes it off the phone.</div>
+    ${list.length > 1 ? `<div class="actions"><button class="btn" data-act="decideAll">Add all ${list.length}</button></div>` : ""}`
+    + list.map(r => `<div class="row" style="cursor:default">${cover(r)}<div class="grow">
+        <div class="t">${esc(r.title)}</div>
+        <div class="s">${esc([r.series, r.catalog_no, r.source].filter(Boolean).join(" · "))}</div>
+        <span class="pill ${r.status === "new" ? "owned" : "rose"}">${esc(r.label)}</span>
+        ${r.existing_title && r.existing_title !== r.title ? `<div class="s">Matches “${esc(r.existing_title)}”</div>` : ""}
+        ${r.diff.length ? `<div class="s">Would update: ${esc(r.diff.join(", "))}</div>` : ""}
+        <div class="actions" style="margin:8px 0 0"><button class="btn main" data-act="decide" data-id="${r.id}" data-yes="1">Yes, add it</button>
+          <button class="btn" data-act="decide" data-id="${r.id}" data-yes="">No</button></div></div></div>`).join("");
 }
 
 /* Connect to PC: find it, type the code from its Phone page; once paired, sync or unpair */
@@ -520,6 +572,16 @@ async function act(el, ev) {
     case "toCd": state.tab = "library"; persist(); render(); return openItem("cd", el.dataset.id);
     case "shopRemove": await call("shop_remove", {id: el.dataset.id}); toast("Removed"); state.sel = null; return render();
     case "openPc": state.tab = state.tab || "library"; return openItem("pc", 0);
+    case "openReview": return openItem("review", 0);
+    case "decide": case "decideAll": {
+      const ids = a === "decideAll" ? state.reviews.map(r => r.id) : [el.dataset.id];
+      el.disabled = true;
+      for (const id of ids) await call("pc_decide", {id, accept: a === "decideAll" || !!el.dataset.yes});
+      toast(a === "decideAll" || el.dataset.yes ? "Added to the library on the PC" : "Taken off the phone");
+      await syncNow();                     // accepted ones come back as library CDs; declined ones leave
+      if (state.sel && state.sel.kind === "review") renderDetail();
+      return;
+    }
     case "pcFind": {
       if (!(await localNetwork())) return toast(NO_LAN);
       state.finding = true; renderDetail();
@@ -531,9 +593,8 @@ async function act(el, ev) {
     case "pcPick": state.pcAddr = el.dataset.a; return renderDetail();
     case "pcCheck": if (!(await localNetwork())) return toast(NO_LAN); await checkPc(true); return renderDetail();
     case "pcSync": {
-      const r = await call("pc_sync");
-      toast(`Synced: ${r.summary.library_index} CDs from the PC`);
-      renderList(true);
+      await syncNow();
+      toast("Synced with your PC");
       return renderDetail();
     }
     case "pcForget": await call("pc_forget"); await checkPc(false); return renderDetail();
@@ -667,8 +728,16 @@ document.addEventListener("change", ev => {
   if (ev.target.id === "rate" && state.now) { state.now.rate = +ev.target.value; audio.playbackRate = state.now.rate; }
 });
 
-/* look for the PC when the app opens and whenever it comes back to the front */
+/* look for the PC when the app opens, whenever it comes back to the front, and every minute while
+   it's open: arriving home syncs straight away, and at home the PC's own changes come in every few minutes */
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPc(true); });
+let ticks = 0;
+setInterval(() => {
+  if (document.hidden || !state.pc.paired) return;
+  ticks++;
+  const wasHome = state.pc.online;
+  checkPc(!wasHome || ticks % 5 === 0);
+}, 60000);
 
 render();
 checkPc(true);

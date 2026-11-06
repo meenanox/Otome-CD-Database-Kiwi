@@ -120,6 +120,12 @@ work and transcription belong at the desk.
   PC's name and port), or by the address the Phone page shows.
 - The phone checks for the PC whenever it's on Wi-Fi; a status icon in the top bar shows
   connected / away.
+- Android 17 (the app targets SDK 37) blocks apps from the home network unless the user
+  allows "Nearby devices" (`ACCESS_LOCAL_NETWORK`). The app asks the first time you tap
+  Connect or Find my PC, never on its own at start-up.
+- Covers and audio load in the phone's `<img>`/`<audio>`, which can't send the pairing key,
+  so the PC hands out a media key (12 h, in memory) that opens only covers and playable audio:
+  `/mobile/m/<key>/cover/<id>` and `/mobile/m/<key>/audio/<id>?path=…` (M6).
 - Built in M5 as `core/mobile_sync.py` and `app.py`'s `mobile()` handler; the review list
   lives on the Phone page because `static/` stays untouched on this branch. Putting it in
   the desktop app itself is a desktop change for when the branch is merged.

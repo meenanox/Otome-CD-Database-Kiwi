@@ -35,6 +35,8 @@ try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { sa
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
   src: saved.src || "rukoji", query: "", q: "", sel: null, sources: [], results: null,
+  pc: {paired: false, online: false},       // the PC at home (python app.py --mobile)
+  now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
 function persist() {
   try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src})); } catch (e) { /* storage off */ }
@@ -92,8 +94,44 @@ function markSelected() {
     r.classList.toggle("sel", !!state.sel && r.dataset.kind === state.sel.kind && r.dataset.id == state.sel.id));
 }
 
+/* ---------------- the PC at home */
+function showConn() {
+  const c = $("#conn"), p = state.pc;
+  c.textContent = p.online ? "Home" : p.paired ? "Away" : "Connect";
+  c.classList.toggle("home", !!p.online);
+  c.title = p.online ? `Connected to ${p.pc_name}` : p.paired ? `${p.pc_name} isn't reachable` : "Connect to your PC";
+}
+
+/* Android 17+ asks the user before an app may reach other devices on the Wi-Fi */
+let lanWaiting = null;
+window.__localNetwork = ok => { if (lanWaiting) { lanWaiting(ok); lanWaiting = null; } };
+function localNetwork() {
+  if (!window.Py || !Py.hasLocalNetwork || Py.hasLocalNetwork()) return Promise.resolve(true);
+  return new Promise(res => { lanWaiting = res; Py.askLocalNetwork(); });
+}
+const NO_LAN = "The phone needs permission to reach devices on your Wi-Fi. Allow \"Nearby devices\" for Otome Lite in Settings.";
+
+/* Is the PC there? When it is, sync straight away so the library list is current. */
+async function checkPc(sync) {
+  if (window.Py && Py.hasLocalNetwork && !Py.hasLocalNetwork()) {     // never prompt by itself; Connect asks
+    try { state.pc = {...(await call("pc_status")), online: false}; } catch (e) { /* keep */ }
+    return showConn();
+  }
+  try { state.pc = await call("pc_status"); } catch (e) { state.pc = {paired: false, online: false}; }
+  showConn();
+  if (sync && state.pc.online) {
+    try {
+      const r = await call("pc_sync");
+      if (r.dropped.length) toast(`${r.dropped.length} CD${r.dropped.length > 1 ? "s" : ""} you added weren't kept on the PC`);
+      renderList(true);
+      if (state.sel && state.sel.kind === "pc") renderDetail();
+    } catch (e) { /* stays as it was; the PC page says why */ }
+  }
+}
+
 function render() {
   app.dataset.tab = state.tab;
+  showConn();
   app.classList.toggle("open", !!state.sel);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
   $("#heading").textContent = HEADINGS[state.tab] || "";
@@ -262,7 +300,91 @@ async function addList() {
 }
 
 async function playerList() {
-  return `<div class="empty"><b>The Player streams from your PC</b>It works when the phone is on the same Wi-Fi as your PC.</div>`;
+  if (!state.pc.online) {
+    return `<div class="empty"><b>The Player streams from your PC</b>It works when the phone is on the same Wi-Fi as your PC.
+      <p><button class="btn main" data-act="openPc">${state.pc.paired ? "Check the connection" : "Connect to PC"}</button></p></div>`;
+  }
+  const rows = await call("player_list");
+  if (!rows.length) return `<div class="empty"><b>No CDs with audio yet</b>CDs show up here once their audio folder is linked on the PC (Scan folder or the Player tab there).</div>`;
+  return `<div class="bar s">${rows.length} CD${rows.length === 1 ? "" : "s"} with audio on ${esc(state.pc.pc_name)}</div>` + rows.map(c => `
+    <div class="row" data-kind="play" data-id="${c.id}">${cover(c)}
+      <div class="grow"><div class="t">${esc(c.title)}</div>
+        <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
+        <div class="s">${esc(c.cast.join(", "))}</div>
+        ${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}</div></div>`).join("");
+}
+
+/* ---------------- player: one <audio> for the whole app */
+const audio = $("#audio");
+const clock = s => !isFinite(s) ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+async function playTrack(i) {
+  const n = state.now;
+  if (!n || !n.tracks[i] || !n.tracks[i].src) return;
+  n.idx = i;
+  n.segments = [];
+  audio.src = n.tracks[i].src;
+  audio.playbackRate = n.rate || 1;
+  audio.play().catch(e => toast(`Can't play this track (${e.message})`));
+  renderDetail();
+  if (n.tracks[i].transcript) {
+    try { n.segments = (await call("pc_transcript", {id: n.id, path: n.tracks[i].transcript})).segments; }
+    catch (e) { n.segments = []; }
+    if (state.sel && state.sel.kind === "play" && state.now === n && n.idx === i) renderDetail();
+  }
+}
+
+function showTime() {
+  const seek = $("#seek");
+  if (seek && !seek.matches(":active")) {
+    seek.max = audio.duration || 0;
+    seek.value = audio.currentTime;
+  }
+  const t = $("#ptime");
+  if (t) t.textContent = `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+  const n = state.now;
+  if (!n || !n.segments.length) return;
+  const at = audio.currentTime;
+  const cur = n.segments.findIndex(s => at >= s.start && at < s.end);
+  document.querySelectorAll(".line").forEach((el, k) => {
+    const on = k === cur;
+    if (on && !el.classList.contains("on")) el.scrollIntoView({block: "center", behavior: "smooth"});
+    el.classList.toggle("on", on);
+  });
+}
+audio.addEventListener("timeupdate", showTime);
+audio.addEventListener("loadedmetadata", showTime);
+audio.addEventListener("play", () => { const b = $("#pp"); if (b) b.textContent = "❚❚"; });
+audio.addEventListener("pause", () => { const b = $("#pp"); if (b) b.textContent = "▶"; });
+audio.addEventListener("ended", () => {
+  const n = state.now;
+  if (!n) return;
+  const next = n.tracks.findIndex((t, k) => k > n.idx && t.src);
+  if (next >= 0) playTrack(next);
+});
+
+async function playDetail(id) {
+  if (!state.pc.online) throw new Error("The Player needs your PC: connect on home Wi-Fi first");
+  if (!state.now || state.now.id != id) {
+    const [c, t] = await Promise.all([call("cd", {id}), call("pc_tracks", {id})]);
+    if (t.error) throw new Error(t.error);
+    const keep = state.now;
+    state.now = {id, title: c.title, cover_url: c.cover_url, tracks: t.tracks, idx: -1, segments: [], rate: keep ? keep.rate : 1};
+    if (keep) { audio.pause(); audio.removeAttribute("src"); }
+  }
+  const n = state.now, cur = n.tracks[n.idx];
+  const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
+      <span>${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
+      <span class="s">${t.length ? clock(t.length) : ""}</span></div>`).join("");
+  const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");
+  return `<div class="pbar"><div class="pnow">${cur ? esc(cur.name) : esc(n.title)}</div>
+      <div class="pctl"><button data-act="prev" aria-label="Previous track">⏮</button>
+        <button class="big" id="pp" data-act="pp" aria-label="Play or pause">${audio.paused ? "▶" : "❚❚"}</button>
+        <button data-act="next" aria-label="Next track">⏭</button>
+        <select class="field" id="rate" aria-label="Speed" style="width:auto">${[0.75, 1, 1.25, 1.5, 2].map(r => `<option ${r === (n.rate || 1) ? "selected" : ""}>${r}</option>`).join("")}</select></div>
+      <div class="pseek"><input type="range" id="seek" min="0" step="1" value="0" aria-label="Position"><span id="ptime">0:00 / 0:00</span></div></div>
+    ${lines ? `<div class="lines">${lines}</div>` : ""}
+    <div class="sect">${esc(n.title)} · ${n.tracks.length} tracks</div>${list}`;
 }
 
 /* ---------------- detail pane */
@@ -271,19 +393,52 @@ async function renderDetail() {
   const token = ++detailToken, sel = state.sel;
   if (!sel) { detail.innerHTML = wide() ? `<div class="empty">${placeholder()}</div>` : ""; return; }
   try {
-    const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail}[sel.kind])(sel.id);
-    if (token === detailToken) detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
+    const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
+                         play: playDetail}[sel.kind])(sel.id);
+    if (token === detailToken) {
+      detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
+      if (sel.kind === "play") showTime();
+    }
   } catch (e) {
     if (token === detailToken) detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button><div class="empty"><b>Couldn't open this</b>${esc(e.message)}</div></div>`;
   }
 }
 function placeholder() {
   return {library: "Pick a CD to see it here", shop: "Pick an item to see its prices", add: "Search a source, then add what you find",
-          player: ""}[state.tab] || "";
+          player: state.pc.online ? "Pick a CD to play" : ""}[state.tab] || "";
+}
+
+/* Connect to PC: find it, type the code from its Phone page; once paired, sync or unpair */
+async function pcDetail() {
+  const p = state.pc;
+  if (p.paired) {
+    return `<div class="dtitle">${esc(p.pc_name)}</div>
+      <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this phone any more. Unpair, then connect again with a new code." : "Not reachable right now. On the PC, start the app with --mobile; the phone needs to be on the same Wi-Fi."}</div>
+      <div class="actions">${p.online ? `<button class="btn main" data-act="pcSync">Sync now</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
+        <button class="btn" data-act="pcForget">Unpair</button></div>
+      <div class="s">Address: ${esc(p.url)}</div>`;
+  }
+  const found = state.found || [];
+  return `<div class="dtitle">Connect to your PC</div>
+    <div class="s">On the PC, start the app with <b>--mobile</b> and open its Phone page (shown in the console) for a 6-digit code.</div>
+    <div class="actions"><button class="btn" data-act="pcFind">${state.finding ? "Looking…" : "Find my PC"}</button></div>
+    ${found.map(f => `<button class="chip" data-act="pcPick" data-a="${esc(f.address)}">${esc(f.name)} · ${esc(f.address)}</button>`).join(" ")}
+    <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
+      <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8765" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
+      <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Pairing code" style="flex:0 0 7.5em">
+      <button class="btn main">Connect</button></form>`;
 }
 
 async function cdDetail(id) {
-  const c = await call("cd", {id});
+  let c = await call("cd", {id});
+  if (state.pc.online && !c.added_here) {      // at home: the PC's full record (tracks, cast, synopsis, its cover)
+    try {
+      const full = await call("pc_cd", {id});
+      c = {...c, tracks: full.tracks, synopsis: full.synopsis, has_audio: full.has_audio,
+           cover_url: c.cover_url || full.pc_cover,
+           cast: (full.voice_actors || []).map(v => v.name).filter(Boolean).slice(0, 8)};
+    } catch (e) { /* the phone's own copy will do */ }
+  }
   const stars = [1, 2, 3, 4, 5].map(n => `<button class="${n <= c.rating ? "on" : ""}" data-act="rate" data-v="${n}" aria-label="${n} stars">★</button>`).join("");
   const tracks = (c.tracks || []).map(t => `<div class="track"><span>${esc(t.no ?? "")} ${esc(t.title)}</span><span class="s">${esc(t.duration || "")}</span></div>`).join("");
   return `<div class="dhead">${cover(c)}<div class="grow">
@@ -295,7 +450,9 @@ async function cdDetail(id) {
       <button class="btn ${c.owned ? "main" : ""}" data-act="owned">${c.owned ? "Owned ✓" : "Mark owned"}</button>
       <button class="btn ${c.wished ? "main" : ""}" data-act="wish">${c.wished ? "On wishlist" : "Add to wishlist"}</button>
       <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
+      ${c.has_audio ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
     </div>
+    ${c.synopsis ? `<div class="sect">Story</div><div style="white-space:pre-wrap">${esc(c.synopsis)}</div>` : ""}
     ${c.added_here ? `<div class="s">Added on the phone. It waits for review on your PC at the next sync.</div>` : ""}
     ${c.cast.length ? `<div class="sect">Cast</div><div>${esc(c.cast.join(", "))}</div>` : ""}
     <div class="sect">Notes <span class="saved" id="savedNote"></span></div>
@@ -362,6 +519,37 @@ async function act(el, ev) {
     case "unwish": await call("wish", {id: el.dataset.id, on: false}); toast("Removed from wishlist"); state.sel = null; return render();
     case "toCd": state.tab = "library"; persist(); render(); return openItem("cd", el.dataset.id);
     case "shopRemove": await call("shop_remove", {id: el.dataset.id}); toast("Removed"); state.sel = null; return render();
+    case "openPc": state.tab = state.tab || "library"; return openItem("pc", 0);
+    case "pcFind": {
+      if (!(await localNetwork())) return toast(NO_LAN);
+      state.finding = true; renderDetail();
+      try { state.found = await call("pc_find"); } finally { state.finding = false; }
+      if (!state.found.length) toast("No PC answered. Type its address from the Phone page instead.");
+      if (state.found.length === 1) state.pcAddr = state.found[0].address;
+      return renderDetail();
+    }
+    case "pcPick": state.pcAddr = el.dataset.a; return renderDetail();
+    case "pcCheck": if (!(await localNetwork())) return toast(NO_LAN); await checkPc(true); return renderDetail();
+    case "pcSync": {
+      const r = await call("pc_sync");
+      toast(`Synced: ${r.summary.library_index} CDs from the PC`);
+      renderList(true);
+      return renderDetail();
+    }
+    case "pcForget": await call("pc_forget"); await checkPc(false); return renderDetail();
+    case "playCd": state.tab = "player"; persist(); render(); return openItem("play", el.dataset.id);
+    case "track": return playTrack(+el.dataset.i);
+    case "pp": if (!state.now) return; if (state.now.idx < 0) return playTrack(state.now.tracks.findIndex(t => t.src));
+      return audio.paused ? audio.play() : audio.pause();
+    case "prev": case "next": {
+      const n = state.now;
+      if (!n) return;
+      if (a === "prev" && audio.currentTime > 3) { audio.currentTime = 0; return; }
+      const order = n.tracks.map((t, k) => k).filter(k => n.tracks[k].src);
+      const at = order.indexOf(n.idx), to = order[a === "next" ? at + 1 : Math.max(0, at - 1)];
+      return to == null ? undefined : playTrack(to);
+    }
+    case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
     case "checkPrices": return checkPrices(true);
     case "checkOne": {
       el.textContent = "Checking…";
@@ -426,6 +614,21 @@ document.addEventListener("submit", async ev => {
     $("#shq").blur();
     return runSecondhand({query, mercari: $("#shm").checked});
   }
+  if (ev.target.dataset.act === "pcConnect") {
+    const address = $("#pcAddr").value.trim(), code = $("#pcCode").value.trim();
+    state.pcAddr = address;
+    if (!address || !/^\d{6}$/.test(code)) return toast("Type the PC's address and the 6-digit code");
+    if (!(await localNetwork())) return toast(NO_LAN);
+    try {
+      const r = await call("pc_connect", {address, code});
+      state.pc = r;
+      showConn();
+      toast(`Connected to ${r.pc_name}: ${r.sync.summary.library_index} CDs`);
+      renderList();
+      renderDetail();
+    } catch (e) { fail(e); }
+    return;
+  }
   if (ev.target.dataset.act !== "search") return;
   state.src = $("#src").value;
   state.q = $("#q").value.trim();
@@ -456,4 +659,16 @@ $("#libSearch").addEventListener("input", ev => {
 /* folding/unfolding: the layout changes, the open item doesn't; only the empty-pane hint needs redrawing */
 matchMedia("(min-width: 600px)").addEventListener("change", () => { if (!state.sel) renderDetail(); });
 
+/* the player's seek bar and speed */
+document.addEventListener("input", ev => {
+  if (ev.target.id === "seek") audio.currentTime = +ev.target.value;
+});
+document.addEventListener("change", ev => {
+  if (ev.target.id === "rate" && state.now) { state.now.rate = +ev.target.value; audio.playbackRate = state.now.rate; }
+});
+
+/* look for the PC when the app opens and whenever it comes back to the front */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPc(true); });
+
 render();
+checkPc(true);

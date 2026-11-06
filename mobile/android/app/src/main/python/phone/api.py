@@ -25,6 +25,7 @@ def call(method, args_json="{}"):
         out = {"ok": True, "data": METHODS[method](**json.loads(args_json or "{}"))}
     except Exception as e:
         out = {"ok": False, "error": str(e) or type(e).__name__, "kind": type(e).__name__}
+        print(f"call {method} failed: {e!r} (cause: {e.__cause__!r})", file=sys.stderr)   # logcat: python.stderr
     out["ms"] = round((time.time() - started) * 1000)
     return json.dumps(out, ensure_ascii=False, default=str)
 
@@ -265,6 +266,86 @@ def add_all_new():
     return {"added": len(added), "summary": store.summary()}
 
 
+# ---------------------------------------------------------------- at home: the PC
+
+def pc_status():
+    from phone import pc
+    return pc.status()
+
+
+def pc_find():
+    from phone import pc
+    return pc.find()
+
+
+def pc_connect(address, code):
+    from phone import pc
+    out = pc.connect(address, code)
+    out["sync"] = pc.sync()            # the library list comes straight away
+    return out
+
+
+def pc_forget():
+    from phone import pc
+    pc.forget()
+    return pc.status()
+
+
+def pc_sync():
+    from phone import pc
+    return pc.sync()
+
+
+def _on_pc(id):
+    from phone import pc
+    pc_id = pc.pc_id(id)
+    if pc_id is None:
+        raise ValueError("This CD was added on the phone; it's on the PC once you've added it there")
+    return pc, pc_id
+
+
+def pc_cd(id):
+    """The full CD from the PC (tracklist, synopsis, cast...), with where its cover loads from."""
+    pc, pc_id = _on_pc(id)
+    out = pc.call(f"/mobile/cd/{pc_id}")
+    if out.get("has_cover"):
+        out["pc_cover"] = f"{pc.media_base()}/cover/{pc_id}"
+    return out
+
+
+def player_list():
+    """Library CDs whose audio the PC has, as library rows."""
+    from phone import pc
+    ids = set(pc.call("/mobile/playable")["ids"])
+    with db_lock():
+        from phone import store
+        mapped = dict(store._con().execute("SELECT pc_id, cd_id FROM pc_ids").fetchall())
+    local = {mapped[i] for i in ids if i in mapped}
+    return [row for row in library() if row["id"] in local]
+
+
+def db_lock():
+    from core import db
+    return db._lock
+
+
+def pc_tracks(id):
+    from urllib.parse import quote
+    pc, pc_id = _on_pc(id)
+    out = pc.call(f"/mobile/tracks/{pc_id}", timeout=pc.SLOW)
+    base = pc.media_base()
+    for t in out["tracks"]:
+        t["src"] = f"{base}/audio/{pc_id}?path={quote(t['path'])}" if t["playable"] else None
+    return out
+
+
+def pc_transcript(id, path):
+    from urllib.parse import quote
+    pc, pc_id = _on_pc(id)
+    return pc.call(f"/mobile/transcript/{pc_id}?path={quote(path)}", timeout=pc.SLOW)
+
+
 METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
-                                    add_result, add_all_new)}
+                                    add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
+                                    pc_cd, player_list, pc_tracks, pc_transcript)}

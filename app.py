@@ -87,7 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
-            or request.startswith("GET /api/activity ") or request.startswith("GET /media/")     # the player streams in pieces
+            or request.startswith("GET /api/activity ") or request.startswith("GET /media/") \
+            or request.startswith("GET /mobile/m/")     # the player streams in pieces; the phone's media keys stay out of the console
         ok = status.startswith(("2", "3"))
         if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
@@ -228,6 +229,22 @@ class Handler(BaseHTTPRequestHandler):
                 return ms.pair(data.get("code"), data.get("device"))
             except PermissionError as e:
                 raise ApiError(str(e), 403)
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/(cover|audio)/(\d+)", path)
+        if m:                   # the phone's <img>/<audio>: a media key in the path instead of the header
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            if m.group(2) == "cover":
+                full = ms.cover_file(m.group(3))
+                if not full:
+                    raise ApiError("No cover", 404)
+                self.send_file(full, cache=True)
+                return False
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = ms.media_file(m.group(3), q.get("path"))
+            if not full:
+                raise ApiError("No such track", 404)
+            self.send_range(full, player.mime(full))
+            return False
         device = ms.device_for(self.headers.get("X-Otome-Token"))
         if not device:
             raise ApiError("This phone isn't paired with this PC", 401)
@@ -242,6 +259,18 @@ class Handler(BaseHTTPRequestHandler):
                 return {"reviews": ms.reviews(device_id=device)}
             if path == "/mobile/decide" and method == "POST":
                 return ms.decide(data.get("id"), bool(data.get("accept")))
+            if path == "/mobile/media-key":
+                return {"key": ms.media_key(device), "hours": ms.MEDIA_HOURS}
+            if path == "/mobile/playable":
+                return {"ids": ms.playable_ids()}
+            m = re.fullmatch(r"/mobile/(cd|tracks|transcript)/(\d+)", path)
+            if m:
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                if m.group(1) == "cd":
+                    return ms.cd_details(m.group(2))
+                if m.group(1) == "tracks":
+                    return ms.tracks(m.group(2))
+                return ms.transcript(m.group(2), q.get("path"))
         except ValueError as e:
             raise ApiError(str(e))
         raise ApiError("Not found", 404)

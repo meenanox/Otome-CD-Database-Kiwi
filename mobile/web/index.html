@@ -16,7 +16,7 @@
       <input id="libSearch" type="search" placeholder="Search your CDs" autocomplete="off" aria-label="Search your CDs">
     </label>
     <span class="heading" id="heading"></span>
-    <span class="conn" id="conn" title="Not connected to your PC">Away</span>
+    <button class="conn" id="conn" data-act="openPc">Connect</button>
   </header>
 
   <nav class="nav" aria-label="Sections">
@@ -31,6 +31,8 @@
     <section class="detail" id="detail"></section>
   </main>
 </div>
+<!-- one player for the whole app, outside the panes, so playback carries on while you browse -->
+<audio id="audio" preload="none"></audio>
 <div class="toast" id="toast" role="status"></div>
 <script src="app.js"></script>
 </body>

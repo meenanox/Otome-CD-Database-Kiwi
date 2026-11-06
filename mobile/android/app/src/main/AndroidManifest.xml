@@ -2,11 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17+: reaching the PC on home Wi-Fi needs the user's OK (asked on Connect / Find my PC) -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application
         android:label="Otome Lite"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        android:networkSecurityConfig="@xml/network_security_config">
         <!-- configChanges: folding/unfolding resizes the page instead of restarting it,
              so an open screen keeps its place. -->
         <activity

@@ -265,6 +265,24 @@ def ack(outbox_ids, synced_at=None):
         con.commit()
 
 
+def settle(reviewed):
+    """CDs added here that the PC turned down leave the phone (accepted ones arrive with the index)."""
+    dropped = []
+    for r in reviewed:
+        if r.get("status") != "rejected":
+            continue
+        with db._lock:
+            con = _con()
+            row = con.execute("SELECT cd_id FROM outbox WHERE kind = 'add' AND cd_id = ?", (int(r["ref"]),)).fetchone()
+            if not row or _pc_id(con, row[0]) is not None:
+                continue
+            con.execute("DELETE FROM outbox WHERE cd_id = ?", (row[0],))
+            con.commit()
+        db.delete_cd(row[0])
+        dropped.append(row[0])
+    return dropped
+
+
 def summary():
     with db._lock:
         con = _con()

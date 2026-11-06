@@ -86,11 +86,16 @@ public class MainActivity extends Activity {
         listenForBack();
 
         py.execute(() -> {
-            copyJsonAssets();
-            if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
-            api = Python.getInstance().getModule("phone.api");
-            api.callAttr("init", getFilesDir().getAbsolutePath());
-            api.callAttr("set_renderer", new MercariReader());
+            try {
+                copyJsonAssets();
+                if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
+                api = Python.getInstance().getModule("phone.api");
+                api.callAttr("init", getFilesDir().getAbsolutePath());
+                api.callAttr("set_renderer", new MercariReader());
+                Log.i(TAG, "Python ready");
+            } catch (Throwable e) {
+                Log.e(TAG, "Python didn't start", e);
+            }
         });
         web.loadUrl("file:///android_asset/index.html");
     }
@@ -212,17 +217,57 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------- local network permission
+    private static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+    private static final int ASK_LOCAL_NETWORK = 7;
+
+    private boolean hasLocalNetwork() {
+        return Build.VERSION.SDK_INT < 37
+                || checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == ASK_LOCAL_NETWORK) {
+            boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            web.evaluateJavascript("window.__localNetwork && __localNetwork(" + ok + ")", null);
+        }
+    }
+
     private class Bridge {
+        /** Android 17+ keeps apps off the home network unless the user allows it. */
+        @JavascriptInterface
+        public boolean hasLocalNetwork() {
+            return MainActivity.this.hasLocalNetwork();
+        }
+
+        /** Ask for it; the answer comes back as window.__localNetwork(granted). */
+        @JavascriptInterface
+        public void askLocalNetwork() {
+            runOnUiThread(() -> {
+                if (MainActivity.this.hasLocalNetwork()) {
+                    web.evaluateJavascript("window.__localNetwork && __localNetwork(true)", null);
+                } else {
+                    requestPermissions(new String[]{LOCAL_NETWORK}, ASK_LOCAL_NETWORK);
+                }
+            });
+        }
+
         /** Run phone/api.py's call(method, args); the answer comes back as window.__resolve(id, json). */
         @JavascriptInterface
         public void call(String method, String args, int id) {
+            Log.d(TAG, "call " + method + " queued");
             py.execute(() -> {
                 String out;
+                long t0 = SystemClock.elapsedRealtime();
                 try {
                     out = api.callAttr("call", method, args).toString();
-                } catch (Exception e) {
+                } catch (Throwable e) {
+                    Log.e(TAG, "call " + method + " failed", e);
                     out = "{\"ok\":false,\"error\":" + JSONObject.quote(e.toString()) + "}";
                 }
+                Log.d(TAG, "call " + method + " done in " + (SystemClock.elapsedRealtime() - t0) + " ms");
                 String js = "window.__resolve(" + id + "," + JSONObject.quote(out) + ")";
                 runOnUiThread(() -> web.evaluateJavascript(js, null));
             });

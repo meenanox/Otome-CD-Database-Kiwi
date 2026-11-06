@@ -149,6 +149,92 @@ def hello():
     return {"pc_name": socket.gethostname(), "cds": len(db.list_cds())}
 
 
+# ---------------------------------------------------------------- at home: details, covers and audio
+
+PLAYABLE = (".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".webm", ".mp4", ".m4v")
+MEDIA_HOURS = 12
+_media_keys = {}        # key -> (device id, expires): lets <img>/<audio> on the phone load covers and audio
+
+
+def media_key(device_id):
+    """A short-lived key for the phone's <img> and <audio> tags, which can't send the pairing key header.
+    It opens covers and audio only, and lapses after MEDIA_HOURS or when the PC restarts."""
+    with _lock:
+        now = time.time()
+        for k in [k for k, (_, until) in _media_keys.items() if until < now]:
+            _media_keys.pop(k)
+        key = secrets.token_urlsafe(24)
+        _media_keys[key] = (device_id, now + MEDIA_HOURS * 3600)
+        return key
+
+
+def media_key_ok(key):
+    with _lock:
+        hit = _media_keys.get(key or "")
+        return bool(hit) and hit[1] > time.time() and hit[0] in _load()["devices"]
+
+
+def cd_details(cd_id):
+    """One CD as the phone's CD view shows it at home: the library record, minus this PC's folder paths."""
+    cd = db.get_cd(int(cd_id))
+    if not cd or cd.get("hidden"):
+        raise ValueError("That CD isn't in the library on the PC")
+    out = {k: v for k, v in cd.items() if k not in ("local_path", "audio_dir", "glossary", "tone_notes")}
+    out["has_audio"] = bool(cd.get("audio_dir"))
+    out["has_cover"] = bool(cd.get("cover_path") and os.path.isfile(os.path.join(db.COVERS_DIR, cd["cover_path"])))
+    return out
+
+
+def cover_file(cd_id):
+    cd = db.get_cd(int(cd_id))
+    path = cd and cd.get("cover_path") and os.path.join(db.COVERS_DIR, os.path.basename(cd["cover_path"]))
+    return path if path and os.path.isfile(path) else None
+
+
+def playable_ids():
+    """CDs whose audio folder this PC knows (the Player's list)."""
+    with db._lock:
+        return [r[0] for r in db.db().execute(
+            "SELECT id FROM cds WHERE audio_dir IS NOT NULL AND audio_dir != '' AND COALESCE(hidden, 0) = 0")]
+
+
+def tracks(cd_id):
+    """The CD's tracks as the PC's Player sees them. Copies of a track in another format are left out,
+    and formats a phone can't play are marked."""
+    from audio import transcribe
+    from scanning import archives
+    cd = db.get_cd(int(cd_id))
+    if not cd or not cd.get("audio_dir"):
+        return {"tracks": [], "error": "No audio folder for this CD on the PC"}
+    try:
+        archives.folder(cd["audio_dir"], unpack=True)
+        found = transcribe.add_lengths(cd["audio_dir"], transcribe.scan(cd["audio_dir"]))
+    except FileNotFoundError as e:
+        return {"tracks": [], "error": str(e)}
+    keep = ("path", "name", "folder", "transcript", "translation", "langs", "nosfx", "alt_mix", "length")
+    return {"error": None,
+            "tracks": [{k: t.get(k) for k in keep} | {"playable": os.path.splitext(t["name"])[1].lower() in PLAYABLE}
+                       for t in found if not t.get("format_of")]}
+
+
+def media_file(cd_id, rel):
+    from audio import transcribe
+    cd = db.get_cd(int(cd_id))
+    full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    if not full or os.path.splitext(full)[1].lower() not in PLAYABLE:
+        return None
+    return full
+
+
+def transcript(cd_id, rel):
+    from audio import transcribe
+    cd = db.get_cd(int(cd_id))
+    full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    if not full:
+        raise ValueError("Transcript not found")
+    return {"path": rel, "segments": transcribe.read_subtitles(full)}
+
+
 # ---------------------------------------------------------------- what the phone sends
 
 def _newer(ts, since):

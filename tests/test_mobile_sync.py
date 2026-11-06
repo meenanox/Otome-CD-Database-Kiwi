@@ -124,6 +124,61 @@ def test_sync_applies_phone_changes_and_returns_the_index(server):
     assert again["counts"]["prices"] == 0                      # the same reading only once
 
 
+def raw(base, path, headers=None):
+    with urlopen(Request(base + path, headers=headers or {}), timeout=10) as r:
+        return r.status, dict(r.headers), r.read()
+
+
+def test_home_details_tracks_and_streaming(server, tmp_path):
+    token = paired(server)
+    folder = tmp_path / "Snowfall Shrine"
+    folder.mkdir()
+    (folder / "01 Prologue.mp3").write_bytes(b"ID3" + bytes(range(256)) * 40)
+    (folder / "01 Prologue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nお嬢様\n", encoding="utf-8")
+    (folder / "02 Bonus.ape").write_bytes(b"MAC " + b"\0" * 100)
+    cover = os.path.join(db.COVERS_DIR, "snow.jpg")
+    os.makedirs(db.COVERS_DIR, exist_ok=True)
+    with open(cover, "wb") as f:
+        f.write(b"\xff\xd8jpeg")
+    cd_id = db.insert_cd({"title": "Snowfall Shrine", "cover_path": "snow.jpg", "local_path": str(folder)})
+    db.update_cd(cd_id, {"audio_dir": str(folder)})
+    other = db.insert_cd({"title": "No audio"})
+
+    details = http(server, f"/mobile/cd/{cd_id}", token=token)[1]
+    assert details["has_audio"] and details["has_cover"] and "audio_dir" not in details and "local_path" not in details
+    assert http(server, "/mobile/playable", token=token)[1]["ids"] == [cd_id]
+    tracks = http(server, f"/mobile/tracks/{cd_id}", token=token)[1]["tracks"]
+    assert [(t["name"], t["playable"], bool(t["transcript"])) for t in tracks] == \
+        [("01 Prologue.mp3", True, True), ("02 Bonus.ape", False, False)]
+    from urllib.parse import quote
+    segs = http(server, f"/mobile/transcript/{cd_id}?path={quote(tracks[0]['transcript'])}", token=token)[1]["segments"]
+    assert [s["text"] for s in segs] == ["お嬢様"]
+    assert http(server, f"/mobile/tracks/{other}", token=token)[1]["tracks"] == []
+
+    key = http(server, "/mobile/media-key", token=token)[1]["key"]
+    status, headers, body = raw(server, f"/mobile/m/{key}/audio/{cd_id}?path=01%20Prologue.mp3", {"Range": "bytes=3-9"})
+    assert (status, headers["Content-Type"], body) == (206, "audio/mpeg", bytes(range(7)))
+    assert raw(server, f"/mobile/m/{key}/cover/{cd_id}")[2] == b"\xff\xd8jpeg"
+    assert http(server, f"/mobile/m/{key}/audio/{cd_id}?path=02%20Bonus.ape")[0] == 404
+    assert http(server, f"/mobile/m/{key}/audio/{cd_id}?path=..%2F..%2Fsecret.mp3")[0] == 404
+    assert http(server, f"/mobile/m/not-a-key/cover/{cd_id}")[0] == 401
+    assert http(server, f"/mobile/cd/{cd_id}")[0] == 401                      # details still need the pairing key
+
+
+def test_phone_client_pairs_and_checks_in(server, monkeypatch):
+    from phone import pc
+    pc.forget()
+    assert pc.status() == {"paired": False, "online": False}
+    code = http(server, "/mobile/pc/state")[1]["code"]
+    with pytest.raises(ValueError):
+        pc.connect(server.replace("http://", ""), "999999" if code != "999999" else "000000")
+    out = pc.connect(server.replace("http://", ""), code)
+    assert out["online"] and out["paired"] and out["cds"] == 0
+    assert pc.media_base().startswith(server + "/mobile/m/")
+    pc.forget()
+    assert pc.status()["paired"] is False
+
+
 def test_phone_adds_wait_for_review_then_come_back(server):
     token = paired(server)
     rec = {"source": "dlsite-girls", "source_id": "RJ01000001", "title": "Snowfall Shrine", "catalog_no": None}

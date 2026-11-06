@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The PC answers on the home network over plain HTTP (app.py in its mobile mode), at an address
+     only known after pairing, so plain HTTP has to be allowed; every store and site the phone
+     reads itself is HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

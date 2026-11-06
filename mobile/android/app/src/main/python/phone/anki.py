@@ -148,7 +148,11 @@ def later_add(item):
     if any(x.get("cd_id") == item["cd_id"] and x.get("path") == item["path"] and x.get("text") == item["text"]
            for x in items):
         return {"saved": False, "count": len(items)}
-    item["key"] = f"{int(time.time() * 1000)}"
+    taken = {x.get("key") for x in items}
+    stamp = int(time.time() * 1000)
+    while str(stamp) in taken:              # two lines saved in the same millisecond
+        stamp += 1
+    item["key"] = str(stamp)
     items.append(item)
     _later_put(items)
     return {"saved": True, "count": len(items)}

@@ -964,6 +964,14 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .tx-title h2 { margin: 0; font: 700 24px/1.3 var(--serif); }
 .tx-title .jp { margin: 2px 0 10px; color: var(--muted); }
 .tx-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 20px 0 10px; }
+.tx-actions .pr-box { flex: 1 1 100%; margin: 0; }
+.pr-box { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card, transparent); }
+.pr-h { display: flex; align-items: baseline; gap: 10px; }
+.pr-box textarea { width: 100%; box-sizing: border-box; font-size: 15px; line-height: 1.5; resize: vertical; }
+.pr-names { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pr-names small { color: var(--muted); font-weight: 400; }
+.pr-btns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.pr-keep { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); }
 .tx-tracks { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .tx-tracks th { text-align: left; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 500; padding: 10px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .tx-tracks td { color: var(--ink); padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }

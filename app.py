@@ -919,13 +919,16 @@ class Handler(BaseHTTPRequestHandler):
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
             try:
-                return transcribe.start(cd, data.get("paths"), data.get("settings"))
+                return transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except ValueError as e:
                 raise ApiError(str(e))
             except RuntimeError as e:
                 raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/cds/(\d+)/whisper-prompt", path)
+        if m:      # "Search metadata": draft the names / pronouns prompt (not saved until the user keeps it)
+            return transcribe.draft_prompt(self.cd(m.group(1)))
         m = re.fullmatch(r"/api/transcribe/(\w+)/cancel", path)
         if m:
             job = transcribe.get_job(m.group(1))

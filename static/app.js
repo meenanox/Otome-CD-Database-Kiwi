@@ -1800,6 +1800,28 @@ $("#delOv").addEventListener("click", async e => {
       state.sel.delete(id); gone.add(id);
       done++;
     }
+// Transcribe selected: queue every track without subtitles in each selected CD (same as the Transcription tab's
+// "Transcribe missing in N CDs"); CDs with no audio folder linked are skipped and named
+async function transcribeSelected(btn) {
+  const cds = state.cds.filter(c => state.sel.has(c.id));
+  const linked = cds.filter(c => c.audio_dir), nofolder = cds.length - linked.length;
+  if (!linked.length) return toast("None of the selected CDs has an audio folder linked — link one in the Transcription tab first.", true);
+  btn.disabled = true;
+  let started = 0, complete = 0; const errs = [];
+  for (const cd of linked) {
+    try { await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: {} }); started++; }
+    catch (err) {
+      if (/already has a transcript|Every track/i.test(err.message)) complete++;
+      else errs.push(`${cd.title}: ${err.message}`);
+    }
+  }
+  btn.disabled = false;
+  if (errs.length) console.warn("Transcribe selected", errs);
+  toast([started && `Queued ${started} CD${started === 1 ? "" : "s"} for transcription`, complete && `${complete} already subtitled`,
+    nofolder && `${nofolder} with no audio folder`, errs.length && `${errs.length} failed (${errs[0]})`]
+    .filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
+  if (started && typeof pollJobs === "function") { pollJobs(); loadOverview(); }   // Transcription tab's queue and progress
+}
     toast(`Deleted ${done} CD${done === 1 ? "" : "s"}`);
   } catch (err) {
     toast(`${err.message} — ${done} of ${ids.length} deleted`, true);
@@ -1811,6 +1833,7 @@ $("#delOv").addEventListener("click", async e => {
   closeDel(); renderSelBar(); renderHead(); renderFacets(); renderList();
 });
 
+  if (act === "transcribe") transcribeSelected(e.target.closest("[data-sel]"));
 // ------------------------------------------------------------ search for metadata (selected CDs)
 // "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
 // Import-file rows and Main Collection imports keep their source once matched; the match shows as a

@@ -1,0 +1,60 @@
+# Otome Lite (Android)
+
+The phone companion to the Otome CD Collection. Away from home it searches the live sources,
+adds CDs, keeps your Wishlist and Shopping list with prices, and finds second-hand copies. At
+home it syncs with the PC, shows your library and plays your audio with read-along transcripts.
+Design: `docs/specs/2026-11-05-mobile-lite-design.md`.
+
+## On the PC
+
+Start the app with the phone's calls switched on:
+
+```
+python app.py --mobile
+```
+
+Other devices on your network can then reach only the phone's calls; everything else stays on
+this PC. Windows may ask whether Python may use the network: allow **private networks** only.
+The console prints the PC's address and a pairing code; the **Phone page** at
+`http://127.0.0.1:8765/mobile` (this PC only) shows the code, paired phones and CDs added on a
+phone that wait for review.
+
+## Install on a phone
+
+1. Copy `dist/mobile/OtomeLite-<version>.apk` to the phone (or let it update from the PC, below)
+   and open it. Android asks once to allow installs from that app (Files, Chrome...).
+2. Open Otome Lite, tap **Connect** (top right), then **Find my PC**, or type the address the
+   Phone page shows. Type the 6-digit code. Android asks to allow **Nearby devices**: that is
+   what lets the app reach your PC on Wi-Fi.
+3. The pill turns green (**Home**) and the library arrives. From then on it syncs by itself.
+
+## Build a release
+
+```
+python mobile/build_release.py
+```
+
+Bump `mobile/version.txt` first: phones only offer an update to a higher version. The APK and
+`latest.json` land in `dist/mobile/`. A paired phone sees **Update to …** on its Connect screen
+while the PC runs with `--mobile`; it downloads in the phone's browser and installs over the old
+version, keeping the library and lists.
+
+`--publish` also attaches the APK to a GitHub release (needs the `gh` CLI, signed in).
+
+**The signing key** is in `%USERPROFILE%\.otome-lite\` (`otome-lite-release.jks` plus
+`keystore.properties` with its password), never in the repo. Back that folder up somewhere safe:
+an update only installs over the app when it's signed with the same key. If the key is lost,
+phones have to uninstall and reinstall, losing anything not yet synced.
+
+## Develop
+
+- Debug build: `cd mobile/android` then `gradlew assembleDebug` (Android Studio's Java:
+  `C:\Program Files\Android\Android Studio\jbr`). Debug and release builds are signed with
+  different keys, so switching between them on one phone needs an uninstall.
+- Try the phone without your real library: `python mobile/dev/demo_pc.py` runs the PC side on a
+  throwaway demo library (`.claude/launch.json`: `otome-mobile-demo`). An emulator reaches it at
+  `10.0.2.2:8773`.
+- The Python the phone runs is the repo's own, listed in `mobile/shared_python.txt` and copied
+  in at build time. Phone-only Python is in `mobile/android/app/src/main/python/phone/`, the
+  screens in `mobile/web/`. `tests/test_mobile*.py` cover both sides.
+- Logs: `adb logcat -s OtomeLite python.stderr` shows each call the screens make and any errors.

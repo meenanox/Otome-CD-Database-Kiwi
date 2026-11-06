@@ -461,14 +461,28 @@ async function reviewDetail() {
 }
 
 /* Connect to PC: find it, type the code from its Phone page; once paired, sync or unpair */
+const appVersion = (() => { try { return JSON.parse(Py.appVersion()); } catch (e) { return {name: "?", code: 0}; } })();
+
 async function pcDetail() {
   const p = state.pc;
+  let update = "";
+  if (p.online) {
+    try {
+      const u = await call("pc_app", {code: appVersion.code});
+      update = u.newer
+        ? `<div class="sect">App update</div><div>Version ${esc(u.version)} is on ${esc(p.pc_name)} (${(u.size / 1e6).toFixed(0)} MB).</div>
+           <div class="actions"><a class="btn main" href="${esc(u.url)}">Update to ${esc(u.version)}</a></div>
+           <div class="s" style="margin-bottom:20px">It downloads in your browser; open it to install over this version. Your library and lists stay.</div>`
+        : "";
+    } catch (e) { /* no update information; nothing to show */ }
+  }
   if (p.paired) {
-    return `<div class="dtitle">${esc(p.pc_name)}</div>
+    return `${update}<div class="dtitle">${esc(p.pc_name)}</div>
       <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this phone any more. Unpair, then connect again with a new code." : "Not reachable right now. On the PC, start the app with --mobile; the phone needs to be on the same Wi-Fi."}</div>
       <div class="actions">${p.online ? `<button class="btn main" data-act="pcSync">Sync now</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
         <button class="btn" data-act="pcForget">Unpair</button></div>
-      <div class="s">Address: ${esc(p.url)}</div>`;
+      <div class="s">Address: ${esc(p.url)}</div>
+      <div class="s">Otome Lite ${esc(appVersion.name)}</div>`;
   }
   const found = state.found || [];
   return `<div class="dtitle">Connect to your PC</div>

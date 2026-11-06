@@ -153,25 +153,41 @@ def hello():
 
 PLAYABLE = (".mp3", ".m4a", ".m4b", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".webm", ".mp4", ".m4v")
 MEDIA_HOURS = 12
-_media_keys = {}        # key -> (device id, expires): lets <img>/<audio> on the phone load covers and audio
+
+
+def _secret():
+    """A random secret kept in data/mobile.json that signs media keys, so they survive a PC restart."""
+    with _lock:
+        state = _load()
+        if not state.get("secret"):
+            state["secret"] = secrets.token_hex(32)
+            _save(state)
+        return state["secret"]
+
+
+def _sign(text):
+    import hmac
+    return hmac.new(_secret().encode(), text.encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def media_key(device_id):
-    """A short-lived key for the phone's <img> and <audio> tags, which can't send the pairing key header.
-    It opens covers and audio only, and lapses after MEDIA_HOURS or when the PC restarts."""
-    with _lock:
-        now = time.time()
-        for k in [k for k, (_, until) in _media_keys.items() if until < now]:
-            _media_keys.pop(k)
-        key = secrets.token_urlsafe(24)
-        _media_keys[key] = (device_id, now + MEDIA_HOURS * 3600)
-        return key
+    """A key for the phone's <img> and <audio> tags, which can't send the pairing key header.
+    It opens covers, audio and app updates only, lapses after MEDIA_HOURS, and stops working
+    as soon as the phone is unpaired."""
+    body = f"{int(time.time() + MEDIA_HOURS * 3600)}-{device_id[:24]}"
+    return f"{body}-{_sign(body)}"
 
 
 def media_key_ok(key):
-    with _lock:
-        hit = _media_keys.get(key or "")
-        return bool(hit) and hit[1] > time.time() and hit[0] in _load()["devices"]
+    import hmac
+    try:
+        until, dev, sig = (key or "").split("-")
+        fresh = int(until) > time.time()
+    except ValueError:
+        return False
+    if not fresh or not hmac.compare_digest(sig, _sign(f"{until}-{dev}")):
+        return False
+    return any(d.startswith(dev) for d in _load()["devices"])
 
 
 def cd_details(cd_id):
@@ -224,6 +240,21 @@ def media_file(cd_id, rel):
     if not full or os.path.splitext(full)[1].lower() not in PLAYABLE:
         return None
     return full
+
+
+def app_release():
+    """The newest phone app this PC can hand out: dist/mobile/latest.json from mobile/build_release.py."""
+    folder = os.path.join(db.ROOT, "dist", "mobile")
+    try:
+        with open(os.path.join(folder, "latest.json"), encoding="utf-8-sig") as f:     # tolerate a hand-edited BOM
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    path = os.path.join(folder, os.path.basename(info.get("file") or ""))
+    if not os.path.isfile(path):
+        return None
+    return {"version": info.get("version"), "code": int(info.get("code") or 0), "size": os.path.getsize(path),
+            "path": path}
 
 
 def transcript(cd_id, rel):

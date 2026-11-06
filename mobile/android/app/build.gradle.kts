@@ -1,6 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("com.chaquo.python")
+}
+
+// One version for the app: mobile/version.txt ("0.1.0" -> versionCode 100).
+val appVersion = rootDir.resolve("../version.txt").readText().trim()
+val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
+
+// The release signing key lives outside the repo (never committed): by default
+// ~/.otome-lite/keystore.properties, or wherever OTOME_KEYSTORE points. Without it,
+// release builds come out unsigned and debug builds are unaffected.
+val keyProps = Properties().apply {
+    val f = file(System.getenv("OTOME_KEYSTORE") ?: "${System.getProperty("user.home")}/.otome-lite/keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -11,10 +25,28 @@ android {
         applicationId = "com.otome.lite"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.0.1-m0"
+        versionCode = appVersionCode
+        versionName = appVersion
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        if (!keyProps.isEmpty) {
+            create("release") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false          // the Python side is loaded by name; nothing to shrink safely
+            if (!keyProps.isEmpty) signingConfig = signingConfigs.getByName("release")
         }
     }
 }

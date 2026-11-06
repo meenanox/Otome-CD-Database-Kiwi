@@ -362,6 +362,17 @@ def pc_decide(id, accept):
     return pc.call("/mobile/decide", {"id": int(id), "accept": bool(accept)}, timeout=pc.SLOW)
 
 
+def pc_app(code=0):
+    """Whether the PC has a newer build of this app (code = the running app's versionCode)."""
+    from phone import pc
+    rel = pc.call("/mobile/app")
+    newer = bool(rel.get("version")) and int(rel.get("code") or 0) > int(code or 0)
+    out = {"version": rel.get("version"), "size": rel.get("size"), "newer": newer}
+    if newer:
+        out["url"] = f"{pc.media_base()}/app/OtomeLite-{rel['version']}.apk"
+    return out
+
+
 def pc_transcript(id, path):
     from urllib.parse import quote
     pc, pc_id = _on_pc(id)
@@ -371,4 +382,4 @@ def pc_transcript(id, path):
 METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
-                                    pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide)}
+                                    pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app)}

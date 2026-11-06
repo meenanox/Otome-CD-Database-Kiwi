@@ -236,6 +236,17 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
+        /** This app's version, for the update check: {"name": "0.1.0", "code": 100}. */
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                android.content.pm.PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return "{\"name\":" + JSONObject.quote(p.versionName) + ",\"code\":" + p.getLongVersionCode() + "}";
+            } catch (Exception e) {
+                return "{\"name\":\"?\",\"code\":0}";
+            }
+        }
+
         /** Android 17+ keeps apps off the home network unless the user allows it. */
         @JavascriptInterface
         public boolean hasLocalNetwork() {

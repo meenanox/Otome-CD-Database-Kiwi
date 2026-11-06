@@ -162,6 +162,10 @@ def test_home_details_tracks_and_streaming(server, tmp_path):
     assert http(server, f"/mobile/m/{key}/audio/{cd_id}?path=02%20Bonus.ape")[0] == 404
     assert http(server, f"/mobile/m/{key}/audio/{cd_id}?path=..%2F..%2Fsecret.mp3")[0] == 404
     assert http(server, f"/mobile/m/not-a-key/cover/{cd_id}")[0] == 401
+    forged = key.rsplit("-", 1)[0] + "-" + "0" * 32
+    assert http(server, f"/mobile/m/{forged}/cover/{cd_id}")[0] == 401
+    old = key.split("-", 1)
+    assert http(server, f"/mobile/m/1-{old[1]}/cover/{cd_id}")[0] == 401     # expired (and the signature no longer fits)
     assert http(server, f"/mobile/cd/{cd_id}")[0] == 401                      # details still need the pairing key
 
 
@@ -201,6 +205,25 @@ def test_phone_reviews_its_own_additions(server):
     assert json.loads(api.call("pc_reviews"))["data"] == []
     assert db.find_existing({"source": "dlsite-girls", "source_id": "RJ1"})
     assert db.get_cd(db.find_existing({"catalog_no": "KDSD-00002"})).get("synopsis") in (None, "")   # the no left it alone
+    pc.forget()
+
+
+def test_phone_app_updates_come_from_the_pc(server, monkeypatch, tmp_path):
+    from phone import api, pc
+    monkeypatch.setattr(db, "ROOT", str(tmp_path))
+    pc.forget()
+    pc.connect(server.replace("http://", ""), http(server, "/mobile/pc/state")[1]["code"])
+    assert json.loads(api.call("pc_app", json.dumps({"code": 100})))["data"] == {"version": None, "size": None, "newer": False}
+    dist = tmp_path / "dist" / "mobile"
+    dist.mkdir(parents=True)
+    (dist / "OtomeLite-0.2.0.apk").write_bytes(b"PK\x03\x04apk")
+    (dist / "latest.json").write_text(json.dumps({"version": "0.2.0", "code": 200, "file": "OtomeLite-0.2.0.apk"}))
+    assert json.loads(api.call("pc_app", json.dumps({"code": 200})))["data"]["newer"] is False   # same version
+    up = json.loads(api.call("pc_app", json.dumps({"code": 100})))["data"]
+    assert up["newer"] and up["version"] == "0.2.0" and up["url"].startswith(server + "/mobile/m/")
+    status, headers, body = raw(server, up["url"].replace(server, ""))
+    assert (status, headers["Content-Type"], body) == (200, "application/vnd.android.package-archive", b"PK\x03\x04apk")
+    assert http(server, "/mobile/m/expired/app/OtomeLite-0.2.0.apk")[0] == 401
     pc.forget()
 
 

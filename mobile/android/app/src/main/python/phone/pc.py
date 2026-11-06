@@ -117,11 +117,13 @@ def connect(address, code):
     url = _url(address)
     out = call("/mobile/pair", {"code": str(code).strip(), "device": device_name()}, url=url, token="")
     _set(pc_url=url, pc_token=out["token"], pc_name=out.get("pc_name") or url)
+    _media.update(key=None, until=0.0)      # a key from an earlier pairing doesn't open anything now
     return status()
 
 
 def forget():
     _set(pc_url=None, pc_token=None, pc_name=None)
+    _media.update(key=None, until=0.0)
 
 
 def status():

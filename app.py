@@ -229,6 +229,22 @@ class Handler(BaseHTTPRequestHandler):
                 return ms.pair(data.get("code"), data.get("device"))
             except PermissionError as e:
                 raise ApiError(str(e), 403)
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/app/[\w.-]+\.apk", path)
+        if m:                   # the phone app's update, opened in the phone's browser
+            rel = ms.app_release()
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            if not rel:
+                raise ApiError("No app build on this PC", 404)
+            with open(rel["path"], "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(rel["path"])}"')
+            self.end_headers()
+            self.wfile.write(data)
+            return False
         m = re.fullmatch(r"/mobile/m/([\w-]+)/(cover|audio)/(\d+)", path)
         if m:                   # the phone's <img>/<audio>: a media key in the path instead of the header
             if not ms.media_key_ok(m.group(1)):
@@ -263,6 +279,9 @@ class Handler(BaseHTTPRequestHandler):
                 return {"key": ms.media_key(device), "hours": ms.MEDIA_HOURS}
             if path == "/mobile/playable":
                 return {"ids": ms.playable_ids()}
+            if path == "/mobile/app":
+                rel = ms.app_release()
+                return {k: v for k, v in rel.items() if k != "path"} if rel else {"version": None, "code": 0}
             m = re.fullmatch(r"/mobile/(cd|tracks|transcript)/(\d+)", path)
             if m:
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}

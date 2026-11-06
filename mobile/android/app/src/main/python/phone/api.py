@@ -379,6 +379,56 @@ def pc_transcript(id, path):
     return pc.call(f"/mobile/transcript/{pc_id}?path={quote(path)}", timeout=pc.SLOW)
 
 
+# ---------------------------------------------------------------- Anki mining (phone/anki.py)
+
+def set_anki(droid, cache_dir=None):
+    from phone import anki
+    anki.set_droid(droid, cache_dir)
+
+
+def anki_status():
+    from phone import anki
+    return anki.status() | {"later": len(anki.later_list())}
+
+
+def dict_line(text):
+    """The word picker: a line's words and their dictionary entries, from the PC's dictionaries."""
+    from phone import pc
+    return pc.call("/mobile/dict/line", {"text": (text or "")[:400]}, timeout=pc.SLOW)
+
+
+def dict_lines(texts):
+    """Learning mode: a batch of lines split into words by the PC (its splitter and dictionaries)."""
+    from phone import pc
+    return pc.call("/mobile/dict/lines", {"texts": [str(t or "")[:400] for t in (texts or [])[:40]]}, timeout=pc.SLOW)
+
+
+def anki_mine(id, path, transcript, line, text, start, end, translation=None, index=None):
+    """The picked word as a whole card: built on the PC with its Anki settings, added to AnkiDroid here."""
+    from phone import anki
+    anki._need()                         # before the PC cuts the clip: say what's missing on the phone first
+    pc, pc_id = _on_pc(id)
+    card = pc.call("/mobile/anki/card", {"cd_id": pc_id, "path": path, "transcript": transcript,
+                                         "translation": translation, "index": index, "line": line, "text": text,
+                                         "start": start, "end": end}, timeout=60)
+    return anki.add_card(card)
+
+
+def later_add(item):
+    from phone import anki
+    return anki.later_add(item)
+
+
+def later_list():
+    from phone import anki
+    return anki.later_list()
+
+
+def later_remove(key):
+    from phone import anki
+    return anki.later_remove(key)
+
+
 # ---------------------------------------------------------------- offline albums (phone/downloads.py)
 
 def dl_plan(id):
@@ -448,4 +498,5 @@ METHODS = {f.__name__: f for f in (dl_plan, dl_queue, dl_next, dl_done, dl_faile
 status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
-                                    pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app)}
+                                    pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
+                                    anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove)}

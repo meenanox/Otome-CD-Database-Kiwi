@@ -79,12 +79,15 @@ function buildPlayer() {
           <span class="pl-seg" role="group" aria-label="View">
             <button id="plModeListen" data-mode="listen" title="One large line at a time">Listen</button>
             <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
+            <button id="plModeLearn" data-mode="learn" title="The whole transcript with every word clickable: click one to look it up and mine it">Learning</button>
           </span>
           <span class="pl-seg" id="plLang" role="group" aria-label="Subtitle language" hidden>
             <button data-lang="ja" title="Japanese only">日本語</button>
             <button data-lang="both" title="Japanese with English underneath">JP + EN</button>
             <button data-lang="en" title="English only">English</button>
           </span>
+          <button id="plMine" class="pl-mine" title="Put this line on the card you just added with Yomitan (M): its audio, the cover, the source and the English line">⛏ Mine</button>
+          <button id="plAnkiBtn" title="Anki mining settings" aria-label="Anki mining settings">Anki</button>
           <button id="plTrBtn" title="Translate this CD's subtitles into English (on the Transcription tab)">🌐 English subs</button>
           <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
           <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button>
@@ -93,6 +96,8 @@ function buildPlayer() {
         </div>
       </div>
       <div class="pl-job" id="plJob" hidden></div>
+      <div class="pl-anki" id="plAnki" hidden></div>
+      <div class="pl-pick" id="plPick" hidden></div>
       <details class="pl-sum" id="plSum" hidden open></details>
       <div class="pl-lines" id="plLines"></div>
       <div class="pl-listen" id="plListen" hidden></div>
@@ -145,8 +150,18 @@ function buildPlayer() {
   q("#plTrBtn").addEventListener("click", () => { T.tr.open = true; T.enScroll = true; showView("transcribe", { cd: P.cdId }); });
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
+  q("#plMine").addEventListener("click", () => mineLine());
+  q("#plAnkiBtn").addEventListener("click", () => toggleAnki());
+  q("#plAnki").addEventListener("click", ankiClick);
+  q("#plAnki").addEventListener("change", e => {
+    if (e.target.id === "akTap") { H.tap = e.target.checked; store.set("otome.tapMine", H.tap); }
+  });
+  wireHold(q("#plLines")); wireHold(q("#plListen"));
+  q("#plPick").addEventListener("click", pickerClick);
   const lines = q("#plLines");
   lines.addEventListener("click", e => {
+    const w = P.mode === "learn" && e.target.closest("[data-lw]");
+    if (w) { const at = lineAtEl(w); if (at) return openPicker(at.i, +w.dataset.lw); }
     const l = e.target.closest(".pl-line[data-t]");
     if (l) { audio.currentTime = +l.dataset.t; if (audio.paused) audio.play().catch(() => {}); syncLine(true); }
     const go = e.target.closest("[data-go]");
@@ -163,16 +178,334 @@ function buildPlayer() {
   P.size = saved.size || 30; P.follow = saved.follow !== false;
   audio.playbackRate = audio.defaultPlaybackRate = saved.rate || 1; audio.volume = saved.vol ?? 1;
   q("#plRate").value = String(audio.playbackRate); q("#plVol").value = audio.volume;
-  P.mode = saved.mode === "listen" ? "listen" : "read";
+  P.mode = ["listen", "learn"].includes(saved.mode) ? saved.mode : "read";
   P.lang = ["ja", "en", "both"].includes(saved.lang) ? saved.lang : "both";
   setSize(P.size); setFollow(P.follow); setMode(P.mode);
   P.resume = saved.cd ? saved : null;
+  ankiStatus();
+  clearInterval(A.timer);
+  A.timer = setInterval(ankiTick, 3000);
 }
 
 function savePlayer() {
   store.set("otome.player", { cd: P.cdId, path: P.path, t: audio.currentTime || 0, rate: audio.playbackRate,
     vol: audio.volume, size: P.size, follow: P.follow, mode: P.mode, lang: P.lang });
 }
+// ---- Anki mining (audio/anki.py): Yomitan makes the card (Shift-hover a word, Alt+E); this fills in the line's
+// audio, the CD cover, the source and the English line, tags it and moves it to the CD deck. With "automatically"
+// on, the Player looks for such a card every few seconds while a subtitled track is open.
+const A = { st: null, open: false, busy: false, timer: 0, offline: 0 };
+async function ankiStatus() {
+  try { A.st = await api("/api/anki/status", { timeout: 20000 }); } catch (e) { A.st = { error: e.message, connected: false }; }
+  A.offline = A.st.connected ? 0 : Date.now();
+  renderAnkiChip();
+  if (A.open) renderAnki();
+  return A.st;
+}
+function renderAnkiChip() {
+  const b = P.built && $("#plMine", P.root), st = A.st;
+  if (!b || !st) return;
+  const auto = st.settings && st.settings.auto;
+  b.classList.toggle("live", !!(st.connected && auto));
+  b.classList.toggle("off", !st.connected);
+  b.title = !st.connected ? `Anki isn't connected: ${st.error || ""} (click Anki for settings)`
+    : `Put this line on the card you just added with Yomitan (M)${auto ? " — new cards are filled in automatically" : ""}`;
+}
+function ankiPayload(auto) {
+  const t = currentTrack(), list = (trackCache[P.cdId] || {}).tracks || [];
+  if (!t) return null;
+  return { cd_id: P.cdId, path: t.path, transcript: t.transcript, translation: t.translation || null, auto,
+    t: audio.currentTime || 0, index: list.findIndex(x => x.path === t.path) + 1, source: "web" };
+}
+async function mineLine(auto = false) {
+  const body = ankiPayload(auto), t = currentTrack();
+  if (!body) { if (!auto) toast("Play a track first.", true); return; }
+  if (!t.transcript) { if (!auto) toast("This track has no Japanese subtitles yet — transcribe it first.", true); return; }
+  if (A.busy) { if (!auto) toast("Still adding the last card — a moment…"); return; }
+  A.busy = true;
+  const b = $("#plMine", P.root);
+  if (!auto && b) b.classList.add("busy");
+  try {
+    const r = await api("/api/anki/mine", { method: "POST", body, timeout: 60000 });
+    if (r.matched) {
+      toast(`⛏ ${r.expression || "Card"} → Anki${r.deck ? ` (${r.deck.split("::").pop()})` : ""}: ${r.line}`);
+      if (P.lang !== "en" && body.path === P.path) {
+        const el = $(`.pl-line[data-i="${r.line_index}"]`, P.root);
+        if (el) { el.classList.add("mined"); setTimeout(() => el.classList.remove("mined"), 2500); }
+      }
+    }
+    if (A.st && !A.st.connected) ankiStatus();
+  } catch (e) {
+    if (!auto) toast(e.message, true);
+    else if (/answering/.test(e.message)) {
+      A.st = { ...(A.st || {}), connected: false, error: e.message };
+      A.offline = Date.now();
+      renderAnkiChip();
+    }
+  } finally {
+    A.busy = false;
+    if (b) b.classList.remove("busy");
+  }
+}
+// automatic: every 3 s while the Player shows a subtitled track; when Anki is closed, look again every 30 s
+function ankiTick() {
+  const st = A.st;
+  if (!P.built || view() !== "player" || document.hidden || !st || !st.settings || !st.settings.auto) return;
+  if (!st.connected) { if (Date.now() - A.offline > 30000) ankiStatus(); return; }
+  const t = currentTrack();
+  if (t && t.transcript) mineLine(true);
+}
+// ---- word picker: hold a subtitle line (or tap it, with "tap to pick" on) → the line opens as words → pick one →
+// ⛏ Mine makes the whole card (looked up with Yomitan's API when it's on, else the built-in dictionaries from
+// Maintenance → Tools & catalogs), with the line's audio, the CD cover, the source and the tags
+const H = { timer: 0, x: 0, y: 0, fired: 0, tap: store.get("otome.tapMine", false) === true, el: null };
+const K = { line: -1, data: null, sel: null, resume: false, busy: false };
+const HOLD_MS = 450;
+function lineAtEl(el) {
+  const ln = el && el.closest(".pl-line[data-i], .pl-cur");
+  if (!ln || P.lang === "en" || !P.ja.length) return null;
+  const i = ln.classList.contains("pl-cur") ? P.idx : +ln.dataset.i;
+  return i >= 0 && P.ja[i] ? { i, el: ln } : null;
+}
+function holdCancel() { clearTimeout(H.timer); H.timer = 0; if (H.el) H.el.classList.remove("holding"); H.el = null; }
+function holdStart(e) {
+  if (e.button !== 0 || H.tap || P.mode === "learn" || e.target.closest("em, small")) return;
+  const at = lineAtEl(e.target);
+  if (!at) return;
+  H.x = e.clientX; H.y = e.clientY; H.el = at.el;
+  at.el.classList.add("holding");
+  H.timer = setTimeout(() => { H.fired = Date.now(); holdCancel(); openPicker(at.i); }, HOLD_MS);
+}
+function holdMove(e) { if (H.timer && Math.hypot(e.clientX - H.x, e.clientY - H.y) > 10) holdCancel(); }
+// a hold that opened the picker (or a tap in tap mode) mustn't also seek to the line
+function holdClick(e) {
+  if (Date.now() - H.fired < 800) { e.stopPropagation(); e.preventDefault(); H.fired = 0; return; }
+  if (!H.tap || P.mode === "learn") return;
+  const at = lineAtEl(e.target);
+  if (!at) return;
+  e.stopPropagation(); e.preventDefault();
+  openPicker(at.i);
+}
+function wireHold(box) {
+  box.addEventListener("pointerdown", holdStart);
+  box.addEventListener("pointermove", holdMove);
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(ev, holdCancel);
+  box.addEventListener("click", holdClick, true);
+  box.addEventListener("contextmenu", e => { if (H.timer || Date.now() - H.fired < 800) e.preventDefault(); });
+}
+const enLineFor = i => P.en.length === P.ja.length ? (P.en[i] || {}).text || "" : "";
+// tok: the word clicked in Learning mode (its line is already split); else the first word with a dictionary entry
+async function openPicker(i, tok = -1) {
+  const seg = P.ja[i];
+  if (!seg) return;
+  K.line = i; K.data = null; K.sel = null;
+  if (!audio.paused) { K.resume = true; audio.pause(); }
+  const box = $("#plPick", P.root);
+  box.hidden = false;
+  let d = LW.cache.get(seg.text);
+  if (!d) {
+    renderPicker("Splitting the line…");
+    try { d = await api("/api/dict/line", { method: "POST", body: { text: seg.text }, timeout: 30000 }); }
+    catch (e) { if (K.line === i) renderPicker(e.message); return; }
+    LW.cache.set(seg.text, d);
+    if (K.line !== i) return;
+  }
+  K.data = d;
+  const first = tok >= 0 && d.tokens[tok] ? tok : d.tokens.findIndex(t => t.kind === "word" && t.match);
+  if (first >= 0) pickToken(first, false);
+  renderPicker();
+  markLearnSel();
+}
+// ---- Learning mode: the Read along transcript with every Japanese line split into clickable words. Lines are
+// split as they scroll near the view, a batch at a time (/api/dict/lines), and kept for the session.
+const LW = { cache: new Map(), obs: null, want: new Set(), timer: 0, busy: false };
+function learnChips(i) {
+  const seg = P.ja[i], d = seg && LW.cache.get(seg.text);
+  const el = d && $(`.pl-line[data-i="${i}"] .pl-jt`, P.root);
+  if (!el || el.dataset.split) return;
+  el.dataset.split = "1";
+  el.innerHTML = d.tokens.map((t, n) => t.kind === "punct" ? esc(t.text)
+    : `<span class="lw ${t.kind}${t.match ? "" : " none"}" data-lw="${n}">${esc(t.text)}</span>`).join("");
+}
+function markLearnSel() {
+  for (const x of $$(".lw.sel", P.root)) x.classList.remove("sel");
+  if (P.mode !== "learn" || !K.sel || !K.data) return;
+  for (const x of $$(`.pl-line[data-i="${K.line}"] [data-lw]`, P.root)) {
+    const t = K.data.tokens[+x.dataset.lw];
+    if (t && t.start >= K.sel.start && t.end <= K.sel.end) x.classList.add("sel");
+  }
+}
+function learnObserve() {
+  if (LW.obs) { LW.obs.disconnect(); LW.obs = null; }
+  LW.want.clear();
+  if (P.mode !== "learn" || P.lang === "en" || !P.ja.length || P.lines !== P.ja) return;
+  LW.obs = new IntersectionObserver(ents => {
+    for (const en of ents) if (en.isIntersecting) { LW.want.add(+en.target.dataset.i); LW.obs.unobserve(en.target); }
+    clearTimeout(LW.timer); LW.timer = setTimeout(learnFlush, 60);
+  }, { root: $("#plLines", P.root), rootMargin: "600px 0px" });
+  for (const el of $$(".pl-line[data-i]", P.root)) LW.obs.observe(el);
+}
+async function learnFlush() {
+  if (LW.busy || !LW.want.size) return;
+  const all = [...LW.want].sort((a, b) => Math.abs(a - P.idx) - Math.abs(b - P.idx));
+  const ready = all.filter(i => P.ja[i] && LW.cache.has(P.ja[i].text));
+  for (const i of ready) { learnChips(i); LW.want.delete(i); }
+  const todo = all.filter(i => P.ja[i] && !LW.cache.has(P.ja[i].text)).slice(0, 25);
+  for (const i of all) if (!P.ja[i]) LW.want.delete(i);
+  if (!todo.length) return;
+  const token = P.token;
+  LW.busy = true;
+  try {
+    const texts = [...new Set(todo.map(i => P.ja[i].text))];
+    const r = await api("/api/dict/lines", { method: "POST", body: { texts }, timeout: 60000 });
+    texts.forEach((t, n) => r.lines[n] && LW.cache.set(t, r.lines[n]));
+    if (token === P.token && P.mode === "learn") for (const i of todo) { learnChips(i); LW.want.delete(i); }
+  } catch (e) {
+    LW.want.clear();
+    toast(/not found|404/i.test(e.message) ? "Restart the app to use Learning mode." : e.message, true);
+  } finally { LW.busy = false; }
+  if (LW.want.size && token === P.token) LW.timer = setTimeout(learnFlush, 0);
+}
+function closePicker(resume = true) {
+  K.line = -1; K.data = null; K.sel = null;
+  const box = $("#plPick", P.root);
+  if (box) box.hidden = true;
+  markLearnSel();
+  if (resume && K.resume) audio.play().catch(() => {});
+  K.resume = false;
+}
+// a word's match can cover several pieces (押し通ら+せ+て): the selection is that span of the line
+function pickToken(n, render = true) {
+  const t = K.data.tokens[n];
+  if (!t || t.kind === "punct") return;
+  K.sel = t.match ? { start: t.match.start, end: t.match.end, m: t.match, n } : { start: t.start, end: t.end, m: null, n };
+  if (render) { renderPicker(); markLearnSel(); }
+}
+function renderPicker(msg) {
+  const box = $("#plPick", P.root), seg = P.ja[K.line];
+  if (!box || !seg) return;
+  const d = K.data, sel = K.sel, en = enLineFor(K.line);
+  const head = `<div class="pk-h"><b>⛏ Pick a word</b><small>${seg.start != null ? fmtClock(seg.start) : ""}</small>
+    <button class="link-btn" data-pk="close" aria-label="Close">✕</button></div>`;
+  if (!d) { box.innerHTML = head + `<p class="muted">${esc(msg || "")}</p>`; return; }
+  const chips = d.tokens.map((t, n) => {
+    if (t.kind === "punct") return `<span class="pk-p">${esc(t.text)}</span>`;
+    const on = sel && t.start >= sel.start && t.end <= sel.end;
+    return `<button class="pk-w ${t.kind}${on ? " on" : ""}${t.match ? "" : " none"}" data-pk-t="${n}">${esc(t.text)}</button>`;
+  }).join("");
+  const m = sel && sel.m, yt = A.st && A.st.yomitan;
+  const can = !!sel && (m || yt);
+  const preview = !sel ? `<p class="muted">Tap a word.</p>`
+    : m ? `<div class="pk-def"><div class="pk-word"><b lang="ja">${esc(m.expr)}</b>${m.reading && m.reading !== m.expr ? `<span lang="ja">【${esc(m.reading)}】</span>` : ""}
+        ${m.freq ? `<span class="pill planned" title="JPDB frequency rank">#${m.freq.toLocaleString()}</span>` : ""}
+        ${(m.tags || "").includes("★") ? `<span class="pill ready" title="Common word">★</span>` : ""}</div>
+        <ol>${m.gloss.map(g => `<li>${esc(g)}</li>`).join("")}</ol></div>`
+    : `<p class="muted">${!d.dictionary ? (yt ? "Yomitan will look this up." : "No dictionary yet: install Jitendex in Maintenance → Tools &amp; catalogs → Dictionaries &amp; mining (or turn on the Yomitan API).")
+        : "Not in the dictionary." }</p>`;
+  box.innerHTML = head + `<div class="pk-line" lang="ja">${chips}</div>${en ? `<p class="pk-en">${esc(en)}</p>` : ""}
+    ${!d.splitter ? `<p class="hint">Install the word splitter (Maintenance) to pick whole words instead of single characters.</p>` : ""}
+    ${preview}
+    <div class="pk-btns"><button class="btn primary" data-pk="mine" ${can && !K.busy ? "" : "disabled"}>${K.busy ? "Adding…" : `⛏ Mine ${sel ? "「" + esc(m ? m.expr : seg.text.slice(sel.start, sel.end)) + "」" : ""}`}</button>
+      <button class="btn" data-pk="close">Cancel</button></div>`;
+}
+async function pickerClick(e) {
+  const t = e.target.closest("[data-pk-t]");
+  if (t && K.data) {
+    const n = +t.dataset.pkT;
+    // Shift (or a second tap right next to the selection) widens it: for words the dictionary splits apart
+    if (e.shiftKey && K.sel) {
+      const tok = K.data.tokens[n];
+      K.sel = { start: Math.min(K.sel.start, tok.start), end: Math.max(K.sel.end, tok.end), m: null, n };
+      renderPicker(); return markLearnSel();
+    }
+    return pickToken(n);
+  }
+  const b = e.target.closest("[data-pk]");
+  if (!b) return;
+  if (b.dataset.pk === "close") return closePicker();
+  if (b.dataset.pk === "mine" && K.sel && !K.busy) {
+    const body = ankiPayload(false), line = K.line;
+    K.busy = true; renderPicker();
+    try {
+      const r = await api("/api/anki/pick", { method: "POST", timeout: 60000,
+        body: { ...body, line, start: K.sel.start, end: K.sel.end } });
+      toast(`⛏ ${r.expression} → Anki (${(r.deck || "").split("::").pop()})${r.updated ? " — already there, so it got this line" : ""}`);
+      const el = $(`.pl-line[data-i="${line}"]`, P.root);
+      if (el) { el.classList.add("mined"); setTimeout(() => el.classList.remove("mined"), 2500); }
+      K.busy = false;
+      closePicker();
+    } catch (err) { K.busy = false; renderPicker(); toast(err.message, true); }
+  }
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && K.line >= 0 && view() === "player") closePicker(); });
+
+function toggleAnki(open = !A.open) {
+  A.open = open;
+  $("#plAnki", P.root).hidden = !open;
+  $("#plAnkiBtn", P.root).classList.toggle("on", open);
+  if (open) { renderAnki(); ankiStatus(); }
+}
+function renderAnki() {
+  const box = $("#plAnki", P.root), st = A.st;
+  if (!box || !A.open) return;
+  if (!st) { box.innerHTML = `<p class="muted">Checking Anki…</p>`; return; }
+  const s = st.settings || {}, v = k => esc(String(s[k] ?? ""));
+  const badge = !st.connected ? `<span class="pill bad">Not connected</span> <small>${esc(st.error || "")}</small>`
+    : `<span class="pill ready">Connected</span>${!st.deck_ok ? ` <small>The deck is made with the first card.</small>` : ""}
+       ${!st.model_ok ? ` <span class="pill bad">No note type “${v("model")}”</span>` : ""}
+       ${(st.missing_fields || []).length ? ` <span class="pill bad">Missing fields: ${esc(st.missing_fields.join(", "))}</span>` : ""}`;
+  const opts = (id, list) => `<datalist id="${id}">${(list || []).map(x => `<option value="${esc(x)}">`).join("")}</datalist>`;
+  box.innerHTML = `<div class="pl-anki-h"><b>⛏ Anki mining</b> ${badge}
+      ${st.ffmpeg === false ? ` <span class="pill bad">FFmpeg isn't installed (Maintenance → Tools)</span>` : ""}
+      <button class="link-btn" data-anki="close" aria-label="Close">✕</button></div>
+    <p class="muted"><b>Hold a line</b> in the subtitles, pick a word, and press ⛏ Mine: the card gets the word, its reading and
+      definitions, this line's audio, the CD cover, the source and the English line, tagged <i>CD::title</i>, <i>Track03</i> and
+      <i>OtomeAudioWeb</i>, in the deck below. Cards you add with Yomitan yourself (Shift-hover, Alt+E) get the same treatment;
+      press <b>⛏ Mine</b> (or M) if one doesn't by itself.</p>
+    <p>Words are looked up with ${st.yomitan ? `<span class="pill ready">Yomitan (API on)</span> — your own card format, dictionaries and pitch`
+      : `<span class="pill planned">the built-in dictionaries</span> <small>(Maintenance → Tools &amp; catalogs → Dictionaries &amp; mining).
+        With Firefox open and Yomitan's settings → General → <i>Enable Yomitan API</i> on, Yomitan does it instead, with your pitch dictionaries.</small>`}</p>
+    <div class="pl-anki-grid">
+      <label class="field"><span>Deck</span><input id="akDeck" list="akDecks" value="${v("deck")}"></label>
+      <label class="field"><span>Note type</span><input id="akModel" list="akModels" value="${v("model")}"></label>
+      <label class="field"><span>Audio before (s)</span><input id="akPadB" type="number" min="0" max="3" step="0.05" value="${v("pad_before")}"></label>
+      <label class="field"><span>Audio after (s)</span><input id="akPadA" type="number" min="0" max="3" step="0.05" value="${v("pad_after")}"></label>
+      <label class="pl-anki-check"><input type="checkbox" id="akAuto" ${s.auto ? "checked" : ""}> Fill in Yomitan's new cards automatically</label>
+      <label class="pl-anki-check"><input type="checkbox" id="akTap" ${H.tap ? "checked" : ""}> Tap a line to pick a word (tapping no longer jumps to it)</label>
+      <label class="field"><span>Look words up with</span><select id="akEngine">
+        ${[["auto", "Yomitan when it's on, else built-in"], ["builtin", "Built-in dictionaries"], ["yomitan", "Yomitan only"]]
+          .map(([k, l]) => `<option value="${k}" ${s.engine === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div>
+    <details class="pl-anki-more"><summary>Fields and address</summary><div class="pl-anki-grid">
+      <label class="field"><span>Sentence field</span><input id="akFSent" value="${v("field_sentence")}"></label>
+      <label class="field"><span>Audio field</span><input id="akFAudio" value="${v("field_audio")}"></label>
+      <label class="field"><span>Picture field</span><input id="akFPic" value="${v("field_picture")}"></label>
+      <label class="field"><span>Source field</span><input id="akFMisc" value="${v("field_misc")}"></label>
+      <label class="field"><span>AnkiConnect address</span><input id="akUrl" value="${v("url")}"></label>
+      <label class="field"><span>Yomitan API address</span><input id="akYUrl" value="${v("yomitan_url")}"></label>
+      <label class="field"><span>Yomitan card format</span><input id="akFmt" value="${v("card_format")}"></label>
+    </div></details>
+    ${opts("akDecks", st.decks)}${opts("akModels", st.models)}
+    <div class="pl-anki-btns"><button class="btn primary" data-anki="save">Save</button>
+      <button class="btn" data-anki="check">Check connection</button></div>`;
+}
+async function ankiClick(e) {
+  const b = e.target.closest("[data-anki]");
+  if (!b) return;
+  if (b.dataset.anki === "close") return toggleAnki(false);
+  if (b.dataset.anki === "check") return ankiStatus();
+  const val = id => $(id, P.root).value;
+  try {
+    await api("/api/anki/settings", { method: "POST", body: { deck: val("#akDeck"), model: val("#akModel"),
+      pad_before: val("#akPadB"), pad_after: val("#akPadA"), auto: $("#akAuto", P.root).checked,
+      field_sentence: val("#akFSent"), field_audio: val("#akFAudio"), field_picture: val("#akFPic"),
+      field_misc: val("#akFMisc"), url: val("#akUrl"), yomitan_url: val("#akYUrl"), card_format: val("#akFmt"),
+      engine: val("#akEngine") } });
+    toast("Anki settings saved");
+    ankiStatus();
+  } catch (err) { toast(err.message, true); }
+}
+
 function setSize(n) {
   P.size = Math.max(16, Math.min(72, n));
   $("#plLines", P.root).style.setProperty("--pl-size", P.size + "px");
@@ -186,13 +519,17 @@ function setFollow(on) {
   savePlayer();
 }
 function setMode(m) {
-  P.mode = m === "listen" ? "listen" : "read";
+  const was = P.mode;
+  P.mode = ["listen", "learn"].includes(m) ? m : "read";
   P.root.classList.toggle("is-listen", P.mode === "listen");
+  P.root.classList.toggle("is-learn", P.mode === "learn");
   $("#plLines", P.root).hidden = P.mode === "listen";
   $("#plListen", P.root).hidden = P.mode !== "listen";
   for (const b of $$("[data-mode]", P.root)) b.classList.toggle("on", b.dataset.mode === P.mode);
   renderListen();
-  if (P.mode === "read") scrollToLine(P.idx, true);
+  // leaving Learning puts the plain lines back; entering it splits them as they come into view
+  if (was !== P.mode && (was === "learn" || P.mode === "learn") && P.lines.length) renderPlayerLines();
+  if (P.mode !== "listen") scrollToLine(P.idx, true);
   savePlayer();
 }
 // Listen view: the current line large, the next one underneath
@@ -299,10 +636,11 @@ function renderPlayerLines() {
     return;
   }
   box.innerHTML = `<div class="pl-pad"></div>` + P.lines.map((l, i) =>
-    `<p class="pl-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="pl-ts">${l.start != null ? fmtClock(l.start) : ""}</span><span class="pl-tx">${esc(l.text)}${P.twins[i] ? `<em>${esc(P.twins[i])}</em>` : ""}</span></p>`).join("") + `<div class="pl-pad"></div>`;
+    `<p class="pl-line" data-i="${i}" ${l.start != null ? `data-t="${l.start}"` : ""}><span class="pl-ts">${l.start != null ? fmtClock(l.start) : ""}</span><span class="pl-tx"><span class="pl-jt">${esc(l.text)}</span>${P.twins[i] ? `<em>${esc(P.twins[i])}</em>` : ""}</span></p>`).join("") + `<div class="pl-pad"></div>`;
   P.idx = -1;
   syncLine(true);
   renderListen();
+  learnObserve();
 }
 async function loadLines() {
   const t = currentTrack(), token = ++P.token;
@@ -354,6 +692,7 @@ function setLang(lang) {
 // fails to load (OGG in older Safari, an odd WMA) tries the same conversion from the "error" handler below.
 const NEEDS_CONVERT = /\.(ape|wv|tta|dsf|wma)$/i;
 function playTrack(path, { t = 0, autoplay = true } = {}) {
+  if (K.line >= 0 && P.path !== path) closePicker(false);
   if (P.path === path && audio.src) { if (autoplay) togglePlay(); return; }
   P.path = path; P.idx = -1; P.load = { t, autoplay };
   if (NEEDS_CONVERT.test(path)) convertTrack(path); else setSource(path, false);
@@ -816,7 +1155,7 @@ document.addEventListener("keydown", e => {
     " ": togglePlay, ArrowLeft: () => { audio.currentTime = Math.max(0, audio.currentTime - (e.shiftKey ? 15 : 5)); },
     ArrowRight: () => { audio.currentTime += e.shiftKey ? 15 : 5; },
     "[": () => stepLine(-1), "]": () => stepLine(1), n: () => stepTrack(1), N: () => stepTrack(1),
-    p: () => stepTrack(-1), P: () => stepTrack(-1), f: toggleFull, F: toggleFull,
+    p: () => stepTrack(-1), P: () => stepTrack(-1), f: toggleFull, F: toggleFull, m: () => mineLine(), M: () => mineLine(),
   }[k];
   if (!act) return;
   e.preventDefault(); act(); syncLine(true);

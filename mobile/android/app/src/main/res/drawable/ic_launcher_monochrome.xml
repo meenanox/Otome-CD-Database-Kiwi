@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made from the rabbit in the PC app's header logo (static/index.html). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="450" android:viewportHeight="450">
+  <group android:translateX="120.0" android:translateY="79.0">
+    <path android:fillType="evenOdd" android:fillColor="#FF000000" android:pathData="M105 100 C100 70 88 18 66 18 C46 18 40 60 52 100 C30 120 22 160 30 190 C38 222 75 232 105 232 C135 232 172 222 180 190 C188 160 180 120 158 100 C170 60 164 18 144 18 C122 18 110 70 105 100Z M70,160 a8,10 0 1,0 16,0 a8,10 0 1,0 -16,0 Z M124,160 a8,10 0 1,0 16,0 a8,10 0 1,0 -16,0 Z"/>
+    <group android:scaleX="0.8" android:scaleY="0.8" android:pivotX="105" android:pivotY="232">
+    <path android:fillColor="#FF000000" android:pathData="M96 240 L64 284 L88 286 L108 246Z"/>
+    <path android:fillColor="#FF000000" android:pathData="M114 240 L146 284 L122 286 L102 246Z"/>
+    <path android:fillColor="#FF000000" android:pathData="M105 232 C80 205 46 204 38 218 C32 234 38 254 50 260 C70 264 90 250 105 232Z"/>
+    <path android:fillColor="#FF000000" android:pathData="M105 232 C130 205 164 204 172 218 C178 234 172 254 160 260 C140 264 120 250 105 232Z"/>
+    <path android:fillColor="#FF000000" android:pathData="M84,232 a21,21 0 1,0 42,0 a21,21 0 1,0 -42,0 Z"/>
+    </group>
+  </group>
+</vector>

@@ -105,6 +105,7 @@ public class MainActivity extends Activity {
                 api = Python.getInstance().getModule("phone.api");
                 api.callAttr("init", getFilesDir().getAbsolutePath());
                 api.callAttr("set_renderer", new MercariReader());
+                api.callAttr("set_anki", new AnkiDroid(this), MediaShare.dir(this).getAbsolutePath());
                 Log.i(TAG, "Python ready");
             } catch (Throwable e) {
                 Log.e(TAG, "Python didn't start", e);
@@ -233,6 +234,7 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- local network permission
     private static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final int ASK_LOCAL_NETWORK = 7;
+    private static final int ASK_ANKI = 8;
 
     private boolean hasLocalNetwork() {
         return Build.VERSION.SDK_INT < 37
@@ -242,6 +244,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == ASK_ANKI) {
+            boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            web.evaluateJavascript("window.__anki && __anki(" + ok + ")", null);
+        }
         if (code == ASK_LOCAL_NETWORK) {
             boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             web.evaluateJavascript("window.__localNetwork && __localNetwork(" + ok + ")", null);
@@ -416,6 +422,26 @@ public class MainActivity extends Activity {
                     requestPermissions(new String[]{LOCAL_NETWORK}, ASK_LOCAL_NETWORK);
                 }
             });
+        }
+
+        /** Anki mining: ask to add cards to AnkiDroid; the answer comes back as window.__anki(granted). */
+        @JavascriptInterface
+        public void askAnki() {
+            runOnUiThread(() -> {
+                AnkiDroid a = new AnkiDroid(MainActivity.this);
+                if (!a.installed() || a.permitted()) {
+                    web.evaluateJavascript("window.__anki && __anki(" + a.permitted() + ")", null);
+                } else {
+                    requestPermissions(new String[]{AnkiDroid.PERMISSION}, ASK_ANKI);
+                }
+            });
+        }
+
+        /** Open AnkiDroid (the toast's "Open AnkiDroid"). */
+        @JavascriptInterface
+        public void openAnki() {
+            Intent i = getPackageManager().getLaunchIntentForPackage(AnkiDroid.PACKAGE);
+            if (i != null) runOnUiThread(() -> startActivity(i));
         }
 
         /** Run phone/api.py's call(method, args); the answer comes back as window.__resolve(id, json). */

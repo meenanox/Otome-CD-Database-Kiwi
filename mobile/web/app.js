@@ -36,12 +36,12 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { saved = {}; }
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
-  src: saved.src || "rukoji", query: "", q: "", sel: null, sources: [], results: null,
+  src: saved.src || "rukoji", learn: saved.learn === true, query: "", q: "", sel: null, sources: [], results: null,
   pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
 function persist() {
-  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src})); } catch (e) { /* storage off */ }
+  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src, learn: state.learn})); } catch (e) { /* storage off */ }
 }
 
 let toastTimer;
@@ -85,6 +85,7 @@ function closeItem() {
 }
 /* Called by the app for the system Back gesture: true = handled here. */
 window.appBack = () => {
+  if (pk.open) { closePicker(); return true; }
   if (state.sel && !wide()) { closeItem(); return true; }
   if (state.sel) { closeItem(); return true; }
   if (state.tab !== "library") { setTab("library"); return true; }
@@ -344,6 +345,7 @@ const mb = n => `${Math.max(0.1, (n || 0) / 1e6).toFixed(n > 1e8 ? 0 : 1)} MB`;
 
 async function playerList() {
   const st = await call("dl_status");
+  try { state.laterCount = (await call("anki_status")).later; } catch (e) { /* not answered */ }
   dl.status = st;
   const onPhone = st.cds || {};
   const offlineOnly = !state.pc.online || state.playShow === "downloaded";
@@ -374,7 +376,10 @@ function playerBar(st) {
   const chipsHtml = state.pc.online
     ? chips("playShow", state.playShow || "all", [["all", `On ${state.pc.pc_name}`], ["downloaded", "Downloaded"]]) : "";
   const used = st.bytes ? `Downloads use ${mb(st.bytes)} in Downloads › OtomePlayer.` : "";
-  return chipsHtml + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
+  const later = state.laterCount && state.pc.online
+    ? `<div class="bar"><button class="btn main" data-act="mineLater">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""} to mine</button></div>`
+    : state.laterCount ? `<div class="bar s">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""}: they open here at home.</div>` : "";
+  return chipsHtml + later + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
 }
 
 /* ---------------- offline albums: copying chosen tracks into Download/OtomePlayer */
@@ -527,15 +532,260 @@ async function playDetail(id) {
   const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
       <span>${t.local ? "⤓ " : ""}${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript || (t.segments && t.segments.length) ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
       <span class="s">${t.length ? clock(t.length) : ""}</span></div>`).join("");
-  const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");
+  const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}" data-k="${k}">${learnHtml(s.text) || esc(s.text)}</div>`).join("");
+  const modes = chips("learn", state.learn ? "1" : "0", [["0", "Read along"], ["1", "Learning"]]);
+  const hint = !state.learn ? "Hold a line to mine a word into AnkiDroid."
+    : state.pc.online ? "Tap a word to look it up and mine it into AnkiDroid."
+    : "Words are looked up on your PC: Learning works at home. Hold a line to save it for later.";
   return `<div class="pbar"><div class="pnow">${cur ? esc(cur.name) : esc(n.title)}</div>
       <div class="pctl"><button data-act="prev" aria-label="Previous track">⏮</button>
         <button class="big" id="pp" data-act="pp" aria-label="Play or pause">${audio.paused ? "▶" : "❚❚"}</button>
         <button data-act="next" aria-label="Next track">⏭</button>
         <select class="field" id="rate" aria-label="Speed" style="width:auto">${[0.75, 1, 1.25, 1.5, 2].map(r => `<option ${r === (n.rate || 1) ? "selected" : ""}>${r}</option>`).join("")}</select></div>
       <div class="pseek"><input type="range" id="seek" min="0" step="1" value="0" aria-label="Position"><span id="ptime">0:00 / 0:00</span></div></div>
-    ${lines ? `<div class="lines">${lines}</div>` : ""}
+    ${lines ? `${modes}<div class="s mhint">${hint}</div><div class="lines${state.learn ? " learn" : ""}">${lines}</div>` : ""}
     <div class="sect">${esc(n.title)} · ${n.tracks.length} tracks</div>${list}`;
+}
+
+/* ---------------- Anki mining: hold a line → pick a word → ⛏ Mine (phone/anki.py)
+   The PC splits the line and looks the words up (its dictionaries), builds the card with its own Anki
+   settings, and this phone adds it to AnkiDroid. Away from home the line is saved and picked at home. */
+const HOLD_MS = 450;
+const hold = {timer: 0, x: 0, y: 0, el: null, fired: 0};
+const pk = {open: false, seg: null, k: -1, data: null, sel: null, busy: false, resume: false, ctx: null, later: null};
+
+function holdCancel() { clearTimeout(hold.timer); hold.timer = 0; if (hold.el) hold.el.classList.remove("holding"); hold.el = null; }
+document.addEventListener("pointerdown", ev => {
+  const chip = ev.target.closest(".pk-w");
+  if (chip && pk.data) {          // holding another word joins it to the pick (words the splitter cut apart)
+    hold.x = ev.clientX; hold.y = ev.clientY;
+    hold.timer = setTimeout(() => { hold.fired = Date.now(); hold.timer = 0; widenPick(+chip.dataset.n); }, HOLD_MS);
+    return;
+  }
+  const ln = ev.target.closest(".line[data-k]");
+  if (!ln || !state.now) return;
+  hold.x = ev.clientX; hold.y = ev.clientY; hold.el = ln;
+  ln.classList.add("holding");
+  const w = ev.target.closest(".lw");
+  hold.timer = setTimeout(() => { hold.fired = Date.now(); holdCancel(); openPicker(+ln.dataset.k, null, w ? +w.dataset.n : -1); }, HOLD_MS);
+});
+document.addEventListener("pointermove", ev => { if (hold.timer && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > 10) holdCancel(); });
+for (const e of ["pointerup", "pointercancel"]) document.addEventListener(e, holdCancel);
+// a hold that opened the picker mustn't also jump to the line when the finger lifts
+document.addEventListener("click", ev => {
+  if (Date.now() - hold.fired < 700) { ev.stopPropagation(); ev.preventDefault(); hold.fired = 0; }
+}, true);
+document.addEventListener("contextmenu", ev => { if (ev.target.closest(".line, .pk-w")) ev.preventDefault(); });
+
+function sheet() {
+  let el = $("#pkSheet");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "pkSheet"; el.className = "pk-wrap"; el.hidden = true;
+    el.innerHTML = `<div class="pk-back" data-act="pkClose"></div><div class="pk" role="dialog" aria-label="Pick a word"></div>`;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+// what a card needs from the track playing now (or, for a saved line, from the PC's track list)
+function trackCtx() {
+  const n = state.now, t = n && n.tracks[n.idx];
+  if (!t) return null;
+  return {id: n.id, title: n.title, path: t.path, name: t.name, transcript: t.transcript || null,
+          translation: t.translation || null, index: n.tracks.indexOf(t) + 1};
+}
+
+// tok: the word tapped in Learning mode (its line is already split); else the first word with a dictionary entry
+async function openPicker(k, later = null, tok = -1) {
+  const seg = later ? {text: later.text, start: later.start, end: later.end} : (state.now && state.now.segments[k]);
+  if (!seg || !(seg.text || "").trim()) return;
+  Object.assign(pk, {open: true, seg, k: later ? later.line : k, data: null, sel: null, busy: false, later,
+                     ctx: later ? null : trackCtx()});
+  if (!later && !audio.paused) { pk.resume = true; audio.pause(); }
+  sheet().hidden = false;
+  if (!state.pc.online) return renderPicker();
+  let d = lw.cache.get(seg.text);
+  if (!d) {
+    renderPicker("Splitting the line…");
+    try { d = await call("dict_line", {text: seg.text}); }
+    catch (e) { if (pk.open && pk.seg === seg) renderPicker(e.message); return; }
+    lw.cache.set(seg.text, d);
+    if (!pk.open || pk.seg !== seg) return;
+  }
+  pk.data = d;
+  const first = tok >= 0 && d.tokens[tok] ? tok : d.tokens.findIndex(t => t.kind === "word" && t.match);
+  if (first >= 0) pickToken(first, false);
+  renderPicker();
+}
+
+/* ---------------- Learning mode: every line split into words you tap, no hold. The PC splits them (its
+   splitter and dictionaries), a batch at a time as lines come near the screen; kept for the session. */
+const lw = {cache: new Map(), obs: null, want: new Set(), timer: 0, busy: false};
+function learnHtml(text) {
+  const d = state.learn && lw.cache.get(text);
+  return d ? d.tokens.map((t, n) => t.kind === "punct" ? esc(t.text)
+    : `<span class="lw ${t.kind}${t.match ? "" : " none"}" data-act="lw" data-n="${n}">${esc(t.text)}</span>`).join("") : "";
+}
+function learnObserve() {
+  if (lw.obs) { lw.obs.disconnect(); lw.obs = null; }
+  lw.want.clear();
+  const n = state.now;
+  if (!state.learn || !state.pc.online || !n || !n.segments.length) return;
+  lw.obs = new IntersectionObserver(ents => {
+    for (const e of ents) if (e.isIntersecting) { lw.want.add(+e.target.dataset.k); lw.obs.unobserve(e.target); }
+    clearTimeout(lw.timer); lw.timer = setTimeout(learnFlush, 60);
+  }, {rootMargin: "600px 0px"});
+  for (const el of document.querySelectorAll(".lines.learn .line[data-k]"))
+    if (!el.querySelector(".lw")) lw.obs.observe(el);
+}
+async function learnFlush() {
+  const n = state.now;
+  if (lw.busy || !lw.want.size || !n) return;
+  const segs = n.segments, draw = k => {
+    const el = document.querySelector(`.lines.learn .line[data-k="${k}"]`), html = segs[k] && learnHtml(segs[k].text);
+    if (el && html) el.innerHTML = html;
+    lw.want.delete(k);
+  };
+  for (const k of [...lw.want]) if (!segs[k]) lw.want.delete(k); else if (lw.cache.has(segs[k].text)) draw(k);
+  const todo = [...lw.want].slice(0, 25);
+  if (!todo.length) return;
+  lw.busy = true;
+  try {
+    const texts = [...new Set(todo.map(k => segs[k].text))];
+    const r = await call("dict_lines", {texts});
+    texts.forEach((t, i) => r.lines[i] && lw.cache.set(t, r.lines[i]));
+    if (state.now === n && n.segments === segs && state.learn) todo.forEach(draw);
+  } catch (e) { lw.want.clear(); toast(e.message); }
+  finally { lw.busy = false; }
+  if (lw.want.size) lw.timer = setTimeout(learnFlush, 0);
+}
+
+function closePicker() {
+  pk.open = false; pk.data = null; pk.sel = null; pk.later = null;
+  sheet().hidden = true;
+  if (pk.resume) audio.play().catch(() => {});
+  pk.resume = false;
+}
+
+// a word's match can cover several pieces (押し通ら+せ+て): the pick is that span of the line
+function pickToken(n, draw = true) {
+  const t = pk.data.tokens[n];
+  if (!t || t.kind === "punct") return;
+  pk.sel = t.match ? {start: t.match.start, end: t.match.end, m: t.match} : {start: t.start, end: t.end, m: null};
+  if (draw) renderPicker();
+}
+function widenPick(n) {
+  const t = pk.data && pk.data.tokens[n];
+  if (!t || t.kind === "punct") return;
+  if (!pk.sel) return pickToken(n);
+  pk.sel = {start: Math.min(pk.sel.start, t.start), end: Math.max(pk.sel.end, t.end), m: null};
+  renderPicker();
+}
+
+function renderPicker(msg) {
+  const box = sheet().querySelector(".pk"), seg = pk.seg, d = pk.data, sel = pk.sel;
+  if (!seg) return;
+  const left = pk.later && state.laterCount > 1 ? ` · ${state.laterCount} saved` : "";
+  const head = `<div class="pk-h"><b>⛏ Pick a word</b><span class="s">${seg.start != null ? clock(seg.start) : ""}${esc(left)}</span>
+      <button class="pk-x" data-act="pkClose" aria-label="Close">✕</button></div>`;
+  if (!state.pc.online) {
+    box.innerHTML = head + `<div class="pk-line" lang="ja">${esc(seg.text)}</div>
+      <div class="s">Words are looked up on your PC, and it isn't reachable now. Save the line and pick the word at home: it waits on the Player tab.</div>
+      <div class="actions">${pk.later ? "" : `<button class="btn main" data-act="pkLater">Save for home</button>`}<button class="btn" data-act="pkClose">Cancel</button></div>`;
+    return;
+  }
+  if (!d) { box.innerHTML = head + `<div class="pk-line" lang="ja">${esc(seg.text)}</div><div class="s">${esc(msg || "")}</div>`; return; }
+  const chipsHtml = d.tokens.map((t, n) => {
+    if (t.kind === "punct") return `<span class="pk-p">${esc(t.text)}</span>`;
+    const on = sel && t.start >= sel.start && t.end <= sel.end;
+    return `<button class="pk-w ${t.kind}${on ? " on" : ""}${t.match ? "" : " none"}" data-act="pkTok" data-n="${n}">${esc(t.text)}</button>`;
+  }).join("");
+  const m = sel && sel.m;
+  const word = sel ? (m ? m.expr : seg.text.slice(sel.start, sel.end)) : "";
+  const preview = !sel ? `<div class="s">Tap a word.</div>`
+    : m ? `<div class="pk-def"><div class="pk-word"><b lang="ja">${esc(m.expr)}</b>${m.reading && m.reading !== m.expr ? ` <span lang="ja">【${esc(m.reading)}】</span>` : ""}
+          ${m.freq ? `<span class="pill">#${Number(m.freq).toLocaleString()}</span>` : ""}${(m.tags || "").includes("★") ? `<span class="pill owned">★</span>` : ""}</div>
+          <ol>${(m.gloss || []).map(g => `<li>${esc(g)}</li>`).join("")}</ol></div>`
+    : `<div class="s">${d.dictionary ? "Not in the PC's dictionary; Yomitan on the PC may still know it." : "The PC has no dictionary yet: install Jitendex there (Maintenance › Tools & catalogs › Dictionaries & mining)."}</div>`;
+  box.innerHTML = head + `<div class="pk-line" lang="ja">${chipsHtml}</div>
+    ${!d.splitter ? `<div class="s">Install the word splitter on the PC (Maintenance) to pick whole words instead of single characters.</div>` : ""}
+    ${preview}
+    <div class="s">Hold another word to join it to the pick.</div>
+    <div class="actions"><button class="btn main" data-act="pkMine" ${sel && !pk.busy ? "" : "disabled"}>${pk.busy ? "Adding…" : `⛏ Mine${word ? " 「" + esc(word) + "」" : ""}`}</button>
+      ${pk.later ? `<button class="btn" data-act="pkDrop">Remove line</button>` : ""}
+      <button class="btn" data-act="pkClose">${pk.later ? "Later" : "Cancel"}</button></div>`;
+}
+
+// AnkiDroid asks once whether this app may add cards
+let ankiAsk = null;
+window.__anki = ok => { if (ankiAsk) { ankiAsk(ok); ankiAsk = null; } };
+async function ankiReady() {
+  const st = await call("anki_status");
+  if (!st.installed) throw new Error("AnkiDroid isn't installed on this phone.");
+  if (st.permission) return true;
+  const ok = await new Promise(res => { ankiAsk = res; Py.askAnki(); });
+  if (!ok) throw new Error("Otome Lite needs your OK to add cards to AnkiDroid (Android settings › Apps › Otome Lite › Permissions).");
+  return true;
+}
+
+async function laterCtx(item) {
+  const r = await call("pc_tracks", {id: item.cd_id});
+  const i = r.tracks.findIndex(t => t.path === item.path);
+  const t = r.tracks[i];
+  if (!t || !t.transcript) throw new Error("That track or its subtitles aren't on the PC any more.");
+  return {id: item.cd_id, title: item.title, path: t.path, name: t.name, transcript: t.transcript,
+          translation: t.translation || null, index: i + 1};
+}
+
+async function pkAct(a, el) {
+  if (a === "pkClose") return closePicker();
+  if (a === "pkTok") return pickToken(+el.dataset.n);
+  if (a === "pkLater") {
+    const c = pk.ctx;
+    if (!c) return toast("Play the track first");
+    const r = await call("later_add", {item: {cd_id: c.id, title: c.title, path: c.path, track: c.name, line: pk.k,
+                                              text: pk.seg.text, start: pk.seg.start, end: pk.seg.end}});
+    state.laterCount = r.count;
+    toast(r.saved ? `Saved for home (${r.count} waiting)` : "That line is already saved");
+    return closePicker();
+  }
+  if (a === "pkDrop") {
+    const r = await call("later_remove", {key: pk.later.key});
+    state.laterCount = r.count;
+    closePicker();
+    renderList(true);
+    return nextLater();
+  }
+  if (a === "pkMine" && pk.sel && !pk.busy) {
+    pk.busy = true; renderPicker();
+    try {
+      await ankiReady();
+      const c = pk.ctx || (pk.ctx = await laterCtx(pk.later));
+      if (!c.transcript) throw new Error("This track's subtitles aren't on the PC, so the card can't be made.");
+      const r = await call("anki_mine", {id: c.id, path: c.path, transcript: c.transcript, translation: c.translation,
+                                         index: c.index, line: pk.k, text: pk.seg.text, start: pk.sel.start, end: pk.sel.end});
+      toast(`⛏ ${r.expression} → AnkiDroid (${(r.deck || "").split("::").pop()})${r.updated ? ": already there, so it got this line" : ""}`);
+      const ln = !pk.later && document.querySelector(`.line[data-k="${pk.k}"]`);
+      if (ln) { ln.classList.add("mined"); setTimeout(() => ln.classList.remove("mined"), 2500); }
+      const was = pk.later;
+      pk.busy = false;
+      closePicker();
+      if (was) {
+        state.laterCount = (await call("later_remove", {key: was.key})).count;
+        renderList(true);
+        nextLater();
+      }
+    } catch (e) { pk.busy = false; renderPicker(); toast(e.message); }
+  }
+}
+
+// lines saved away from home, picked one after another at home
+async function nextLater() {
+  if (!state.pc.online) return toast("Saved lines open once you're home with the PC");
+  const items = await call("later_list");
+  state.laterCount = items.length;
+  if (items.length) openPicker(-1, items[0]);
 }
 
 /* ---------------- detail pane */
@@ -548,7 +798,7 @@ async function renderDetail() {
                          play: playDetail, review: reviewDetail, dl: dlDetail}[sel.kind])(sel.id);
     if (token === detailToken) {
       detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
-      if (sel.kind === "play") showTime();
+      if (sel.kind === "play") { showTime(); learnObserve(); }
     }
   } catch (e) {
     if (token === detailToken) detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button><div class="empty"><b>Couldn't open this</b>${esc(e.message)}</div></div>`;
@@ -692,6 +942,8 @@ async function resultDetail(i) {
 
 /* ---------------- actions */
 async function act(el, ev) {
+  if (el.dataset.act.startsWith("pk")) return pkAct(el.dataset.act, el);
+  if (el.dataset.act === "mineLater") return nextLater();
   const a = el.dataset.act, id = state.sel && state.sel.id;
   switch (a) {
     case "libShow": state.libShow = el.dataset.v; persist(); return renderList();
@@ -769,6 +1021,8 @@ async function act(el, ev) {
       const at = order.indexOf(n.idx), to = order[a === "next" ? at + 1 : Math.max(0, at - 1)];
       return to == null ? undefined : playTrack(to);
     }
+    case "learn": state.learn = el.dataset.v === "1"; persist(); return renderDetail();
+    case "lw": { const ln = el.closest(".line[data-k]"); return ln && openPicker(+ln.dataset.k, null, +el.dataset.n); }
     case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
     case "checkPrices": return checkPrices(true);
     case "checkOne": {

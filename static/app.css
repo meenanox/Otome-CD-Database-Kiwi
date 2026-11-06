@@ -1377,3 +1377,51 @@ body.mini-pip { margin: 0; background: var(--card); }
 
 .coll-opts { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .coll-opts label { display: flex; gap: 6px; align-items: flex-start; }
+
+/* Anki mining (Player): ⛏ Mine button, its panel, and the line that was just mined */
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pl-tools button.pl-mine.live { border-color: var(--green); color: var(--green); }
+.pl-tools button.pl-mine.off { opacity: .6; }
+.pl-tools button.pl-mine.busy { cursor: progress; opacity: .7; }
+.pl-anki { padding: 12px 28px 14px; border-bottom: 1px solid var(--line); background: var(--field); font-size: 14px; display: grid; gap: 10px; }
+.pl-anki[hidden] { display: none; }
+.pl-anki p { margin: 0; line-height: 1.5; }
+.pl-anki-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pl-anki-h .link-btn { margin-left: auto; }
+.pl-anki-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; align-items: end; }
+.pl-anki-check { display: flex; gap: 8px; align-items: center; padding-bottom: 8px; cursor: pointer; }
+.pl-anki-more summary { cursor: pointer; color: var(--ink-2); margin-bottom: 8px; }
+.pl-anki-btns { display: flex; gap: 8px; }
+.pl-line.mined { background: var(--green-soft); transition: background .3s; }
+.pl-line.holding, .pl-cur.holding { outline: 2px dashed var(--rose); outline-offset: 2px; }
+.pl-line.mining, .pl-cur.mining { cursor: progress; opacity: .75; }
+.pl-cur.mined { background: var(--green-soft); border-radius: 14px; transition: background .3s; }
+.pl-tx, .pl-cur { -webkit-touch-callout: none; }
+/* Learning mode: every Japanese line is split into words — click one to open it in the word picker */
+.lw { border-radius: 6px; padding: 0 .06em; cursor: pointer; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--rose) 35%, transparent); transition: background .12s; }
+.lw.function { box-shadow: none; }
+.lw.none { box-shadow: none; }
+.lw:hover { background: var(--rose-soft); color: var(--rose-ink); }
+.lw.sel { background: var(--rose-soft); color: var(--rose-ink); box-shadow: inset 0 0 0 1px var(--rose); }
+#viewPlayer.is-learn .pl-line { color: var(--ink-2); }
+#viewPlayer.is-learn .pl-line.on { color: var(--ink); }
+#viewPlayer.is-learn .pl-line.on { transform: none; }
+
+/* Word picker (Player): hold a line → its words → the dictionary entry → Mine */
+.pl-pick { padding: 12px 28px 14px; border-bottom: 1px solid var(--line); background: var(--field); display: grid; gap: 10px; font-size: 14px; }
+.pl-pick[hidden] { display: none; }
+.pk-h { display: flex; align-items: center; gap: 10px; }
+.pk-h .link-btn { margin-left: auto; }
+.pk-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 22px; line-height: 1.4; }
+.pk-w { border: 1px solid var(--line-strong); background: var(--bg); border-radius: 8px; padding: 2px 6px; font: inherit; color: var(--ink); cursor: pointer; }
+.pk-w.function { color: var(--muted); border-style: dashed; }
+.pk-w.none { opacity: .55; }
+.pk-w:hover { border-color: var(--rose); }
+.pk-w.on { background: var(--rose-soft); border-color: var(--rose); color: var(--rose-ink); }
+.pk-p { color: var(--muted); padding: 0 1px; }
+.pk-en { margin: 0; color: var(--muted); }
+.pk-def { display: grid; gap: 4px; }
+.pk-word { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 18px; }
+.pk-word b { font-size: 24px; }
+.pk-def ol { margin: 0; padding-left: 1.4em; line-height: 1.5; }
+.pk-btns { display: flex; gap: 8px; }

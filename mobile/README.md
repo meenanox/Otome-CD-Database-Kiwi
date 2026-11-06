@@ -24,6 +24,16 @@ this PC. Windows may ask whether Python may use the network: allow **private net
    what lets the app reach your PC on Wi-Fi.
 3. The pill turns green (**Home**) and the library arrives. From then on it syncs by itself.
 
+## Anki mining (AnkiDroid)
+
+In the Player, **hold a subtitle line**: it opens as words. Tap one (hold another to join it), then
+**⛏ Mine**. The PC splits the line and looks the word up with its own dictionaries and Anki settings
+(Maintenance › Tools & catalogs › Dictionaries & mining, and the Player's Anki panel there: deck,
+Lapis fields, padding). It cuts the clip and hands the finished card to the phone, which adds it to
+**AnkiDroid** through AnkiDroid's own API. Cards are tagged `OtomeAudioApp` instead of `OtomeAudioWeb`. The first mine asks
+to let Otome Lite add cards to AnkiDroid. AnkiDroid needs the same note type (Lapis): sync it with
+your Anki once. Away from home a held line is **saved for home** and waits on the Player tab.
+
 ## Build a release
 
 ```

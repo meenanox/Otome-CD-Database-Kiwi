@@ -51,6 +51,8 @@ from audio import translate
 from audio import subtrans
 from audio import summarize
 from audio import vocab
+from audio import anki
+from audio import dictionary
 from audio import transcribe
 from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -312,6 +314,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/mobile/app":
                 rel = ms.app_release()
                 return {k: v for k, v in rel.items() if k != "path"} if rel else {"version": None, "code": 0}
+            if path == "/mobile/dict/line" and method == "POST":
+                return ms.dict_line(data.get("text"))
+            if path == "/mobile/dict/lines" and method == "POST":
+                return ms.dict_lines(data.get("texts"))
+            if path == "/mobile/anki/card" and method == "POST":
+                return ms.anki_card(data)
             m = re.fullmatch(r"/mobile/download-plan/(\d+)", path)
             if m:
                 return ms.download_plan(m.group(1))
@@ -588,6 +596,10 @@ class Handler(BaseHTTPRequestHandler):
             return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
                     "metadata": collection.fetch_metadata_status(), "bulk": bulkmeta.status(),
                     "meta_job": bulkmeta.job_view()}
+        if path == "/api/anki/status":
+            return anki.status()
+        if path == "/api/dict/status":
+            return dictionary.status()
         if path == "/api/transcribe/jobs":
             return {"jobs": transcribe.jobs()}
         if path == "/api/transcription/overview":
@@ -644,6 +656,56 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path == "/api/anki/settings":
+            try:
+                return {"settings": anki.save_settings(data)}
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/dict/install":     # Maintenance → Dictionaries & mining
+            try:
+                return dictionary.start_install(data.get("pack"))
+            except ValueError as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+        if path == "/api/dict/remove":
+            try:
+                return dictionary.remove(data.get("pack"))
+            except ValueError as e:
+                raise ApiError(str(e))
+        if path == "/api/dict/line":        # Player word picker: a line's words and their dictionary entries
+            return dictionary.line((data.get("text") or "")[:400])
+        if path == "/api/dict/lines":       # Player Learning mode: several lines' words at once, as they scroll into view
+            return {"lines": [dictionary.line(str(t or "")[:400]) for t in (data.get("texts") or [])[:40]]}
+        if path == "/api/anki/pick":        # Player word picker: the chosen word becomes a whole card
+            cd = self.cd(data.get("cd_id") or 0)
+            full = media_file(cd, data.get("path"))
+            ja = data.get("transcript") and transcribe.resolve(cd.get("audio_dir") or "", data["transcript"])
+            if not full or not ja:
+                raise ApiError("That track or its subtitles aren't in this CD's folder any more — open the CD again.")
+            en = data.get("translation") and transcribe.resolve(cd["audio_dir"], data["translation"])
+            try:
+                return anki.mine_pick(cd, full, data.get("path"), transcribe.read_subtitles(ja), data.get("line"),
+                                      data.get("start"), data.get("end"), transcribe.read_subtitles(en) if en else None,
+                                      data.get("index"), "app" if data.get("source") == "app" else "web")
+            except anki.AnkiError as e:
+                raise ApiError(str(e), 502 if "answering" in str(e) else 400)
+        if path == "/api/anki/mine":        # Player: fill in the card Yomitan just made from one of this track's lines
+            cd = self.cd(data.get("cd_id") or 0)
+            full = media_file(cd, data.get("path"))
+            if not full:
+                raise ApiError("That track isn't in this CD's folder any more — open the CD again.")
+            sub = lambda rel: rel and transcribe.resolve(cd["audio_dir"], rel)
+            ja, en = sub(data.get("transcript")), sub(data.get("translation"))
+            if not ja:
+                raise ApiError("This track has no Japanese subtitles to match the card against.")
+            try:
+                return anki.mine(cd, full, data.get("path"), transcribe.read_subtitles(ja),
+                                 transcribe.read_subtitles(en) if en else None, data.get("t"), data.get("index"),
+                                 "app" if data.get("source") == "app" else "web", bool(data.get("auto")),
+                                 data.get("note_id"))
+            except anki.AnkiError as e:
+                raise ApiError(str(e), 502 if "answering" in str(e) else 400)
         if path == "/api/activity/clear":
             activity.clear()
             return {"ok": True}

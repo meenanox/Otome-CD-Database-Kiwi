@@ -368,6 +368,52 @@ def transcript(cd_id, rel):
     return {"path": rel, "segments": transcribe.read_subtitles(full)}
 
 
+# ---------------------------------------------------------------- Anki mining from the phone's Player
+
+def dict_line(text):
+    """The phone's word picker: a line's words and their entries, from this PC's dictionaries."""
+    from audio import dictionary
+    return dictionary.line((text or "")[:400])
+
+
+def dict_lines(texts):
+    """The phone's Learning mode: several lines split into words at once, as they scroll into view."""
+    from audio import dictionary
+    return {"lines": [dictionary.line(str(t or "")[:400]) for t in (texts or [])[:40]]}
+
+
+def anki_card(data):
+    """The card for a word picked on the phone, built with this PC's Anki settings (deck, note type, fields,
+    padding, dictionaries) exactly as the PC's own Player builds it, but handed back instead of sent to
+    AnkiConnect: the phone adds it to AnkiDroid. Media come as base64."""
+    import base64
+    from audio import anki, transcribe
+    cd = db.get_cd(int(data.get("cd_id") or 0))
+    folder = cd and cd.get("audio_dir")
+    full = folder and transcribe.resolve(folder, data.get("path") or "")
+    ja = folder and data.get("transcript") and transcribe.resolve(folder, data["transcript"])
+    if not full or not ja:
+        raise ValueError("That track or its subtitles aren't in this CD's folder on the PC any more.")
+    en = data.get("translation") and transcribe.resolve(folder, data["translation"])
+    segments = transcribe.read_subtitles(ja)
+    want = (data.get("text") or "").strip()
+    i = data.get("line")
+    if want and not (isinstance(i, int) and 0 <= i < len(segments) and segments[i].get("text", "").strip() == want):
+        # the subtitles changed on the PC since the phone loaded them: find the line by its text
+        i = next((k for k, seg in enumerate(segments) if (seg.get("text") or "").strip() == want), None)
+        if i is None:
+            raise ValueError("That line isn't in the track's subtitles on the PC any more.")
+    media = {}
+    try:
+        card = anki.build_pick(cd, full, data.get("path"), segments, i, data.get("start"), data.get("end"),
+                               transcribe.read_subtitles(en) if en else None, data.get("index"), "app",
+                               media=media)
+    except anki.AnkiError as e:
+        raise ValueError(str(e))
+    card["media"] = [{"name": n, "data": base64.b64encode(b).decode("ascii")} for n, b in media.items()]
+    return card
+
+
 # ---------------------------------------------------------------- what the phone sends
 
 def _newer(ts, since):

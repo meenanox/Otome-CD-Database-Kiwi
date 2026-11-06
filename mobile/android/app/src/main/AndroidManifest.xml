@@ -6,9 +6,17 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Offline albums on Android 8-9 only; Android 10+ saves to Downloads without a permission -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- Anki mining: add cards through AnkiDroid's API (asked the first time you mine) -->
+    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
+
+    <queries>
+        <package android:name="com.ichi2.anki" />
+    </queries>
 
     <application
         android:label="Otome Lite"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:networkSecurityConfig="@xml/network_security_config">
@@ -23,5 +31,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- lends a mined line's clip and the CD cover to AnkiDroid, one granted file at a time -->
+        <provider
+            android:name=".MediaShare"
+            android:authorities="com.otome.lite.media"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -30,6 +30,10 @@ async function api(path, opts = {}) {
   } finally { clearTimeout(timer); }
   let data = null;
   try { data = await r.json(); } catch { /* empty */ }
+  // the server's bare "Not found" means it has no such call: the page is read fresh from disk, so after an update
+  // it can be newer than an app that's still running from before it
+  if (r.status === 404 && data && data.error === "Not found" && path.startsWith("/api/"))
+    throw new Error("Restart the app to use this — it was started before the latest update.");
   if (!r.ok) throw new Error((data && data.error) || `Request failed (${r.status})`);
   return data;
 }

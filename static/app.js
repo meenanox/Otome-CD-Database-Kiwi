@@ -2698,7 +2698,11 @@ $("#pairMobileBtn").addEventListener("click", async e => {
   try {
     await api("/api/mobile/on", { method: "POST" });
     if (tab) tab.location = "/mobile"; else location.href = "/mobile";
-  } catch (err) { if (tab) tab.close(); toast(err.message, true); }
+  } catch (err) {
+    if (tab) tab.close();
+    // an app started before Pair mobile existed doesn't know the call; the page itself is read fresh from disk
+    toast(/not found/i.test(err.message) ? "Restart the app to use Pair mobile (it was started before this update)." : err.message, true);
+  }
 });
 $("#viewMaintenance").addEventListener("click", async e => {
   const t = e.target.closest(".mtabs button");

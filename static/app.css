@@ -989,6 +989,33 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .tx-tracks .nm { font-size: 15px; color: var(--ink); } .tx-tracks .nm small { color: var(--muted); }
 .tx-tracks .srt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .tx-tracks .act { text-align: right; white-space: nowrap; }
+.tx-tracks .trk-more { font-size: 18px; line-height: 1; padding: 2px 8px; margin-left: 4px; vertical-align: middle; }
+.trk-menu { position: fixed; z-index: 75; min-width: 190px; padding: 6px; background: var(--card); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: 0 10px 28px rgba(60, 30, 40, .2); }
+.trk-menu[hidden] { display: none; }
+.trk-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 9px 12px; color: var(--ink); font-weight: 600; }
+.trk-menu button:hover:not(:disabled) { background: var(--rose-soft); color: var(--rose-ink); }
+.trk-menu button:disabled { color: var(--muted); cursor: default; }
+.trk-menu small { display: block; font-weight: 400; font-size: 12px; }
+.a-opts.srt-cmp { width: min(980px, calc(96vw / var(--z, 1))); display: flex; flex-direction: column; padding-bottom: 0; }
+.cmp-track { margin: 10px 0 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.cmp-bar { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+.cmp-bar input { flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--field); color: var(--ink); }
+.cmp-grid { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 10px; align-items: start; align-content: start; flex: 1; }
+.cmp-grid.solo { grid-template-columns: auto 1fr; }
+.cmp-h { position: sticky; top: 52px; z-index: 1; background: var(--card); padding: 6px 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.cmp-h small { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-t { background: none; border: 0; padding: 7px 4px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cmp-t:hover:not(:disabled) { color: var(--rose); }
+.cmp-grid textarea { width: 100%; resize: none; overflow: hidden; display: block; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink);
+  font: inherit; font-size: 14px; line-height: 1.45; }
+.cmp-grid textarea:focus { border-color: var(--rose); outline: none; }
+.cmp-grid textarea[readonly] { background: var(--panel); color: var(--muted); }
+.cmp-gap { padding: 7px 9px; color: var(--muted); }
+.cmp-foot { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 0 16px; margin-top: 12px;
+  background: var(--card); border-top: 1px solid var(--line-strong); }
+.cmp-foot small { color: var(--muted); flex: 1 1 260px; }
+@media (max-width: 640px) { .cmp-grid { grid-template-columns: 1fr; } .cmp-grid .cmp-h:first-child { display: none; } }
 .tx-tracks .len { text-align: right; white-space: nowrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tx-queue { margin-top: 28px; }
 .tx-queue h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; }

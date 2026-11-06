@@ -888,6 +888,8 @@ function buildTranscribe() {
       </section>
       <div class="tx-queue" id="txQueue"></div>
     </section>
+    <div class="trk-menu" id="txMenu" hidden></div>
+    <div id="txCmp"></div>
   </div>`;
   const q = s => $(s, T.root);
   q("#txQ").addEventListener("input", e => { T.q = e.target.value.trim().toLowerCase(); renderTxList(); });
@@ -922,6 +924,22 @@ function buildTranscribe() {
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
   q("#txWork").addEventListener("click", onWorkClick);
+  q("#txMenu").addEventListener("click", e => {
+    const b = e.target.closest("[data-menu]");
+    if (!b || b.disabled) return;
+    closeTrackMenu();
+    if (b.dataset.menu === "compare") openCompare($("#txMenu", T.root).dataset.path);
+  });
+  document.addEventListener("click", e => { if (!e.target.closest("#txMenu, [data-act=more]")) closeTrackMenu(); });
+  document.addEventListener("scroll", closeTrackMenu, true);
+  q("#txCmp").addEventListener("click", onCmpClick);
+  q("#txCmp").addEventListener("input", onCmpInput);
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || view() !== "transcribe") return;
+    closeTrackMenu();
+    if (C.open) closeCompare();
+  });
+  window.addEventListener("beforeunload", e => { if (C.open && (C.dirty.ja || C.dirty.en)) e.preventDefault(); });
   q("#txWork").addEventListener("input", e => { if (T.pr && e.target.matches("[data-pr]")) T.pr.text = e.target.value; });
   q("#txWork").addEventListener("change", e => { if (T.pr && e.target.matches("[data-pr-keep]")) T.pr.keep = e.target.checked; });
   q("#txTrBtn").addEventListener("click", () => { T.tr.open = !T.tr.open; renderTr(); if (T.tr.open) loadTrModels(); });
@@ -1219,7 +1237,7 @@ function renderTxWork() {
       <td class="len">${t.duration ? fmtClock(t.duration) : ""}</td>
       <td>${chip}</td>
       <td class="srt">${t.transcript ? esc(t.transcript) : ""}</td>
-      <td class="act"><button class="link-btn" data-act="play" data-path="${esc(t.path)}" title="Play with its transcript">▶ Play</button></td></tr>`;
+      <td class="act"><button class="link-btn" data-act="play" data-path="${esc(t.path)}" title="Play with its transcript">▶ Play</button><button class="icon-btn trk-more" data-act="more" data-path="${esc(t.path)}" title="More for this track" aria-label="More for ${esc(t.name)}" aria-haspopup="menu">⋯</button></td></tr>`;
   }).join("");
   const enKey = `${cd.id}:${d.tracks.length}`;
   if (enKey !== T.enKey) { T.enKey = enKey; renderTr(); } else renderEnHead();
@@ -1278,6 +1296,7 @@ async function onWorkClick(e) {
       try { await linkFolder(cd.id, null); T.data = null; renderTxList(); renderTxWork(); } catch (err) { toast(err.message, true); }
       return;
     case "play": return showView("player", { cd: cd.id, track: b.dataset.path });
+    case "more": return trackMenu(b);
     case "sel-missing": T.sel = new Set(T.data.tracks.filter(t => !t.transcript && !t.alt_mix).map(t => t.path)); return renderTxWork();
     case "sel-none": T.sel = new Set(); return renderTxWork();
     case "tr-sel": T.enScroll = true; await startTr(true); return renderTxActions();
@@ -1309,6 +1328,165 @@ async function onWorkClick(e) {
       return runTranscribe(cd, pr.paths, none ? { settings: { hotwords: false } } : { prompt: text });
     }
   }
+}
+
+// ---- Compare SRTs: a track's Japanese and English subtitles side by side, cue by cue, editable by hand
+const C = { open: false, cdId: null, path: "", t: null, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: false,
+  q: "", audio: null, stopAt: null };
+const cueTime = s => s == null ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}.${String(Math.floor((s % 1) * 10))}`;
+// pair the cues: translations are made cue for cue, so equal counts pair by position; otherwise by start time
+function pairCues(ja, en) {
+  if (!en.length || ja.length === en.length) return ja.map((_, i) => ({ j: i, e: en.length ? i : null }));
+  const rows = [];
+  let i = 0, k = 0;
+  while (i < ja.length || k < en.length) {
+    const a = ja[i], b = en[k];
+    if (a && b && Math.abs((a.start ?? 0) - (b.start ?? 0)) <= 0.35) rows.push({ j: i++, e: k++ });
+    else if (a && (!b || (a.start ?? 0) < (b.start ?? 0))) rows.push({ j: i++, e: null });
+    else rows.push({ j: null, e: k++ });
+  }
+  return rows;
+}
+function trackMenu(btn) {
+  const menu = $("#txMenu", T.root), t = ((T.data || {}).tracks || []).find(x => x.path === btn.dataset.path);
+  if (!menu || !t) return;
+  if (!menu.hidden && menu.dataset.path === t.path) return closeTrackMenu();
+  menu.dataset.path = t.path;
+  menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare SRTs${t.transcript ? "" : "<small>No subtitles yet</small>"}</button>`;
+  menu.hidden = false;
+  const r = btn.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, r.right / z - w)}px`;
+  menu.style.top = `${r.bottom / z + h + 8 > innerHeight / z ? r.top / z - h - 4 : r.bottom / z + 4}px`;
+}
+function closeTrackMenu() { const m = $("#txMenu", T.root); if (m) m.hidden = true; }
+async function openCompare(path) {
+  const t = ((T.data || {}).tracks || []).find(x => x.path === path);
+  if (!t || !t.transcript) return;
+  Object.assign(C, { open: true, cdId: T.cdId, path, t, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true });
+  renderCompare();
+  const get = p => api(`/api/cds/${C.cdId}/transcript?path=${encodeURIComponent(p)}`).then(r => r.segments);
+  try {
+    const [ja, en] = await Promise.all([get(t.transcript), t.translation ? get(t.translation).catch(() => []) : []]);
+    if (C.path !== path) return;
+    Object.assign(C, { ja, en, rows: pairCues(ja, en) });
+  } catch (err) { toast(err.message, true); }
+  C.busy = false;
+  renderCompare();
+}
+function closeCompare(force) {
+  if (!C.open) return;
+  if (!force && (C.dirty.ja || C.dirty.en) && !confirm("Close without saving your edits?")) return;
+  C.open = false;
+  if (C.audio) C.audio.pause();
+  renderCompare();
+}
+const editable = p => /\.srt$/i.test(p || "");
+function cmpSaveLabel() {
+  const n = +C.dirty.ja + +C.dirty.en;
+  const b = $("#txCmp [data-cmp=save]", T.root);
+  if (b) { b.disabled = !n || C.busy; b.textContent = C.busy && n ? "Saving…" : n ? `Save ${n === 2 ? "both files" : C.dirty.ja ? "Japanese" : "English"}` : "Saved"; }
+  const r = $("#txCmp [data-cmp=revert]", T.root);
+  if (r) r.disabled = !n || C.busy;
+}
+function renderCompare() {
+  const box = $("#txCmp", T.root);
+  if (!box) return;
+  if (!C.open) { box.innerHTML = ""; return; }
+  const t = C.t, hasEn = !!t.translation, anim = C.slide; C.slide = false;
+  const ro = { ja: !editable(t.transcript), en: !editable(t.translation) };
+  const q = C.q.toLowerCase();
+  const cell = (side, i) => {
+    if (i == null) return `<div class="cmp-gap">—</div>`;
+    const c = C[side][i];
+    return `<textarea data-side="${side}" data-i="${i}" rows="1" spellcheck="false" ${ro[side] ? "readonly" : ""}>${esc(c.text)}</textarea>`;
+  };
+  const rows = C.rows.filter(r => !q || [r.j != null && C.ja[r.j].text, r.e != null && C.en[r.e].text].some(x => x && x.toLowerCase().includes(q)));
+  box.innerHTML = `<div class="a-scrim" data-cmp="close"></div>
+  <aside class="a-opts srt-cmp ${anim ? "slide" : ""}" role="dialog" aria-label="Compare subtitles">
+    <div class="a-opts-h"><b>Compare SRTs</b><button class="icon-btn" data-cmp="close" aria-label="Close">✕</button></div>
+    <p class="cmp-track" title="${esc(t.path)}">${esc(t.name)}</p>
+    <div class="cmp-bar">
+      <input type="search" data-cmp="q" placeholder="Find in either language…" value="${esc(C.q)}" autocomplete="off">
+      <span class="muted">${C.busy && !C.ja.length ? "Loading…" : `${C.ja.length} JP cue${C.ja.length === 1 ? "" : "s"}${hasEn ? ` · ${C.en.length} EN` : ""}${q ? ` · ${rows.length} shown` : ""}`}</span>
+    </div>
+    <div class="cmp-grid ${hasEn ? "" : "solo"}">
+      <div class="cmp-h"></div><div class="cmp-h">Japanese <small>${esc(t.transcript)}</small></div>
+      ${hasEn ? `<div class="cmp-h">English <small>${esc(t.translation)}</small></div>` : ""}
+      ${rows.map(r => {
+        const c = r.j != null ? C.ja[r.j] : C.en[r.e];
+        return `<button class="cmp-t" data-cmp="play" data-s="${c.start ?? ""}" data-e="${c.end ?? ""}" title="Play this line" ${c.start == null ? "disabled" : ""}>▶ ${cueTime(c.start)}</button>
+          ${cell("ja", r.j)}${hasEn ? cell("en", r.e) : ""}`;
+      }).join("")}
+    </div>
+    ${hasEn ? "" : `<p class="hint">No English subtitles for this track yet — translate it to compare.</p>`}
+    <div class="cmp-foot">
+      <button class="btn primary" data-cmp="save" disabled>Saved</button>
+      <button class="btn ghost" data-cmp="revert" disabled>Undo edits</button>
+      <small>${ro.ja || (hasEn && ro.en) ? "Only .srt files can be edited; the others are shown read-only. " : ""}Clear a line to delete it. The first save keeps the original as <i>.srt.bak</i>.</small>
+    </div>
+  </aside>`;
+  $$("#txCmp textarea", T.root).forEach(fitArea);
+  cmpSaveLabel();
+}
+// a cue box as tall as its (wrapped) text
+function fitArea(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`; }
+function playCue(b) {
+  const s = parseFloat(b.dataset.s), e = parseFloat(b.dataset.e);
+  if (isNaN(s)) return;
+  if (!C.audio) {
+    C.audio = new Audio();
+    C.audio.addEventListener("timeupdate", () => { if (C.stopAt != null && C.audio.currentTime >= C.stopAt) { C.audio.pause(); C.stopAt = null; } });
+    C.audio.addEventListener("error", () => toast("Couldn't play that file here — use ▶ Play on the track.", true));
+  }
+  if (!audio.paused) audio.pause();      // the main player
+  const src = `/media/${C.cdId}?path=${encodeURIComponent(C.path)}`;
+  if (!C.audio.src.endsWith(src)) C.audio.src = src;
+  C.stopAt = isNaN(e) ? null : e + 0.15;
+  const go = () => { C.audio.currentTime = Math.max(0, s - 0.1); C.audio.play().catch(() => {}); };
+  C.audio.readyState >= 1 ? go() : C.audio.addEventListener("loadedmetadata", go, { once: true });
+}
+async function saveCompare() {
+  if (C.busy) return;
+  C.busy = true; cmpSaveLabel();
+  const cdId = C.cdId, path = C.path;
+  try {
+    for (const side of ["ja", "en"]) {
+      if (!C.dirty[side]) continue;
+      const file = side === "ja" ? C.t.transcript : C.t.translation;
+      const r = await api(`/api/cds/${cdId}/transcript/save`, { method: "POST", body: { path: file, segments: C[side] } });
+      if (C.path !== path) return;
+      C[side] = r.segments; C.dirty[side] = false;
+    }
+    C.rows = pairCues(C.ja, C.en);
+    toast("Subtitles saved.");
+    if (P.cdId === cdId && P.path === path) loadLines();       // the player shows the edited lines
+  } catch (err) { toast(err.message, true); }
+  C.busy = false;
+  if (C.open && C.path === path) renderCompare();
+}
+function onCmpClick(e) {
+  const b = e.target.closest("[data-cmp]");
+  if (!b) return;
+  const a = b.dataset.cmp;
+  if (a === "close") closeCompare();
+  else if (a === "play") playCue(b);
+  else if (a === "save") saveCompare();
+  else if (a === "revert" && confirm("Undo every unsaved edit?")) openCompare(C.path);
+}
+function onCmpInput(e) {
+  const t = e.target;
+  if (t.dataset.cmp === "q") {
+    C.q = t.value.trim();
+    clearTimeout(C.qt);
+    C.qt = setTimeout(() => { renderCompare(); const i = $("#txCmp [data-cmp=q]", T.root); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200);
+    return;
+  }
+  if (!t.dataset.side) return;
+  C[t.dataset.side][+t.dataset.i].text = t.value;
+  C.dirty[t.dataset.side] = true;
+  fitArea(t);
+  cmpSaveLabel();
 }
 
 async function runTranscribe(cd, paths, extra) {

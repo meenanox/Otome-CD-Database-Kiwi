@@ -605,6 +605,33 @@ def to_srt(segments):
                      for i, s in enumerate(segments, 1))
 
 
+def save_subtitles(path, segments):
+    """Write hand-edited cues back to an .srt (Compare SRTs). The first edit keeps the original as .srt.bak;
+    a cue left empty is dropped. Returns the cues as saved."""
+    if os.path.splitext(path)[1].lower() != ".srt":
+        raise ValueError("Only .srt subtitles can be edited here.")
+    cues = []
+    for s in segments or []:
+        text = "\n".join(l.rstrip() for l in str(s.get("text") or "").replace("\r", "").strip().split("\n") if l.strip())
+        try:
+            start, end = float(s["start"]), float(s["end"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Every cue needs a start and end time.")
+        if text:
+            cues.append({"start": max(start, 0), "end": max(end, start), "text": text})
+    if not cues:
+        raise ValueError("That would leave the subtitle empty.")
+    bak = path + ".bak"
+    if not os.path.exists(bak):
+        import shutil
+        shutil.copy2(path, bak)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(to_srt(cues))
+    os.replace(tmp, path)
+    return cues
+
+
 _TIME = r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
 
 

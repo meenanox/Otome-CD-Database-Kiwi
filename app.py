@@ -926,6 +926,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e))
             except RuntimeError as e:
                 raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/cds/(\d+)/transcript/save", path)
+        if m:       # Compare SRTs: hand edits to a track's Japanese or English .srt
+            cd = self.cd(m.group(1))
+            full = cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], data.get("path") or "")
+            if not full:
+                raise ApiError("Subtitle file not found", 404)
+            try:
+                return {"path": data.get("path"), "segments": transcribe.save_subtitles(full, data.get("segments"))}
+            except OSError as e:
+                raise ApiError(f"Couldn't save: {e}")
+            except ValueError as e:
+                raise ApiError(str(e))
         m = re.fullmatch(r"/api/cds/(\d+)/whisper-prompt", path)
         if m:      # "Search metadata": draft the names / pronouns prompt (not saved until the user keeps it)
             return transcribe.draft_prompt(self.cd(m.group(1)))

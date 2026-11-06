@@ -58,6 +58,7 @@ DEFAULTS = {
     "condition_on_previous_text": False,
     "word_timestamps": False,        # align every word; snaps line edges to speech
     "batch_size": 0,                 # >1 = batched decoding (needs VAD)
+    "guards": True,                  # silence guard, YouTube-credit lines and low-confidence lines re-checked
     "hotwords": True,                # show Whisper the CD's names / pronouns (its Whisper prompt) before each window
     "ask_prompt": True,              # review that prompt before each run ("Search metadata" drafts it)
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
@@ -605,6 +606,36 @@ def to_srt(segments):
                      for i, s in enumerate(segments, 1))
 
 
+def delete_transcript(audio_dir, track_rel):
+    """Send a track's Japanese transcript to the Recycle Bin: our .srt beside the audio and in the store (else the
+    older copy would show up instead), its word timings and its .srt.bak, or the subtitle file the track was
+    matched to. The English translation is left alone. Returns the files removed."""
+    base = archives.effective(audio_dir)
+    audio = os.path.abspath(os.path.join(base, track_rel))
+    if os.path.commonpath([audio, os.path.abspath(base)]) != os.path.abspath(base) or not os.path.isfile(audio):
+        raise FileNotFoundError("That track isn't in the folder any more.")
+    t = next((x for x in scan(audio_dir) if x["path"] == os.path.relpath(audio, base)), None)
+    if t and t.get("format_of") and t["transcript"]:
+        raise ValueError("This copy shows the transcript of another format of the same track; delete it there.")
+    files = [p for p in _transcript_paths(audio, base) if os.path.isfile(p)]
+    if not files and t and t["transcript"]:
+        found = resolve(audio_dir, t["transcript"])      # a subtitle that came with the CD (01.ja.srt)
+        if found:
+            files.append(found)
+    if not files:
+        raise ValueError("This track has no transcript.")
+    stored = _transcript_paths(audio, base)[1]
+    files += [p for p in (*(f + ".bak" for f in files), os.path.splitext(stored)[0] + ".words.json",
+                                         os.path.splitext(stored)[0] + ".review.json")
+              if os.path.isfile(p)]
+    from core.collection import _to_recycle_bin
+    if not _to_recycle_bin(files):
+        for p in files:                 # not Windows (or the Recycle Bin refused): delete outright
+            if os.path.exists(p):
+                os.remove(p)
+    return [os.path.basename(p) for p in files]
+
+
 def save_subtitles(path, segments):
     """Write hand-edited cues back to an .srt (Compare SRTs). The first edit keeps the original as .srt.bak;
     a cue left empty is dropped. Returns the cues as saved."""
@@ -702,7 +733,10 @@ def _ass_time(t):
 # ---------------------------------------------------------------- decoding
 
 def _hotwords(cd):
-    parts = [cd.get("title_jp"), cd.get("series_jp")]
+    # names only, never the raw shop title: Whisper echoes a hotword string like
+    # 「…」VOL.4 ソナタ CV.KENN★特典付 back as a "line" over quiet dialogue
+    from audio import whisper_prompt
+    parts = [n for n, src in whisper_prompt.gather(cd) if src != "voice actor"]
     parts += [va.get("character") for va in cd.get("voice_actors") or []]
     parts += [line.replace("＝", "=").partition("=")[0] for line in (cd.get("glossary") or "").splitlines() if "=" in line]
     seen, out = set(), []
@@ -818,12 +852,41 @@ def _norm(text):
     return re.sub(r"[^\w぀-ヿ一-鿿]", "", text).lower()
 
 
+SILENCE_GAP = 2.0       # silence guard: a pause this long (s) around a doubtful line is checked for invented text
+DOUBT_P = 0.2           # a line whose words average below this is a hallucination (a prompt echo scores ~0.03)
+REVIEW_P = 0.5          # …below this it is kept but marked for review (mumbled real lines score 0.35-0.5)
+# what Whisper writes on quiet audio because it learned Japanese from YouTube subtitles
+JUNK = re.compile(r"ご視聴(いただき|頂き)?(まして)?(ありがとう|有難う)|チャンネル登録|高評価|字幕(作成|提供|制作|：|:)|"
+                  r"(提供|翻訳|作成)\s*[:：]|amara\.org|^[\s♪～〜・…\-()（）音楽]*$", re.I)
+
+
+def _wants_words(settings):
+    """Word timings: asked for, or needed by the silence guard and the confidence check."""
+    return settings["word_timestamps"] or settings.get("guards", True)
+
+
+def _seg(s, settings, offset=0.0):
+    seg = {"start": round(offset + s.start, 3), "end": round(offset + s.end, 3), "text": s.text.strip()}
+    if _wants_words(settings) and s.words:
+        seg["words"] = [{"w": w.word, "s": round(offset + w.start, 3), "e": round(offset + w.end, 3),
+                         "p": round(w.probability, 3)} for w in s.words]
+    return seg
+
+
+def _conf(seg):
+    """Mean word probability of a line, or None without word timings."""
+    ps = [w["p"] for w in seg.get("words") or [] if "p" in w]
+    return sum(ps) / len(ps) if ps else None
+
+
 def _decode(model, audio, settings, hotwords, on_progress, should_stop):
     from faster_whisper import BatchedInferencePipeline
     m = MODELS[settings["model"]]
     kw = dict(language="ja", task="transcribe", beam_size=settings["beam_size"],
-              vad_filter=settings["vad_filter"], word_timestamps=settings["word_timestamps"],
+              vad_filter=settings["vad_filter"], word_timestamps=_wants_words(settings),
               condition_on_previous_text=settings["condition_on_previous_text"], hotwords=hotwords)
+    if settings.get("guards", True):
+        kw["hallucination_silence_threshold"] = SILENCE_GAP
     if m.get("chunk_length"):
         kw["chunk_length"] = m["chunk_length"]
     if settings["batch_size"] > 1 and settings["vad_filter"]:
@@ -839,13 +902,92 @@ def _decode(model, audio, settings, hotwords, on_progress, should_stop):
         text = s.text.strip()
         # Whisper loops on silence: drop a line identical to the one before it
         if text and not (segs and _norm(segs[-1]["text"]) == _norm(text)):
-            seg = {"start": round(s.start, 3), "end": round(s.end, 3), "text": text}
-            if settings["word_timestamps"] and s.words:
-                seg["words"] = [{"w": w.word, "s": round(w.start, 3), "e": round(w.end, 3)} for w in s.words]
-            segs.append(seg)
+            segs.append(_seg(s, settings))
         if info.duration:
             on_progress(min(s.end / info.duration, 0.99))
     return segs, info
+
+
+def _echo_sources(cd, prompts):
+    srcs = [cd.get(k) for k in ("title_jp", "title", "series_jp")] + list(prompts)
+    return [n for n in (_norm(s or "") for s in srcs) if n]
+
+
+def _is_echo(text, sources):
+    """A line that is mostly a copy of the prompt / hotwords / CD title: Whisper writing its prompt back
+    (VOL.4 ソナタ CV.KENN★特典付き) instead of the speech under it."""
+    from difflib import SequenceMatcher
+    n = _norm(text)
+    if len(n) < 5:
+        return False
+    for s in sources:
+        m = SequenceMatcher(None, n, s, autojunk=False).find_longest_match(0, len(n), 0, len(s))
+        if m.size >= 5 and m.size >= len(n) * 0.7:
+            return True
+    return False
+
+
+def _suspect(seg, sources, guards=True):
+    """Why a line looks invented: "echo" (copies the prompt / title), "junk" (YouTube credits), "doubt" (its
+    words average under DOUBT_P), or None."""
+    if _is_echo(seg["text"], sources):
+        return "echo"
+    if guards and JUNK.search(seg["text"]):
+        return "junk"
+    p = _conf(seg)
+    if guards and p is not None and p < DOUBT_P:
+        return "doubt"
+    return None
+
+
+def _recheck(model, audio, settings, segs, sources, should_stop):
+    """Transcribe each suspect line's span again with no prompt, so the real dialogue replaces it.
+    What still comes out as credits, catalogue text or near-zero confidence is dropped."""
+    guards = settings.get("guards", True)
+    if not any(_suspect(s, sources, guards) for s in segs):
+        return segs
+    sr, out = 16000, []
+    for i, seg in enumerate(segs):
+        if not _suspect(seg, sources, guards):
+            out.append(seg)
+            continue
+        if should_stop():
+            raise InterruptedError
+        # pad up to the neighbours so a clipped word at either edge still decodes
+        lo = max(seg["start"] - 0.3, segs[i - 1]["end"] if i else 0.0)
+        hi = min(seg["end"] + 0.3, segs[i + 1]["start"] if i + 1 < len(segs) else len(audio) / sr)
+        clip = audio[int(lo * sr):int(hi * sr)]
+        if len(clip) < sr // 4:
+            continue
+        kw = dict(language="ja", task="transcribe", beam_size=settings["beam_size"], vad_filter=settings["vad_filter"],
+                  word_timestamps=_wants_words(settings), condition_on_previous_text=False)
+        if guards:
+            kw["hallucination_silence_threshold"] = SILENCE_GAP
+        gen, _ = model.transcribe(clip, **kw)
+        for s in gen:
+            new = _seg(s, settings, lo)
+            # no prompt this time, so a title that comes out again was really said (free talks do)
+            if not new["text"] or re.search(r"★|特典付", new["text"]):
+                continue
+            if guards and (JUNK.search(new["text"]) or (_conf(new) is not None and _conf(new) < DOUBT_P)):
+                continue
+            out.append(new)
+    return out
+
+
+def _review_path(audio_path, audio_dir):
+    stem = os.path.splitext(_transcript_paths(audio_path, audio_dir)[1])[0]
+    return stem + ".review.json"
+
+
+def read_review(audio_dir, track_rel):
+    """The lines of a track's last transcription Whisper was unsure of: [{start, end, text, p}]."""
+    base = archives.effective(audio_dir)
+    try:
+        with open(_review_path(os.path.join(base, track_rel), base), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
 
 
 def load_audio(path):
@@ -887,7 +1029,15 @@ def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: N
             # an over-long prompt can still eat the whole decode budget: fall back to the bare names, then none
             if i == len(tries) - 1 or "maximum decoding length" not in str(e).lower():
                 raise
+    segs = _recheck(model, audio, settings, segs, _echo_sources(cd, [x for x in tries if x]), should_stop)
     segs = split_long(segs)
+    # lines Whisper was unsure of, for Compare SRTs to mark
+    review = [{"start": x["start"], "end": x["end"], "text": x["text"], "p": round(_conf(x), 2)}
+              for x in segs if _conf(x) is not None and _conf(x) < REVIEW_P]
+    rpath = _review_path(audio_path, audio_dir)
+    os.makedirs(os.path.dirname(rpath), exist_ok=True)
+    with open(rpath, "w", encoding="utf-8") as f:
+        json.dump(review, f, ensure_ascii=False)
     srt = to_srt(segs)
     targets = _transcript_paths(audio_path, audio_dir)
     if not settings["next_to_audio"]:

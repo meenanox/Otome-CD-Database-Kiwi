@@ -617,6 +617,10 @@ class Handler(BaseHTTPRequestHandler):
             if not full:
                 raise ApiError("Transcript not found", 404)
             return {"path": q.get("path"), "segments": transcribe.read_subtitles(full)}
+        m = re.fullmatch(r"/api/cds/(\d+)/review", path)
+        if m:       # lines the last transcription of a track was unsure of (Compare SRTs marks them)
+            cd = self.cd(m.group(1))
+            return {"lines": transcribe.read_review(cd["audio_dir"], q.get("path") or "") if cd.get("audio_dir") else []}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
@@ -937,6 +941,19 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 raise ApiError(f"Couldn't save: {e}")
             except ValueError as e:
+                raise ApiError(str(e))
+        m = re.fullmatch(r"/api/cds/(\d+)/transcript/delete", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            if transcribe.active_job(cd["id"]):
+                raise ApiError("Wait for this CD's transcription to finish first.", 409)
+            try:
+                return {"deleted": transcribe.delete_transcript(cd["audio_dir"], data.get("path") or "")}
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, OSError) as e:
                 raise ApiError(str(e))
         m = re.fullmatch(r"/api/cds/(\d+)/whisper-prompt", path)
         if m:      # "Search metadata": draft the names / pronouns prompt (not saved until the user keeps it)

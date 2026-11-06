@@ -251,3 +251,46 @@ def test_track_lengths(tmp_path):
     (folder / "02.mp3").write_bytes(b"not audio")
     tracks = {t["path"]: t for t in transcribe.add_lengths(str(folder), transcribe.scan(str(folder)))}
     assert tracks["01.wav"]["duration"] == 2.5 and tracks["02.mp3"]["duration"] is None
+
+
+def test_delete_transcript(tmp_path):
+    folder = tmp_path / "cd"
+    folder.mkdir()
+    for n in ("01.mp3", "01.srt", "01.srt.bak", "01.en.srt", "02.mp3"):
+        (folder / n).write_text("1\n00:00:01,000 --> 00:00:02,000\nあ\n", encoding="utf-8")
+    stored = transcribe._transcript_paths(str(folder / "01.mp3"), str(folder))[1]
+    os.makedirs(os.path.dirname(stored), exist_ok=True)
+    open(stored, "w").close()
+    open(os.path.splitext(stored)[0] + ".words.json", "w").close()
+    gone = transcribe.delete_transcript(str(folder), "01.mp3")
+    assert sorted(gone) == ["01.srt", "01.srt", "01.srt.bak", "01.words.json"]
+    assert sorted(os.listdir(folder)) == ["01.en.srt", "01.mp3", "02.mp3"]       # the translation stays
+    assert not os.path.exists(stored)
+    t = {x["path"]: x for x in transcribe.scan(str(folder))}["01.mp3"]
+    assert t["transcript"] is None and t["translation"] == "01.en.srt"
+    for bad in ("02.mp3", "../x.mp3"):
+        try:
+            transcribe.delete_transcript(str(folder), bad)
+            assert False, bad
+        except (ValueError, FileNotFoundError):
+            pass
+
+
+def test_prompt_echo():
+    srcs = [transcribe._norm("(非)日常系CD「オオカミ君ち。」VOL.4 ソナタ CV.KENN★特典付")]
+    assert transcribe._is_echo("VOL.4 ソナタ CV.KENN★特典付き", srcs)
+    assert transcribe._is_echo("VOL.4 ソナタ CV.KENN★", srcs)
+    assert not transcribe._is_echo("最高に良い思いをさせてあげるからさ。", srcs)
+    assert not transcribe._is_echo("ソナタ、待って", srcs)
+
+
+def test_suspect_lines():
+    srcs = [transcribe._norm("ドラマCD『オオカミ君ち。』。登場人物：ソナタ。")]
+    words = lambda p: [{"w": "あ", "s": 0, "e": 1, "p": p}]
+    assert transcribe._suspect({"text": "ご視聴ありがとうございました", "words": words(0.9)}, srcs) == "junk"
+    assert transcribe._suspect({"text": "字幕作成：誰か", "words": words(0.9)}, srcs) == "junk"
+    assert transcribe._suspect({"text": "♪～", "words": words(0.9)}, srcs) == "junk"
+    assert transcribe._suspect({"text": "どうして？", "words": words(0.05)}, srcs) == "doubt"
+    assert transcribe._suspect({"text": "ああもう", "words": words(0.36)}, srcs) is None
+    assert transcribe._suspect({"text": "ありがとう、ソナタ", "words": words(0.9)}, srcs) is None
+    assert transcribe._suspect({"text": "どうして？", "words": words(0.05)}, srcs, guards=False) is None

@@ -928,7 +928,10 @@ function buildTranscribe() {
     const b = e.target.closest("[data-menu]");
     if (!b || b.disabled) return;
     closeTrackMenu();
-    if (b.dataset.menu === "compare") openCompare($("#txMenu", T.root).dataset.path);
+    const path = $("#txMenu", T.root).dataset.path;
+    if (b.dataset.menu === "compare") openCompare(path);
+    else if (b.dataset.menu === "redo") transcribePaths(cdById(T.cdId), [path]);
+    else if (b.dataset.menu === "delete") deleteTranscript(path);
   });
   document.addEventListener("click", e => { if (!e.target.closest("#txMenu, [data-act=more]")) closeTrackMenu(); });
   document.addEventListener("scroll", closeTrackMenu, true);
@@ -1183,6 +1186,7 @@ function optionsHTML(st) {
     ${chk("next_to_audio", "Save .srt next to the audio (recommended)", "Writes <i>track.srt</i> beside <i>track.mp3</i> in the CD's own folder. Off keeps them in the app's data\\transcripts folder instead.")}
     ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
     ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
+    ${chk("guards", "Hallucination guards", "Re-checks lines Whisper may have invented: text over long silences, YouTube-style credits (ご視聴ありがとうございました) and lines it was barely sure of. Unsure lines are marked in Compare SRTs. Turns on word timings while transcribing.")}
     ${chk("condition_on_previous_text", "Condition on previous text", "Uses earlier lines as context. Smoother, but mistakes snowball and timings drift on long tracks. kotoba recommends off.")}
     <label class="a-opt"><span class="a-num"><b>Beam size: ${st.beam_size}</b><input type="range" min="1" max="10" data-wopt="beam_size" value="${st.beam_size}"></span>
       <span><small>Higher can be more accurate but slower. Use 1–3 if output repeats itself. Default 5.</small></span></label>
@@ -1305,14 +1309,7 @@ async function onWorkClick(e) {
       const paths = [...T.sel];
       const again = T.data.tracks.filter(t => T.sel.has(t.path) && t.transcript).length;
       if (again && !confirm(`${again} selected track${again === 1 ? " already has" : "s already have"} a transcript. Transcribe ${again === 1 ? "it" : "them"} again and write a new .srt?`)) return;
-      const st = J.whisper?.settings || {};
-      if (st.hotwords && st.ask_prompt) {
-        T.pr = { cd: cd.id, paths, text: cd.whisper_prompt || "", names: null, keep: true, busy: false };
-        renderTxActions();
-        if (!cd.whisper_prompt) searchPrompt(cd);     // nothing saved yet: draft one straight away
-        return;
-      }
-      return runTranscribe(cd, paths, {});
+      return transcribePaths(cd, paths);
     }
     case "pr-search": return searchPrompt(cd);
     case "pr-cancel": T.pr = null; return renderTxActions();
@@ -1352,7 +1349,10 @@ function trackMenu(btn) {
   if (!menu || !t) return;
   if (!menu.hidden && menu.dataset.path === t.path) return closeTrackMenu();
   menu.dataset.path = t.path;
-  menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare SRTs${t.transcript ? "" : "<small>No subtitles yet</small>"}</button>`;
+  const busy = !!liveJobFor(T.cdId), own = t.transcript && !t.format_of;
+  menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare SRTs${t.transcript ? "" : "<small>No subtitles yet</small>"}</button>
+    <button data-menu="redo" ${busy ? "disabled" : ""}>↻ ${t.transcript ? "Re-transcribe" : "Transcribe"}${busy ? "<small>Wait for this CD's transcription to finish</small>" : t.transcript ? "<small>Writes a new .srt over this one</small>" : ""}</button>
+    <button data-menu="delete" class="danger" ${own && !busy ? "" : "disabled"}>✕ Delete transcript${!t.transcript ? "<small>No subtitles yet</small>" : t.format_of ? "<small>Shared with another format of this track</small>" : ""}</button>`;
   menu.hidden = false;
   const r = btn.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
   const w = menu.offsetWidth, h = menu.offsetHeight;
@@ -1363,13 +1363,15 @@ function closeTrackMenu() { const m = $("#txMenu", T.root); if (m) m.hidden = tr
 async function openCompare(path) {
   const t = ((T.data || {}).tracks || []).find(x => x.path === path);
   if (!t || !t.transcript) return;
-  Object.assign(C, { open: true, cdId: T.cdId, path, t, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true });
+  Object.assign(C, { open: true, cdId: T.cdId, path, t, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true,
+    review: [], onlyUnsure: false });
   renderCompare();
   const get = p => api(`/api/cds/${C.cdId}/transcript?path=${encodeURIComponent(p)}`).then(r => r.segments);
   try {
-    const [ja, en] = await Promise.all([get(t.transcript), t.translation ? get(t.translation).catch(() => []) : []]);
+    const [ja, en, rv] = await Promise.all([get(t.transcript), t.translation ? get(t.translation).catch(() => []) : [],
+      api(`/api/cds/${C.cdId}/review?path=${encodeURIComponent(path)}`).then(r => r.lines).catch(() => [])]);
     if (C.path !== path) return;
-    Object.assign(C, { ja, en, rows: pairCues(ja, en) });
+    Object.assign(C, { ja, en, rows: pairCues(ja, en), review: rv });
   } catch (err) { toast(err.message, true); }
   C.busy = false;
   renderCompare();
@@ -1396,19 +1398,23 @@ function renderCompare() {
   const t = C.t, hasEn = !!t.translation, anim = C.slide; C.slide = false;
   const ro = { ja: !editable(t.transcript), en: !editable(t.translation) };
   const q = C.q.toLowerCase();
+  const unsure = unsureCue();
   const cell = (side, i) => {
     if (i == null) return `<div class="cmp-gap">—</div>`;
-    const c = C[side][i];
-    return `<textarea data-side="${side}" data-i="${i}" rows="1" spellcheck="false" ${ro[side] ? "readonly" : ""}>${esc(c.text)}</textarea>`;
+    const c = C[side][i], u = side === "ja" && unsure(c);
+    return `<textarea data-side="${side}" data-i="${i}" rows="1" spellcheck="false" ${ro[side] ? "readonly" : ""} ${u ? `class="unsure" title="Whisper was unsure of this line (${Math.round(u.p * 100)}% sure): listen and check it"` : ""}>${esc(c.text)}</textarea>`;
   };
-  const rows = C.rows.filter(r => !q || [r.j != null && C.ja[r.j].text, r.e != null && C.en[r.e].text].some(x => x && x.toLowerCase().includes(q)));
+  const nUnsure = C.ja.filter(c => unsure(c)).length;
+  const rows = C.rows.filter(r => (!q || [r.j != null && C.ja[r.j].text, r.e != null && C.en[r.e].text].some(x => x && x.toLowerCase().includes(q)))
+    && (!C.onlyUnsure || (r.j != null && unsure(C.ja[r.j]))));
   box.innerHTML = `<div class="a-scrim" data-cmp="close"></div>
   <aside class="a-opts srt-cmp ${anim ? "slide" : ""}" role="dialog" aria-label="Compare subtitles">
     <div class="a-opts-h"><b>Compare SRTs</b><button class="icon-btn" data-cmp="close" aria-label="Close">✕</button></div>
     <p class="cmp-track" title="${esc(t.path)}">${esc(t.name)}</p>
     <div class="cmp-bar">
       <input type="search" data-cmp="q" placeholder="Find in either language…" value="${esc(C.q)}" autocomplete="off">
-      <span class="muted">${C.busy && !C.ja.length ? "Loading…" : `${C.ja.length} JP cue${C.ja.length === 1 ? "" : "s"}${hasEn ? ` · ${C.en.length} EN` : ""}${q ? ` · ${rows.length} shown` : ""}`}</span>
+      <span class="muted">${C.busy && !C.ja.length ? "Loading…" : `${C.ja.length} JP cue${C.ja.length === 1 ? "" : "s"}${hasEn ? ` · ${C.en.length} EN` : ""}${q || C.onlyUnsure ? ` · ${rows.length} shown` : ""}`}</span>
+      ${nUnsure ? `<label class="cmp-unsure" title="Lines Whisper was barely sure of in its last run"><input type="checkbox" data-cmp="unsure" ${C.onlyUnsure ? "checked" : ""}> Only ${nUnsure} unsure</label>` : ""}
     </div>
     <div class="cmp-grid ${hasEn ? "" : "solo"}">
       <div class="cmp-h"></div><div class="cmp-h">Japanese <small>${esc(t.transcript)}</small></div>
@@ -1428,6 +1434,12 @@ function renderCompare() {
   </aside>`;
   $$("#txCmp textarea", T.root).forEach(fitArea);
   cmpSaveLabel();
+}
+// the review entry (last transcription's unsure lines) a Japanese cue matches, by start time or text
+function unsureCue() {
+  const rv = C.review || [];
+  if (!rv.length) return () => null;
+  return c => rv.find(x => (c.start != null && Math.abs(x.start - c.start) < 0.35) || x.text === c.text) || null;
 }
 // a cue box as tall as its (wrapped) text
 function fitArea(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`; }
@@ -1472,6 +1484,7 @@ function onCmpClick(e) {
   if (a === "close") closeCompare();
   else if (a === "play") playCue(b);
   else if (a === "save") saveCompare();
+  else if (a === "unsure") { C.onlyUnsure = b.checked; renderCompare(); }
   else if (a === "revert" && confirm("Undo every unsaved edit?")) openCompare(C.path);
 }
 function onCmpInput(e) {
@@ -1489,6 +1502,30 @@ function onCmpInput(e) {
   cmpSaveLabel();
 }
 
+// the Transcribe button and a track's ⋯ → Re-transcribe: ask for the prompt first when that option is on
+function transcribePaths(cd, paths) {
+  const st = J.whisper?.settings || {};
+  if (st.hotwords && st.ask_prompt) {
+    T.pr = { cd: cd.id, paths, text: cd.whisper_prompt || "", names: null, keep: true, busy: false };
+    renderTxActions();
+    if (!cd.whisper_prompt) searchPrompt(cd);     // nothing saved yet: draft one straight away
+    return;
+  }
+  return runTranscribe(cd, paths, {});
+}
+async function deleteTranscript(path) {
+  const cd = cdById(T.cdId), t = ((T.data || {}).tracks || []).find(x => x.path === path);
+  if (!cd || !t || !t.transcript) return;
+  if (!confirm(`Delete the Japanese transcript of “${t.name}”?\n\n${t.transcript}\n\nIt goes to the Recycle Bin. ${t.translation ? "The English translation is kept." : ""}`)) return;
+  try {
+    await api(`/api/cds/${cd.id}/transcript/delete`, { method: "POST", body: { path } });
+    await loadTxData();
+    const wanted = (T.data?.tracks || []).filter(x => !x.alt_mix), done = wanted.filter(x => x.transcript).length;
+    if (state.overview[cd.id]) Object.assign(state.overview[cd.id], { done, missing: wanted.length - done });
+    renderTxList(); renderTxWork();
+    toast("Transcript moved to the Recycle Bin.");
+  } catch (err) { toast(err.message, true); }
+}
 async function runTranscribe(cd, paths, extra) {
   try {
     await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: { paths, ...extra } });

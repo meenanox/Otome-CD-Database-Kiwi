@@ -90,6 +90,27 @@ def test_pc_import_of_a_phone_add_is_adopted_with_its_wishlist():
     assert (s["awaiting_review"], s["added_here"], s["wishlist"]) == (0, 0, 1)
 
 
+def test_a_cd_back_under_a_new_pc_id_keeps_its_copy():
+    """Paired to another PC (the demo one), or deleted and re-added on the PC: no UNIQUE error."""
+    store.load_index([pc(1, "Demo CD", source="demo", source_id="1"), pc(3, "Midnight Tea Party")])
+    tea = cd_for(3)
+    pricewatch.add(tea)
+    real = pc(700, "Midnight Tea Party", source_id="30", catalog_no="KDSD-00003")
+    counts = store.load_index([real, pc(701, "Clockwork Butler")])
+    assert (counts["adopted"], counts["added"], counts["removed"]) == (1, 1, 1)
+    assert cd_for(700) == tea and pricewatch.item(tea)
+    assert store.summary()["library_index"] == 2
+
+
+def test_an_old_id_that_means_another_cd_now():
+    """The new PC's id 3 is a different CD; the phone's own copy of that CD (old id 5) takes it."""
+    store.load_index([pc(3, "Midnight Tea Party"), pc(5, "Clockwork Butler")])
+    butler = cd_for(5)
+    counts = store.load_index([pc(3, "Clockwork Butler", source_id="50", catalog_no="KDSD-00005")])
+    assert counts["removed"] == 1 and cd_for(3) == butler
+    assert [c["title"] for c in db.list_cds()] == ["Clockwork Butler"]
+
+
 def test_cds_gone_from_the_pc_leave_the_phone():
     store.load_index([pc(1, "Midnight Tea Party"), pc(2, "Clockwork Butler")])
     pricewatch.add(cd_for(2))

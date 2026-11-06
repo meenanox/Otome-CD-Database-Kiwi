@@ -86,6 +86,10 @@ def load_index(rows, synced_at=None):
         con = _con()
         have = dict(con.execute("SELECT pc_id, cd_id FROM pc_ids").fetchall())
         mapped = set(have.values())
+        # copies whose PC id isn't in this list: the CD was deleted on the PC, re-added there under a new
+        # id, or the phone was paired to another PC (the demo one). A matching CD in the list takes them over.
+        listed = {int(row["pc_id"]) for row in rows}
+        stale = {cd_id for pc_id, cd_id in have.items() if pc_id not in listed}
         pending = {r[0]: json.loads(r[1]) for r in
                    con.execute("SELECT cd_id, data FROM outbox WHERE kind = 'edit'").fetchall()}
         seen = set()
@@ -100,6 +104,19 @@ def load_index(rows, synced_at=None):
                     cd_id = local
                     con.execute("DELETE FROM outbox WHERE kind = 'add' AND cd_id = ?", (cd_id,))
                     counts["adopted"] += 1
+                elif local in stale:                        # the same CD under its new PC id
+                    cd_id = local
+                    stale.discard(local)
+                    con.execute("UPDATE outbox SET pc_id = ? WHERE cd_id = ?", (pc_id, cd_id))
+                    counts["adopted"] += 1
+            elif stale:
+                local = db.find_existing(data)
+                if local != cd_id and local in stale:       # this id was another CD before (another PC);
+                    stale.discard(local)                    # this CD's own copy is here, and the old one goes
+                    stale.add(cd_id)
+                    cd_id = local
+                    con.execute("UPDATE outbox SET pc_id = ? WHERE cd_id = ?", (pc_id, cd_id))
+                    counts["adopted"] += 1
             for f, (value, _ts) in pending.get(cd_id, {}).items():
                 data[f] = value
             if cd_id is None:
@@ -110,7 +127,7 @@ def load_index(rows, synced_at=None):
                 counts["updated"] += 1
             con.execute("INSERT OR REPLACE INTO pc_ids(cd_id, pc_id) VALUES (?, ?)", (cd_id, pc_id))
             mapped.add(cd_id)
-        gone = [cd_id for pc_id, cd_id in have.items() if pc_id not in seen]
+        gone = sorted(stale)
         for cd_id in gone:
             con.execute("DELETE FROM outbox WHERE cd_id = ?", (cd_id,))
         con.commit()

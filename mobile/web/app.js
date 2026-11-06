@@ -122,6 +122,13 @@ async function checkPc(sync) {
   try { state.pc = await call("pc_status"); } catch (e) { state.pc = {paired: false, online: false}; }
   showConn();
   if (sync && state.pc.online) await syncNow();
+  if (state.pc.online && !dl.running) {                // home again: unfinished copies carry on
+    try {
+      const s = await call("dl_status");
+      if (s.failed) await call("dl_retry");
+      if (s.queued || s.failed) runDownloads();
+    } catch (e) { /* next time */ }
+  }
 }
 
 /* One sync: send what changed, take the library list back, then see what waits for review.
@@ -333,19 +340,121 @@ async function addList() {
       </div></div>`).join("");
 }
 
+const mb = n => `${Math.max(0.1, (n || 0) / 1e6).toFixed(n > 1e8 ? 0 : 1)} MB`;
+
 async function playerList() {
-  if (!state.pc.online) {
-    return `<div class="empty"><b>The Player streams from your PC</b>It works when the phone is on the same Wi-Fi as your PC.
-      <p><button class="btn main" data-act="openPc">${state.pc.paired ? "Check the connection" : "Connect to PC"}</button></p></div>`;
+  const st = await call("dl_status");
+  dl.status = st;
+  const onPhone = st.cds || {};
+  const offlineOnly = !state.pc.online || state.playShow === "downloaded";
+  let rows;
+  if (offlineOnly) {
+    rows = await call("offline_list");
+    if (!rows.length) {
+      return state.pc.online
+        ? playerBar(st) + `<div class="empty"><b>Nothing on the phone yet</b>Open a CD and tap ⤓ Download to phone to listen without the PC.</div>`
+        : `<div class="empty"><b>Nothing to play away from home</b>At home, open a CD and tap ⤓ Download to phone; it then plays here without the PC.
+           <p><button class="btn main" data-act="openPc">${state.pc.paired ? "Check the connection" : "Connect to PC"}</button></p></div>`;
+    }
+  } else {
+    rows = await call("player_list");
+    if (!rows.length) return playerBar(st) + `<div class="empty"><b>No CDs with audio yet</b>CDs show up here once their audio folder is linked on the PC (Scan folder or the Player tab there).</div>`;
   }
-  const rows = await call("player_list");
-  if (!rows.length) return `<div class="empty"><b>No CDs with audio yet</b>CDs show up here once their audio folder is linked on the PC (Scan folder or the Player tab there).</div>`;
-  return `<div class="bar s">${rows.length} CD${rows.length === 1 ? "" : "s"} with audio on ${esc(state.pc.pc_name)}</div>` + rows.map(c => `
-    <div class="row" data-kind="play" data-id="${c.id}">${cover(c)}
+  return playerBar(st) + rows.map(c => {
+    const d = onPhone[c.id];
+    return `<div class="row" data-kind="play" data-id="${c.id}">${cover(c)}
       <div class="grow"><div class="t">${esc(c.title)}</div>
         <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
-        <div class="s">${esc(c.cast.join(", "))}</div>
-        ${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}</div></div>`).join("");
+        <div>${d ? `<span class="pill owned">⤓ ${d.tracks} on phone · ${mb(d.bytes)}</span>` : ""}${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}</div>
+      </div></div>`;
+  }).join("");
+}
+
+function playerBar(st) {
+  const chipsHtml = state.pc.online
+    ? chips("playShow", state.playShow || "all", [["all", `On ${state.pc.pc_name}`], ["downloaded", "Downloaded"]]) : "";
+  const used = st.bytes ? `Downloads use ${mb(st.bytes)} in Downloads › OtomePlayer.` : "";
+  return chipsHtml + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
+}
+
+/* ---------------- offline albums: copying chosen tracks into Download/OtomePlayer */
+const dl = {running: false, current: null, status: null};
+let savedWaiting = null;
+window.__saved = (id, ok, uri, size, error) => { if (savedWaiting) { const r = savedWaiting; savedWaiting = null; r({ok, uri, size, error}); } };
+const saveOne = f => new Promise(res => { savedWaiting = res; Py.saveFile(f.id, f.url, f.folder, f.filename, f.mime); });
+
+function dlLine() {
+  const s = dl.status;
+  if (dl.current) return `⤓ Copying ${esc(dl.current.name || dl.current.filename)}${s && s.queued > 1 ? ` · ${s.queued - 1} more after this` : ""}`;
+  if (s && s.failed) return `${s.failed} file${s.failed > 1 ? "s" : ""} didn't copy. <button class="chip" data-act="dlRetry">Try again</button>`;
+  return "";
+}
+function showDl() {
+  const line = $("#dlLine");
+  if (line && dlLine()) line.innerHTML = dlLine();
+  if (state.sel && state.sel.kind === "dl") renderDetail();
+}
+
+/* one file at a time while the PC is reachable; whatever's left continues next time you're home */
+async function runDownloads() {
+  if (dl.running || !state.pc.online || !window.Py || !Py.saveFile) return;
+  dl.running = true;
+  try {
+    for (;;) {
+      const f = await call("dl_next");
+      if (!f) break;
+      dl.current = f;
+      showDl();
+      const r = await saveOne(f);
+      dl.status = await call(r.ok ? "dl_done" : "dl_failed", r.ok ? {id: f.id, uri: r.uri, size: r.size} : {id: f.id, error: r.error});
+      if (!r.ok && /reach|connect|timed? ?out|refused|unreachable|EHOSTUNREACH|ENETUNREACH/i.test(r.error)) {
+        state.pc.online = false;
+        showConn();
+        break;
+      }
+    }
+  } finally {
+    dl.running = false;
+    dl.current = null;
+    try { dl.status = await call("dl_status"); } catch (e) { /* keep the last one */ }
+    if (dl.status && !dl.status.queued && !dl.status.failed && dl.status.done) toast("Copied to the phone");
+    showDl();
+    if (state.tab === "player") renderList(true);
+  }
+}
+
+/* files deleted in Files (or unreadable after a reinstall) stop counting as downloaded */
+async function checkSavedFiles() {
+  if (!window.Py || !Py.missingFiles) return;
+  try {
+    const uris = await call("dl_saved");
+    const gone = JSON.parse(Py.missingFiles(JSON.stringify(uris)));
+    if (gone.length) await call("dl_missing", {uris: gone});
+  } catch (e) { /* checked again next time */ }
+}
+
+/* the Download to phone sheet: choose Phone copy or Original, tick tracks, see sizes */
+async function dlDetail(id) {
+  const p = await call("dl_plan", {id});
+  if (p.error) throw new Error(p.error);
+  const mode = state.dlMode || p.mode, todo = p.tracks.filter(t => t.on_phone !== "done");
+  const sum = key => p.tracks.filter(t => t.on_phone !== "done").reduce((a, t) => a + (key === "size_phone" || !t.playable ? t.size_phone : t.size_original), 0);
+  const choice = (m, label, size, note) => `<label class="pick ${mode === m ? "on" : ""}"><input type="radio" name="dlmode" value="${m}" ${mode === m ? "checked" : ""} ${m === "phone" && !p.ffmpeg ? "disabled" : ""}>
+      <span><b>${label}</b> · ${mb(size)}<br><span class="s">${note}</span></span></label>`;
+  const onPhone = p.tracks.filter(t => t.on_phone === "done");
+  return `<div class="dtitle">Download to phone</div>
+    <div class="s">${esc(p.title)} → Downloads › OtomePlayer. Subtitles come along with their tracks.</div>
+    ${todo.length ? `<div class="sect">How</div>
+      ${choice("phone", "Phone copy", sum("size_phone"), p.ffmpeg ? "Opus 96 kbps: small, sounds the same for drama. Made on the PC as it copies." : "Needs FFmpeg on the PC (Maintenance › Tools & catalogs there).")}
+      ${choice("original", "Original", sum("size_original"), "The files exactly as they are on the PC. Formats the phone can't play still come as phone copies.")}
+      <div class="sect">Tracks</div>
+      ${p.tracks.map(t => `<label class="ptrack" style="cursor:pointer"><span><input type="checkbox" class="dlpick" value="${esc(t.path)}" ${t.on_phone === "done" ? "disabled" : "checked"}>
+          ${esc(t.name)}${t.subtitles.length ? " ·字" : ""}${t.playable ? "" : " (phone copy)"}</span>
+          <span class="s">${t.on_phone === "done" ? "✓ on phone" : t.on_phone === "queued" ? "waiting" : mb(mode === "phone" || !t.playable ? t.size_phone : t.size_original)}</span></label>`).join("")}
+      <div class="actions"><button class="btn main" data-act="dlStart" data-id="${id}">⤓ Download</button></div>` : `<div class="s" style="margin-top:12px">Every track is on the phone.</div>`}
+    <div class="s" id="dlLine">${dlLine()}</div>
+    ${onPhone.length ? `<div class="sect">On the phone</div><div>${onPhone.length} track${onPhone.length > 1 ? "s" : ""}</div>
+      <div class="actions"><button class="btn" data-act="dlRemove" data-id="${id}">Remove from phone</button></div>` : ""}`;
 }
 
 /* ---------------- player: one <audio> for the whole app */
@@ -356,12 +465,12 @@ async function playTrack(i) {
   const n = state.now;
   if (!n || !n.tracks[i] || !n.tracks[i].src) return;
   n.idx = i;
-  n.segments = [];
+  n.segments = n.tracks[i].segments || [];       // downloaded tracks bring their read-along lines
   audio.src = n.tracks[i].src;
   audio.playbackRate = n.rate || 1;
   audio.play().catch(e => toast(`Can't play this track (${e.message})`));
   renderDetail();
-  if (n.tracks[i].transcript) {
+  if (!n.segments.length && n.tracks[i].transcript && state.pc.online) {
     try { n.segments = (await call("pc_transcript", {id: n.id, path: n.tracks[i].transcript})).segments; }
     catch (e) { n.segments = []; }
     if (state.sel && state.sel.kind === "play" && state.now === n && n.idx === i) renderDetail();
@@ -398,17 +507,25 @@ audio.addEventListener("ended", () => {
 });
 
 async function playDetail(id) {
-  if (!state.pc.online) throw new Error("The Player needs your PC: connect on home Wi-Fi first");
   if (!state.now || state.now.id != id) {
-    const [c, t] = await Promise.all([call("cd", {id}), call("pc_tracks", {id})]);
-    if (t.error) throw new Error(t.error);
+    // tracks on the phone play from the phone (at home too); the rest stream from the PC when it's there
+    const [c, local] = await Promise.all([call("cd", {id}), call("dl_tracks", {id})]);
+    let list = local.map(t => ({...t, src: t.local, folder: ""}));
+    if (state.pc.online && !c.added_here) {
+      try {
+        const t = await call("pc_tracks", {id});
+        const mine = Object.fromEntries(local.map(x => [x.path, x]));
+        list = t.tracks.map(x => mine[x.path] ? {...x, src: mine[x.path].local, local: mine[x.path].local, segments: mine[x.path].segments} : x);
+      } catch (e) { if (!local.length) throw e; }
+    }
+    if (!list.length) throw new Error(state.pc.online ? "No tracks for this CD on the PC" : "This CD isn't on the phone. At home, use ⤓ Download to phone.");
     const keep = state.now;
-    state.now = {id, title: c.title, cover_url: c.cover_url, tracks: t.tracks, idx: -1, segments: [], rate: keep ? keep.rate : 1};
+    state.now = {id, title: c.title, cover_url: c.cover_url, tracks: list, idx: -1, segments: [], rate: keep ? keep.rate : 1};
     if (keep) { audio.pause(); audio.removeAttribute("src"); }
   }
   const n = state.now, cur = n.tracks[n.idx];
   const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
-      <span>${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
+      <span>${t.local ? "⤓ " : ""}${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript || (t.segments && t.segments.length) ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
       <span class="s">${t.length ? clock(t.length) : ""}</span></div>`).join("");
   const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");
   return `<div class="pbar"><div class="pnow">${cur ? esc(cur.name) : esc(n.title)}</div>
@@ -428,7 +545,7 @@ async function renderDetail() {
   if (!sel) { detail.innerHTML = wide() ? `<div class="empty">${placeholder()}</div>` : ""; return; }
   try {
     const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
-                         play: playDetail, review: reviewDetail}[sel.kind])(sel.id);
+                         play: playDetail, review: reviewDetail, dl: dlDetail}[sel.kind])(sel.id);
     if (token === detailToken) {
       detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
       if (sel.kind === "play") showTime();
@@ -497,10 +614,12 @@ async function pcDetail() {
 
 async function cdDetail(id) {
   let c = await call("cd", {id});
+  const onPhone = (await call("dl_status")).cds[c.id];
+  c.on_phone = onPhone ? onPhone.tracks : 0;
   if (state.pc.online && !c.added_here) {      // at home: the PC's full record (tracks, cast, synopsis, its cover)
     try {
       const full = await call("pc_cd", {id});
-      c = {...c, tracks: full.tracks, synopsis: full.synopsis, has_audio: full.has_audio,
+      c = {...c, tracks: full.tracks, synopsis: full.synopsis, has_audio: full.has_audio, on_phone: c.on_phone,
            cover_url: c.cover_url || full.pc_cover,
            cast: (full.voice_actors || []).map(v => v.name).filter(Boolean).slice(0, 8)};
     } catch (e) { /* the phone's own copy will do */ }
@@ -516,7 +635,8 @@ async function cdDetail(id) {
       <button class="btn ${c.owned ? "main" : ""}" data-act="owned">${c.owned ? "Owned ✓" : "Mark owned"}</button>
       <button class="btn ${c.wished ? "main" : ""}" data-act="wish">${c.wished ? "On wishlist" : "Add to wishlist"}</button>
       <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
-      ${c.has_audio ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
+      ${c.has_audio || c.on_phone ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
+      ${c.has_audio ? `<button class="btn" data-act="openDl" data-id="${c.id}">⤓ ${c.on_phone ? "On phone" : "Download to phone"}</button>` : ""}
     </div>
     ${c.synopsis ? `<div class="sect">Story</div><div style="white-space:pre-wrap">${esc(c.synopsis)}</div>` : ""}
     ${c.added_here ? `<div class="s">Added on the phone. It waits for review on your PC at the next sync.</div>` : ""}
@@ -587,6 +707,31 @@ async function act(el, ev) {
     case "shopRemove": await call("shop_remove", {id: el.dataset.id}); toast("Removed"); state.sel = null; return render();
     case "openPc": state.tab = state.tab || "library"; return openItem("pc", 0);
     case "openReview": return openItem("review", 0);
+    case "openDl":
+      if (!state.pc.online) return toast("Copying needs your PC: connect on home Wi-Fi first");
+      return openItem("dl", el.dataset.id);
+    case "playShow": state.playShow = el.dataset.v; return renderList();
+    case "dlStart": {
+      const paths = [...document.querySelectorAll(".dlpick:checked")].map(x => x.value);
+      const mode = (document.querySelector("input[name=dlmode]:checked") || {}).value;
+      if (!paths.length) return toast("Tick at least one track");
+      if (!mode) return toast("Choose Phone copy or Original");
+      state.dlMode = mode;
+      dl.status = await call("dl_queue", {id: el.dataset.id, paths, mode});
+      toast(`${paths.length} track${paths.length > 1 ? "s" : ""} queued`);
+      renderDetail();
+      return runDownloads();
+    }
+    case "dlRemove": {
+      if (!confirm("Remove this CD's files from the phone? It stays in your library and on the PC.")) return;
+      const r = await call("dl_remove", {id: el.dataset.id});
+      Py.deleteFiles(JSON.stringify(r.uris));
+      if (state.now && state.now.id == el.dataset.id) { audio.pause(); state.now = null; }
+      toast("Removed from the phone");
+      renderList(true);
+      return renderDetail();
+    }
+    case "dlRetry": dl.status = await call("dl_retry"); return runDownloads();
     case "decide": case "decideAll": {
       const ids = a === "decideAll" ? state.reviews.map(r => r.id) : [el.dataset.id];
       el.disabled = true;
@@ -740,6 +885,10 @@ document.addEventListener("input", ev => {
 });
 document.addEventListener("change", ev => {
   if (ev.target.id === "rate" && state.now) { state.now.rate = +ev.target.value; audio.playbackRate = state.now.rate; }
+  if (ev.target.name === "dlmode") {
+    state.dlMode = ev.target.value;
+    document.querySelectorAll(".pick").forEach(p => p.classList.toggle("on", p.contains(ev.target)));
+  }
 });
 
 /* look for the PC when the app opens, whenever it comes back to the front, and every minute while
@@ -754,4 +903,4 @@ setInterval(() => {
 }, 60000);
 
 render();
-checkPc(true);
+checkSavedFiles().then(() => checkPc(true));

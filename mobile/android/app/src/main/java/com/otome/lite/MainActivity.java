@@ -67,6 +67,19 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         web.addJavascriptInterface(new Bridge(), "Py");
+        // Without a WebChromeClient, confirm() quietly answers "no" (Remove from phone never ran)
+        web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override   // a plain question, not "The page at file:// says"
+            public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok, (d, w) -> result.confirm())
+                        .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -235,7 +248,147 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------- offline albums: Download/OtomePlayer
+    // Copies run one at a time on their own thread, so the screens and Python calls stay free.
+    private final ExecutorService copier = Executors.newSingleThreadExecutor();
+
+    /** Save one file from the PC into Download/<folder>/<filename>; answers window.__saved(...). */
+    private void saveFile(int id, String url, String folder, String filename, String mime) {
+        copier.execute(() -> {
+            String uri = null, error = null;
+            long size = 0;
+            Uri pending = null;
+            try {
+                java.net.HttpURLConnection http = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                http.setConnectTimeout(10_000);
+                http.setReadTimeout(30 * 60_000);         // a phone copy is made on the PC while we wait
+                if (http.getResponseCode() != 200) {
+                    String msg = readAll(http.getErrorStream());
+                    throw new IOException(msg.contains("\"error\"") ? new JSONObject(msg).getString("error")
+                            : "The PC answered " + http.getResponseCode());
+                }
+                try (InputStream in = http.getInputStream()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        android.content.ContentResolver cr = getContentResolver();
+                        String rel = android.os.Environment.DIRECTORY_DOWNLOADS + "/" + folder + "/";
+                        removeExisting(cr, rel, filename);
+                        android.content.ContentValues v = new android.content.ContentValues();
+                        v.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, filename);
+                        v.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
+                        v.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, rel);
+                        v.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);   // hidden until complete
+                        pending = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                        if (pending == null) throw new IOException("Android didn't make the file");
+                        try (OutputStream out = cr.openOutputStream(pending)) {
+                            size = copy(in, out);
+                        }
+                        v.clear();
+                        v.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+                        cr.update(pending, v, null, null);
+                        uri = pending.toString();
+                        pending = null;
+                    } else {               // Android 8-9: the shared Download folder directly
+                        File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                                android.os.Environment.DIRECTORY_DOWNLOADS), folder);
+                        dir.mkdirs();
+                        File part = new File(dir, filename + ".part"), done = new File(dir, filename);
+                        try (OutputStream out = new FileOutputStream(part)) {
+                            size = copy(in, out);
+                        }
+                        if (!part.renameTo(done)) throw new IOException("Couldn't finish " + filename);
+                        uri = Uri.fromFile(done).toString();
+                    }
+                }
+            } catch (Exception e) {
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
+                Log.e(TAG, "saving " + filename, e);
+                if (pending != null) getContentResolver().delete(pending, null, null);
+            }
+            String js = "window.__saved && __saved(" + id + "," + (error == null) + "," + JSONObject.quote(uri == null ? "" : uri)
+                    + "," + size + "," + JSONObject.quote(error == null ? "" : error) + ")";
+            runOnUiThread(() -> web.evaluateJavascript(js, null));
+        });
+    }
+
+    private void removeExisting(android.content.ContentResolver cr, String rel, String name) {
+        try (android.database.Cursor c = cr.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{android.provider.MediaStore.Downloads._ID},
+                android.provider.MediaStore.Downloads.RELATIVE_PATH + "=? AND " + android.provider.MediaStore.Downloads.DISPLAY_NAME + "=?",
+                new String[]{rel, name}, null)) {
+            while (c != null && c.moveToNext()) {
+                cr.delete(android.content.ContentUris.withAppendedId(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)), null, null);
+            }
+        } catch (Exception ignored) {
+            // not ours or not there: MediaStore will name the new one "… (1)"
+        }
+    }
+
+    private static long copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[262144];
+        long total = 0;
+        for (int n; (n = in.read(buf)) > 0; total += n) out.write(buf, 0, n);
+        return total;
+    }
+
+    private static String readAll(InputStream in) {
+        if (in == null) return "";
+        try (java.util.Scanner s = new java.util.Scanner(in, "UTF-8").useDelimiter("\\A")) {
+            return s.hasNext() ? s.next() : "";
+        }
+    }
+
+    private boolean exists(String uri) {
+        try {
+            Uri u = Uri.parse(uri);
+            if ("file".equals(u.getScheme())) return new File(u.getPath()).isFile();
+            try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(u, "r")) {
+                return fd != null;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private class Bridge {
+        /** Offline albums: copy one file from the PC into Download/<folder>; answers __saved(...). */
+        @JavascriptInterface
+        public void saveFile(int id, String url, String folder, String filename, String mime) {
+            MainActivity.this.saveFile(id, url, folder, filename, mime);
+        }
+
+        /** Delete saved files (Remove from phone). */
+        @JavascriptInterface
+        public void deleteFiles(String urisJson) {
+            try {
+                JSONArray a = new JSONArray(urisJson);
+                for (int i = 0; i < a.length(); i++) {
+                    Uri u = Uri.parse(a.getString(i));
+                    try {
+                        if ("file".equals(u.getScheme())) new File(u.getPath()).delete();
+                        else getContentResolver().delete(u, null, null);
+                    } catch (Exception e) {
+                        Log.w(TAG, "deleting " + u, e);
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "deleteFiles", e);
+            }
+        }
+
+        /** Which of these saved files are gone (deleted in Files, or unreadable after a reinstall). */
+        @JavascriptInterface
+        public String missingFiles(String urisJson) {
+            JSONArray gone = new JSONArray();
+            try {
+                JSONArray a = new JSONArray(urisJson);
+                for (int i = 0; i < a.length(); i++) if (!exists(a.getString(i))) gone.put(a.getString(i));
+            } catch (Exception e) {
+                Log.e(TAG, "missingFiles", e);
+            }
+            return gone.toString();
+        }
+
         /** This app's version, for the update check: {"name": "0.1.0", "code": 100}. */
         @JavascriptInterface
         public String appVersion() {

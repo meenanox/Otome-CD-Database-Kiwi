@@ -245,6 +245,25 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return False
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/file/(\d+)", path)
+        if m:                   # offline albums: one track (original or phone copy) or subtitle file
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = ms.subtitle_or_audio(m.group(2), q.get("path"))
+            if not full:
+                raise ApiError("No such file", 404)
+            if q.get("as") == "phone" and not full.lower().endswith(ms.SUB_EXTS):
+                try:
+                    full = ms.phone_copy(full)
+                except RuntimeError as e:
+                    raise ApiError(str(e), 503)
+                self.send_range(full, "audio/ogg")
+            elif full.lower().endswith(ms.SUB_EXTS):
+                self.send_range(full, "text/plain; charset=utf-8")
+            else:
+                self.send_range(full, player.mime(full))
+            return False
         m = re.fullmatch(r"/mobile/m/([\w-]+)/(cover|audio)/(\d+)", path)
         if m:                   # the phone's <img>/<audio>: a media key in the path instead of the header
             if not ms.media_key_ok(m.group(1)):
@@ -282,6 +301,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/mobile/app":
                 rel = ms.app_release()
                 return {k: v for k, v in rel.items() if k != "path"} if rel else {"version": None, "code": 0}
+            m = re.fullmatch(r"/mobile/download-plan/(\d+)", path)
+            if m:
+                return ms.download_plan(m.group(1))
             m = re.fullmatch(r"/mobile/(cd|tracks|transcript)/(\d+)", path)
             if m:
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}

@@ -379,7 +379,73 @@ def pc_transcript(id, path):
     return pc.call(f"/mobile/transcript/{pc_id}?path={quote(path)}", timeout=pc.SLOW)
 
 
-METHODS = {f.__name__: f for f in (status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
+# ---------------------------------------------------------------- offline albums (phone/downloads.py)
+
+def dl_plan(id):
+    from phone import downloads
+    return downloads.plan(int(id))
+
+
+def dl_queue(id, paths, mode):
+    from phone import downloads
+    return downloads.queue(int(id), paths, mode)
+
+
+def dl_next():
+    from phone import downloads
+    return downloads.next_file()
+
+
+def dl_done(id, uri, size):
+    from phone import downloads
+    return downloads.done(id, uri, size)
+
+
+def dl_failed(id, error):
+    from phone import downloads
+    return downloads.failed(id, error)
+
+
+def dl_retry():
+    from phone import downloads
+    return downloads.retry()
+
+
+def dl_status():
+    from phone import downloads
+    return downloads.status() | {"cds": downloads.cds()}
+
+
+def dl_remove(id, track=None):
+    from phone import downloads
+    return downloads.remove(int(id), track)
+
+
+def dl_saved():
+    from phone import downloads
+    return downloads.saved_uris()
+
+
+def dl_missing(uris):
+    from phone import downloads
+    return downloads.forget_missing(uris)
+
+
+def dl_tracks(id):
+    from phone import downloads
+    return downloads.local_tracks(int(id))
+
+
+def offline_list():
+    """Library rows for CDs with tracks on the phone (the Player away from home)."""
+    from phone import downloads
+    have = downloads.cds()
+    return [row | {"downloaded": have[row["id"]]} for row in library() if row["id"] in have]
+
+
+METHODS = {f.__name__: f for f in (dl_plan, dl_queue, dl_next, dl_done, dl_failed, dl_retry, dl_status, dl_remove,
+                                    dl_saved, dl_missing, dl_tracks, offline_list,
+status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app)}

@@ -242,6 +242,95 @@ def media_file(cd_id, rel):
     return full
 
 
+# ---------------------------------------------------------------- offline albums: copying tracks to the phone
+
+PHONE_COPY_BYTES_PER_SEC = 96000 // 8 + 400        # Opus 96 kbps, plus a little container overhead
+SUB_EXTS = (".srt", ".vtt", ".lrc", ".ass", ".ssa")
+_copy_locks = {}
+
+
+def _subtitle_files(audio_dir, track):
+    """Every subtitle file the PC has for a track: its transcript, its translation, and any
+    <track>.<lang>.srt-style files beside it (relative paths the media key can serve)."""
+    from audio import transcribe
+    found = [p for p in (track.get("transcript"), track.get("translation")) if p]
+    folder = os.path.dirname(transcribe.resolve(audio_dir, track["path"]) or "")
+    stem = os.path.splitext(os.path.basename(track["path"]))[0]
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder)):
+            if name.startswith(stem + ".") and name.lower().endswith(SUB_EXTS):
+                rel = os.path.join(track.get("folder") or "", name).replace("\\", "/")
+                if rel not in found:
+                    found.append(rel)
+    return found
+
+
+def download_plan(cd_id):
+    """What "Download to phone" would copy for one CD: each track with its subtitle files and
+    the size of both choices (Original, Phone copy). Whether phone copies can be made at all
+    depends on FFmpeg being installed on this PC."""
+    from audio import optional_tools, transcribe
+    cd = db.get_cd(int(cd_id))
+    listing = tracks(cd_id)
+    if listing["error"]:
+        return {"tracks": [], "error": listing["error"], "ffmpeg": False}
+    out = []
+    for t in listing["tracks"]:
+        full = transcribe.resolve(cd["audio_dir"], t["path"])
+        if not full:
+            continue
+        size = os.path.getsize(full)
+        out.append({"path": t["path"], "name": t["name"], "length": t.get("length"), "playable": t["playable"],
+                     "size_original": size,
+                     "size_phone": int((t.get("length") or size / 32000) * PHONE_COPY_BYTES_PER_SEC),
+                     "subtitles": _subtitle_files(cd["audio_dir"], t), "transcript": t.get("transcript")})
+    return {"title": cd["title"], "tracks": out, "error": None, "ffmpeg": bool(optional_tools.find("ffmpeg"))}
+
+
+def subtitle_or_audio(cd_id, rel):
+    """A track or subtitle file of this CD (inside its folder only), for copying to the phone."""
+    from audio import transcribe
+    cd = db.get_cd(int(cd_id))
+    full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    if not full:
+        return None
+    ext = os.path.splitext(full)[1].lower()
+    return full if ext in SUB_EXTS or ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS else None
+
+
+def phone_copy(full):
+    """An Opus 96 kbps copy of one track for the phone (the desktop's "speech, drama CDs" preset),
+    made once into data/cache/phone_copies and reused. The original is only read."""
+    from audio import convert, optional_tools
+    ffmpeg = optional_tools.find("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg isn't installed on the PC (Maintenance › Tools & catalogs)")
+    st = os.stat(full)
+    key = hashlib.sha1(f"{full}|{st.st_size}|{st.st_mtime}|opus96".encode("utf-8")).hexdigest()[:24]
+    folder = os.path.join(db.DATA_DIR, "cache", "phone_copies")
+    out = os.path.join(folder, key + ".opus")
+    with _lock:
+        lock = _copy_locks.setdefault(key, threading.Lock())
+    with lock:
+        if os.path.isfile(out):
+            return out
+        os.makedirs(folder, exist_ok=True)
+        part = out + ".part.opus"
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", full, "-vn", "-map_metadata", "0",
+               *convert.PRESETS["opus96"]["args"], part]
+        import subprocess
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode or not os.path.isfile(part) or os.path.getsize(part) < 1000:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            raise RuntimeError(f"Couldn't make a phone copy: {(r.stderr or '').strip()[-200:]}")
+        os.replace(part, out)
+        return out
+
+
 def app_release():
     """The newest phone app this PC can hand out: dist/mobile/latest.json from mobile/build_release.py."""
     folder = os.path.join(db.ROOT, "dist", "mobile")

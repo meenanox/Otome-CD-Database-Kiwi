@@ -101,20 +101,32 @@ def get_job(job_id):
     return _jobs.get(job_id)
 
 
-def start(cd, engine, opts, paths=None, force=False, learn=True):
+def _wanted(audio_dir, paths):
+    """The tracks to work on: the given relative paths, or every track that isn't the other mix of one."""
+    tracks = [t for t in transcribe.scan(audio_dir) if not t["alt_mix"]]
+    if paths is not None:
+        tracks = [t for t in tracks if t["path"] in set(paths)]
+    return tracks
+
+
+def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, transcribe_first=False):
     """Translate the given tracks (relative paths), or every track that has a transcript but no English yet.
-    With a local LLM, `learn` has it note the names it used after each track, for the CD's glossary."""
+    With a local LLM, `learn` has it note the names it used after each track, for the CD's glossary, and `mine`
+    first reads the CD's details and whole script for glossary + tone (once the job's turn comes, not when queued).
+    `transcribe_first` makes Japanese subtitles for the tracks that have none, waits for them, then goes on."""
     learn = learn and engine == "llm"
+    mine = mine and engine == "llm"
     if engine == "llm":
         translate.clean_base(opts.get("base_url"))
         if not opts.get("model"):
             raise ValueError("Pick a model for the local LLM first.")
     audio_dir = archives.folder(cd["audio_dir"], unpack=True)
-    tracks = {t["path"]: t for t in transcribe.scan(audio_dir) if t["transcript"] and not t["alt_mix"]}
-    if paths is not None:
-        tracks = {p: t for p, t in tracks.items() if p in set(paths)}
+    wanted = _wanted(audio_dir, paths)
+    # a WAV/MP3 copy of a track ("format_of") is subtitled through the original, not on its own
+    need_tx = [t["path"] for t in wanted if not t["transcript"] and not t.get("format_of")] if transcribe_first else []
+    tracks = {t["path"]: t for t in wanted if t["transcript"]}
     todo = [p for p, t in tracks.items() if force or not t["translation"]]
-    if not todo:
+    if not todo and not need_tx:
         if not tracks:
             raise ValueError("There's no transcript to translate yet — transcribe the track first." if paths is None
                              else "That track has no transcript to translate.")
@@ -122,19 +134,50 @@ def start(cd, engine, opts, paths=None, force=False, learn=True):
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's subtitles are already being translated.")
+        tx_job = None
+        if need_tx:      # join a transcription already running for this CD, or start one for the missing tracks
+            tx_job = transcribe.active_job(cd["id"]) or transcribe.start(cd, need_tx)
         job = {"id": uuid.uuid4().hex[:12], "kind": "subtrans", "cd_id": cd["id"], "title": cd["title"],
-               "state": "queued", "engine": translate.engine_name(engine, opts), "total": len(todo), "done": 0,
-               "track": None, "track_progress": 0, "results": [], "error": None, "cancel": False,
-               "started": time.time()}
+               "state": "queued", "engine": translate.engine_name(engine, opts), "total": len(todo) + len(need_tx),
+               "done": 0, "track": None, "track_progress": 0, "results": [], "error": None, "cancel": False,
+               "phase": None, "mine": mine, "glossary_added": 0, "tone_added": 0, "vocab_error": None,
+               "tx_job": tx_job and tx_job["id"], "started": time.time()}
         _jobs[job["id"]] = job
 
+    def wait_for_transcripts():
+        """Wait (outside the run lock, so other CDs translate meanwhile) for Japanese subtitles, then re-plan."""
+        nonlocal tracks, todo
+        while tx_job["state"] in ("queued", "running"):
+            if job["cancel"]:
+                tx_job["cancel"] = True
+                return
+            job["phase"] = ("Transcription queued…" if tx_job["state"] == "queued" else
+                            f"Transcribing track {min(tx_job['done'] + 1, tx_job['total'])}/{tx_job['total']} first "
+                            f"· {round(100 * (tx_job.get('track_progress') or 0))}%")
+            time.sleep(1)
+        job["phase"] = None
+        tracks = {t["path"]: t for t in _wanted(audio_dir, paths) if t["transcript"]}
+        todo = [p for p, t in tracks.items() if force or not t["translation"]]
+        job["total"] = len(todo)
+        bad = [r for r in tx_job["results"] if not r["ok"]]
+        if tx_job["state"] == "error" or bad:
+            job["tx_error"] = tx_job.get("error") or f"{len(bad)} track{'' if len(bad) == 1 else 's'} couldn't be transcribed"
+
     def run():
+        if tx_job:
+            wait_for_transcripts()
+            if not todo and not job["cancel"]:
+                job.update(state="error" if job.get("tx_error") else "done", error=job.get("tx_error"),
+                           finished=time.time())
+                return
         with _run_lock:
             if job["cancel"]:
-                job["state"] = "cancelled"
+                job.update(state="cancelled", phase=None, finished=time.time())
                 return
             job["state"] = "running"
             try:
+                if mine:
+                    vocab.mine_now(db.get_cd(cd["id"]) or cd, opts, job)     # failure isn't fatal: translate anyway
                 for rel in todo:
                     if job["cancel"]:
                         break

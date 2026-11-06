@@ -502,9 +502,9 @@ function renderTr() {
     : s.models.map(m => `<option value="${esc(m)}" ${m === c.model ? "selected" : ""}>${esc(m)}</option>`).join("");
   const bad = j && j.results.filter(r => !r.ok);
   const status = !j ? "" : running
-    ? `<span class="pl-pulse"></span><span>${j.state === "queued" ? "Queued…" : `Translating ${esc(j.track || "")} · ${Math.round(100 * (j.track_progress || 0))}% · track ${Math.min(j.done + 1, j.total)}/${j.total}`}</span>`
+    ? `<span class="pl-pulse"></span><span>${j.state === "queued" ? esc(j.phase || "Queued…") : j.phase ? `Collecting glossary and tone · ${esc(j.phase)}` : `Translating ${esc(j.track || "")} · ${Math.round(100 * (j.track_progress || 0))}% · track ${Math.min(j.done + 1, j.total)}/${j.total}`}</span>`
     : j.state === "error" ? `<span class="tr-err">${esc(j.error)}</span>`
-    : `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.results.length - bad.length} translated${bad.length ? ` · ${bad.length} skipped (${esc(bad[0].error)})` : ""}</span>`;
+    : `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.results.length - bad.length} translated${bad.length ? ` · ${bad.length} skipped (${esc(bad[0].error)})` : ""}${minedNote(j)}</span>`;
   box.innerHTML = `
     <div class="pl-tr-row">
       <label><input type="radio" name="pltrkind" data-tr="kind" value="llm" ${c.kind === "llm" ? "checked" : ""}> Local LLM <small>LM Studio, Ollama…</small></label>
@@ -720,15 +720,29 @@ function pollSum() {
     else toast(j.state === "error" ? j.error : `Summaries: ${j.results.filter(r => r.ok).length} track${j.results.filter(r => r.ok).length === 1 ? "" : "s"} done`, j.state === "error");
   }, 1500);
 }
-async function startTr() {
+// what was learned before translating (Translate selection mines glossary + tone first)
+const minedNote = j => (j.tx_error ? ` · ${esc(j.tx_error)}` : "") + (!j.mine ? "" : j.vocab_error ? ` · glossary not collected (${esc(j.vocab_error)})`
+  : ` · ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}`);
+// the request for /subtranslate from the saved Translate options; null (after a toast) when no model is picked
+function trBody(mine) {
   const s = T.tr, c = trCfg;
-  if (c.kind === "llm" && (!c.model || (s.models && !s.models.includes(c.model))))
-    return toast("Pick a model first — start your LLM server and press Refresh.", true);
+  if (c.kind === "llm" && (!c.model || (s.models && !s.models.includes(c.model)))) {
+    toast("Pick a model first — open Translate… below, start your LLM server and press Refresh.", true);
+    return null;
+  }
   const body = c.kind === "web" ? { engine: c.web, api_key: c.web === "deepl" ? c.deepl_key : undefined }
     : { engine: "llm", base_url: c.base_url, model: c.model };
-  body.force = s.force;
-  body.learn = V.learn;
-  if (s.scope === "selected") {
+  // quick (Translate selection): transcribe tracks with no Japanese subtitles first, then mine, then translate
+  return Object.assign(body, { force: s.force, learn: V.learn, mine: !!mine, transcribe: !!mine });
+}
+// quick = Translate selection: the ticked tracks, with glossary + tone collected first
+async function startTr(quick = false) {
+  const s = T.tr, body = trBody(quick);
+  if (!body) return;
+  if (quick) {
+    if (!T.sel.size) return toast("Tick the tracks to translate first.", true);
+    body.paths = [...T.sel];
+  } else if (s.scope === "selected") {
     const paths = enTracks().filter(t => T.sel.has(t.path) && t.transcript).map(t => t.path);
     if (!paths.length) return toast("Tick tracks that have Japanese subtitles first.", true);
     body.paths = paths;
@@ -736,6 +750,7 @@ async function startTr() {
   try {
     s.job = await api(`/api/cds/${T.enCd}/subtranslate`, { method: "POST", body });
     pollTr();
+    if (s.job.tx_job) { await pollJobs(); renderTxList(); renderTxWork(); renderTxQueue(); }     // transcribing first
   } catch (err) { toast(err.message, true); }
   renderTr();
 }
@@ -759,6 +774,7 @@ function pollTr() {
       }
     }
     renderTr();
+    if (!live(j)) renderTxActions();
     if (live(j)) pollTr();
     else toast(j.state === "error" ? j.error : `English subtitles: ${j.results.filter(r => r.ok).length} track${j.results.filter(r => r.ok).length === 1 ? "" : "s"} done`, j.state === "error");
   }, 1500);
@@ -851,6 +867,8 @@ function buildTranscribe() {
       </div>
       <div class="tx-list" id="txList"></div>
       <div class="tx-batch">
+        <button class="btn translate" id="txTrBatch" disabled title="Translate every track without English in the ticked CDs: tracks without Japanese subtitles are transcribed first, and each CD's glossary and tone are collected just before its turn">Translate selection</button>
+        <span class="tx-batch-st" id="txTrBatchSt" hidden></span>
         <button class="btn primary" id="txBatch" disabled>Transcribe missing…</button>
         <button class="link-btn" id="txClear" hidden>Clear</button>
       </div>
@@ -887,6 +905,10 @@ function buildTranscribe() {
   q("#txClear").addEventListener("click", () => { T.batch.clear(); renderTxList(); });
   q("#txShowT").addEventListener("click", () => { T.showT = !T.showT; store.set("otome.txShowT", T.showT); renderTxList(); });
   q("#txBatch").addEventListener("click", runBatch);
+  q("#txTrBatch").addEventListener("click", runTrBatch);
+  q("#txTrBatchSt").addEventListener("click", e => {
+    if (e.target.closest("[data-trb-stop]")) TB.jobs.filter(live).forEach(j => api(`/api/subtranslate/${j.id}/cancel`, { method: "POST", body: {} }).catch(() => {}));
+  });
   q("#txBar").addEventListener("change", onTxSetting);
   q("#txOpts").addEventListener("change", onTxSetting);
   const toggleOpts = e => {
@@ -985,6 +1007,63 @@ function renderTxBatch() {
   b.disabled = !n;
   b.textContent = n ? `Transcribe missing in ${n} CD${n === 1 ? "" : "s"}` : "Tick CDs to transcribe in bulk";
   $("#txClear", T.root).hidden = !n;
+  const tb = $("#txTrBatch", T.root), busy = TB.jobs.some(live);
+  tb.disabled = !n || busy;
+  tb.textContent = busy ? "Translating…" : n ? `Translate ${n} CD${n === 1 ? "" : "s"}` : "Translate selection";
+  renderTrBatchSt();
+}
+
+// ---- Translate selection (Library side): every track without English in each ticked CD. The server runs one
+// translation at a time, and each job collects its CD's glossary + tone right before translating it.
+const TB = { jobs: [], timer: 0 };
+function renderTrBatchSt() {
+  const box = $("#txTrBatchSt", T.root);
+  if (!box) return;
+  const jobs = TB.jobs, cur = jobs.find(j => j.state === "running") || jobs.find(j => live(j) && j.phase);
+  box.hidden = !jobs.length;
+  if (!jobs.length) return;
+  const fin = jobs.filter(j => !live(j)).length;
+  box.innerHTML = jobs.some(live)
+    ? `<span class="pl-pulse"></span><span>CD ${Math.min(fin + 1, jobs.length)}/${jobs.length} · ${cur ? `${esc(cur.title)} · ${cur.phase ? `${cur.state === "queued" ? "" : "glossary + tone: "}${esc(cur.phase)}` : `track ${Math.min(cur.done + 1, cur.total)}/${cur.total}`}` : "Queued…"}</span>
+       <button class="link-btn" data-trb-stop>Stop</button>`
+    : `<span>Translated ${jobs.reduce((n, j) => n + j.results.filter(r => r.ok).length, 0)} tracks in ${jobs.length} CD${jobs.length === 1 ? "" : "s"}</span>`;
+}
+async function runTrBatch() {
+  const body = trBody(true);
+  if (!body) return;
+  const jobs = [], errs = [];
+  let skipped = 0;
+  for (const id of T.batch) {
+    try { jobs.push(await api(`/api/cds/${id}/subtranslate`, { method: "POST", body })); }
+    catch (err) {
+      if (/no transcript|already has English|already have English/i.test(err.message)) skipped++;
+      else errs.push(`${(cdById(id) || {}).title || id}: ${err.message}`);
+    }
+  }
+  if (errs.length) console.warn("Translate batch errors", errs);
+  toast([jobs.length && `Translating ${jobs.length} CD${jobs.length === 1 ? "" : "s"}`, skipped && `${skipped} with nothing to translate`,
+    errs.length && `${errs.length} failed (${errs[0]})`].filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
+  TB.jobs = jobs;
+  if (jobs.some(j => j.tx_job)) { await pollJobs(); renderTxList(); renderTxQueue(); }     // some are transcribing first
+  const here = jobs.find(j => j.cd_id === T.enCd);
+  if (here) { T.tr.job = here; pollTr(); renderTr(); renderTxActions(); }
+  renderTxBatch();
+  pollTrBatch();
+}
+function pollTrBatch() {
+  clearTimeout(TB.timer);
+  if (!TB.jobs.some(live)) return;
+  TB.timer = setTimeout(async () => {
+    const before = TB.jobs;
+    TB.jobs = await Promise.all(before.map(j => live(j) ? api(`/api/jobs/${j.id}`, { timeout: 20000 }).catch(() => j) : j));
+    if (TB.jobs.some((j, i) => j.results.length !== before[i].results.length || live(j) !== live(before[i]))) loadOverview();   // SRT-T counts
+    if (!TB.jobs.some(live)) {
+      const ok = TB.jobs.reduce((n, j) => n + j.results.filter(r => r.ok).length, 0), bad = TB.jobs.filter(j => j.state === "error");
+      toast(`English subtitles: ${ok} track${ok === 1 ? "" : "s"} in ${TB.jobs.length} CD${TB.jobs.length === 1 ? "" : "s"}${bad.length ? ` · ${bad[0].title}: ${bad[0].error}` : ""}`, !!bad.length);
+    }
+    renderTxBatch();
+    pollTrBatch();
+  }, 2000);
 }
 
 async function runBatch() {
@@ -1160,6 +1239,7 @@ function renderTxActions() {
   box.innerHTML = job ? `<button class="btn ghost" data-act="stop" data-job="${esc(job.id)}">Stop</button>
       <span class="hint" style="margin:0">${job.state === "queued" ? "Waiting for the other transcription to finish…" : esc(job.phase || `Transcribing ${job.track || ""}`)}</span>` :
     `<button class="btn primary" data-act="run" ${n && rd.ok ? "" : "disabled"}>${n ? `Transcribe ${n} selected` : "Select tracks to transcribe"}</button>
+      <button class="btn translate" data-act="tr-sel" ${n && !live(T.tr.job) ? "" : "disabled"} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and tone are collected">${live(T.tr.job) ? "Translating…" : n ? `Translate ${n} selected` : "Translate selection"}</button>
       <button class="link-btn" data-act="sel-missing" ${missing ? "" : "disabled"}>Select ${missing} without SRT</button>
       <button class="link-btn" data-act="sel-none" ${n ? "" : "disabled"}>Clear selection</button>`;
   const cb = $("input[data-all]", T.root);
@@ -1195,6 +1275,7 @@ async function onWorkClick(e) {
     case "play": return showView("player", { cd: cd.id, track: b.dataset.path });
     case "sel-missing": T.sel = new Set(T.data.tracks.filter(t => !t.transcript && !t.alt_mix).map(t => t.path)); return renderTxWork();
     case "sel-none": T.sel = new Set(); return renderTxWork();
+    case "tr-sel": T.enScroll = true; await startTr(true); return renderTxActions();
     case "stop": await api(`/api/transcribe/${b.dataset.job}/cancel`, { method: "POST", body: {} }); return pollJobs();
     case "run": {
       const paths = [...T.sel];

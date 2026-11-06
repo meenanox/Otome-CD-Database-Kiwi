@@ -943,7 +943,8 @@ class Handler(BaseHTTPRequestHandler):
             opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
             try:
                 return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
-                                      data.get("learn") is not False)
+                                      data.get("learn") is not False, bool(data.get("mine")),
+                                      bool(data.get("transcribe")))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except (ValueError, translate.TranslateError) as e:

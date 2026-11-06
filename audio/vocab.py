@@ -286,8 +286,8 @@ def _save(cd_id, glossary, tone, tone_limit=MAX_TONE):
     return (len(new_g.splitlines()) - len(have_g.splitlines()), len(new_t.splitlines()) - len(have_t.splitlines()))
 
 
-def start(cd, opts):
-    """Mine this CD's metadata, then its transcripts, for glossary rules and tone notes (local LLM only)."""
+def _plan(cd, opts):
+    """Check a mining run can go ahead; returns what it will read."""
     base = translate.clean_base(opts.get("base_url"))
     model = opts.get("model")
     if not model:
@@ -298,42 +298,72 @@ def start(cd, opts):
     has_vndb = bool(tokuten.vndb_ids_for_cd(cd["id"]))
     if not has_meta and not windows and not has_vndb:
         raise ValueError("This CD has no catalogue details or transcripts to learn from yet.")
+    return {"base": base, "model": model, "windows": windows, "has_meta": has_meta, "has_vndb": has_vndb,
+            "steps": int(has_vndb) + int(has_meta) + len(windows)}
+
+
+def _mine(cd, plan, job, step=None):
+    """Run the mining steps, adding to job's phase / glossary_added / tone_added / vndb_error and stopping
+    when job["cancel"] is set. step() is called after each step. Raises TranslateError if the LLM is down."""
+    step = step or (lambda: None)
+    base, model, windows = plan["base"], plan["model"], plan["windows"]
+    known_g, known_t = merge(get_global(), cd.get("glossary")), clean_text(cd.get("tone_notes"))
+    if plan["has_vndb"] and not job["cancel"]:
+        job["phase"] = "Reading the game's characters on VNDB…"
+        try:
+            got_g, got_t = _vndb_cast(cd["id"])
+            known_g, known_t = merge(known_g, got_g), merge(known_t, got_t)
+            g, t = _save(cd["id"], got_g, got_t, tone_limit=MAX_TONE + MAX_CAST)
+            job["glossary_added"] += g
+            job["tone_added"] += t
+        except vndb.VndbError as e:
+            job["vndb_error"] = str(e)      # the LLM steps still run without it
+        step()
+    todo = ([("the catalogue entry", None)] if plan["has_meta"] else []) + [
+        (f"script part {i + 1} of {len(windows)}", w) for i, w in enumerate(windows)]
+    for label, text in todo:
+        if job["cancel"]:
+            break
+        job["phase"] = f"Reading {label}…"
+        got = _ask(base, model, _prompt(cd, known_g, known_t, text))
+        known_g, known_t = merge(known_g, got["glossary"]), merge(known_t, got["tone"])
+        g, t = _save(cd["id"], got["glossary"], got["tone"])
+        job["glossary_added"] += g
+        job["tone_added"] += t
+        step()
+
+
+def mine_now(cd, opts, job):
+    """Mine glossary + tone inside another job (Translate selection does this before translating), in this
+    thread. Returns False, with job["vocab_error"] set, when there was nothing to read or the LLM failed."""
+    job.setdefault("glossary_added", 0)
+    job.setdefault("tone_added", 0)
+    job.setdefault("vndb_error", None)
+    try:
+        _mine(cd, _plan(cd, opts), job)
+        return True
+    except (ValueError, translate.TranslateError, OSError) as e:
+        job["vocab_error"] = str(e)
+        return False
+    finally:
+        job["phase"] = None
+
+
+def start(cd, opts):
+    """Mine this CD's metadata, then its transcripts, for glossary rules and tone notes (local LLM only)."""
+    plan = _plan(cd, opts)
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's vocabulary is already being built.")
-        steps = int(has_vndb) + int(has_meta) + len(windows)
         job = {"id": uuid.uuid4().hex[:12], "kind": "vocab", "cd_id": cd["id"], "title": cd["title"], "state": "queued",
-               "total": steps, "done": 0, "phase": None, "glossary_added": 0, "tone_added": 0, "error": None,
+               "total": plan["steps"], "done": 0, "phase": None, "glossary_added": 0, "tone_added": 0, "error": None,
                "vndb_error": None, "cancel": False, "started": time.time()}
         _jobs[job["id"]] = job
 
     def run():
         job["state"] = "running"
-        known_g, known_t = merge(get_global(), cd.get("glossary")), clean_text(cd.get("tone_notes"))
         try:
-            if has_vndb and not job["cancel"]:
-                job["phase"] = "Reading the game's characters on VNDB…"
-                try:
-                    got_g, got_t = _vndb_cast(cd["id"])
-                    known_g, known_t = merge(known_g, got_g), merge(known_t, got_t)
-                    g, t = _save(cd["id"], got_g, got_t, tone_limit=MAX_TONE + MAX_CAST)
-                    job["glossary_added"] += g
-                    job["tone_added"] += t
-                except vndb.VndbError as e:
-                    job["vndb_error"] = str(e)      # the LLM steps still run without it
-                job["done"] += 1
-            todo = ([("the catalogue entry", None)] if has_meta else []) + [
-                (f"script part {i + 1} of {len(windows)}", w) for i, w in enumerate(windows)]
-            for label, text in todo:
-                if job["cancel"]:
-                    break
-                job["phase"] = f"Reading {label}…"
-                got = _ask(base, model, _prompt(cd, known_g, known_t, text))
-                known_g, known_t = merge(known_g, got["glossary"]), merge(known_t, got["tone"])
-                g, t = _save(cd["id"], got["glossary"], got["tone"])
-                job["glossary_added"] += g
-                job["tone_added"] += t
-                job["done"] += 1
+            _mine(cd, plan, job, lambda: job.update(done=job["done"] + 1))
             job["state"] = "cancelled" if job["cancel"] else "done"
         except (translate.TranslateError, OSError) as e:
             job.update(state="error", error=str(e))

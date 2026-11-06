@@ -948,6 +948,14 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .pill.srt-en, .pill.srt-zh, .pill.srt-ko { background: var(--lav); color: var(--lav-ink); }
 .tx-batch { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .tx-batch .btn { flex: 1; }
+.tx-batch { flex-wrap: wrap; }
+.tx-batch #txTrBatch, .tx-batch-st { flex: 1 1 100%; }
+.tx-batch-st { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.tx-batch-st > span:not(.pl-pulse) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.btn.translate { background: linear-gradient(180deg, #7b9cc9, #5f82b5); color: #fff; border-color: transparent;
+  box-shadow: 0 4px 14px rgba(95,130,181,.3); }
+.btn.translate:hover { filter: brightness(1.05); color: #fff; }
+.btn.translate:disabled { opacity: .55; cursor: default; filter: none; }
 
 .tx-main { overflow: auto; padding: 0 28px 40px; min-width: 0; }
 .tx-bar { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; padding: 16px 0 12px; border-bottom: 1px solid var(--line); }

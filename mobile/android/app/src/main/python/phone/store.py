@@ -145,8 +145,8 @@ def add(record):
     cd_id = db.insert_cd(record)
     with db._lock:
         con = _con()
-        _outbox(con, "add", cd_id=cd_id,
-                data={k: record.get(k) for k in ("source", "source_id", "source_url") if record.get(k)})
+        # the importer's own record travels, so the PC imports it exactly as its own Add CD would
+        _outbox(con, "add", cd_id=cd_id, data={"record": record})
         con.commit()
     return {"status": "added", "cd_id": cd_id}
 
@@ -226,7 +226,8 @@ def pending():
             if r[1] == "add":
                 cd = db.get_cd(r[2])
                 if cd:
-                    out["adds"].append(cd | {"ref": r[2]})
+                    out["adds"].append({"ref": r[2], "record": data.get("record") or cd,
+                                        "user": {f: cd.get(f) for f in PHONE_EDITABLE}})
             elif r[1] == "edit":
                 out["edits"].append({"pc_id": r[3], "fields": data})
             elif r[1] == "wish_remove":

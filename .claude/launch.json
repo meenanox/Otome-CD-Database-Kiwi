@@ -22,6 +22,18 @@
         "8771"
       ],
       "port": 8771
+    },
+    {
+      "name": "otome-mobile",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "app.py",
+        "--no-browser",
+        "--mobile",
+        "--port",
+        "8772"
+      ],
+      "port": 8772
     }
   ]
 }

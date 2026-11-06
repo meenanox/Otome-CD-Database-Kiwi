@@ -52,8 +52,9 @@ def test_add_away_waits_for_review_and_is_not_added_twice():
     assert store.add(record("RJ01000001", "Snowfall Shrine"))["status"] == "added_away"
     assert store.add({"title": "Midnight Tea Party"})["status"] == "in_library"
     p = store.pending()
-    assert [a["title"] for a in p["adds"]] == ["Snowfall Shrine"]
-    assert p["adds"][0]["ref"] == res["cd_id"]
+    assert [a["record"]["title"] for a in p["adds"]] == ["Snowfall Shrine"]
+    assert p["adds"][0]["ref"] == res["cd_id"] and p["adds"][0]["record"]["source_id"] == "RJ01000001"
+    assert p["adds"][0]["user"]["owned"] is False
 
 
 def test_edits_merge_per_field_and_survive_an_index_refresh():

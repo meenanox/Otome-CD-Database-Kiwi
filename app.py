@@ -57,6 +57,10 @@ from importers import SOURCES, SourceError, get_source, source_for_url
 from importers.base import site_query
 
 STATIC = os.path.join(db.ROOT, "static")
+# Mobile Lite (python app.py --mobile): the phone app's calls under /mobile/. Off unless asked for;
+# while on, other devices on the network can reach only those calls. core/mobile_sync.py.
+MOBILE = {"on": False, "port": None}
+MOBILE_PAGE = os.path.join(db.ROOT, "mobile", "pc", "phone.html")
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
 CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
 SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
@@ -168,6 +172,11 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path.rstrip("/") or "/"
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
+            if path.startswith("/mobile/") or path == "/mobile" or (MOBILE["on"] and not self.from_this_pc()):
+                result = self.mobile(method, path)
+                if result is not False:
+                    self.send_json(result)
+                return
             if method == "GET" and not path.startswith("/api/"):
                 return self.static(path)
             handler = getattr(self, "api_" + method.lower(), None)
@@ -184,6 +193,58 @@ class Handler(BaseHTTPRequestHandler):
             import traceback
             traceback.print_exc()
             self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    # ------------------------------------------------------------ Mobile Lite (--mobile only)
+    def from_this_pc(self):
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def mobile(self, method, path):
+        """The phone app's calls, and the PC's own Phone page (pairing code, phones, reviews)."""
+        from core import mobile_sync as ms
+        if not MOBILE["on"]:
+            raise ApiError("Not found", 404)
+        if not path.startswith("/mobile/") and path != "/mobile":
+            raise ApiError("Only the phone app's calls are open to the network", 403)
+        data = self.body() if method == "POST" else {}
+        if path in ("/mobile", "/mobile/pc") or path.startswith("/mobile/pc/"):
+            if not self.from_this_pc():
+                raise ApiError("The Phone page only opens on this PC", 403)
+            if path in ("/mobile", "/mobile/pc"):
+                self.send_file(MOBILE_PAGE)
+                return False
+            if path == "/mobile/pc/state":
+                return {**ms.pairing_code(), "addresses": ms.lan_addresses(), "port": MOBILE["port"],
+                        "devices": ms.devices(), "reviews": ms.reviews()}
+            if path == "/mobile/pc/code" and method == "POST":
+                return ms.pairing_code(new=True)
+            if path == "/mobile/pc/forget" and method == "POST":
+                ms.forget(data.get("id"))
+                return {"ok": True}
+            if path == "/mobile/pc/decide" and method == "POST":
+                return ms.decide(data.get("id"), bool(data.get("accept")))
+            raise ApiError("Not found", 404)
+        if path == "/mobile/pair" and method == "POST":
+            try:
+                return ms.pair(data.get("code"), data.get("device"))
+            except PermissionError as e:
+                raise ApiError(str(e), 403)
+        device = ms.device_for(self.headers.get("X-Otome-Token"))
+        if not device:
+            raise ApiError("This phone isn't paired with this PC", 401)
+        try:
+            if path == "/mobile/hello":
+                return ms.hello()
+            if path == "/mobile/index":
+                return {"index": ms.index()}
+            if path == "/mobile/sync" and method == "POST":
+                return ms.apply(device, data.get("payload") or {})
+            if path == "/mobile/review":
+                return {"reviews": ms.reviews(device_id=device)}
+            if path == "/mobile/decide" and method == "POST":
+                return ms.decide(data.get("id"), bool(data.get("accept")))
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
 
     def do_GET(self):
         self.route("GET")
@@ -1032,15 +1093,25 @@ def free_port(start, host):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default=None)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--mobile", action="store_true",
+                    help="also answer the Mobile Lite phone app on your home network (see /mobile on this PC)")
     args = ap.parse_args()
+    host = args.host or ("0.0.0.0" if args.mobile else "127.0.0.1")
     db.db()
-    port = free_port(args.port, args.host)
-    url = f"http://{args.host}:{port}/"
-    httpd = ThreadingHTTPServer((args.host, port), Handler)
+    port = free_port(args.port, host)
+    url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"
+    httpd = ThreadingHTTPServer((host, port), Handler)
     activity.start()
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
+    if args.mobile:
+        from core import mobile_sync
+        MOBILE.update(on=True, port=port)
+        mobile_sync.start_discovery(port)
+        addrs = ", ".join(f"{a}:{port}" for a in mobile_sync.lan_addresses()) or f"this PC, port {port}"
+        print(f"  Phone app: on for your home network ({addrs}).\n"
+              f"  Pairing code {mobile_sync.pairing_code()['code']}; phones and reviews at {url}mobile\n")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

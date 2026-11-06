@@ -109,11 +109,20 @@ work and transcription belong at the desk.
 
 ### Connecting to the PC at home [my call]
 
-- `app.py` gains a "Mobile" option that listens on the LAN (today it binds `127.0.0.1`
-  only) and shows a **QR code** with its address and a pairing token. The phone scans it
-  once. Every request from the phone carries the token; without it the LAN port refuses.
+- `python app.py --mobile` listens on the LAN (a normal start still binds `127.0.0.1`
+  only). Requests from other devices can reach only `/mobile/...`; everything else is 403.
+- Pairing (changed in M5 from a QR code, which would have needed a camera permission and a
+  barcode library on the phone **[my call]**): the PC's Phone page (`/mobile`, this PC only)
+  and console show a 6-digit code, good for 15 minutes, one phone, 5 wrong tries. The phone
+  sends it once and gets its own long-lived key (`X-Otome-Token`); the PC keeps only a hash
+  (`data/mobile.json`). The page also lists paired phones (unpair) and CDs waiting for review.
+- The phone finds the PC by a UDP broadcast (`OTOME-LITE?` on port 8766, answered with the
+  PC's name and port), or by the address the Phone page shows.
 - The phone checks for the PC whenever it's on Wi-Fi; a status icon in the top bar shows
   connected / away.
+- Built in M5 as `core/mobile_sync.py` and `app.py`'s `mobile()` handler; the review list
+  lives on the Phone page because `static/` stays untouched on this branch. Putting it in
+  the desktop app itself is a desktop change for when the branch is merged.
 
 ### Sync rules [my call]
 

@@ -735,6 +735,9 @@ function trBody(mine) {
   // quick (Translate selection): transcribe tracks with no Japanese subtitles first, then mine, then translate
   return Object.assign(body, { force: s.force, learn: V.learn, mine: !!mine, transcribe: !!mine });
 }
+// the app was started before Translate selection could transcribe: its server still turns unscripted tracks away
+// (the page itself is read fresh from disk, so it can be newer than the server)
+const STALE_TR = "Restart the app so Translate can transcribe CDs without subtitles first (it was started before this update).";
 // quick = Translate selection: the ticked tracks, with glossary + tone collected first
 async function startTr(quick = false) {
   const s = T.tr, body = trBody(quick);
@@ -751,7 +754,7 @@ async function startTr(quick = false) {
     s.job = await api(`/api/cds/${T.enCd}/subtranslate`, { method: "POST", body });
     pollTr();
     if (s.job.tx_job) { await pollJobs(); renderTxList(); renderTxWork(); renderTxQueue(); }     // transcribing first
-  } catch (err) { toast(err.message, true); }
+  } catch (err) { toast(quick && /no transcript to translate/i.test(err.message) ? STALE_TR : err.message, true); }
   renderTr();
 }
 function pollTr() {
@@ -1032,17 +1035,19 @@ async function runTrBatch() {
   const body = trBody(true);
   if (!body) return;
   const jobs = [], errs = [];
-  let skipped = 0;
+  let skipped = 0, stale = false;
   for (const id of T.batch) {
     try { jobs.push(await api(`/api/cds/${id}/subtranslate`, { method: "POST", body })); }
     catch (err) {
-      if (/no transcript|already has English|already have English/i.test(err.message)) skipped++;
+      if (/already has English|already have English/i.test(err.message)) skipped++;
+      else if (/no transcript to translate/i.test(err.message)) stale = true;
       else errs.push(`${(cdById(id) || {}).title || id}: ${err.message}`);
     }
   }
   if (errs.length) console.warn("Translate batch errors", errs);
   toast([jobs.length && `Translating ${jobs.length} CD${jobs.length === 1 ? "" : "s"}`, skipped && `${skipped} with nothing to translate`,
     errs.length && `${errs.length} failed (${errs[0]})`].filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
+  if (stale) toast(STALE_TR, true);      // last, so it's the toast left showing
   TB.jobs = jobs;
   if (jobs.some(j => j.tx_job)) { await pollJobs(); renderTxList(); renderTxQueue(); }     // some are transcribing first
   const here = jobs.find(j => j.cd_id === T.enCd);

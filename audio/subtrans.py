@@ -127,6 +127,8 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
     tracks = {t["path"]: t for t in wanted if t["transcript"]}
     todo = [p for p, t in tracks.items() if force or not t["translation"]]
     if not todo and not need_tx:
+        if transcribe_first and not wanted:
+            raise ValueError("No audio tracks to transcribe in this CD's folder.")
         if not tracks:
             raise ValueError("There's no transcript to translate yet — transcribe the track first." if paths is None
                              else "That track has no transcript to translate.")

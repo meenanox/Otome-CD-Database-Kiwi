@@ -2692,6 +2692,14 @@ async function mImport() {
   toast("Backup imported"); load().catch(() => {});
 }
 
+$("#pairMobileBtn").addEventListener("click", async e => {
+  // turns the phone app's network calls on (remembered); the Phone page shows the code and paired phones
+  const tab = window.open("about:blank", "_blank");
+  try {
+    await api("/api/mobile/on", { method: "POST" });
+    if (tab) tab.location = "/mobile"; else location.href = "/mobile";
+  } catch (err) { if (tab) tab.close(); toast(err.message, true); }
+});
 $("#viewMaintenance").addEventListener("click", async e => {
   const t = e.target.closest(".mtabs button");
   if (t) return setMTab(t.dataset.mtab);

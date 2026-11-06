@@ -7,17 +7,13 @@ Design: `docs/specs/2026-11-05-mobile-lite-design.md`.
 
 ## On the PC
 
-Start the app with the phone's calls switched on:
-
-```
-python app.py --mobile
-```
+In the app, open **Maintenance** and press **📱 Pair mobile**. That switches the phone's calls on
+and opens the **Phone page** (`http://127.0.0.1:8765/mobile`, this PC only) with the pairing code,
+paired phones and CDs added on a phone that wait for review. It stays on at later starts until
+**Turn off phone access** on the Phone page. (`python app.py --mobile` still turns it on at start.)
 
 Other devices on your network can then reach only the phone's calls; everything else stays on
 this PC. Windows may ask whether Python may use the network: allow **private networks** only.
-The console prints the PC's address and a pairing code; the **Phone page** at
-`http://127.0.0.1:8765/mobile` (this PC only) shows the code, paired phones and CDs added on a
-phone that wait for review.
 
 ## Install on a phone
 
@@ -36,7 +32,7 @@ python mobile/build_release.py
 
 Bump `mobile/version.txt` first: phones only offer an update to a higher version. The APK and
 `latest.json` land in `dist/mobile/`. A paired phone sees **Update to …** on its Connect screen
-while the PC runs with `--mobile`; it downloads in the phone's browser and installs over the old
+while Pair mobile is on; it downloads in the phone's browser and installs over the old
 version, keeping the library and lists.
 
 `--publish` also attaches the APK to a GitHub release (needs the `gh` CLI, signed in).

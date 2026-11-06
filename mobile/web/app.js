@@ -37,7 +37,7 @@ try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { sa
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
   src: saved.src || "rukoji", query: "", q: "", sel: null, sources: [], results: null,
-  pc: {paired: false, online: false},       // the PC at home (python app.py --mobile)
+  pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
 function persist() {
@@ -595,7 +595,7 @@ async function pcDetail() {
   }
   if (p.paired) {
     return `${update}<div class="dtitle">${esc(p.pc_name)}</div>
-      <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this phone any more. Unpair, then connect again with a new code." : "Not reachable right now. On the PC, start the app with --mobile; the phone needs to be on the same Wi-Fi."}</div>
+      <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this phone any more. Unpair, then connect again with a new code." : "Not reachable right now. On the PC, press Pair mobile in the Maintenance tab; the phone needs to be on the same Wi-Fi."}</div>
       <div class="actions">${p.online ? `<button class="btn main" data-act="pcSync">Sync now</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
         <button class="btn" data-act="pcForget">Unpair</button></div>
       <div class="s">Address: ${esc(p.url)}</div>
@@ -603,7 +603,7 @@ async function pcDetail() {
   }
   const found = state.found || [];
   return `<div class="dtitle">Connect to your PC</div>
-    <div class="s">On the PC, start the app with <b>--mobile</b> and open its Phone page (shown in the console) for a 6-digit code.</div>
+    <div class="s">On the PC, press <b>Pair mobile</b> in the Maintenance tab for a 6-digit code.</div>
     <div class="actions"><button class="btn" data-act="pcFind">${state.finding ? "Looking…" : "Find my PC"}</button></div>
     ${found.map(f => `<button class="chip" data-act="pcPick" data-a="${esc(f.address)}">${esc(f.name)} · ${esc(f.address)}</button>`).join(" ")}
     <form class="searchrow" style="padding:12px 0" data-act="pcConnect">

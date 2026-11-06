@@ -62,7 +62,7 @@ def call(path, body=None, timeout=QUICK, url=None, token=None):
         r = requests.request("POST" if body is not None else "GET", url + path, json=body, timeout=timeout,
                              headers={"X-Otome-Token": token} if token else {})
     except requests.RequestException as e:
-        raise Offline("Can't reach your PC. Is it on, with the app started with --mobile, on the same Wi-Fi?") from e
+        raise Offline("Can't reach your PC. Is it on, with Pair mobile turned on (Maintenance tab), on the same Wi-Fi?") from e
     if r.status_code == 401:
         try:
             msg = r.json().get("error")

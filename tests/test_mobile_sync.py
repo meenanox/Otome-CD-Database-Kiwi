@@ -84,8 +84,33 @@ def test_other_devices_reach_only_the_phone_calls(server, monkeypatch):
 def test_without_mobile_nothing_changes(server, monkeypatch):
     monkeypatch.setitem(app.MOBILE, "on", False)
     assert http(server, "/mobile/hello")[0] == 404
-    assert http(server, "/mobile/pc/state")[0] == 404
+    assert http(server, "/mobile/pc/state")[1]["on"] is False     # the Phone page still opens here, to turn it on
     assert http(server, "/api/cds")[0] == 200
+
+
+def test_pair_mobile_button_opens_and_closes_the_network(server, monkeypatch):
+    """Maintenance > Pair mobile: a second listener on all addresses answers only the phone's calls."""
+    lan_ip = next(iter(ms.lan_addresses()), None)
+    if not lan_ip:
+        pytest.skip("no network address on this PC")
+    monkeypatch.setitem(app.MOBILE, "on", False)
+    port = int(server.rsplit(":", 1)[1])
+    monkeypatch.setattr(app, "SERVER", {"host": "127.0.0.1", "port": port, "lan": None})
+    assert http(server, "/api/mobile/on", {})[1]["ok"]
+    try:
+        assert app.MOBILE["on"] and ms.network_remembered()
+        lan = f"http://{lan_ip}:{app.MOBILE['port']}"
+        assert http(lan, "/api/cds")[0] == 403                 # the library stays on this PC
+        assert http(lan, "/mobile/hello")[0] == 401            # phone calls answer (with a key)
+        assert http(lan, "/mobile/pc/state")[0] == 403         # the Phone page doesn't
+        assert http(server, "/api/cds")[0] == 200
+    finally:
+        assert http(server, "/mobile/pc/off", {})[1]["ok"]
+    assert not app.MOBILE["on"] and not ms.network_remembered()
+    import time
+    time.sleep(0.5)
+    with pytest.raises(OSError):
+        urlopen(f"http://{lan_ip}:{app.MOBILE['port']}/mobile/hello", timeout=2)
 
 
 def test_phone_and_pc_keep_the_same_index_fields():

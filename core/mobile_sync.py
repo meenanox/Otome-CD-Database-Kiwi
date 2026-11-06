@@ -1,7 +1,7 @@
 """The PC side of Mobile Lite: pairing, sync and the review queue for the phone app.
 
-Nothing here runs unless the app is started with `python app.py --mobile`; a normal start
-never imports this module's server parts or touches its tables.
+Nothing here answers the network until Maintenance > Pair mobile (or `python app.py --mobile`)
+turns it on; that choice is remembered in mobile.json until the Phone page turns it off.
 
 - Pairing: the PC shows a 6-digit code (on the Phone page, /mobile/pc, and in the console).
   The phone sends it once and gets its own long-lived key; the PC keeps only a hash of it.
@@ -81,6 +81,19 @@ def _save(state):
 
 def _hash(token):
     return hashlib.sha256((token or "").encode()).hexdigest()
+
+
+def network_remembered():
+    """Whether Pair mobile was left on, so the app opens the phone's calls again at start."""
+    return bool(_load().get("network"))
+
+
+def remember_network(on):
+    with _lock:
+        state = _load()
+        if bool(state.get("network")) != bool(on):
+            state["network"] = bool(on)
+            _save(state)
 
 
 def pairing_code(new=False):
@@ -546,8 +559,20 @@ def lan_addresses():
     return found
 
 
+_discovery = {"started": False}
+
+
 def start_discovery(port):
-    """Answer the phone's 'are you there?' broadcast on home Wi-Fi with this PC's name and port."""
+    """Answer the phone's 'are you there?' broadcast on home Wi-Fi with this PC's name and port.
+
+    port is a number, or a function giving the current port (None: stay quiet for now)."""
+    current = port if callable(port) else (lambda: port)
+    with _lock:
+        _discovery["current"] = current
+        if _discovery["started"]:
+            return
+        _discovery["started"] = True
+
     def serve():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -555,12 +580,12 @@ def start_discovery(port):
                 s.bind(("", DISCOVERY_PORT))
             except OSError:
                 return                                  # another copy is answering already
-            reply = json.dumps({"app": "otome", "name": socket.gethostname(), "port": port}).encode()
             while True:
                 try:
                     data, addr = s.recvfrom(256)
                 except OSError:
                     return
-                if data.strip() == DISCOVERY_ASK:
-                    s.sendto(reply, addr)
+                now = _discovery["current"]()
+                if data.strip() == DISCOVERY_ASK and now:
+                    s.sendto(json.dumps({"app": "otome", "name": socket.gethostname(), "port": now}).encode(), addr)
     threading.Thread(target=serve, daemon=True, name="mobile-discovery").start()

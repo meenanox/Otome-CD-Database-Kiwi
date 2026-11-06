@@ -1,0 +1,906 @@
+"use strict";
+/* Otome Lite screens. Every data call goes through call(method, args) → phone/api.py.
+   Layout: folded (< 600px) shows the list, and an opened item full-screen with a back arrow;
+   unfolded shows both panes. Which item is open lives in `state`, not in the layout,
+   so folding or unfolding keeps your place. */
+
+const $ = s => document.querySelector(s);
+const app = $("#app"), list = $("#list"), detail = $("#detail");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const wide = () => matchMedia("(min-width: 600px)").matches;
+const yen = n => n == null ? "" : "¥" + Number(n).toLocaleString("ja-JP");
+
+/* ---------------- bridge */
+const waiting = {};
+let seq = 0;
+window.__resolve = (id, json) => {
+  const w = waiting[id];
+  delete waiting[id];
+  if (!w) return;
+  const r = JSON.parse(json);
+  r.ok ? w.res(r.data) : w.rej(new Error(r.error || "Something went wrong"));
+};
+function call(method, args = {}) {
+  if (!window.Py) return Promise.reject(new Error("This page runs inside the Otome Lite app."));
+  const done = new Promise((res, rej) => {
+    const id = ++seq;
+    waiting[id] = {res, rej};
+    Py.call(method, JSON.stringify(args), id);
+  });
+  if (typeof CHANGES !== "undefined" && CHANGES.has(method)) done.then(() => syncSoon(), () => {});
+  return done;
+}
+
+/* ---------------- state (tab, filters and source survive a restart; the open item survives folding) */
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { saved = {}; }
+const state = {
+  tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
+  src: saved.src || "rukoji", query: "", q: "", sel: null, sources: [], results: null,
+  pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
+  now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
+};
+function persist() {
+  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src})); } catch (e) { /* storage off */ }
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+const fail = e => toast(e.message || String(e));
+
+function cover(x, cls = "cover") {
+  return x.cover_url ? `<img class="${cls}" src="${esc(x.cover_url)}" alt="" loading="lazy">`
+                     : `<div class="${cls}">${esc((x.title || "?").trim()[0])}</div>`;
+}
+
+/* ---------------- navigation */
+const HEADINGS = {shop: "Shopping", add: "Add a CD", player: "Player"};
+
+function setTab(tab) {
+  state.tab = tab;
+  state.sel = null;
+  state.shopData = null;      // opening Shop again re-checks stale prices, like the PC's tab
+  persist();
+  render();
+  list.scrollTop = 0;
+}
+function openItem(kind, id) {
+  state.sel = {kind, id};
+  app.classList.add("open");
+  markSelected();
+  renderDetail();
+  detail.scrollTop = 0;
+}
+function closeItem() {
+  state.sel = null;
+  app.classList.remove("open");
+  markSelected();
+  renderDetail();
+}
+/* Called by the app for the system Back gesture: true = handled here. */
+window.appBack = () => {
+  if (state.sel && !wide()) { closeItem(); return true; }
+  if (state.sel) { closeItem(); return true; }
+  if (state.tab !== "library") { setTab("library"); return true; }
+  return false;
+};
+
+function markSelected() {
+  list.querySelectorAll(".row[data-id]").forEach(r =>
+    r.classList.toggle("sel", !!state.sel && r.dataset.kind === state.sel.kind && r.dataset.id == state.sel.id));
+}
+
+/* ---------------- the PC at home */
+function showConn() {
+  const c = $("#conn"), p = state.pc;
+  c.textContent = p.online ? "Home" : p.paired ? "Away" : "Connect";
+  c.classList.toggle("home", !!p.online);
+  c.title = p.online ? `Connected to ${p.pc_name}` : p.paired ? `${p.pc_name} isn't reachable` : "Connect to your PC";
+}
+
+/* Android 17+ asks the user before an app may reach other devices on the Wi-Fi */
+let lanWaiting = null;
+window.__localNetwork = ok => { if (lanWaiting) { lanWaiting(ok); lanWaiting = null; } };
+function localNetwork() {
+  if (!window.Py || !Py.hasLocalNetwork || Py.hasLocalNetwork()) return Promise.resolve(true);
+  return new Promise(res => { lanWaiting = res; Py.askLocalNetwork(); });
+}
+const NO_LAN = "The phone needs permission to reach devices on your Wi-Fi. Allow \"Nearby devices\" for Otome Lite in Settings.";
+
+/* Is the PC there? When it is, sync straight away so the library list is current. */
+async function checkPc(sync) {
+  if (window.Py && Py.hasLocalNetwork && !Py.hasLocalNetwork()) {     // never prompt by itself; Connect asks
+    try { state.pc = {...(await call("pc_status")), online: false}; } catch (e) { /* keep */ }
+    return showConn();
+  }
+  try { state.pc = await call("pc_status"); } catch (e) { state.pc = {paired: false, online: false}; }
+  showConn();
+  if (sync && state.pc.online) await syncNow();
+  if (state.pc.online && !dl.running) {                // home again: unfinished copies carry on
+    try {
+      const s = await call("dl_status");
+      if (s.failed) await call("dl_retry");
+      if (s.queued || s.failed) runDownloads();
+    } catch (e) { /* next time */ }
+  }
+}
+
+/* One sync: send what changed, take the library list back, then see what waits for review.
+   The first time this session that something waits, the review opens by itself. */
+let syncing = null, reviewShown = false;
+function syncNow() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    try {
+      const r = await call("pc_sync");
+      if (r.dropped.length) toast(`${r.dropped.length} CD${r.dropped.length > 1 ? "s" : ""} you added weren't kept on the PC`);
+      state.reviews = await call("pc_reviews");
+      if (state.reviews.length && !reviewShown && !state.sel) {
+        reviewShown = true;
+        state.tab = "library";
+        render();
+        openItem("review", 0);
+      } else {
+        renderList(true);
+        if (state.sel && ["pc", "review"].includes(state.sel.kind)) renderDetail();
+      }
+    } catch (e) {
+      if (e.message.includes("reach")) { state.pc.online = false; showConn(); }
+    } finally { syncing = null; }
+  })();
+  return syncing;
+}
+
+/* Changes made at home reach the PC a few seconds later, without a button */
+let syncTimer;
+function syncSoon() {
+  if (!state.pc.online) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 3000);
+}
+const CHANGES = new Set(["edit", "wish", "bought", "add_result", "add_all_new", "shop_add", "shop_remove"]);
+
+function render() {
+  app.dataset.tab = state.tab;
+  showConn();
+  app.classList.toggle("open", !!state.sel);
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
+  $("#heading").textContent = HEADINGS[state.tab] || "";
+  renderList();
+  renderDetail();
+}
+
+/* ---------------- list pane */
+let listToken = 0;
+async function renderList(keepScroll = false) {
+  const token = ++listToken, top = list.scrollTop;
+  try {
+    const html = await ({library: libraryList, shop: shopList, add: addList, player: playerList}[state.tab])();
+    if (token !== listToken) return;     // a newer render won
+    list.innerHTML = html;
+    markSelected();
+    if (keepScroll) list.scrollTop = top;
+  } catch (e) {
+    if (token === listToken) list.innerHTML = `<div class="empty"><b>Couldn't load this</b>${esc(e.message)}</div>`;
+  }
+}
+
+const chips = (name, current, opts) => `<div class="bar">${opts.map(([v, l]) =>
+  `<button class="chip ${v === current ? "on" : ""}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}</div>`;
+
+async function libraryList() {
+  const rows = await call("library", {query: state.query, show: state.libShow});
+  const waitingN = state.pc.online ? (state.reviews || []).length : 0;
+  const bar = (waitingN ? `<div class="row" data-act="openReview"><div class="cover">✓</div><div class="grow">
+      <div class="t">${waitingN} CD${waitingN > 1 ? "s" : ""} you added ${waitingN > 1 ? "are" : "is"} waiting for review</div>
+      <div class="s">Decide here or on the PC's Phone page</div></div></div>` : "")
+    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]]);
+  if (!rows.length) {
+    return bar + (state.query || state.libShow !== "all"
+      ? `<div class="empty"><b>Nothing matches</b>Try another search or filter.</div>`
+      : `<div class="empty"><b>Your library shows up here</b>It comes from your PC when the phone syncs at home. CDs you add on the phone appear here straight away.</div>`);
+  }
+  return bar + rows.map(c => `
+    <div class="row" data-kind="cd" data-id="${c.id}">${cover(c)}
+      <div class="grow"><div class="t">${esc(c.title)}</div>
+        <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
+        <div class="s">${esc(c.cast.join(", "))}</div>
+        <div>${c.owned ? `<span class="pill owned">Owned</span>` : ""}${c.added_here ? `<span class="pill rose">Added here</span>` : ""}${c.wished ? `<span class="pill">On wishlist</span>` : ""}${c.rating ? `<span class="pill">${"★".repeat(c.rating)}</span>` : ""}</div>
+      </div></div>`).join("");
+}
+
+/* ---- price checks: anything older than stale_hours is re-read when the tab opens, one item at a time */
+const prices = {busy: false, done: 0, total: 0};
+const isStale = (iso, hours) => !iso || Date.now() - new Date(iso).getTime() > hours * 36e5;
+
+async function checkPrices(force) {
+  if (prices.busy || !["wish", "shop"].includes(state.shopView)) return;
+  const view = state.shopView, data = state.shopData;
+  if (!data || data.view !== view) return;
+  const ids = data.items.filter(i => force || isStale(i.checked_at, data.stale_hours || 12)).map(i => view === "wish" ? i.cd_id : i.id);
+  if (!ids.length) { if (force) toast("Nothing to check"); return; }
+  Object.assign(prices, {busy: true, done: 0, total: ids.length});
+  renderList(true);
+  for (const id of ids) {
+    try { await call(view === "wish" ? "refresh_wish" : "refresh_shop", {id}); } catch (e) { /* the row keeps its last reading */ }
+    prices.done++;
+    if (state.tab === "shop" && state.shopView === view) {
+      renderList(true);
+      if (state.sel && state.sel.id == id) renderDetail();
+    }
+  }
+  prices.busy = false;
+  if (state.tab === "shop") renderList(true);
+}
+
+function priceBar(data) {
+  const hint = prices.busy ? `Checking prices… ${prices.done} of ${prices.total}`
+    : data.items.length ? `Prices older than ${data.stale_hours || 12} hours are checked when you open this.` : "";
+  return `<div class="bar"><button class="btn" data-act="checkPrices">↻ Refresh prices</button><span class="s">${hint}</span></div>`;
+}
+
+async function shopList() {
+  const bar = chips("shopView", state.shopView, [["wish", "Wishlist"], ["shop", "Shopping list"], ["second", "Second-hand"]]);
+  if (state.shopView === "second") return bar + secondList();
+  if (state.shopView === "wish") {
+    const w = await call("wishlist");
+    const fresh = !state.shopData || state.shopData.view !== "wish";
+    state.shopData = {view: "wish", items: w.items, stale_hours: w.stale_hours};
+    if (fresh) setTimeout(() => checkPrices(false));
+    if (!w.items.length) return bar + `<div class="empty"><b>Your wishlist is empty</b>Open a CD in your library and tap Add to wishlist.</div>`;
+    return bar + priceBar(state.shopData) + w.items.map(i => `
+      <div class="row" data-kind="wish" data-id="${i.cd_id}">${cover(i)}
+        <div class="grow"><div class="t">${esc(i.title)}</div><div class="s">${esc(i.series || "")}</div>
+          <div>${i.best ? `<span class="price">${yen(i.best.price)}</span> ${i.sale ? `<span class="pill rose">−${i.pct}%</span>` : ""}${i.ends_in != null ? `<span class="pill">ends in ${i.ends_in} d</span>` : ""}${i.under_target ? `<span class="pill owned">≤ your ${yen(i.max_price)}</span>` : ""}`
+                         : `<span class="s">Not checked yet</span>`}</div>
+        </div></div>`).join("");
+  }
+  const s = await call("shopping_list");
+  const fresh = !state.shopData || state.shopData.view !== "shop";
+  state.shopData = {view: "shop", items: s.items, stale_hours: s.stale_hours};
+  if (fresh) setTimeout(() => checkPrices(false));
+  const form = `<div class="searchrow"><input class="field" id="shopText" placeholder="DLsite link or RJ code" autocomplete="off"><button class="btn main" data-act="shopAdd">Add</button></div>`;
+  if (!s.items.length) return bar + form + `<div class="empty"><b>Watch a price</b>Paste a store link or a DLsite RJ / BJ code. Several at once work too.</div>`;
+  return bar + form + priceBar(state.shopData) + s.items.map(i => `
+    <div class="row" data-kind="shop" data-id="${i.id}">${cover(i)}
+      <div class="grow"><div class="t">${esc(i.title || i.url)}</div><div class="s">${esc(i.store)}${i.maker ? " · " + esc(i.maker) : ""}</div>
+        <div>${i.price ? `<span class="price">${yen(i.price)}</span> ${i.sale ? `<span class="pill rose">−${i.pct}%</span>` : ""}` : `<span class="s">${i.error ? esc(i.error) : "Not checked yet"}</span>`}</div>
+      </div></div>`).join("");
+}
+
+/* ---- second-hand: runs only when you press Search (or Find second-hand on an item) */
+function secondList() {
+  const s = state.second || {};
+  const form = `<form class="searchrow" data-act="second"><input class="field" id="shq" type="search" value="${esc(s.query || "")}" placeholder="Title (add cv.name to help matching)" aria-label="Search second-hand for">
+    <button class="btn main">Search</button>
+    <label class="s check"><input type="checkbox" id="shm" ${s.mercari ? "checked" : ""}> Include Mercari (slower)</label></form>`;
+  if (!s.query && !s.loading) return form + `<div class="empty"><b>Look for a used copy</b>Searches Surugaya, Book-Off, Yahoo Auctions and Rakuten when you press Search. Nothing runs by itself.</div>`;
+  if (s.loading) return form + `<div class="empty">Searching${s.mercari ? " (Mercari takes a few seconds)" : ""}…</div>`;
+  if (s.error) return form + `<div class="empty"><b>Search didn't work</b>${esc(s.error)}</div>`;
+  const r = s.result, names = Object.fromEntries(r.stores.map(x => [x.store, x.name]));
+  const stores = r.stores.map(x => `<span class="pill ${x.error ? "" : "owned"}" title="${esc(x.error || "")}">${esc(x.name)} ${x.error ? "✕" : x.count}</span>`).join("");
+  const links = r.links.map(l => `<a class="pill" href="${esc(l.url)}">${esc(l.name)} ↗</a>`).join("");
+  const strong = r.results.filter(x => x.score >= 0.6 && !x.flags.length), weak = r.results.filter(x => !(x.score >= 0.6 && !x.flags.length));
+  const row = x => `<a class="row" href="${esc(x.url)}">${x.image ? `<img class="cover" src="${esc(x.image)}" alt="" loading="lazy">` : `<div class="cover">${esc(x.title[0] || "?")}</div>`}
+      <div class="grow"><div class="t">${esc(x.title)}</div>
+        <div class="s">${esc(names[x.store] || x.store)}${x.condition ? " · " + esc(x.condition) : ""}${x.kind === "auction" ? ` · auction${x.bids ? `, ${x.bids} bids` : ""}` : ""}</div>
+        <div><span class="price">${x.total != null ? yen(x.total) : "?"}</span>${x.shipping ? ` <span class="s">incl. ${yen(x.shipping)} postage</span>` : ""}${x.in_stock ? "" : ` <span class="pill">sold</span>`}${x.flags.map(f => `<span class="pill">${esc(f)}</span>`).join("")}</div>
+      </div></a>`;
+  const best = r.best ? `<div class="sect" style="padding:0 16px">Cheapest clean match</div>${row(r.best)}` : "";
+  return form + `<div class="bar">${stores}${links}${s.cached ? `<button class="chip" data-act="secondAgain">Search again</button>` : ""}</div>` + best
+    + (strong.length ? `<div class="sect" style="padding:0 16px">Matches</div>` + strong.map(row).join("") : `<div class="empty">No clean matches.</div>`)
+    + (weak.length ? (s.showWeak ? `<div class="sect" style="padding:0 16px">Weaker matches</div>` + weak.map(row).join("")
+                                 : `<div class="bar"><button class="chip" data-act="showWeak">Show ${weak.length} weaker matches</button></div>`) : "");
+}
+
+async function runSecondhand(args) {
+  state.second = {...args, loading: true};
+  state.shopView = "second";
+  state.tab = "shop";
+  state.sel = null;
+  persist();
+  render();
+  try {
+    const result = await call("secondhand", {query: args.query, cd_id: args.cd_id, mercari: args.mercari, force: args.force});
+    state.second = {...args, query: result.query, result, cached: result.stores.some(x => x.cached)};
+  } catch (e) {
+    state.second = {...args, error: e.message};
+  }
+  if (state.tab === "shop") renderList();
+}
+
+async function addList() {
+  if (!state.sources.length) state.sources = (await call("status")).sources.filter(s => s.search);
+  const opts = state.sources.map(s => `<option value="${esc(s.key)}" ${s.key === state.src ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+  const form = `<form class="searchrow" data-act="search"><select class="field" id="src" aria-label="Where to search">${opts}</select>
+    <input class="field" id="q" type="search" value="${esc(state.q)}" placeholder="Series, title, link or RJ code" aria-label="Search for"><button class="btn main">Search</button></form>`;
+  const r = state.results;
+  if (!r) return form + `<div class="empty"><b>Find a CD to add</b>Search a live site, or paste a store link or DLsite RJ code. It works away from home; CDs you add wait for a quick review on your PC.</div>`;
+  if (r.loading) return form + `<div class="empty">Searching…</div>`;
+  if (r.error) return form + `<div class="empty"><b>Search didn't work</b>${esc(r.error)}</div>`;
+  const series = r.series.map(s => `<div class="row" data-act="openSeries" data-id="${esc(s.id)}"><div class="cover">❖</div>
+      <div class="grow"><div class="t">${esc(s.name)}</div><div class="s">Series${s.count ? ` · ${s.count} releases` : ""}${s.name_jp && s.name_jp !== s.name ? " · " + esc(s.name_jp) : ""}</div></div></div>`).join("");
+  if (!r.releases.length && !series) return form + `<div class="empty"><b>No releases found</b>Try the Japanese title, or another source.</div>`;
+  const label = {in_library: "In library", added_away: "Added here", added: "Added here"};
+  const fresh = r.releases.filter(x => x.status === "new").length;
+  return form + (r.title ? `<div class="bar"><b>${esc(r.title)}</b></div>` : "")
+    + `<div class="bar s">${r.series.length ? `${r.series.length} series · ` : ""}${r.releases.length} release${r.releases.length === 1 ? "" : "s"}`
+    + `${fresh > 1 ? ` <button class="btn" data-act="addAll">Add all ${fresh} new</button>` : ""}</div>` + series + r.releases.map(x => `
+    <div class="row" data-kind="result" data-id="${x.i}">${cover(x)}
+      <div class="grow"><div class="t">${esc(x.title)}</div>
+        <div class="s">${esc([x.series, x.catalog_no, x.release_date].filter(Boolean).join(" · "))}</div>
+        <div class="s">${esc(x.cast.join(", "))}</div>
+        <div>${x.status === "new" ? `<button class="btn" data-act="addResult" data-i="${x.i}">Add to library</button>` : `<span class="pill rose">${label[x.status]}</span>`}</div>
+      </div></div>`).join("");
+}
+
+const mb = n => `${Math.max(0.1, (n || 0) / 1e6).toFixed(n > 1e8 ? 0 : 1)} MB`;
+
+async function playerList() {
+  const st = await call("dl_status");
+  dl.status = st;
+  const onPhone = st.cds || {};
+  const offlineOnly = !state.pc.online || state.playShow === "downloaded";
+  let rows;
+  if (offlineOnly) {
+    rows = await call("offline_list");
+    if (!rows.length) {
+      return state.pc.online
+        ? playerBar(st) + `<div class="empty"><b>Nothing on the phone yet</b>Open a CD and tap ⤓ Download to phone to listen without the PC.</div>`
+        : `<div class="empty"><b>Nothing to play away from home</b>At home, open a CD and tap ⤓ Download to phone; it then plays here without the PC.
+           <p><button class="btn main" data-act="openPc">${state.pc.paired ? "Check the connection" : "Connect to PC"}</button></p></div>`;
+    }
+  } else {
+    rows = await call("player_list");
+    if (!rows.length) return playerBar(st) + `<div class="empty"><b>No CDs with audio yet</b>CDs show up here once their audio folder is linked on the PC (Scan folder or the Player tab there).</div>`;
+  }
+  return playerBar(st) + rows.map(c => {
+    const d = onPhone[c.id];
+    return `<div class="row" data-kind="play" data-id="${c.id}">${cover(c)}
+      <div class="grow"><div class="t">${esc(c.title)}</div>
+        <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
+        <div>${d ? `<span class="pill owned">⤓ ${d.tracks} on phone · ${mb(d.bytes)}</span>` : ""}${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}</div>
+      </div></div>`;
+  }).join("");
+}
+
+function playerBar(st) {
+  const chipsHtml = state.pc.online
+    ? chips("playShow", state.playShow || "all", [["all", `On ${state.pc.pc_name}`], ["downloaded", "Downloaded"]]) : "";
+  const used = st.bytes ? `Downloads use ${mb(st.bytes)} in Downloads › OtomePlayer.` : "";
+  return chipsHtml + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
+}
+
+/* ---------------- offline albums: copying chosen tracks into Download/OtomePlayer */
+const dl = {running: false, current: null, status: null};
+let savedWaiting = null;
+window.__saved = (id, ok, uri, size, error) => { if (savedWaiting) { const r = savedWaiting; savedWaiting = null; r({ok, uri, size, error}); } };
+const saveOne = f => new Promise(res => { savedWaiting = res; Py.saveFile(f.id, f.url, f.folder, f.filename, f.mime); });
+
+function dlLine() {
+  const s = dl.status;
+  if (dl.current) return `⤓ Copying ${esc(dl.current.name || dl.current.filename)}${s && s.queued > 1 ? ` · ${s.queued - 1} more after this` : ""}`;
+  if (s && s.failed) return `${s.failed} file${s.failed > 1 ? "s" : ""} didn't copy. <button class="chip" data-act="dlRetry">Try again</button>`;
+  return "";
+}
+function showDl() {
+  const line = $("#dlLine");
+  if (line && dlLine()) line.innerHTML = dlLine();
+  if (state.sel && state.sel.kind === "dl") renderDetail();
+}
+
+/* one file at a time while the PC is reachable; whatever's left continues next time you're home */
+async function runDownloads() {
+  if (dl.running || !state.pc.online || !window.Py || !Py.saveFile) return;
+  dl.running = true;
+  try {
+    for (;;) {
+      const f = await call("dl_next");
+      if (!f) break;
+      dl.current = f;
+      showDl();
+      const r = await saveOne(f);
+      dl.status = await call(r.ok ? "dl_done" : "dl_failed", r.ok ? {id: f.id, uri: r.uri, size: r.size} : {id: f.id, error: r.error});
+      if (!r.ok && /reach|connect|timed? ?out|refused|unreachable|EHOSTUNREACH|ENETUNREACH/i.test(r.error)) {
+        state.pc.online = false;
+        showConn();
+        break;
+      }
+    }
+  } finally {
+    dl.running = false;
+    dl.current = null;
+    try { dl.status = await call("dl_status"); } catch (e) { /* keep the last one */ }
+    if (dl.status && !dl.status.queued && !dl.status.failed && dl.status.done) toast("Copied to the phone");
+    showDl();
+    if (state.tab === "player") renderList(true);
+  }
+}
+
+/* files deleted in Files (or unreadable after a reinstall) stop counting as downloaded */
+async function checkSavedFiles() {
+  if (!window.Py || !Py.missingFiles) return;
+  try {
+    const uris = await call("dl_saved");
+    const gone = JSON.parse(Py.missingFiles(JSON.stringify(uris)));
+    if (gone.length) await call("dl_missing", {uris: gone});
+  } catch (e) { /* checked again next time */ }
+}
+
+/* the Download to phone sheet: choose Phone copy or Original, tick tracks, see sizes */
+async function dlDetail(id) {
+  const p = await call("dl_plan", {id});
+  if (p.error) throw new Error(p.error);
+  const mode = state.dlMode || p.mode, todo = p.tracks.filter(t => t.on_phone !== "done");
+  const sum = key => p.tracks.filter(t => t.on_phone !== "done").reduce((a, t) => a + (key === "size_phone" || !t.playable ? t.size_phone : t.size_original), 0);
+  const choice = (m, label, size, note) => `<label class="pick ${mode === m ? "on" : ""}"><input type="radio" name="dlmode" value="${m}" ${mode === m ? "checked" : ""} ${m === "phone" && !p.ffmpeg ? "disabled" : ""}>
+      <span><b>${label}</b> · ${mb(size)}<br><span class="s">${note}</span></span></label>`;
+  const onPhone = p.tracks.filter(t => t.on_phone === "done");
+  return `<div class="dtitle">Download to phone</div>
+    <div class="s">${esc(p.title)} → Downloads › OtomePlayer. Subtitles come along with their tracks.</div>
+    ${todo.length ? `<div class="sect">How</div>
+      ${choice("phone", "Phone copy", sum("size_phone"), p.ffmpeg ? "Opus 96 kbps: small, sounds the same for drama. Made on the PC as it copies." : "Needs FFmpeg on the PC (Maintenance › Tools & catalogs there).")}
+      ${choice("original", "Original", sum("size_original"), "The files exactly as they are on the PC. Formats the phone can't play still come as phone copies.")}
+      <div class="sect">Tracks</div>
+      ${p.tracks.map(t => `<label class="ptrack" style="cursor:pointer"><span><input type="checkbox" class="dlpick" value="${esc(t.path)}" ${t.on_phone === "done" ? "disabled" : "checked"}>
+          ${esc(t.name)}${t.subtitles.length ? " ·字" : ""}${t.playable ? "" : " (phone copy)"}</span>
+          <span class="s">${t.on_phone === "done" ? "✓ on phone" : t.on_phone === "queued" ? "waiting" : mb(mode === "phone" || !t.playable ? t.size_phone : t.size_original)}</span></label>`).join("")}
+      <div class="actions"><button class="btn main" data-act="dlStart" data-id="${id}">⤓ Download</button></div>` : `<div class="s" style="margin-top:12px">Every track is on the phone.</div>`}
+    <div class="s" id="dlLine">${dlLine()}</div>
+    ${onPhone.length ? `<div class="sect">On the phone</div><div>${onPhone.length} track${onPhone.length > 1 ? "s" : ""}</div>
+      <div class="actions"><button class="btn" data-act="dlRemove" data-id="${id}">Remove from phone</button></div>` : ""}`;
+}
+
+/* ---------------- player: one <audio> for the whole app */
+const audio = $("#audio");
+const clock = s => !isFinite(s) ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+async function playTrack(i) {
+  const n = state.now;
+  if (!n || !n.tracks[i] || !n.tracks[i].src) return;
+  n.idx = i;
+  n.segments = n.tracks[i].segments || [];       // downloaded tracks bring their read-along lines
+  audio.src = n.tracks[i].src;
+  audio.playbackRate = n.rate || 1;
+  audio.play().catch(e => toast(`Can't play this track (${e.message})`));
+  renderDetail();
+  if (!n.segments.length && n.tracks[i].transcript && state.pc.online) {
+    try { n.segments = (await call("pc_transcript", {id: n.id, path: n.tracks[i].transcript})).segments; }
+    catch (e) { n.segments = []; }
+    if (state.sel && state.sel.kind === "play" && state.now === n && n.idx === i) renderDetail();
+  }
+}
+
+function showTime() {
+  const seek = $("#seek");
+  if (seek && !seek.matches(":active")) {
+    seek.max = audio.duration || 0;
+    seek.value = audio.currentTime;
+  }
+  const t = $("#ptime");
+  if (t) t.textContent = `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
+  const n = state.now;
+  if (!n || !n.segments.length) return;
+  const at = audio.currentTime;
+  const cur = n.segments.findIndex(s => at >= s.start && at < s.end);
+  document.querySelectorAll(".line").forEach((el, k) => {
+    const on = k === cur;
+    if (on && !el.classList.contains("on")) el.scrollIntoView({block: "center", behavior: "smooth"});
+    el.classList.toggle("on", on);
+  });
+}
+audio.addEventListener("timeupdate", showTime);
+audio.addEventListener("loadedmetadata", showTime);
+audio.addEventListener("play", () => { const b = $("#pp"); if (b) b.textContent = "❚❚"; });
+audio.addEventListener("pause", () => { const b = $("#pp"); if (b) b.textContent = "▶"; });
+audio.addEventListener("ended", () => {
+  const n = state.now;
+  if (!n) return;
+  const next = n.tracks.findIndex((t, k) => k > n.idx && t.src);
+  if (next >= 0) playTrack(next);
+});
+
+async function playDetail(id) {
+  if (!state.now || state.now.id != id) {
+    // tracks on the phone play from the phone (at home too); the rest stream from the PC when it's there
+    const [c, local] = await Promise.all([call("cd", {id}), call("dl_tracks", {id})]);
+    let list = local.map(t => ({...t, src: t.local, folder: ""}));
+    if (state.pc.online && !c.added_here) {
+      try {
+        const t = await call("pc_tracks", {id});
+        const mine = Object.fromEntries(local.map(x => [x.path, x]));
+        list = t.tracks.map(x => mine[x.path] ? {...x, src: mine[x.path].local, local: mine[x.path].local, segments: mine[x.path].segments} : x);
+      } catch (e) { if (!local.length) throw e; }
+    }
+    if (!list.length) throw new Error(state.pc.online ? "No tracks for this CD on the PC" : "This CD isn't on the phone. At home, use ⤓ Download to phone.");
+    const keep = state.now;
+    state.now = {id, title: c.title, cover_url: c.cover_url, tracks: list, idx: -1, segments: [], rate: keep ? keep.rate : 1};
+    if (keep) { audio.pause(); audio.removeAttribute("src"); }
+  }
+  const n = state.now, cur = n.tracks[n.idx];
+  const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
+      <span>${t.local ? "⤓ " : ""}${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript || (t.segments && t.segments.length) ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
+      <span class="s">${t.length ? clock(t.length) : ""}</span></div>`).join("");
+  const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");
+  return `<div class="pbar"><div class="pnow">${cur ? esc(cur.name) : esc(n.title)}</div>
+      <div class="pctl"><button data-act="prev" aria-label="Previous track">⏮</button>
+        <button class="big" id="pp" data-act="pp" aria-label="Play or pause">${audio.paused ? "▶" : "❚❚"}</button>
+        <button data-act="next" aria-label="Next track">⏭</button>
+        <select class="field" id="rate" aria-label="Speed" style="width:auto">${[0.75, 1, 1.25, 1.5, 2].map(r => `<option ${r === (n.rate || 1) ? "selected" : ""}>${r}</option>`).join("")}</select></div>
+      <div class="pseek"><input type="range" id="seek" min="0" step="1" value="0" aria-label="Position"><span id="ptime">0:00 / 0:00</span></div></div>
+    ${lines ? `<div class="lines">${lines}</div>` : ""}
+    <div class="sect">${esc(n.title)} · ${n.tracks.length} tracks</div>${list}`;
+}
+
+/* ---------------- detail pane */
+let detailToken = 0;
+async function renderDetail() {
+  const token = ++detailToken, sel = state.sel;
+  if (!sel) { detail.innerHTML = wide() ? `<div class="empty">${placeholder()}</div>` : ""; return; }
+  try {
+    const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
+                         play: playDetail, review: reviewDetail, dl: dlDetail}[sel.kind])(sel.id);
+    if (token === detailToken) {
+      detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
+      if (sel.kind === "play") showTime();
+    }
+  } catch (e) {
+    if (token === detailToken) detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button><div class="empty"><b>Couldn't open this</b>${esc(e.message)}</div></div>`;
+  }
+}
+function placeholder() {
+  return {library: "Pick a CD to see it here", shop: "Pick an item to see its prices", add: "Search a source, then add what you find",
+          player: state.pc.online ? "Pick a CD to play" : ""}[state.tab] || "";
+}
+
+/* CDs added on the phone, waiting for a yes (the PC imports them) or a no (they leave the phone) */
+async function reviewDetail() {
+  if (!state.pc.online) throw new Error("Reviews happen with your PC: connect on home Wi-Fi first");
+  const list = state.reviews = await call("pc_reviews");
+  if (!list.length) return `<div class="empty"><b>Nothing waiting</b>Everything you added on the phone has been decided.</div>`;
+  return `<div class="dtitle">Added on the phone</div>
+    <div class="s">Yes adds it to the library on ${esc(state.pc.pc_name)}, the same way + Add CD would. No takes it off the phone.</div>
+    ${list.length > 1 ? `<div class="actions"><button class="btn" data-act="decideAll">Add all ${list.length}</button></div>` : ""}`
+    + list.map(r => `<div class="row" style="cursor:default">${cover(r)}<div class="grow">
+        <div class="t">${esc(r.title)}</div>
+        <div class="s">${esc([r.series, r.catalog_no, r.source].filter(Boolean).join(" · "))}</div>
+        <span class="pill ${r.status === "new" ? "owned" : "rose"}">${esc(r.label)}</span>
+        ${r.existing_title && r.existing_title !== r.title ? `<div class="s">Matches “${esc(r.existing_title)}”</div>` : ""}
+        ${r.diff.length ? `<div class="s">Would update: ${esc(r.diff.join(", "))}</div>` : ""}
+        <div class="actions" style="margin:8px 0 0"><button class="btn main" data-act="decide" data-id="${r.id}" data-yes="1">Yes, add it</button>
+          <button class="btn" data-act="decide" data-id="${r.id}" data-yes="">No</button></div></div></div>`).join("");
+}
+
+/* Connect to PC: find it, type the code from its Phone page; once paired, sync or unpair */
+const appVersion = (() => { try { return JSON.parse(Py.appVersion()); } catch (e) { return {name: "?", code: 0}; } })();
+
+async function pcDetail() {
+  const p = state.pc;
+  let update = "";
+  if (p.online) {
+    try {
+      const u = await call("pc_app", {code: appVersion.code});
+      update = u.newer
+        ? `<div class="sect">App update</div><div>Version ${esc(u.version)} is on ${esc(p.pc_name)} (${(u.size / 1e6).toFixed(0)} MB).</div>
+           <div class="actions"><a class="btn main" href="${esc(u.url)}">Update to ${esc(u.version)}</a></div>
+           <div class="s" style="margin-bottom:20px">It downloads in your browser; open it to install over this version. Your library and lists stay.</div>`
+        : "";
+    } catch (e) { /* no update information; nothing to show */ }
+  }
+  if (p.paired) {
+    return `${update}<div class="dtitle">${esc(p.pc_name)}</div>
+      <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this phone any more. Unpair, then connect again with a new code." : "Not reachable right now. On the PC, press Pair mobile in the Maintenance tab; the phone needs to be on the same Wi-Fi."}</div>
+      <div class="actions">${p.online ? `<button class="btn main" data-act="pcSync">Sync now</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
+        <button class="btn" data-act="pcForget">Unpair</button></div>
+      <div class="s">Address: ${esc(p.url)}</div>
+      <div class="s">Otome Lite ${esc(appVersion.name)}</div>`;
+  }
+  const found = state.found || [];
+  return `<div class="dtitle">Connect to your PC</div>
+    <div class="s">On the PC, press <b>Pair mobile</b> in the Maintenance tab for a 6-digit code.</div>
+    <div class="actions"><button class="btn" data-act="pcFind">${state.finding ? "Looking…" : "Find my PC"}</button></div>
+    ${found.map(f => `<button class="chip" data-act="pcPick" data-a="${esc(f.address)}">${esc(f.name)} · ${esc(f.address)}</button>`).join(" ")}
+    <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
+      <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8765" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
+      <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Pairing code" style="flex:0 0 7.5em">
+      <button class="btn main">Connect</button></form>`;
+}
+
+async function cdDetail(id) {
+  let c = await call("cd", {id});
+  const onPhone = (await call("dl_status")).cds[c.id];
+  c.on_phone = onPhone ? onPhone.tracks : 0;
+  if (state.pc.online && !c.added_here) {      // at home: the PC's full record (tracks, cast, synopsis, its cover)
+    try {
+      const full = await call("pc_cd", {id});
+      c = {...c, tracks: full.tracks, synopsis: full.synopsis, has_audio: full.has_audio, on_phone: c.on_phone,
+           cover_url: c.cover_url || full.pc_cover,
+           cast: (full.voice_actors || []).map(v => v.name).filter(Boolean).slice(0, 8)};
+    } catch (e) { /* the phone's own copy will do */ }
+  }
+  const stars = [1, 2, 3, 4, 5].map(n => `<button class="${n <= c.rating ? "on" : ""}" data-act="rate" data-v="${n}" aria-label="${n} stars">★</button>`).join("");
+  const tracks = (c.tracks || []).map(t => `<div class="track"><span>${esc(t.no ?? "")} ${esc(t.title)}</span><span class="s">${esc(t.duration || "")}</span></div>`).join("");
+  return `<div class="dhead">${cover(c)}<div class="grow">
+      <div class="dtitle">${esc(c.title)}</div>
+      ${c.title_jp && c.title_jp !== c.title ? `<div class="s">${esc(c.title_jp)}</div>` : ""}
+      <div class="s">${esc([c.series, c.catalog_no, c.release_date].filter(Boolean).join(" · "))}</div>
+      <div class="stars">${stars}</div></div></div>
+    <div class="actions">
+      <button class="btn ${c.owned ? "main" : ""}" data-act="owned">${c.owned ? "Owned ✓" : "Mark owned"}</button>
+      <button class="btn ${c.wished ? "main" : ""}" data-act="wish">${c.wished ? "On wishlist" : "Add to wishlist"}</button>
+      <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
+      ${c.has_audio || c.on_phone ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
+      ${c.has_audio ? `<button class="btn" data-act="openDl" data-id="${c.id}">⤓ ${c.on_phone ? "On phone" : "Download to phone"}</button>` : ""}
+    </div>
+    ${c.synopsis ? `<div class="sect">Story</div><div style="white-space:pre-wrap">${esc(c.synopsis)}</div>` : ""}
+    ${c.added_here ? `<div class="s">Added on the phone. It waits for review on your PC at the next sync.</div>` : ""}
+    ${c.cast.length ? `<div class="sect">Cast</div><div>${esc(c.cast.join(", "))}</div>` : ""}
+    <div class="sect">Notes <span class="saved" id="savedNote"></span></div>
+    <textarea class="field" id="notes" placeholder="Your notes">${esc(c.notes || "")}</textarea>
+    ${tracks ? `<div class="sect">Tracks</div>${tracks}` : ""}
+    ${c.source_url ? `<div class="sect">Source</div><a href="${esc(c.source_url)}">${esc(c.source_url)}</a>` : ""}`;
+}
+
+async function wishDetail(id) {
+  const w = await call("wishlist");
+  const i = w.items.find(x => x.cd_id == id);
+  if (!i) throw new Error("That CD isn't on the wishlist any more");
+  const links = i.links.map(l => `<div class="track"><a href="${esc(l.url)}">${esc(l.store_name || l.store)}</a>
+      <span>${l.price ? `<span class="price">${yen(l.price)}</span>${l.pct ? ` <span class="pill rose">−${l.pct}%</span>` : ""}` : `<span class="s">${esc(l.error || "Not checked yet")}</span>`}</span></div>`).join("");
+  const hist = i.history.slice().reverse().map(h => `<div class="track"><span class="s">${esc((h.seen_at || "").slice(0, 10))} · ${esc(h.store_name || h.store)}</span><span>${yen(h.price)}</span></div>`).join("");
+  return `<div class="dhead">${cover(i)}<div class="grow"><div class="dtitle">${esc(i.title)}</div><div class="s">${esc(i.series || "")}</div>
+      ${i.best ? `<div style="margin-top:6px"><span class="price">${yen(i.best.price)}</span> at ${esc(i.best.store_name || i.best.store)}</div>` : ""}</div></div>
+    <div class="actions"><button class="btn main" data-act="bought" data-id="${i.cd_id}">Bought it</button>
+      <button class="btn" data-act="checkOne" data-id="${i.cd_id}">↻ Check prices</button>
+      <button class="btn" data-act="findUsed" data-cd="${i.cd_id}">Find second-hand</button>
+      <button class="btn" data-act="toCd" data-id="${i.cd_id}">Open CD</button>
+      <button class="btn" data-act="unwish" data-id="${i.cd_id}">Remove</button></div>
+    <div class="sect">Stores</div>${links || `<div class="s">No store links yet.</div>`}
+    ${hist ? `<div class="sect">Price history</div>${hist}` : ""}`;
+}
+
+async function shopDetail(id) {
+  const s = await call("shopping_list");
+  const i = s.items.find(x => x.id == id);
+  if (!i) throw new Error("That item isn't on the list any more");
+  const hist = i.history.slice().reverse().map(h => `<div class="track"><span class="s">${esc((h.seen_at || "").slice(0, 10))}</span><span>${yen(h.price)}</span></div>`).join("");
+  return `<div class="dhead">${cover(i)}<div class="grow"><div class="dtitle">${esc(i.title || i.url)}</div>
+      <div class="s">${esc(i.store)}${i.maker ? " · " + esc(i.maker) : ""}</div>
+      ${i.price ? `<div style="margin-top:6px"><span class="price">${yen(i.price)}</span>${i.sale ? ` <span class="pill rose">−${i.pct}%</span>` : ""}</div>` : `<div class="s">Not checked yet</div>`}</div></div>
+    <div class="actions"><a class="btn" href="${esc(i.url)}">Open store page</a>
+      <button class="btn" data-act="checkOne" data-id="${i.id}">↻ Check price</button>
+      <button class="btn" data-act="findUsed" data-q="${esc(i.title || "")}">Find second-hand</button>
+      <button class="btn" data-act="shopRemove" data-id="${i.id}">Remove</button></div>
+    ${hist ? `<div class="sect">Price history</div>${hist}` : ""}`;
+}
+
+async function resultDetail(i) {
+  const x = state.results && state.results.releases.find(r => r.i == i);
+  if (!x) throw new Error("Search again to see this release");
+  return `<div class="dhead">${cover(x)}<div class="grow"><div class="dtitle">${esc(x.title)}</div>
+      <div class="s">${esc([x.series, x.catalog_no, x.release_date].filter(Boolean).join(" · "))}</div>
+      <div class="s">${esc(x.cast.join(", "))}</div></div></div>
+    <div class="actions">${x.status === "new" ? `<button class="btn main" data-act="addResult" data-i="${x.i}">Add to library</button>` : `<span class="pill rose">${x.status === "in_library" ? "In library" : "Added here"}</span>`}</div>
+    ${x.source_url ? `<a href="${esc(x.source_url)}">${esc(x.source_url)}</a>` : ""}`;
+}
+
+/* ---------------- actions */
+async function act(el, ev) {
+  const a = el.dataset.act, id = state.sel && state.sel.id;
+  switch (a) {
+    case "libShow": state.libShow = el.dataset.v; persist(); return renderList();
+    case "shopView": state.shopView = el.dataset.v; state.sel = null; persist(); return render();
+    case "back": return closeItem();
+    case "rate": await call("edit", {id, fields: {rating: +el.dataset.v}}); break;
+    case "owned": { const c = await call("cd", {id}); await call("edit", {id, fields: {owned: !c.owned}}); break; }
+    case "fav": { const c = await call("cd", {id}); await call("edit", {id, fields: {favorite: !c.favorite}}); break; }
+    case "wish": { const c = await call("cd", {id}); await call("wish", {id, on: !c.wished}); toast(c.wished ? "Removed from wishlist" : "Added to wishlist"); break; }
+    case "bought": await call("bought", {id: el.dataset.id}); toast("Marked owned"); state.sel = null; return render();
+    case "unwish": await call("wish", {id: el.dataset.id, on: false}); toast("Removed from wishlist"); state.sel = null; return render();
+    case "toCd": state.tab = "library"; persist(); render(); return openItem("cd", el.dataset.id);
+    case "shopRemove": await call("shop_remove", {id: el.dataset.id}); toast("Removed"); state.sel = null; return render();
+    case "openPc": state.tab = state.tab || "library"; return openItem("pc", 0);
+    case "openReview": return openItem("review", 0);
+    case "openDl":
+      if (!state.pc.online) return toast("Copying needs your PC: connect on home Wi-Fi first");
+      return openItem("dl", el.dataset.id);
+    case "playShow": state.playShow = el.dataset.v; return renderList();
+    case "dlStart": {
+      const paths = [...document.querySelectorAll(".dlpick:checked")].map(x => x.value);
+      const mode = (document.querySelector("input[name=dlmode]:checked") || {}).value;
+      if (!paths.length) return toast("Tick at least one track");
+      if (!mode) return toast("Choose Phone copy or Original");
+      state.dlMode = mode;
+      dl.status = await call("dl_queue", {id: el.dataset.id, paths, mode});
+      toast(`${paths.length} track${paths.length > 1 ? "s" : ""} queued`);
+      renderDetail();
+      return runDownloads();
+    }
+    case "dlRemove": {
+      if (!confirm("Remove this CD's files from the phone? It stays in your library and on the PC.")) return;
+      const r = await call("dl_remove", {id: el.dataset.id});
+      Py.deleteFiles(JSON.stringify(r.uris));
+      if (state.now && state.now.id == el.dataset.id) { audio.pause(); state.now = null; }
+      toast("Removed from the phone");
+      renderList(true);
+      return renderDetail();
+    }
+    case "dlRetry": dl.status = await call("dl_retry"); return runDownloads();
+    case "decide": case "decideAll": {
+      const ids = a === "decideAll" ? state.reviews.map(r => r.id) : [el.dataset.id];
+      el.disabled = true;
+      for (const id of ids) await call("pc_decide", {id, accept: a === "decideAll" || !!el.dataset.yes});
+      toast(a === "decideAll" || el.dataset.yes ? "Added to the library on the PC" : "Taken off the phone");
+      await syncNow();                     // accepted ones come back as library CDs; declined ones leave
+      if (state.sel && state.sel.kind === "review") renderDetail();
+      return;
+    }
+    case "pcFind": {
+      if (!(await localNetwork())) return toast(NO_LAN);
+      state.finding = true; renderDetail();
+      try { state.found = await call("pc_find"); } finally { state.finding = false; }
+      if (!state.found.length) toast("No PC answered. Type its address from the Phone page instead.");
+      if (state.found.length === 1) state.pcAddr = state.found[0].address;
+      return renderDetail();
+    }
+    case "pcPick": state.pcAddr = el.dataset.a; return renderDetail();
+    case "pcCheck": if (!(await localNetwork())) return toast(NO_LAN); await checkPc(true); return renderDetail();
+    case "pcSync": {
+      await syncNow();
+      toast("Synced with your PC");
+      return renderDetail();
+    }
+    case "pcForget": await call("pc_forget"); await checkPc(false); return renderDetail();
+    case "playCd": state.tab = "player"; persist(); render(); return openItem("play", el.dataset.id);
+    case "track": return playTrack(+el.dataset.i);
+    case "pp": if (!state.now) return; if (state.now.idx < 0) return playTrack(state.now.tracks.findIndex(t => t.src));
+      return audio.paused ? audio.play() : audio.pause();
+    case "prev": case "next": {
+      const n = state.now;
+      if (!n) return;
+      if (a === "prev" && audio.currentTime > 3) { audio.currentTime = 0; return; }
+      const order = n.tracks.map((t, k) => k).filter(k => n.tracks[k].src);
+      const at = order.indexOf(n.idx), to = order[a === "next" ? at + 1 : Math.max(0, at - 1)];
+      return to == null ? undefined : playTrack(to);
+    }
+    case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
+    case "checkPrices": return checkPrices(true);
+    case "checkOne": {
+      el.textContent = "Checking…";
+      await call(state.shopView === "wish" ? "refresh_wish" : "refresh_shop", {id: el.dataset.id});
+      break;
+    }
+    case "findUsed": {
+      const mercari = !!(state.second && state.second.mercari);
+      return runSecondhand(el.dataset.cd ? {cd_id: el.dataset.cd, query: "", mercari} : {query: el.dataset.q, mercari});
+    }
+    case "secondAgain": return runSecondhand({...state.second, result: undefined, force: true});
+    case "showWeak": state.second.showWeak = true; return renderList(true);
+    case "openSeries": {
+      state.results = {loading: true};
+      renderList();
+      try { state.results = await call("series", {source: state.src, id: el.dataset.id}); }
+      catch (e) { state.results = {error: e.message}; }
+      return renderList();
+    }
+    case "addAll": {
+      const r = await call("add_all_new");
+      state.results.releases.forEach(x => { if (x.status === "new") x.status = "added"; });
+      toast(`Added ${r.added}. They wait for review on your PC.`);
+      return renderList(true);
+    }
+    case "shopAdd": {
+      const text = $("#shopText").value.trim();
+      if (!text) return toast("Paste a link or code first");
+      const r = await call("shop_add", {text});
+      toast(r.added.length ? `Added ${r.added.length}` : r.duplicates.length ? "Already on the list" : "Couldn't read that link or code");
+      return renderList();
+    }
+    case "addResult": {
+      ev.stopPropagation();
+      const r = await call("add_result", {i: el.dataset.i});
+      const x = state.results.releases.find(z => z.i == el.dataset.i);
+      if (x) x.status = r.status;
+      toast(r.status === "added" ? "Added. It waits for review on your PC." : r.status === "in_library" ? "Already in your library" : "Already added here");
+      await renderList(true);
+      return renderDetail();
+    }
+    default: return;
+  }
+  renderDetail();
+  renderList(true);
+}
+
+document.addEventListener("click", ev => {
+  const tab = ev.target.closest(".tab");
+  if (tab) return setTab(tab.dataset.tab);
+  const el = ev.target.closest("[data-act]");
+  if (el && el.tagName !== "FORM") { ev.preventDefault(); return act(el, ev).catch(fail); }
+  const row = ev.target.closest(".row[data-kind]");
+  if (row) openItem(row.dataset.kind, row.dataset.id);
+});
+
+document.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (ev.target.dataset.act === "second") {
+    const query = $("#shq").value.trim();
+    if (query.length < 2) return toast("Type a title to search for");
+    $("#shq").blur();
+    return runSecondhand({query, mercari: $("#shm").checked});
+  }
+  if (ev.target.dataset.act === "pcConnect") {
+    const address = $("#pcAddr").value.trim(), code = $("#pcCode").value.trim();
+    state.pcAddr = address;
+    if (!address || !/^\d{6}$/.test(code)) return toast("Type the PC's address and the 6-digit code");
+    if (!(await localNetwork())) return toast(NO_LAN);
+    try {
+      const r = await call("pc_connect", {address, code});
+      state.pc = r;
+      showConn();
+      toast(`Connected to ${r.pc_name}: ${r.sync.summary.library_index} CDs`);
+      renderList();
+      renderDetail();
+    } catch (e) { fail(e); }
+    return;
+  }
+  if (ev.target.dataset.act !== "search") return;
+  state.src = $("#src").value;
+  state.q = $("#q").value.trim();
+  persist();
+  if (!state.q) return toast("Type something to search for");
+  $("#q").blur();
+  state.results = {loading: true};
+  state.sel = null;
+  render();
+  try { state.results = await call("search", {source: state.src, query: state.q}); }
+  catch (e) { state.results = {error: e.message}; }
+  renderList();
+});
+
+/* notes save when you leave the box */
+document.addEventListener("focusout", ev => {
+  if (ev.target.id !== "notes" || !state.sel) return;
+  call("edit", {id: state.sel.id, fields: {notes: ev.target.value}})
+    .then(() => { const s = $("#savedNote"); if (s) s.textContent = "Saved"; renderList(true); }).catch(fail);
+});
+
+let searchTimer;
+$("#libSearch").addEventListener("input", ev => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { state.query = ev.target.value.trim(); renderList(); }, 200);
+});
+
+/* folding/unfolding: the layout changes, the open item doesn't; only the empty-pane hint needs redrawing */
+matchMedia("(min-width: 600px)").addEventListener("change", () => { if (!state.sel) renderDetail(); });
+
+/* the player's seek bar and speed */
+document.addEventListener("input", ev => {
+  if (ev.target.id === "seek") audio.currentTime = +ev.target.value;
+});
+document.addEventListener("change", ev => {
+  if (ev.target.id === "rate" && state.now) { state.now.rate = +ev.target.value; audio.playbackRate = state.now.rate; }
+  if (ev.target.name === "dlmode") {
+    state.dlMode = ev.target.value;
+    document.querySelectorAll(".pick").forEach(p => p.classList.toggle("on", p.contains(ev.target)));
+  }
+});
+
+/* look for the PC when the app opens, whenever it comes back to the front, and every minute while
+   it's open: arriving home syncs straight away, and at home the PC's own changes come in every few minutes */
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPc(true); });
+let ticks = 0;
+setInterval(() => {
+  if (document.hidden || !state.pc.paired) return;
+  ticks++;
+  const wasHome = state.pc.online;
+  checkPc(!wasHome || ticks % 5 === 0);
+}, 60000);
+
+render();
+checkSavedFiles().then(() => checkPc(true));

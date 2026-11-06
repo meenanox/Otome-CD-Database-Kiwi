@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The WebView picks prefers-color-scheme from whether this theme is light, so the page
+         follows the phone's dark mode only because values-night/ has a dark twin. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+    </style>
+    <color name="page">#fdfaf9</color>
+</resources>

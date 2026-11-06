@@ -1,0 +1,301 @@
+"""The phone's own storage (Mobile Lite M2).
+
+The phone keeps one collection.db (core/db.py's schema, in OTOME_DATA_DIR) holding:
+
+- The library index: a slim copy of each PC CD (titles, catalogue no., store codes,
+  links, your owned/rating/notes/formats) in the ordinary `cds` table, so "already in
+  library" (db.find_existing) and the Wishlist (core/pricewatch.py, keyed by cds.id) work
+  unchanged. `pc_ids` maps each copy to its id on the PC. A cds row with no pc_ids entry
+  is a CD added on the phone, waiting to be reviewed on the PC.
+- Wishlist, Shopping list and their price history: core/pricewatch.py and core/shopping.py
+  tables, used as they are.
+- The outbox: what changed on the phone that the PC must hear about. Adds, edits to user
+  fields (latest edit wins, per field), and removals from the Wishlist/Shopping list.
+  New wishlist/shopping entries and price checks travel by timestamp, not via the outbox.
+
+Sync itself (sending pending(), then load_index()) is M5/M7; this module is the data side.
+"""
+import json
+
+from core import db, pricewatch, shopping
+
+# What the PC sends for each library CD: enough to recognise it and to show it in a list.
+INDEX_FIELDS = ("title", "title_jp", "title_romaji", "series", "series_jp", "series_order", "catalog_no",
+                "jan", "release_date", "source", "source_id", "source_url", "links", "cover_url",
+                "owned", "favorite", "rating", "notes", "formats")
+# What you can change on the phone (the design's quick edits).
+PHONE_EDITABLE = ("owned", "favorite", "rating", "notes", "formats")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pc_ids (
+    cd_id INTEGER PRIMARY KEY REFERENCES cds(id) ON DELETE CASCADE,
+    pc_id INTEGER NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS outbox (
+    id      INTEGER PRIMARY KEY,
+    kind    TEXT NOT NULL,          -- add | edit | wish_remove | shop_remove
+    cd_id   INTEGER,                -- the phone's cds.id (add, edit)
+    pc_id   INTEGER,                -- the PC's id (edit, wish_remove)
+    data    TEXT NOT NULL DEFAULT '{}',
+    made_at TEXT NOT NULL,
+    sent_at TEXT                    -- adds stay after sending, until the PC's index brings the CD back
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_outbox_edit ON outbox(cd_id) WHERE kind = 'edit';
+CREATE TABLE IF NOT EXISTS phone_meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def _con():
+    con = db.db()
+    con.executescript(SCHEMA)
+    return con
+
+
+def meta(key, default=None):
+    with db._lock:
+        row = _con().execute("SELECT value FROM phone_meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+
+def _set_meta(con, key, value):
+    con.execute("INSERT INTO phone_meta(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def _pc_id(con, cd_id):
+    row = con.execute("SELECT pc_id FROM pc_ids WHERE cd_id = ?", (cd_id,)).fetchone()
+    return row[0] if row else None
+
+
+def _outbox(con, kind, cd_id=None, pc_id=None, data=None):
+    con.execute("INSERT INTO outbox(kind, cd_id, pc_id, data, made_at) VALUES (?, ?, ?, ?, ?)",
+                (kind, cd_id, pc_id, json.dumps(data or {}, ensure_ascii=False), db.now()))
+
+
+# ---------------------------------------------------------------- the library index
+
+def load_index(rows, synced_at=None):
+    """Replace the library index with the PC's list ({pc_id, **INDEX_FIELDS} per CD).
+
+    Edits still waiting in the outbox are laid back on top, so a refresh never undoes them.
+    A CD you added on the phone that the PC now has is adopted (keeping its wishlist entry)
+    and its add leaves the outbox. CDs the PC no longer has are removed.
+    """
+    counts = {"added": 0, "updated": 0, "adopted": 0, "removed": 0}
+    with db._lock:
+        con = _con()
+        have = dict(con.execute("SELECT pc_id, cd_id FROM pc_ids").fetchall())
+        mapped = set(have.values())
+        pending = {r[0]: json.loads(r[1]) for r in
+                   con.execute("SELECT cd_id, data FROM outbox WHERE kind = 'edit'").fetchall()}
+        seen = set()
+        for row in rows:
+            pc_id = int(row["pc_id"])
+            seen.add(pc_id)
+            data = {f: row[f] for f in INDEX_FIELDS if f in row}
+            cd_id = have.get(pc_id)
+            if cd_id is None:
+                local = db.find_existing(data)
+                if local and local not in mapped:           # added on the phone; the PC has it now
+                    cd_id = local
+                    con.execute("DELETE FROM outbox WHERE kind = 'add' AND cd_id = ?", (cd_id,))
+                    counts["adopted"] += 1
+            for f, (value, _ts) in pending.get(cd_id, {}).items():
+                data[f] = value
+            if cd_id is None:
+                cd_id = db.insert_cd(data)
+                counts["added"] += 1
+            else:
+                db.update_cd(cd_id, data)
+                counts["updated"] += 1
+            con.execute("INSERT OR REPLACE INTO pc_ids(cd_id, pc_id) VALUES (?, ?)", (cd_id, pc_id))
+            mapped.add(cd_id)
+        gone = [cd_id for pc_id, cd_id in have.items() if pc_id not in seen]
+        for cd_id in gone:
+            con.execute("DELETE FROM outbox WHERE cd_id = ?", (cd_id,))
+        con.commit()
+    for cd_id in gone:
+        db.delete_cd(cd_id)
+    counts["removed"] = len(gone)
+    with db._lock:
+        con = _con()
+        _set_meta(con, "index_synced_at", synced_at or db.now())
+        con.commit()
+    return counts
+
+
+def check(record):
+    """Where an imported record stands: in_library (on the PC), added_away (added here, not yet
+    reviewed on the PC) or new."""
+    cd_id = db.find_existing(record)
+    if not cd_id:
+        return {"status": "new", "cd_id": None}
+    with db._lock:
+        on_pc = _pc_id(_con(), cd_id) is not None
+    return {"status": "in_library" if on_pc else "added_away", "cd_id": cd_id}
+
+
+# ---------------------------------------------------------------- changes made on the phone
+
+def add(record):
+    """Add an imported record to the library here; it waits in the outbox for review on the PC."""
+    state = check(record)
+    if state["status"] != "new":
+        return state
+    cd_id = db.insert_cd(record)
+    with db._lock:
+        con = _con()
+        # the importer's own record travels, so the PC imports it exactly as its own Add CD would
+        _outbox(con, "add", cd_id=cd_id, data={"record": record})
+        con.commit()
+    return {"status": "added", "cd_id": cd_id}
+
+
+def edit(cd_id, fields):
+    """Change your own fields (owned, favorite, rating, notes, formats) on a CD."""
+    fields = {f: v for f, v in fields.items() if f in PHONE_EDITABLE}
+    if not fields:
+        raise ValueError(f"Only {', '.join(PHONE_EDITABLE)} can be changed on the phone")
+    if not db.get_cd(cd_id):
+        raise ValueError("No such CD")
+    db.update_cd(cd_id, fields)
+    with db._lock:
+        con = _con()
+        pc_id = _pc_id(con, cd_id)
+        if pc_id is not None:          # a CD added here travels whole with its add instead
+            ts = db.now()
+            row = con.execute("SELECT id, data FROM outbox WHERE kind = 'edit' AND cd_id = ?", (cd_id,)).fetchone()
+            data = json.loads(row[1]) if row else {}
+            data.update({f: [v, ts] for f, v in fields.items()})
+            if row:
+                con.execute("UPDATE outbox SET data = ?, made_at = ?, sent_at = NULL WHERE id = ?",
+                            (json.dumps(data, ensure_ascii=False), ts, row[0]))
+            else:
+                _outbox(con, "edit", cd_id=cd_id, pc_id=pc_id, data=data)
+        con.commit()
+    return db.get_cd(cd_id)
+
+
+def wish_remove(cd_id):
+    pricewatch.remove(cd_id)
+    with db._lock:
+        con = _con()
+        pc_id = _pc_id(con, cd_id)
+        if pc_id is not None:
+            _outbox(con, "wish_remove", cd_id=cd_id, pc_id=pc_id)
+            con.commit()
+
+
+def bought(cd_id):
+    """"Bought it": owned, and off the wishlist."""
+    edit(cd_id, {"owned": True})
+    wish_remove(cd_id)
+
+
+def shop_remove(item_id):
+    with db._lock:
+        row = shopping._con().execute("SELECT url FROM shop_items WHERE id = ?", (item_id,)).fetchone()
+    shopping.remove(item_id)
+    if row:
+        with db._lock:
+            con = _con()
+            _outbox(con, "shop_remove", data={"url": row[0]})
+            con.commit()
+
+
+# ---------------------------------------------------------------- what the PC needs to hear
+
+def _ref(con, cd_id):
+    """How the PC finds a CD: its own id, or the phone's id for a CD added here."""
+    pc_id = _pc_id(con, cd_id)
+    return {"pc_id": pc_id} if pc_id is not None else {"ref": cd_id}
+
+
+def pending():
+    """Everything not yet sent to the PC, as one payload. ack() it once the PC has it."""
+    with db._lock:
+        con = _con()
+        pricewatch._con()
+        shopping._con()
+        since = meta("synced_at") or ""
+        rows = con.execute("SELECT id, kind, cd_id, pc_id, data FROM outbox WHERE sent_at IS NULL ORDER BY id").fetchall()
+        out = {"since": since, "outbox_ids": [r[0] for r in rows],
+               "adds": [], "edits": [], "wish_removes": [], "shop_removes": []}
+        for r in rows:
+            data = json.loads(r[4])
+            if r[1] == "add":
+                cd = db.get_cd(r[2])
+                if cd:
+                    out["adds"].append({"ref": r[2], "record": data.get("record") or cd,
+                                        "user": {f: cd.get(f) for f in PHONE_EDITABLE}})
+            elif r[1] == "edit":
+                out["edits"].append({"pc_id": r[3], "fields": data})
+            elif r[1] == "wish_remove":
+                out["wish_removes"].append(r[3])
+            elif r[1] == "shop_remove":
+                out["shop_removes"].append(data["url"])
+        links = {}
+        for cd_id, store, url in con.execute("SELECT cd_id, store, url FROM wish_links").fetchall():
+            links.setdefault(cd_id, []).append({"store": store, "url": url})
+        out["wishlist"] = [_ref(con, r[0]) | {"max_price": r[1], "added_at": r[2], "links": links.get(r[0], [])}
+                           for r in con.execute("SELECT cd_id, max_price, added_at FROM wishlist").fetchall()]
+        out["price_log"] = [_ref(con, r[0]) | {"store": r[1], "price": r[2], "list_price": r[3], "pct": r[4],
+                                               "seen_at": r[5]}
+                            for r in con.execute("SELECT cd_id, store, price, list_price, pct, seen_at FROM price_log "
+                                                 "WHERE seen_at > ? ORDER BY id", (since,)).fetchall()]
+        out["shop_items"] = [dict(r) for r in con.execute(
+            "SELECT store, url, title, cover_url, maker, note, max_price, added_at FROM shop_items").fetchall()]
+        out["shop_log"] = [dict(r) for r in con.execute(
+            "SELECT i.url, l.price, l.list_price, l.pct, l.seen_at FROM shop_log l "
+            "JOIN shop_items i ON i.id = l.item_id WHERE l.seen_at > ? ORDER BY l.id", (since,)).fetchall()]
+        return out
+
+
+def ack(outbox_ids, synced_at=None):
+    """The PC has a pending() payload: adds wait (sent) for their review, everything else is done."""
+    if not outbox_ids:
+        outbox_ids = []
+    with db._lock:
+        con = _con()
+        ts = synced_at or db.now()
+        marks = ",".join("?" * len(outbox_ids)) or "NULL"
+        con.execute(f"UPDATE outbox SET sent_at = ? WHERE kind = 'add' AND id IN ({marks})", [ts, *outbox_ids])
+        con.execute(f"DELETE FROM outbox WHERE kind != 'add' AND id IN ({marks})", outbox_ids)
+        _set_meta(con, "synced_at", ts)
+        con.commit()
+
+
+def settle(reviewed):
+    """CDs added here that the PC turned down leave the phone (accepted ones arrive with the index)."""
+    dropped = []
+    for r in reviewed:
+        if r.get("status") != "rejected":
+            continue
+        with db._lock:
+            con = _con()
+            row = con.execute("SELECT cd_id FROM outbox WHERE kind = 'add' AND cd_id = ?", (int(r["ref"]),)).fetchone()
+            if not row or _pc_id(con, row[0]) is not None:
+                continue
+            con.execute("DELETE FROM outbox WHERE cd_id = ?", (row[0],))
+            con.commit()
+        db.delete_cd(row[0])
+        dropped.append(row[0])
+    return dropped
+
+
+def summary():
+    with db._lock:
+        con = _con()
+        pricewatch._con()
+        shopping._con()
+        one = lambda sql: con.execute(sql).fetchone()[0]  # noqa: E731
+        return {
+            "library_index": one("SELECT COUNT(*) FROM pc_ids"),
+            "added_here": one("SELECT COUNT(*) FROM cds WHERE id NOT IN (SELECT cd_id FROM pc_ids)"),
+            "outbox": one("SELECT COUNT(*) FROM outbox WHERE sent_at IS NULL"),
+            "awaiting_review": one("SELECT COUNT(*) FROM outbox WHERE kind = 'add' AND sent_at IS NOT NULL"),
+            "wishlist": one("SELECT COUNT(*) FROM wishlist"),
+            "shopping": one("SELECT COUNT(*) FROM shop_items"),
+            "index_synced_at": meta("index_synced_at"),
+            "synced_at": meta("synced_at"),
+        }

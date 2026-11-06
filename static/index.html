@@ -167,6 +167,7 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
 <!-- maintenance: library health, CV names, deleted CDs, backup -->
 <div id="viewMaintenance" data-view-pane="maintenance" hidden>
   <div class="maint">
+    <div class="maint-head">
     <nav class="mtabs">
       <button data-mtab="health" class="on">Health &amp; fixes</button>
       <button data-mtab="cv">CV names</button>
@@ -175,6 +176,8 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
       <button data-mtab="convert">Convert audio</button>
       <button data-mtab="backup">Backup</button>
     </nav>
+    <button class="btn" id="pairMobileBtn" title="Let the Otome Lite phone app connect to this PC over your home Wi-Fi">📱 Pair mobile</button>
+    </div>
     <div id="maintOut"></div>
   </div>
 </div>

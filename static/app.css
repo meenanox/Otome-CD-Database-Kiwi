@@ -1107,6 +1107,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .st.ignored { background: var(--panel); color: var(--muted); }
 .maint { max-width: 1040px; margin: 0 auto; padding: 18px 32px 40px; }
 .mtabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.maint-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.maint-head .mtabs { flex: 1; border-bottom: 0; margin-bottom: 0; }
+.maint-head #pairMobileBtn { margin-bottom: 4px; }
 .mtabs button { background: none; border: 0; padding: 10px 14px 12px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
 .mtabs button.on { color: var(--rose-ink); border-bottom-color: var(--rose); }
 .m-box { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; }

@@ -57,6 +57,13 @@ from importers import SOURCES, SourceError, get_source, source_for_url
 from importers.base import site_query
 
 STATIC = os.path.join(db.ROOT, "static")
+# Mobile Lite: the phone app's calls under /mobile/. Off until Maintenance > Pair mobile (or --mobile)
+# turns it on; it then stays on at later starts until turned off on the Phone page. While on,
+# other devices on the network can reach only those calls. core/mobile_sync.py.
+MOBILE = {"on": False, "port": None}
+SERVER = {"host": None, "port": None, "lan": None}      # the main listener, and the network one Pair mobile opens
+_mobile_lock = threading.Lock()
+MOBILE_PAGE = os.path.join(db.ROOT, "mobile", "pc", "phone.html")
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
 CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
 SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
@@ -83,7 +90,8 @@ class Handler(BaseHTTPRequestHandler):
         status = str(args[1]) if len(args) > 1 else ""
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
-            or request.startswith("GET /api/activity ") or request.startswith("GET /media/")     # the player streams in pieces
+            or request.startswith("GET /api/activity ") or request.startswith("GET /media/") \
+            or request.startswith("GET /mobile/m/")     # the player streams in pieces; the phone's media keys stay out of the console
         ok = status.startswith(("2", "3"))
         if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
@@ -168,6 +176,12 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path.rstrip("/") or "/"
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
+            outside = not self.from_this_pc() and (MOBILE["on"] or getattr(self.server, "mobile_only", False))
+            if path.startswith("/mobile/") or path == "/mobile" or outside:
+                result = self.mobile(method, path)
+                if result is not False:
+                    self.send_json(result)
+                return
             if method == "GET" and not path.startswith("/api/"):
                 return self.static(path)
             handler = getattr(self, "api_" + method.lower(), None)
@@ -184,6 +198,134 @@ class Handler(BaseHTTPRequestHandler):
             import traceback
             traceback.print_exc()
             self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    # ------------------------------------------------------------ Mobile Lite (once Pair mobile is on)
+    def from_this_pc(self):
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def mobile(self, method, path):
+        """The phone app's calls, and the PC's own Phone page (pairing code, phones, reviews)."""
+        from core import mobile_sync as ms
+        phone_page = path in ("/mobile", "/mobile/pc") or path.startswith("/mobile/pc/")
+        if not MOBILE["on"] and not (phone_page and self.from_this_pc()):
+            raise ApiError("Not found", 404)
+        if not path.startswith("/mobile/") and path != "/mobile":
+            raise ApiError("Only the phone app's calls are open to the network", 403)
+        data = self.body() if method == "POST" else {}
+        if phone_page:
+            if not self.from_this_pc():
+                raise ApiError("The Phone page only opens on this PC", 403)
+            if path in ("/mobile", "/mobile/pc"):
+                self.send_file(MOBILE_PAGE)
+                return False
+            if path == "/mobile/pc/state":
+                return {**ms.pairing_code(), "on": MOBILE["on"], "addresses": ms.lan_addresses(), "port": MOBILE["port"],
+                        "devices": ms.devices(), "reviews": ms.reviews()}
+            if path == "/mobile/pc/on" and method == "POST":
+                mobile_on()
+                return {"ok": True}
+            if path == "/mobile/pc/off" and method == "POST":
+                mobile_off()
+                return {"ok": True}
+            if path == "/mobile/pc/code" and method == "POST":
+                return ms.pairing_code(new=True)
+            if path == "/mobile/pc/forget" and method == "POST":
+                ms.forget(data.get("id"))
+                return {"ok": True}
+            if path == "/mobile/pc/decide" and method == "POST":
+                return ms.decide(data.get("id"), bool(data.get("accept")))
+            raise ApiError("Not found", 404)
+        if path == "/mobile/pair" and method == "POST":
+            try:
+                return ms.pair(data.get("code"), data.get("device"))
+            except PermissionError as e:
+                raise ApiError(str(e), 403)
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/app/[\w.-]+\.apk", path)
+        if m:                   # the phone app's update, opened in the phone's browser
+            rel = ms.app_release()
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            if not rel:
+                raise ApiError("No app build on this PC", 404)
+            with open(rel["path"], "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(rel["path"])}"')
+            self.end_headers()
+            self.wfile.write(data)
+            return False
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/file/(\d+)", path)
+        if m:                   # offline albums: one track (original or phone copy) or subtitle file
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = ms.subtitle_or_audio(m.group(2), q.get("path"))
+            if not full:
+                raise ApiError("No such file", 404)
+            if q.get("as") == "phone" and not full.lower().endswith(ms.SUB_EXTS):
+                try:
+                    full = ms.phone_copy(full)
+                except RuntimeError as e:
+                    raise ApiError(str(e), 503)
+                self.send_range(full, "audio/ogg")
+            elif full.lower().endswith(ms.SUB_EXTS):
+                self.send_range(full, "text/plain; charset=utf-8")
+            else:
+                self.send_range(full, player.mime(full))
+            return False
+        m = re.fullmatch(r"/mobile/m/([\w-]+)/(cover|audio)/(\d+)", path)
+        if m:                   # the phone's <img>/<audio>: a media key in the path instead of the header
+            if not ms.media_key_ok(m.group(1)):
+                raise ApiError("This link has expired", 401)
+            if m.group(2) == "cover":
+                full = ms.cover_file(m.group(3))
+                if not full:
+                    raise ApiError("No cover", 404)
+                self.send_file(full, cache=True)
+                return False
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = ms.media_file(m.group(3), q.get("path"))
+            if not full:
+                raise ApiError("No such track", 404)
+            self.send_range(full, player.mime(full))
+            return False
+        device = ms.device_for(self.headers.get("X-Otome-Token"))
+        if not device:
+            raise ApiError("This phone isn't paired with this PC", 401)
+        try:
+            if path == "/mobile/hello":
+                return ms.hello()
+            if path == "/mobile/index":
+                return {"index": ms.index()}
+            if path == "/mobile/sync" and method == "POST":
+                return ms.apply(device, data.get("payload") or {})
+            if path == "/mobile/review":
+                return {"reviews": ms.reviews(device_id=device)}
+            if path == "/mobile/decide" and method == "POST":
+                return ms.decide(data.get("id"), bool(data.get("accept")))
+            if path == "/mobile/media-key":
+                return {"key": ms.media_key(device), "hours": ms.MEDIA_HOURS}
+            if path == "/mobile/playable":
+                return {"ids": ms.playable_ids()}
+            if path == "/mobile/app":
+                rel = ms.app_release()
+                return {k: v for k, v in rel.items() if k != "path"} if rel else {"version": None, "code": 0}
+            m = re.fullmatch(r"/mobile/download-plan/(\d+)", path)
+            if m:
+                return ms.download_plan(m.group(1))
+            m = re.fullmatch(r"/mobile/(cd|tracks|transcript)/(\d+)", path)
+            if m:
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                if m.group(1) == "cd":
+                    return ms.cd_details(m.group(2))
+                if m.group(1) == "tracks":
+                    return ms.tracks(m.group(2))
+                return ms.transcript(m.group(2), q.get("path"))
+        except ValueError as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
 
     def do_GET(self):
         self.route("GET")
@@ -501,6 +643,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/activity/clear":
             activity.clear()
             return {"ok": True}
+        if path == "/api/mobile/on":            # Maintenance > Pair mobile; the Phone page (/mobile) takes it from there
+            mobile_on()
+            return {"ok": True, "port": MOBILE["port"]}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
         if path in ("/api/convert/plan", "/api/convert/start"):
@@ -1029,18 +1174,65 @@ def free_port(start, host):
     raise SystemExit("No free port found")
 
 
+def mobile_on(remember=True):
+    """Open the phone app's calls to the home network: Maintenance > Pair mobile, or --mobile.
+
+    The main listener stays on 127.0.0.1; a second one on all addresses (same port when Windows
+    allows it) answers only /mobile/ calls. Remembered, so later starts turn it on again."""
+    from core import mobile_sync
+    with _mobile_lock:
+        if not MOBILE["on"]:
+            port = SERVER["port"]
+            if SERVER["host"] != "0.0.0.0":
+                try:
+                    lan = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+                except OSError:
+                    lan = ThreadingHTTPServer(("0.0.0.0", free_port(port + 1, "0.0.0.0")), Handler)
+                lan.mobile_only = True
+                threading.Thread(target=lan.serve_forever, daemon=True, name="mobile-lan").start()
+                SERVER["lan"], port = lan, lan.server_port
+            MOBILE.update(on=True, port=port)
+            mobile_sync.start_discovery(lambda: MOBILE["port"] if MOBILE["on"] else None)
+            addrs = ", ".join(f"{a}:{port}" for a in mobile_sync.lan_addresses()) or f"this PC, port {port}"
+            print(f"  Phone app: on for your home network ({addrs}).\n"
+                  f"  Pairing code {mobile_sync.pairing_code()['code']}; phones and reviews at "
+                  f"http://127.0.0.1:{SERVER['port']}/mobile\n")
+        if remember:
+            mobile_sync.remember_network(True)
+
+
+def mobile_off():
+    """Close the phone app's calls again (the Phone page's Turn off), and stop turning them on at start."""
+    from core import mobile_sync
+    with _mobile_lock:
+        was_on, MOBILE["on"] = MOBILE["on"], False
+        lan, SERVER["lan"] = SERVER["lan"], None
+        mobile_sync.remember_network(False)
+    if lan:
+        threading.Thread(target=lambda: (lan.shutdown(), lan.server_close()), daemon=True).start()
+    if was_on:
+        print("  Phone app: off.\n")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default=None)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--mobile", action="store_true",
+                    help="turn the phone app on at start (same as Maintenance > Pair mobile)")
     args = ap.parse_args()
+    host = args.host or "127.0.0.1"
     db.db()
-    port = free_port(args.port, args.host)
-    url = f"http://{args.host}:{port}/"
-    httpd = ThreadingHTTPServer((args.host, port), Handler)
+    port = free_port(args.port, host)
+    url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    SERVER.update(host=host, port=port)
     activity.start()
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
+    from core import mobile_sync
+    if args.mobile or mobile_sync.network_remembered():
+        mobile_on(remember=args.mobile)
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

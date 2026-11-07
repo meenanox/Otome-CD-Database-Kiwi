@@ -418,7 +418,8 @@ or "start over" build never loses what was already saved.
 | --- | --- | --- |
 | otomex.net | archived list pages 乙女向け / BL / 女性向け, series pages, gaps, then every CD page | all ~3,100 CDs, with tracks, story, cast |
 | 女性向けシチュエーションCD Wiki (wikiwiki.jp/otome18x) | the page list, then every CD and シリーズ page's wiki source (voice actor, staff, label and genre pages are skipped) | 18+ women's situation CDs: staff (P / D / scenario / illustration), cast with characters, runtime, track list, shop bonuses, genres, story and character profiles, and the DLsite / pokedora / FANZA / Amazon ids each CD is sold under. The wiki has no covers; the cover link comes from the CD's DLsite or Amazon listing |
-| REJET | offline only, never the web (no rejet.jp, no Wayback Machine): a friend's **REJET DRAMA CD TRACKER** — her scrape of every rejet.jp/works series, kept as `JSONS/rejet_works_catalog.json` (titles, dates, prices, blurbs, official sites, cover links) — plus her search scrape in `JSONS/rejet_unshared_catalog.json` for the few CDs the tracker lacks. Refresh the tracker with `toolsejet_works_import.py <catalog_data.js or drama_cd_collection_tracker.html>`, then rebuild | CD and 配信 releases — games, DVDs, books skipped (no track listings). Cover links point at rejet.jp, so they stay blank while it is down; search for those by hand |
+| REJET | offline only, never the web (no rejet.jp, no Wayback Machine): a friend's **REJET DRAMA CD TRACKER** — her scrape of every rejet.jp/works series, kept as `JSONS/rejet_works_catalog.json` (titles, dates, prices, blurbs, official sites, cover links) — plus her search scrape in `JSONS/rejet_unshared_catalog.json` for the few CDs the tracker lacks. Refresh the tracker with `tools
+ejet_works_import.py <catalog_data.js or drama_cd_collection_tracker.html>`, then rebuild | CD and 配信 releases — games, DVDs, books skipped (no track listings). Cover links point at rejet.jp, so they stay blank while it is down; search for those by hand |
 
 pokedora is switched off for now (its Wayback copy can't be scraped reliably yet); the
 importer is kept in `importers/pokedora.py` to switch back on later.
@@ -651,7 +652,20 @@ The **Maintenance** tab (beside Library / Player / Transcription) has these page
   same layout, or left where they are. **Preview** shows sizes before anything runs; every run writes one JSON line
   per file to `data\convert_logs`. Transcripts keep working (they're matched by file name without the extension).
   Code: `audio/convert.py`.
-- **Backup** — export/import the whole library as one JSON file (cover images stay in `data\covers`).
+- **Backup** — automatic backups to another drive, plus export/import of the whole library as one JSON file.
+  - Once a day (the first run of the day, or past midnight while the app is open) and right before bulk fixes
+    (Fix series, metadata Apply, merges, title tidy-up, mojibake repair, Fix works split, CV merges, Edit selected /
+    Delete on several CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
+    (change it there; a folder on the app's own drive is refused). Each snapshot holds `collection.db` (copied
+    with SQLite's backup API, safe while the app runs, and including listening history, wishlist and tokuten),
+    the `data\*.json` settings files and a manifest. Covers, tokuten covers and transcripts go to shared
+    mirror folders beside the snapshots: only new files are copied, nothing is deleted from them.
+  - Kept: the last 7 days, one a week for 4 weeks, and the last 10 made before a bulk fix. Only folders the app
+    made are ever pruned.
+  - If the drive isn't connected the backup is skipped (never moved to D:) and the page says so, as it does when
+    the last good backup is more than 3 days old.
+  - **Restore** on any row first backs up how things are now, then puts the library back without a restart.
+    Code: `core/backup.py`.
 
 ## Folder layout
 

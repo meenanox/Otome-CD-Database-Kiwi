@@ -1464,3 +1464,14 @@ body.mini-pip { margin: 0; background: var(--card); }
 .cont-s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cont-bar { height: 3px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
 .cont-bar i { display: block; height: 100%; background: var(--rose); }
+
+/* ---- Maintenance → Backup */
+.bk-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.bk-row .field.grow { flex: 1; min-width: 240px; }
+.bk-row .field input { width: 100%; }
+.bk-row .spacer { flex: 1; }
+.bk-warn { margin: 10px 0; padding: 10px 14px; border-radius: 10px; background: var(--rose-soft); color: var(--rose-ink); }
+.bk-list { margin-top: 8px; }
+.bk-list td { vertical-align: middle; }
+.bk-scroll { overflow-x: auto; margin-top: 8px; }
+.bk-scroll .bk-list { margin: 0; min-width: 480px; width: 100%; }

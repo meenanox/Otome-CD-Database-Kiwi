@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from core import activity
+from core import backup
 from scanning import archives
 from meta import bulkmeta
 from core import collection
@@ -435,6 +436,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cds":
             return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
                     "stats": db.stats(), "continue": listening.continue_listening()}
+        if path == "/api/backup":
+            return backup.status()
         if path == "/api/listening/last":
             return {"last": listening.last_played()}
         m = re.fullmatch(r"/api/cds/(\d+)", path)
@@ -675,6 +678,30 @@ class Handler(BaseHTTPRequestHandler):
             if out is None:
                 raise ApiError("No such CD", 404)
             return {"listen": out}
+        if path == "/api/backup/now":
+            try:
+                return {"made": backup.make("manual"), **backup.status()}
+            except (OSError, ValueError) as e:
+                raise ApiError(f"Backup failed: {e}", 409)
+        if path == "/api/backup/settings":
+            try:
+                return backup.configure(data.get("folder"), data.get("enabled"))
+            except (OSError, ValueError) as e:
+                raise ApiError(str(e))
+        if path == "/api/backup/restore":
+            try:
+                return backup.restore(data.get("name"))
+            except (OSError, ValueError) as e:
+                raise ApiError(str(e), 409)
+        if path == "/api/backup/before":
+            # the page asks for one before it edits or deletes many CDs one request at a time
+            return {"made": bool(backup.before(data.get("action") or "bulk-edit"))}
+        if path == "/api/backup/open":
+            folder = backup.settings()["folder"]
+            if not os.path.isdir(folder):
+                raise ApiError("The backup folder doesn't exist yet (no backup has been made)", 404)
+            os.startfile(folder) if hasattr(os, "startfile") else None
+            return {"ok": True}
         if path == "/api/listening/status":
             try:
                 out = listening.set_override(data.get("ids") or [], data.get("status"))
@@ -880,6 +907,7 @@ class Handler(BaseHTTPRequestHandler):
                 job["cancel"] = True
             return {"ok": True}
         if path == "/api/metadata/apply":
+            backup.before("metadata")
             try:
                 return metadata.start_apply(data.get("job_id"), data.get("choices") or [],
                                             merge_same=bool(data.get("merge_same", True)))
@@ -926,6 +954,7 @@ class Handler(BaseHTTPRequestHandler):
             dupes.forget_decisions()
             return {"decided": 0}
         if path == "/api/duplicates/merge":
+            backup.before("merge")
             try:
                 kept, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
                                                data.get("delete_folders"))
@@ -1189,8 +1218,18 @@ class Handler(BaseHTTPRequestHandler):
         db.mark_edited(cd_id, [f for f in upd if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
         return after
 
+    # bulk actions that rewrite many CDs: a safety backup (core/backup.py) right before they apply
+    BACKUP_BEFORE = {"/api/maintenance/fix-titles": "tidy-titles", "/api/maintenance/rukoji-titles": "rukoji-titles",
+                     "/api/maintenance/fix-mojibake": "mojibake", "/api/maintenance/split-works": "split-works",
+                     "/api/maintenance/fix-series": "fix-series", "/api/seiyuu/merge": "cv-merge",
+                     "/api/seiyuu/backfill-romanizations": "cv-romanizations"}
+
     def maintenance_post(self, path, data):
         dry = data.get("dry_run", True)
+        if path in self.BACKUP_BEFORE and (not dry or path in ("/api/maintenance/fix-mojibake", "/api/maintenance/fix-series")):
+            backup.before(self.BACKUP_BEFORE[path])
+        if path == "/api/maintenance/import" and data.get("replace"):
+            backup.before("restore-json")
         try:
             if path == "/api/maintenance/cleanup-covers":
                 return maintenance.cleanup_covers(dry)
@@ -1349,6 +1388,7 @@ def main():
     httpd = ThreadingHTTPServer((host, port), Handler)
     SERVER.update(host=host, port=port)
     activity.start()
+    backup.start()          # the day's backup, a few seconds after start-up, to another drive
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     from core import mobile_sync
     if args.mobile or mobile_sync.network_remembered():

@@ -1961,6 +1961,7 @@ $("#delOv").addEventListener("click", async e => {
   const ignore = $("#delIgnore").checked ? "?ignore=1" : "";
   btn.disabled = true;
   let done = 0;
+  if (ids.length > 1) { btn.textContent = "Backing up…"; await api("/api/backup/before", { method: "POST", body: { action: "bulk-delete" } }).catch(() => {}); }
   try {
     for (const id of ids) {
       btn.textContent = `Deleting ${done + 1}/${ids.length}…`;
@@ -2298,11 +2299,15 @@ $("#bulkForm").addEventListener("submit", async e => {
   if (!jobs.length) { toast("Nothing was changed"); return; }
   btn.disabled = true;
   let done = 0;
+  // a safety backup before many CDs change (core/backup.py); a failed one doesn't stop the edit
+  if (jobs.length > 1) { btn.textContent = "Backing up…"; await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit" } }).catch(() => {}); }
   try {
     for (const [cd, p] of jobs) {
       btn.textContent = `Saving ${done + 1}/${jobs.length}…`;
       const upd = await api(`/api/cds/${cd.id}`, { method: "PATCH", body: p });
-      state.cds[state.cds.findIndex(c => c.id === upd.id)] = upd;
+      const at = state.cds.findIndex(c => c.id === upd.id);
+      if (at >= 0 && upd.listen === undefined) upd.listen = state.cds[at].listen;
+      state.cds[at] = upd;
       done++;
     }
     toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
@@ -2650,7 +2655,7 @@ async function setMTab(t) {
     else if (t === "ignored") await renderIgnored();
     else if (t === "tools") await renderToolsTab();
     else if (t === "convert") await window.OtomeConvert.render();
-    else renderBackup();
+    else await renderBackup();
   } catch (e) { $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -2834,17 +2839,75 @@ async function renderIgnored() {
       <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}`;
 }
 
-// --- backup
-function renderBackup() {
+// --- backup: automatic snapshots to another drive (core/backup.py), then the JSON export / import
+const BK_REASON = { daily: "Daily", manual: "Made by hand", "before-restore": "Before a restore", "before-fix-series": "Before Fix series",
+  "before-metadata": "Before metadata Apply", "before-merge": "Before merging duplicates", "before-tidy-titles": "Before title tidy-up",
+  "before-mojibake": "Before mojibake repair", "before-split-works": "Before Fix works split", "before-cv-merge": "Before a CV merge",
+  "before-cv-romanizations": "Before filling romanizations", "before-rukoji-titles": "Before rukoji titles",
+  "before-restore-json": "Before a JSON import", "before-bulk-edit": "Before Edit selected", "before-bulk-delete": "Before deleting CDs" };
+const bkWhen = iso => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+async function renderBackup() {
+  let st = null;
+  try { st = await api("/api/backup"); } catch (e) { st = { error: e.message }; }
+  const warn = !st || st.error ? `<div class="err">${esc(st && st.error || "Couldn't read the backup status")}${/not found/i.test(st && st.error || "") ? " — restart the app to get automatic backups." : ""}</div>`
+    : !st.enabled ? `<p class="bk-warn">Automatic backups are off.</p>`
+    : !st.drive_ok ? `<p class="bk-warn">The backup drive isn't connected, so today's backup was skipped. ${st.last_ok ? `Last good backup: ${esc(bkWhen(st.last_ok))}.` : "No backup has been made yet."}</p>`
+    : st.last_error && (!st.last_ok || st.last_error.at > st.last_ok) ? `<p class="bk-warn">The last backup failed: ${esc(st.last_error.message)}</p>`
+    : st.stale ? `<p class="bk-warn">The last backup is more than 3 days old (${esc(bkWhen(st.last_ok))}).</p>` : "";
+  const list = (st && st.backups) || [];
   $("#maintOut").innerHTML = `
-    <div class="m-box"><h3>Back up your library</h3>
-      <p class="hint">Saves every CD with its cast, tags, ratings, notes, translations and saved CV spellings as one JSON file. Cover images stay in the data/covers folder; copy that folder too for a full backup.</p>
-      <button class="btn primary" data-m="export">Export JSON</button></div>
-    <div class="m-box"><h3>Restore from a backup</h3>
+    <div class="m-box"><h3>Automatic backups</h3>
+      <p class="hint">Once a day, and right before bulk fixes, the library database, your settings files, covers and transcripts
+        are copied to a folder on another drive. Covers and transcripts are only copied once each, so daily backups stay small.
+        Kept: ${st && st.keep ? `the last ${st.keep.daily} days, one a week for ${st.keep.weeks} weeks, and the last ${st.keep.before} made before a bulk fix` : ""}.</p>
+      ${warn}
+      ${st && !st.error ? `
+      <div class="bk-row">
+        <label class="field grow"><span>Backup folder</span><input id="bkFolder" value="${esc(st.folder)}" spellcheck="false"></label>
+        <button class="btn" data-m="bk-folder">Save folder</button>
+        <button class="btn ghost" data-m="bk-open">📁 Open</button>
+      </div>
+      <div class="bk-row">
+        <label class="m-check"><input type="checkbox" id="bkOn" ${st.enabled ? "checked" : ""}> Back up automatically</label>
+        <span class="muted">${st.last_ok ? `Last backup ${esc(bkWhen(st.last_ok))}` : "No backup yet"}</span>
+        <span class="spacer"></span>
+        <button class="btn primary" data-m="bk-now">Back up now</button>
+      </div>
+      ${list.length ? `<div class="bk-scroll"><table class="table bk-list"><thead><tr><th>When</th><th>Why</th><th>CDs</th><th>Size</th><th></th></tr></thead><tbody>
+        ${list.map(b => `<tr><td>${esc(bkWhen(b.made_at))}</td><td>${esc(BK_REASON[b.reason] || b.reason)}</td>
+          <td>${b.cds ?? "?"}${b.owned != null ? ` <span class="muted">(${b.owned} owned)</span>` : ""}</td><td>${b.size ? fmtSize(b.size) : ""}</td>
+          <td><button class="btn ghost" data-m="bk-restore" data-a="${esc(b.name)}">Restore</button></td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="hint">No backups in this folder yet.</p>`}` : ""}
+    </div>
+    <div class="m-box"><h3>Export the library as JSON</h3>
+      <p class="hint">Saves every CD with its cast, tags, ratings, notes, translations, listening history and saved CV spellings as one JSON file, to keep or move to another PC. Cover images stay in the data/covers folder.</p>
+      <button class="btn" data-m="export">Export JSON</button></div>
+    <div class="m-box"><h3>Import a JSON export</h3>
       <p class="hint">CDs already in the library are skipped unless you tick the box below.</p>
       <input type="file" id="importFile" accept=".json,application/json">
       <label class="m-check"><input type="checkbox" id="importReplace"> Overwrite CDs that already exist</label>
       <p style="margin:10px 0 0"><button class="btn" data-m="import">Import JSON</button></p><div id="importOut"></div></div>`;
+}
+async function bkAction(m, b) {
+  if (m === "bk-now") {
+    toast("Backing up…");
+    const r = await api("/api/backup/now", { method: "POST", timeout: 600000 });
+    toast(`Backed up ${plural(r.made.cds, "CD")}`);
+  } else if (m === "bk-folder") {
+    await api("/api/backup/settings", { method: "POST", body: { folder: $("#bkFolder").value } });
+    toast("Backup folder saved");
+  } else if (m === "bk-open") {
+    await api("/api/backup/open", { method: "POST" });
+    return;
+  } else if (m === "bk-restore") {
+    const row = b.closest("tr").cells[0].textContent;
+    if (!confirm(`Put the library back as it was on ${row}?\n\nA backup of how it is now is made first, so you can undo this from the same list.`)) return;
+    toast("Restoring…");
+    const r = await api("/api/backup/restore", { method: "POST", body: { name: b.dataset.a }, timeout: 600000 });
+    await load();
+    toast(`Restored: ${plural(r.cds, "CD")}`);
+  }
+  await renderBackup();
 }
 async function mExport() {
   const data = await api("/api/maintenance/export");
@@ -2893,11 +2956,14 @@ $("#viewMaintenance").addEventListener("click", async e => {
     else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderIgnored(); }
     else if (m === "export") await mExport();
     else if (m === "import") await mImport();
+    else if (m.startsWith("bk-")) await bkAction(m, b);
     else await mAction(m);
   } catch (err) { toast(err.message, true); }
   finally { b.disabled = false; }
 });
 $("#viewMaintenance").addEventListener("change", e => {
+  if (e.target.id === "bkOn") return api("/api/backup/settings", { method: "POST", body: { enabled: e.target.checked } })
+    .then(() => toast(e.target.checked ? "Automatic backups on" : "Automatic backups off"), err => toast(err.message, true));
   const all = e.target.dataset?.fsAll;
   if (all) document.querySelectorAll(`#fixSeries input[data-fs="${all}"]`).forEach(b => { b.checked = e.target.checked; });
 });

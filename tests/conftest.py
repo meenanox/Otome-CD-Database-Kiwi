@@ -68,3 +68,11 @@ def _module_db(request):
     yield
     if snap:
         _state[str(request.path)] = _snapshot()   # keep the connection a module's tests opened
+
+
+@pytest.fixture(autouse=True)
+def _no_real_backups(monkeypatch, tmp_path_factory):
+    """Bulk actions make safety backups (core/backup.py); in tests they go to a temp folder, never Documents."""
+    from core import backup
+    folder = str(tmp_path_factory.mktemp("backups"))
+    monkeypatch.setattr(backup, "default_folder", lambda: folder)

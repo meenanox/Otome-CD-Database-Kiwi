@@ -1,0 +1,95 @@
+"""Automatic backups (core/backup.py): snapshots, mirrors, pruning, the missing-drive case and restore."""
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core import backup, db  # noqa: E402
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, "_same_drive", lambda a, b: False)   # tests run on one drive
+    for t in ("cds",):
+        db.db().execute(f"DELETE FROM {t}")
+    db.db().commit()
+    os.makedirs(os.path.join(db.DATA_DIR, "covers"), exist_ok=True)
+    folder = tmp_path / "backups"
+    backup.configure(folder=str(folder))
+    return folder
+
+
+def add(title):
+    con = db.db()
+    cur = con.execute("INSERT INTO cds(title, added_at) VALUES (?, ?)", (title, db.now()))
+    con.commit()
+    return cur.lastrowid
+
+
+def test_snapshot_has_the_library_and_mirrors_covers_once(setup):
+    add("Vol. 1")
+    with open(os.path.join(db.DATA_DIR, "covers", "a.jpg"), "wb") as f:
+        f.write(b"x" * 10)
+    m = backup.make("daily")
+    snap = setup / m["name"]
+    assert m["cds"] == 1 and (snap / "collection.db").is_file() and (snap / "manifest.json").is_file()
+    assert (setup / "covers" / "a.jpg").is_file() and m["mirrored"]["covers"] == 1
+    assert backup.make("manual")["mirrored"]["covers"] == 0           # already there
+    assert backup.status()["last_ok"] and not backup.status()["due"]
+
+
+def test_missing_drive_is_skipped_not_moved(setup, monkeypatch):
+    backup.configure(folder="Q:\nowhere\backups") if os.name == "nt" else None
+    if os.name != "nt":
+        pytest.skip("drive letters are Windows-only")
+    assert backup.safe_make("daily") is None
+    st = backup.status()
+    assert "isn't connected" in st["last_error"]["message"] and not st["drive_ok"]
+
+
+def test_same_drive_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, "_same_drive", lambda a, b: True)
+    with pytest.raises(ValueError):
+        backup.configure(folder=str(tmp_path / "b"))
+
+
+def test_pruning_keeps_daily_weekly_and_before_and_nothing_foreign(setup):
+    setup.mkdir(exist_ok=True)
+    (setup / "my own notes").mkdir()                                  # not ours: never touched
+    start = datetime(2026, 9, 1, 9, 0)
+    for d in range(40):
+        at = start + timedelta(days=d)
+        name = f"{at:%Y-%m-%d_%H%M} daily"
+        (setup / name).mkdir()
+        (setup / name / "manifest.json").write_text(json.dumps(
+            {"app": "otome-cd-backup", "name": name, "reason": "daily", "made_at": at.isoformat()}))
+    for k in range(12):
+        name = f"2026-10-01_10{k:02d} before-merge"
+        (setup / name).mkdir()
+        (setup / name / "manifest.json").write_text(json.dumps(
+            {"app": "otome-cd-backup", "name": name, "reason": "before-merge", "made_at": f"2026-10-01T10:{k:02d}:00"}))
+    backup._prune(str(setup))
+    left = backup.listing(str(setup))
+    daily = [m for m in left if m["reason"] == "daily"]
+    assert len([m for m in left if m["reason"].startswith("before-")]) == 10
+    assert 7 <= len(daily) <= 7 + 4 and daily[0]["made_at"].startswith("2026-10-10")
+    assert (setup / "my own notes").is_dir()
+
+
+def test_before_actions_are_not_doubled(setup):
+    assert backup.before("fix series")["reason"] == "before-fix-series"
+    assert backup.before("merge") is None                            # minutes later: the first one covers it
+
+
+def test_restore_puts_the_library_back_and_can_be_undone(setup):
+    add("Kept")
+    m = backup.make("manual")
+    add("Added after")
+    out = backup.restore(m["name"])
+    titles = [r[0] for r in db.db().execute("SELECT title FROM cds")]
+    assert titles == ["Kept"] and out["cds"] == 1
+    undo = [b for b in backup.listing() if b["reason"] == "before-restore"]
+    assert undo and undo[0]["cds"] == 2

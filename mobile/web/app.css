@@ -100,6 +100,11 @@ html, body { overflow-x: hidden; }
 .lines { margin-top: 12px; line-height: 1.8; font-size: 15.5px; }
 .line { padding: 2px 6px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .line.on { color: var(--ink); background: var(--rose-soft); }
+.line em.en { display: block; font-style: normal; font-size: .82em; line-height: 1.45; color: var(--muted); margin: 0 0 4px; }
+.line.on em.en { color: var(--rose-ink); }
+.psum { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--card); font-size: 14px; line-height: 1.5; }
+.psum summary { cursor: pointer; font-weight: 600; color: var(--rose-ink); }
+.psum p { margin: 8px 0 0; }
 
 /* ---------------- jelly-glass menu */
 .tab { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: none; padding: 0; cursor: pointer; min-width: 64px; }
@@ -179,6 +184,7 @@ textarea.field { min-height: 84px; resize: vertical; }
 .pk-h b { flex: none; }
 .pk-h .s { flex: 1; }
 .pk-x { border: 0; background: none; font-size: 18px; padding: 4px 8px; cursor: pointer; color: var(--muted); }
+.pk-play { color: var(--rose-ink); font-size: 16px; }
 .pk-line { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 19px; line-height: 1.5; margin: 4px 0 10px;
            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .pk-w { border: 1px solid var(--line-strong); background: var(--card); border-radius: 8px; padding: 3px 7px; font-size: 19px; cursor: pointer; }
@@ -198,3 +204,6 @@ textarea.field { min-height: 84px; resize: vertical; }
 .lw { border-radius: 5px; padding: 1px 1px; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--rose) 40%, transparent); }
 .lw.function, .lw.none { box-shadow: none; }
 .lw:active { background: var(--rose-soft); color: var(--rose-ink); }
+
+/* listening history: a heard track in the Player list */
+.ptrack .heard { color: var(--green); }

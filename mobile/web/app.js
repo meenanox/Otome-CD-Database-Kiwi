@@ -36,12 +36,13 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { saved = {}; }
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
-  src: saved.src || "rukoji", learn: saved.learn === true, query: "", q: "", sel: null, sources: [], results: null,
+  src: saved.src || "rukoji", learn: saved.learn === true,
+  lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player query: "", q: "", sel: null, sources: [], results: null,
   pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
 function persist() {
-  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src, learn: state.learn})); } catch (e) { /* storage off */ }
+  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src, learn: state.learn, lang: state.lang})); } catch (e) { /* storage off */ }
 }
 
 let toastTimer;
@@ -54,10 +55,23 @@ function toast(msg) {
 }
 const fail = e => toast(e.message || String(e));
 
+// A web cover first, else (or if that link is dead) the PC's cover file when at home, else the title's letter
 function cover(x, cls = "cover") {
-  return x.cover_url ? `<img class="${cls}" src="${esc(x.cover_url)}" alt="" loading="lazy">`
-                     : `<div class="${cls}">${esc((x.title || "?").trim()[0])}</div>`;
+  const letter = esc((x.title || "?").trim()[0] || "?");
+  const pc = x.pc_id != null && state.pc && state.pc.online && state.pc.media ? `${state.pc.media}/cover/${x.pc_id}` : "";
+  const srcs = [x.cover_url, pc].filter(Boolean);
+  if (!srcs.length) return `<div class="${cls}">${letter}</div>`;
+  return `<img class="${cls}" src="${esc(srcs[0])}" data-next="${esc(srcs[1] || "")}" data-letter="${letter}" alt="" loading="lazy">`;
 }
+document.addEventListener("error", e => {          // capture: <img> errors don't bubble
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !("letter" in img.dataset)) return;
+  if (img.dataset.next) { img.src = img.dataset.next; img.dataset.next = ""; return; }
+  const box = document.createElement("div");
+  box.className = img.className;
+  box.textContent = img.dataset.letter;
+  img.replaceWith(box);
+}, true);
 
 /* ---------------- navigation */
 const HEADINGS = {shop: "Shopping", add: "Add a CD", player: "Player"};
@@ -212,7 +226,7 @@ async function libraryList() {
       <div class="grow"><div class="t">${esc(c.title)}</div>
         <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
         <div class="s">${esc(c.cast.join(", "))}</div>
-        <div>${c.owned ? `<span class="pill owned">Owned</span>` : ""}${c.added_here ? `<span class="pill rose">Added here</span>` : ""}${c.wished ? `<span class="pill">On wishlist</span>` : ""}${c.rating ? `<span class="pill">${"★".repeat(c.rating)}</span>` : ""}</div>
+        <div>${c.owned ? `<span class="pill owned">Owned</span>` : ""}${c.added_here ? `<span class="pill rose">Added here</span>` : ""}${c.wished ? `<span class="pill">On wishlist</span>` : ""}${listenPill(c)}${c.rating ? `<span class="pill">${"★".repeat(c.rating)}</span>` : ""}</div>
       </div></div>`).join("");
 }
 
@@ -367,7 +381,7 @@ async function playerList() {
     return `<div class="row" data-kind="play" data-id="${c.id}">${cover(c)}
       <div class="grow"><div class="t">${esc(c.title)}</div>
         <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
-        <div>${d ? `<span class="pill owned">⤓ ${d.tracks} on phone · ${mb(d.bytes)}</span>` : ""}${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}</div>
+        <div>${d ? `<span class="pill owned">⤓ ${d.tracks} on phone · ${mb(d.bytes)}</span>` : ""}${state.now && state.now.id == c.id ? `<span class="pill rose">Playing</span>` : ""}${listenPill(c)}</div>
       </div></div>`;
   }).join("");
 }
@@ -466,20 +480,65 @@ async function dlDetail(id) {
 const audio = $("#audio");
 const clock = s => !isFinite(s) ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
+/* Which lines the Player shows: Japanese, English, or Japanese with English under it (twinLines).
+   Learning always shows the Japanese, since that's what you mine. */
+function shownLines(n) {
+  if (!n.segments.length) return n.segEn;
+  return state.lang === "en" && !state.learn && n.segEn.length ? n.segEn : n.segments;
+}
+function twinLines(n) {
+  const en = n.segEn, ja = n.segments;
+  if (!en.length || state.lang === "ja") return [];
+  // the PC makes English cues from the Japanese ones, so they pair up by position; hand-made files pair by time
+  if (en.length === ja.length) return en.map(s => s.text);
+  return ja.map(l => {
+    let lo = 0, hi = en.length - 1, at = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if ((en[mid].start ?? Infinity) <= (l.start ?? Infinity) + 0.05) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+    return at >= 0 ? en[at].text : "";
+  });
+}
+// the track summary (written on the PC: Transcription › Subtitle Translation › Summarize)
+function summaryHtml(t) {
+  const s = t && t.summary;
+  if (!s || !s.summary) return "";
+  const terms = Object.entries(s.terms || {});
+  return `<details class="psum"><summary>Track summary${s.mood ? ` · <i>${esc(s.mood)}</i>` : ""}</summary>
+    <p>${esc(s.summary)}</p>
+    ${s.listener ? `<p class="s">Listener: ${esc(s.listener)}</p>` : ""}
+    ${(s.characters || []).length ? `<p class="s">With ${esc(s.characters.join(", "))}</p>` : ""}
+    ${terms.length ? `<p class="s">${terms.map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join(" · ")}</p>` : ""}</details>`;
+}
+
 async function playTrack(i) {
   const n = state.now;
   if (!n || !n.tracks[i] || !n.tracks[i].src) return;
   n.idx = i;
   n.segments = n.tracks[i].segments || [];       // downloaded tracks bring their read-along lines
+  n.segEn = n.tracks[i].segments_en || [];       // and their English ones
   audio.src = n.tracks[i].src;
   audio.playbackRate = n.rate || 1;
   audio.play().catch(e => toast(`Can't play this track (${e.message})`));
   renderDetail();
-  if (!n.segments.length && n.tracks[i].transcript && state.pc.online) {
-    try { n.segments = (await call("pc_transcript", {id: n.id, path: n.tracks[i].transcript})).segments; }
-    catch (e) { n.segments = []; }
-    if (state.sel && state.sel.kind === "play" && state.now === n && n.idx === i) renderDetail();
+  const t = n.tracks[i], ja = !n.segments.length && t.transcript, en = !n.segEn.length && t.translation;
+  if ((ja || en) && state.pc.online) {
+    // English is optional: a missing or unreadable one never hides the Japanese
+    const get = path => call("pc_transcript", {id: n.id, path}).then(r => r.segments, () => []);
+    const [a, b] = await Promise.all([ja ? get(t.transcript) : n.segments, en ? get(t.translation) : n.segEn]);
+    if (state.now === n && n.idx === i) {
+      n.segments = a; n.segEn = b;
+      if (state.sel && state.sel.kind === "play") renderDetail();
+    }
   }
+  if (state.now === n && n.idx === i) learnStart();
+}
+
+// Learning starts with the picker open on the line at the playhead (the first one for a new track), so it is
+// ready to tap along without holding a line first; the audio keeps playing and the picker follows it
+function learnStart() {
+  const n = state.now;
+  if (!state.learn || !state.pc.online || pk.open || !n || !n.segments.length || !(state.sel && state.sel.kind === "play")) return;
+  const at = audio.currentTime, cur = n.segments.findIndex(s => at < s.end);
+  openPicker(Math.max(0, cur), null, -1, true);
 }
 
 function showTime() {
@@ -491,25 +550,112 @@ function showTime() {
   const t = $("#ptime");
   if (t) t.textContent = `${clock(audio.currentTime)} / ${clock(audio.duration)}`;
   const n = state.now;
-  if (!n || !n.segments.length) return;
+  if (!n || !n.segments.length && !n.segEn.length) return;
   const at = audio.currentTime;
   const cur = n.segments.findIndex(s => at >= s.start && at < s.end);
+  // Learning: an open picker moves on with the audio, so you can tap along line by line
+  if (state.learn && pk.open && !pk.later && !pk.busy && cur >= 0 && cur !== pk.k && !audio.paused) openPicker(cur, null, -1, true);
+  const shown = shownLines(n), hl = shown === n.segments ? cur : shown.findIndex(s => at >= s.start && at < s.end);
   document.querySelectorAll(".line").forEach((el, k) => {
-    const on = k === cur;
+    const on = k === hl;
     if (on && !el.classList.contains("on")) el.scrollIntoView({block: "center", behavior: "smooth"});
     el.classList.toggle("on", on);
   });
 }
 audio.addEventListener("timeupdate", showTime);
 audio.addEventListener("loadedmetadata", showTime);
-audio.addEventListener("play", () => { const b = $("#pp"); if (b) b.textContent = "❚❚"; });
-audio.addEventListener("pause", () => { const b = $("#pp"); if (b) b.textContent = "▶"; });
+audio.addEventListener("play", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "❚❚"; });
+audio.addEventListener("pause", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "▶"; });
 audio.addEventListener("ended", () => {
   const n = state.now;
   if (!n) return;
   const next = n.tracks.findIndex((t, k) => k > n.idx && t.src);
   if (next >= 0) playTrack(next);
 });
+
+// Listening history: each stretch of playing a track is saved on the phone (every 30 s, and when it stops)
+// and reaches the PC with the next sync, where it counts toward the CD's Unheard / In progress / Finished.
+// Only seconds actually played count as heard, so seeking forward over a part doesn't.
+const LH = { s: null, timer: 0 };
+const lhId = () => `ph-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+function lhStart() {
+  const n = state.now, t = n && n.tracks[n.idx];
+  if (!t) return;
+  const s = LH.s;
+  if (s && s.id === n.id && s.track === t.path && !(s.pausedAt && Date.now() - s.pausedAt > 5 * 60000)) {
+    s.pausedAt = 0; s.last = audio.currentTime; return;
+  }
+  if (s) lhSave(true);
+  LH.s = { id: n.id, track: t.path, ext: lhId(), started: new Date().toISOString(), cover: new Set(),
+           last: audio.currentTime, end: false, pausedAt: 0, len: null };
+}
+function lhTick() {
+  const s = LH.s, n = state.now, t = n && n.tracks[n.idx];
+  if (!s || !t || audio.paused || audio.seeking || s.id !== n.id || s.track !== t.path) return;
+  const at = audio.currentTime, d = at - s.last;
+  if (d > 0 && d < 3) for (let k = Math.floor(s.last); k < Math.floor(at); k++) s.cover.add(k);
+  s.last = at;
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    s.len = audio.duration;
+    if (at >= audio.duration - 30 && s.cover.size) s.end = true;
+  }
+}
+function lhSave(final = false) {
+  const s = LH.s;
+  if (!s) return;
+  if (final) LH.s = null;
+  if (s.cover.size < 5 && !s.end) return;            // a tap through a track isn't a listen
+  const n = state.now, here = n && n.id === s.id && (n.tracks[n.idx] || {}).path === s.track;
+  call("listen", { id: s.id, track: s.track, ext_id: s.ext, heard_s: s.cover.size, length_s: s.len, reached_end: s.end,
+                   started_at: s.started, resume_t: here ? audio.currentTime : null })
+    .then(() => { if (final || audio.paused) syncSoon(); }, () => {});
+}
+audio.addEventListener("play", () => { lhStart(); clearInterval(LH.timer); LH.timer = setInterval(() => { lhTick(); lhSave(); }, 30000); });
+audio.addEventListener("timeupdate", lhTick);
+audio.addEventListener("seeked", () => { if (LH.s) LH.s.last = audio.currentTime; });
+audio.addEventListener("pause", () => { clearInterval(LH.timer); lhTick(); if (LH.s) { LH.s.pausedAt = Date.now(); lhSave(); } });
+audio.addEventListener("ended", () => { if (LH.s) { LH.s.end = true; lhSave(true); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { lhTick(); if (LH.s) lhSave(); } });
+// the status from the PC's last sync: ✓ finished, "3/7" in progress, nothing for unheard
+function listenPill(c) {
+  const l = c && c.listen;
+  if (!l || l.status === "unheard") return "";
+  if (l.status === "finished") return `<span class="pill owned">✓ Finished</span>`;
+  return `<span class="pill rose">${l.total ? `${l.heard}/${l.total} heard` : "In progress"}</span>`;
+}
+
+// ⏮ restarts a track that's past 3 seconds, else goes back one; ⏭ goes on (playable tracks only)
+function skip(dir) {
+  const n = state.now;
+  if (!n) return;
+  if (dir === "prev" && audio.currentTime > 3) { audio.currentTime = 0; return; }
+  const order = n.tracks.map((t, k) => k).filter(k => n.tracks[k].src);
+  const at = order.indexOf(n.idx), to = order[dir === "next" ? at + 1 : Math.max(0, at - 1)];
+  return to == null ? undefined : playTrack(to);
+}
+
+// The now-playing card in Android's drop-down panel / lock screen (MainActivity → NowPlaying.java):
+// the page tells it what's playing, and its buttons come back through window.__media
+function mediaSync() {
+  if (!window.Py || !Py.nowPlaying) return;
+  const n = state.now, t = n && n.tracks[n.idx];
+  if (!t) return Py.nowPlaying("");
+  const order = n.tracks.map((x, k) => k).filter(k => n.tracks[k].src);
+  Py.nowPlaying(JSON.stringify({
+    title: t.name, album: n.title, covers: n.covers || [],
+    playing: !audio.paused, pos: audio.currentTime || 0, dur: isFinite(audio.duration) ? audio.duration : 0,
+    rate: audio.playbackRate || 1, next: order.indexOf(n.idx) < order.length - 1,
+  }));
+}
+for (const e of ["play", "pause", "loadedmetadata", "seeked", "ratechange", "ended"]) audio.addEventListener(e, mediaSync);
+window.__media = (action, arg) => {
+  const n = state.now;
+  if (!n) return;
+  if (action === "play") return n.idx < 0 ? playTrack(n.tracks.findIndex(t => t.src)) : audio.play().catch(fail);
+  if (action === "pause") return audio.pause();
+  if (action === "prev" || action === "next") return skip(action);
+  if (action === "seek") audio.currentTime = arg;
+};
 
 async function playDetail(id) {
   if (!state.now || state.now.id != id) {
@@ -520,20 +666,32 @@ async function playDetail(id) {
       try {
         const t = await call("pc_tracks", {id});
         const mine = Object.fromEntries(local.map(x => [x.path, x]));
-        list = t.tracks.map(x => mine[x.path] ? {...x, src: mine[x.path].local, local: mine[x.path].local, segments: mine[x.path].segments} : x);
+        list = t.tracks.map(x => {
+          const m = mine[x.path];
+          return m ? {...x, src: m.local, local: m.local, segments: m.segments, segments_en: m.segments_en,
+                      summary: x.summary || m.summary} : x;
+        });
       } catch (e) { if (!local.length) throw e; }
     }
     if (!list.length) throw new Error(state.pc.online ? "No tracks for this CD on the PC" : "This CD isn't on the phone. At home, use ⤓ Download to phone.");
     const keep = state.now;
-    state.now = {id, title: c.title, cover_url: c.cover_url, tracks: list, idx: -1, segments: [], rate: keep ? keep.rate : 1};
+    // covers for the now-playing card: the web cover, else the PC's cover file when at home
+    const pcCover = c.pc_id != null && state.pc.online && state.pc.media ? `${state.pc.media}/cover/${c.pc_id}` : "";
+    state.now = {id, title: c.title, cover_url: c.cover_url, covers: [c.cover_url, pcCover].filter(Boolean),
+                 tracks: list, idx: -1, segments: [], segEn: [], rate: keep ? keep.rate : 1};
     if (keep) { audio.pause(); audio.removeAttribute("src"); }
   }
   const n = state.now, cur = n.tracks[n.idx];
   const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
       <span>${t.local ? "⤓ " : ""}${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript || (t.segments && t.segments.length) ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
-      <span class="s">${t.length ? clock(t.length) : ""}</span></div>`).join("");
-  const lines = n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}" data-k="${k}">${learnHtml(s.text) || esc(s.text)}</div>`).join("");
-  const modes = chips("learn", state.learn ? "1" : "0", [["0", "Read along"], ["1", "Learning"]]);
+      <span class="s">${t.listen && t.listen.played ? `<b class="heard" title="Heard">✓</b> ` : ""}${t.listen && t.listen.extra ? "extra · " : ""}${t.length ? clock(t.length) : ""}</span></div>`).join("");
+  const shown = shownLines(n), twins = shown === n.segments ? twinLines(n) : [];
+  const lines = shown === n.segments
+    ? n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}" data-k="${k}">${learnHtml(s.text) || esc(s.text)}${twins[k] ? `<em class="en">${esc(twins[k])}</em>` : ""}</div>`).join("")
+    : shown.map(s => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");     // English only: nothing to mine
+  const langs = n.segEn.length && n.segments.length
+    ? chips("lang", state.lang, [["ja", "日本語"], ["both", "JP + EN"], ["en", "English"]]) : "";
+  const modes = chips("learn", state.learn ? "1" : "0", [["0", "Read along"], ["1", "Learning"]]) + langs;
   const hint = !state.learn ? "Hold a line to mine a word into AnkiDroid."
     : state.pc.online ? "Tap a word to look it up and mine it into AnkiDroid."
     : "Words are looked up on your PC: Learning works at home. Hold a line to save it for later.";
@@ -543,7 +701,8 @@ async function playDetail(id) {
         <button data-act="next" aria-label="Next track">⏭</button>
         <select class="field" id="rate" aria-label="Speed" style="width:auto">${[0.75, 1, 1.25, 1.5, 2].map(r => `<option ${r === (n.rate || 1) ? "selected" : ""}>${r}</option>`).join("")}</select></div>
       <div class="pseek"><input type="range" id="seek" min="0" step="1" value="0" aria-label="Position"><span id="ptime">0:00 / 0:00</span></div></div>
-    ${lines ? `${modes}<div class="s mhint">${hint}</div><div class="lines${state.learn ? " learn" : ""}">${lines}</div>` : ""}
+    ${summaryHtml(cur)}
+    ${lines ? `${modes}<div class="s mhint">${state.lang === "en" && !state.learn && n.segEn.length && n.segments.length ? "Switch to 日本語 or JP + EN to mine a line." : hint}</div><div class="lines${state.learn ? " learn" : ""}">${lines}</div>` : ""}
     <div class="sect">${esc(n.title)} · ${n.tracks.length} tracks</div>${list}`;
 }
 
@@ -596,13 +755,14 @@ function trackCtx() {
           translation: t.translation || null, index: n.tracks.indexOf(t) + 1};
 }
 
-// tok: the word tapped in Learning mode (its line is already split); else the first word with a dictionary entry
-async function openPicker(k, later = null, tok = -1) {
+// tok: the word tapped in Learning mode (its line is already split); else the first word with a dictionary entry.
+// follow: the audio moved on to this line (Learning), so it keeps playing
+async function openPicker(k, later = null, tok = -1, follow = false) {
   const seg = later ? {text: later.text, start: later.start, end: later.end} : (state.now && state.now.segments[k]);
   if (!seg || !(seg.text || "").trim()) return;
   Object.assign(pk, {open: true, seg, k: later ? later.line : k, data: null, sel: null, busy: false, later,
                      ctx: later ? null : trackCtx()});
-  if (!later && !audio.paused) { pk.resume = true; audio.pause(); }
+  if (!later && !follow && !audio.paused) { pk.resume = true; audio.pause(); }
   sheet().hidden = false;
   if (!state.pc.online) return renderPicker();
   let d = lw.cache.get(seg.text);
@@ -644,7 +804,7 @@ async function learnFlush() {
   if (lw.busy || !lw.want.size || !n) return;
   const segs = n.segments, draw = k => {
     const el = document.querySelector(`.lines.learn .line[data-k="${k}"]`), html = segs[k] && learnHtml(segs[k].text);
-    if (el && html) el.innerHTML = html;
+    if (el && html) { const en = el.querySelector("em.en"); el.innerHTML = html + (en ? en.outerHTML : ""); }
     lw.want.delete(k);
   };
   for (const k of [...lw.want]) if (!segs[k]) lw.want.delete(k); else if (lw.cache.has(segs[k].text)) draw(k);
@@ -687,8 +847,10 @@ function renderPicker(msg) {
   const box = sheet().querySelector(".pk"), seg = pk.seg, d = pk.data, sel = pk.sel;
   if (!seg) return;
   const left = pk.later && state.laterCount > 1 ? ` · ${state.laterCount} saved` : "";
+  // Learning: the sheet covers the player, so it gets its own play button (the picker then follows the audio)
+  const play = state.learn && !pk.later ? `<button class="pk-x pk-play" data-act="pkPlay" aria-label="Play or pause">${audio.paused ? "▶" : "❚❚"}</button>` : "";
   const head = `<div class="pk-h"><b>⛏ Pick a word</b><span class="s">${seg.start != null ? clock(seg.start) : ""}${esc(left)}</span>
-      <button class="pk-x" data-act="pkClose" aria-label="Close">✕</button></div>`;
+      ${play}<button class="pk-x" data-act="pkClose" aria-label="Close">✕</button></div>`;
   if (!state.pc.online) {
     box.innerHTML = head + `<div class="pk-line" lang="ja">${esc(seg.text)}</div>
       <div class="s">Words are looked up on your PC, and it isn't reachable now. Save the line and pick the word at home: it waits on the Player tab.</div>
@@ -741,6 +903,7 @@ async function laterCtx(item) {
 async function pkAct(a, el) {
   if (a === "pkClose") return closePicker();
   if (a === "pkTok") return pickToken(+el.dataset.n);
+  if (a === "pkPlay") { pk.resume = false; return audio.paused ? audio.play() : audio.pause(); }
   if (a === "pkLater") {
     const c = pk.ctx;
     if (!c) return toast("Play the track first");
@@ -978,7 +1141,7 @@ async function act(el, ev) {
       if (!confirm("Remove this CD's files from the phone? It stays in your library and on the PC.")) return;
       const r = await call("dl_remove", {id: el.dataset.id});
       Py.deleteFiles(JSON.stringify(r.uris));
-      if (state.now && state.now.id == el.dataset.id) { audio.pause(); state.now = null; }
+      if (state.now && state.now.id == el.dataset.id) { audio.pause(); state.now = null; mediaSync(); }
       toast("Removed from the phone");
       renderList(true);
       return renderDetail();
@@ -1013,15 +1176,9 @@ async function act(el, ev) {
     case "track": return playTrack(+el.dataset.i);
     case "pp": if (!state.now) return; if (state.now.idx < 0) return playTrack(state.now.tracks.findIndex(t => t.src));
       return audio.paused ? audio.play() : audio.pause();
-    case "prev": case "next": {
-      const n = state.now;
-      if (!n) return;
-      if (a === "prev" && audio.currentTime > 3) { audio.currentTime = 0; return; }
-      const order = n.tracks.map((t, k) => k).filter(k => n.tracks[k].src);
-      const at = order.indexOf(n.idx), to = order[a === "next" ? at + 1 : Math.max(0, at - 1)];
-      return to == null ? undefined : playTrack(to);
-    }
-    case "learn": state.learn = el.dataset.v === "1"; persist(); return renderDetail();
+    case "prev": case "next": return skip(a);
+    case "learn": state.learn = el.dataset.v === "1"; persist(); await renderDetail(); return learnStart();
+    case "lang": state.lang = el.dataset.v; persist(); await renderDetail(); return showTime();
     case "lw": { const ln = el.closest(".line[data-k]"); return ln && openPicker(+ln.dataset.k, null, +el.dataset.n); }
     case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
     case "checkPrices": return checkPrices(true);

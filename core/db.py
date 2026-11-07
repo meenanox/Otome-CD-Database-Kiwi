@@ -626,6 +626,9 @@ def merge_cds(keep_id, remove_ids, data):
                 for k in ignore_keys(dict(r)) - kept if not k.startswith("cat:")]
         try:
             con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)", gone)
+            # the removed copies' listening history moves to the kept CD before they go
+            from core import listening
+            listening.merge_into(con, keep_id, remove_ids)
             # first, so the kept CD can take over a removed copy's (source, source_id)
             con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
             fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]

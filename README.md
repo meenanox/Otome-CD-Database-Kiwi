@@ -180,6 +180,29 @@ Transcription tab) plays in the **Player** tab; ▶ on a Library card opens it t
   (MP3 for WMA), kept in `data\cache\converted`; your files aren't changed. Archives
   are unpacked the first time the CD is opened.
 
+## Listening history
+
+The Player (on the PC and on the phone) keeps a log of what you listen to, and every CD gets a status:
+**Unheard**, **In progress** or **Finished**.
+
+- A CD is **Finished** once every *story* track in its audio folder has been played. Cast talks, cast comments,
+  free talks and after talks (キャストトーク, フリートーク, コメント…) are logged but not needed. Copies of a track
+  (WAV + MP3, with and without SE) count as one track.
+- A track counts as played when you've heard about 90% of it, or played into its last 30 seconds having heard
+  most of it. Only time actually played counts: seeking forward over a part isn't hearing it. A track can be
+  finished over several sittings.
+- **Library:** a ring with "3/7" on In-progress covers and a ✓ on Finished ones; a **Listened** filter; sorts
+  **Recently listened** / **Least recently listened**; and a **Continue listening** row on top that opens the
+  Player where you stopped.
+- **In a CD:** where it stands ("Finished 30 Oct 2026 · listened 3 times · last 4 days ago") and a menu to
+  **Mark finished**, **Mark unheard** (starts it afresh; the log is kept) or go back to **Auto**. In the Player,
+  heard tracks get a ✓, partly heard ones a small bar, cast talks an "extra" label.
+- **CDs you heard before:** select them and press **✓ Mark finished** in the selection bar.
+- **Phone:** what you play on Otome Lite (streamed or downloaded) is sent with its next sync, and the phone's
+  library shows the PC's status. The spot you stopped at is shared too: the Player opens on the newest one.
+- History is stored in the library database (`listens`, `listen_state`), kept by **Backup**, moved along when
+  duplicates are merged, and removed with a deleted CD. Code: `core/listening.py`.
+
 ## Optional tools
 
 Some features use extra programs when they're installed. Nothing needs them. Their

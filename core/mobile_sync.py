@@ -155,7 +155,10 @@ def _touch(device_id, synced_at):
 
 def index():
     """The phone's copy of the library: INDEX_FIELDS of every CD that isn't hidden."""
-    return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}} for cd in db.list_cds()]
+    from core import listening
+    states = listening.all_states()
+    return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}, "listen": states.get(cd["id"])}
+            for cd in db.list_cds()]
 
 
 def hello():
@@ -240,10 +243,25 @@ def tracks(cd_id):
         found = transcribe.add_lengths(cd["audio_dir"], transcribe.scan(cd["audio_dir"]))
     except FileNotFoundError as e:
         return {"tracks": [], "error": str(e)}
+    from audio import summarize
+    from core import listening
+    marks = listening.track_marks(cd["id"], found)       # ✓ heard / partly heard / extra, per track
     keep = ("path", "name", "folder", "transcript", "translation", "langs", "nosfx", "alt_mix", "length")
+    # the track summary (summarize.py) rides along: the phone shows it above the lines
     return {"error": None,
-            "tracks": [{k: t.get(k) for k in keep} | {"playable": os.path.splitext(t["name"])[1].lower() in PLAYABLE}
+            "tracks": [{k: t.get(k) for k in keep} | {"playable": os.path.splitext(t["name"])[1].lower() in PLAYABLE,
+                                                      "summary": _summary(summarize, cd["audio_dir"], t),
+                                                      "listen": marks.get(t["path"])}
                        for t in found if not t.get("format_of")]}
+
+
+def _summary(summarize, audio_dir, track):
+    if not track.get("transcript"):
+        return None
+    try:
+        return summarize.read(audio_dir, track["path"])
+    except Exception:
+        return None
 
 
 def media_file(cd_id, rel):
@@ -296,7 +314,8 @@ def download_plan(cd_id):
         out.append({"path": t["path"], "name": t["name"], "length": t.get("length"), "playable": t["playable"],
                      "size_original": size,
                      "size_phone": int((t.get("length") or size / 32000) * PHONE_COPY_BYTES_PER_SEC),
-                     "subtitles": _subtitle_files(cd["audio_dir"], t), "transcript": t.get("transcript")})
+                     "subtitles": _subtitle_files(cd["audio_dir"], t), "transcript": t.get("transcript"),
+                     "translation": t.get("translation"), "summary": t.get("summary")})
     return {"title": cd["title"], "tracks": out, "error": None, "ffmpeg": bool(optional_tools.find("ffmpeg"))}
 
 
@@ -501,9 +520,21 @@ def apply(device_id, payload):
                             (row[0], log["price"], log.get("list_price"), log.get("pct") or 0, log.get("seen_at")))
                 counts["prices"] += 1
         con.commit()
+    # listening on the phone: after the lock above, since a newly played track rescans the CD's folder
+    from core import listening
+    counts["listens"] = 0
+    for r in payload.get("listens") or []:
+        try:
+            if int(r["pc_id"]) in known and listening.record(
+                    int(r["pc_id"]), r.get("track") or "", r["ext_id"], r.get("heard_s") or 0, r.get("length_s"),
+                    bool(r.get("reached_end")), r.get("started_at"), r.get("ended_at"), device_id,
+                    r.get("resume_t")):
+                counts["listens"] += 1
+        except (KeyError, TypeError, ValueError):
+            continue
     synced_at = db.now()
     _touch(device_id, synced_at)
-    return {"ack": payload.get("outbox_ids") or [], "synced_at": synced_at, "counts": counts,
+    return {"ack": payload.get("outbox_ids") or [], "synced_at": synced_at, "counts": counts, "listens_ok": True,
             "index": index(), "reviewed": decisions(device_id)}
 
 

@@ -151,3 +151,30 @@ def test_phone_copies_are_made_once_and_leave_the_original_alone(home, tmp_path)
     cache = os.path.join(db.DATA_DIR, "cache", "phone_copies")
     made = os.listdir(cache)
     assert fetch(f["url"])[2] == body and os.listdir(cache) == made        # reused, not made again
+
+
+def test_english_lines_and_summary_come_along(home, tmp_path):
+    _, cd_id = home
+    (tmp_path / "Snowfall Shrine" / "01 Prologue.summary.json").write_text(
+        json.dumps({"summary": "She is welcomed at the shrine.", "mood": "warm"}), encoding="utf-8")
+    streamed = {t["name"]: t for t in call("pc_tracks", id=cd_id)["tracks"]}
+    assert streamed["01 Prologue.wav"]["translation"] == "01 Prologue.en.srt"
+    assert streamed["01 Prologue.wav"]["summary"]["mood"] == "warm"
+    assert streamed["02 Tea.mp3"]["summary"] is None
+    call("dl_queue", id=cd_id, paths=["01 Prologue.wav"], mode="original")
+    while (f := call("dl_next")):
+        call("dl_done", id=f["id"], uri=f"content://test/{f['id']}", size=1)
+    prologue = call("dl_tracks", id=cd_id)[0]
+    assert [s["text"] for s in prologue["segments"]] == ["お嬢様"]
+    assert [s["text"] for s in prologue["segments_en"]] == ["My lady"]      # English read-along, offline too
+    assert prologue["summary"]["summary"] == "She is welcomed at the shrine."
+
+
+def test_phones_with_the_old_table_get_the_new_columns(home):
+    with db._lock:
+        con = db.db()
+        for name, _ in downloads.LATER_COLUMNS:                         # as a 0.1.6 phone has it
+            con.execute(f"ALTER TABLE dl_files DROP COLUMN {name}")
+        con.commit()
+        cols = {r[1] for r in downloads._con().execute("PRAGMA table_info(dl_files)")}
+    assert {"translation", "segments_en", "summary"} <= cols

@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS dl_files (
     UNIQUE (cd_id, track, kind, source)
 );
 """
+# added after the first release: phones that already have the table get the columns here
+LATER_COLUMNS = (
+    ("translation", "TEXT"),                 # the English subtitle file the PC's Player pairs with it
+    ("segments_en", "TEXT"),                 # its lines, JSON (audio rows)
+    ("summary", "TEXT"),                     # the track summary (summarize.py), JSON
+)
 AUDIO_MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
               ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav",
               ".flac": "audio/flac", ".webm": "audio/webm", ".mp4": "video/mp4", ".m4v": "video/mp4"}
@@ -51,6 +57,10 @@ SUB_MIME = {".srt": "application/x-subrip", ".vtt": "text/vtt"}
 def _con():
     con = store._con()
     con.executescript(SCHEMA)
+    have = {r[1] for r in con.execute("PRAGMA table_info(dl_files)")}
+    for name, kind in LATER_COLUMNS:
+        if name not in have:
+            con.execute(f"ALTER TABLE dl_files ADD COLUMN {name} {kind}")
     return con
 
 
@@ -110,16 +120,21 @@ def queue(cd_id, paths, mode):
             files += [("sub", s, clean_name(os.path.basename(s)), SUB_MIME.get(os.path.splitext(s)[1].lower(),
                                                                                 "application/octet-stream"), None)
                       for s in t["subtitles"]]
+            summary = json.dumps(t["summary"], ensure_ascii=False) if t.get("summary") else None
             for kind, source, filename, mime, size in files:
+                audio = kind == "audio"
                 cur = con.execute(
-                    """INSERT INTO dl_files(cd_id, track, kind, source, mode, filename, mime, name, length, size)
-                       VALUES (?,?,?,?,?,?,?,?,?,?)
+                    """INSERT INTO dl_files(cd_id, track, kind, source, mode, filename, mime, name, length, size,
+                                            translation, summary)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(cd_id, track, kind, source) DO UPDATE SET
                          status = CASE WHEN dl_files.status = 'done' AND dl_files.mode = excluded.mode
                                        THEN 'done' ELSE 'queued' END,
                          mode = excluded.mode, filename = excluded.filename, mime = excluded.mime,
+                         translation = excluded.translation, summary = excluded.summary,
                          error = NULL""",
-                    (cd_id, t["path"], kind, source, track_mode, filename, mime, t["name"], t.get("length"), size))
+                    (cd_id, t["path"], kind, source, track_mode, filename, mime, t["name"], t.get("length"), size,
+                     t.get("translation") if audio else None, summary if audio else None))
                 added += cur.rowcount
         con.commit()
     return status()
@@ -149,23 +164,41 @@ def done(id, uri, size):
         row = con.execute("SELECT * FROM dl_files WHERE id = ?", (int(id),)).fetchone()
     if not row:
         return status()
-    segments = None
+    segments = segments_en = None
     if row["kind"] == "audio":
-        plan_t = _transcript_for(row)
-        if plan_t:
-            try:
-                from urllib.parse import quote
-                pc_id = pc.pc_id(row["cd_id"])
-                segments = json.dumps(pc.call(f"/mobile/transcript/{pc_id}?path={quote(plan_t)}",
-                                              timeout=pc.SLOW)["segments"], ensure_ascii=False)
-            except Exception:
-                segments = None       # the track still plays; read-along comes with the next copy
+        segments = _lines(row, _transcript_for(row))
+        segments_en = _lines(row, _translation_for(row))
     with db._lock:
         con = _con()
         con.execute("UPDATE dl_files SET status = 'done', uri = ?, size = ?, error = NULL, "
-                    "segments = COALESCE(?, segments) WHERE id = ?", (uri, int(size or 0), segments, int(id)))
+                    "segments = COALESCE(?, segments), segments_en = COALESCE(?, segments_en) WHERE id = ?",
+                    (uri, int(size or 0), segments, segments_en, int(id)))
         con.commit()
     return status()
+
+
+def _lines(row, path):
+    """A subtitle file's lines as the PC reads them, JSON; None when there's none or the PC can't say."""
+    if not path:
+        return None
+    try:
+        from urllib.parse import quote
+        pc_id = pc.pc_id(row["cd_id"])
+        return json.dumps(pc.call(f"/mobile/transcript/{pc_id}?path={quote(path)}",
+                                  timeout=pc.SLOW)["segments"], ensure_ascii=False)
+    except Exception:
+        return None           # the track still plays; read-along comes with the next copy
+
+
+def _translation_for(row):
+    """The English subtitles the PC's Player pairs with this track (only when they were copied too)."""
+    en = row["translation"] if "translation" in row.keys() else None
+    if not en:
+        return None
+    with db._lock:
+        copied = _con().execute("SELECT 1 FROM dl_files WHERE cd_id = ? AND track = ? AND kind = 'sub' AND source = ?",
+                                (row["cd_id"], row["track"], en)).fetchone()
+    return en if copied else None
 
 
 def _transcript_for(row):
@@ -216,11 +249,12 @@ def cds():
 def local_tracks(cd_id):
     """The CD's tracks that play from the phone, each with its saved file and read-along lines."""
     with db._lock:
-        rows = _con().execute("""SELECT track, name, length, uri, segments, mode, size FROM dl_files
-                                 WHERE cd_id = ? AND kind = 'audio' AND status = 'done' ORDER BY track""",
+        rows = _con().execute("""SELECT track, name, length, uri, segments, mode, size, segments_en, summary
+                                 FROM dl_files WHERE cd_id = ? AND kind = 'audio' AND status = 'done' ORDER BY track""",
                               (int(cd_id),)).fetchall()
     return [{"path": r[0], "name": r[1], "length": r[2], "local": r[3], "mode": r[5], "size": r[6],
-             "segments": json.loads(r[4]) if r[4] else []} for r in rows]
+             "segments": json.loads(r[4]) if r[4] else [], "segments_en": json.loads(r[7]) if r[7] else [],
+             "summary": json.loads(r[8]) if r[8] else None} for r in rows]
 
 
 def remove(cd_id, track=None):

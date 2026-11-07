@@ -131,7 +131,12 @@ def status():
         return {"paired": False, "online": False}
     base = {"paired": True, "pc_name": _get("pc_name"), "url": _get("pc_url")}
     try:
-        return {**base, "online": True, **call("/mobile/hello")}
+        out = {**base, "online": True, **call("/mobile/hello")}
+        try:
+            out["media"] = media_base()      # list rows load the PC's cover files from here
+        except Exception:
+            pass
+        return out
     except Offline:
         return {**base, "online": False}
     except NotPaired:
@@ -142,7 +147,7 @@ def sync():
     """Send what changed here, take the PC's library list back, and settle CDs the PC reviewed."""
     payload = store.pending()
     out = call("/mobile/sync", {"payload": payload}, timeout=SLOW)
-    store.ack(out["ack"], out["synced_at"])
+    store.ack(out["ack"], out["synced_at"], payload.get("listens") if out.get("listens_ok") else None)
     counts = store.load_index(out["index"], out["synced_at"])
     dropped = store.settle(out.get("reviewed") or [])
     return {"counts": out.get("counts"), "index": counts, "dropped": dropped, "summary": store.summary()}

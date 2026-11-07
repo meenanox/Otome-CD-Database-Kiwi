@@ -98,6 +98,8 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
         <option value="series">Series order</option>
         <option value="added">Recently added</option>
         <option value="rating">Rating</option>
+        <option value="listened">Recently listened</option>
+        <option value="listened-old">Least recently listened</option>
       </select></label>
     <label class="field"><span>Group</span>
       <select id="group">
@@ -122,6 +124,9 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
       </div></div>
     <label class="field"><span>Owned</span>
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
+    <label class="field" title="Finished: every story track heard (cast talks don't count). In progress: some heard. Unheard: none yet">
+      <span>Listened</span>
+      <select id="fListen"><option value="">All</option><option value="unheard">Unheard</option><option value="progress">In progress</option><option value="finished">Finished</option></select></label>
     <label class="field"><span>Favorites</span>
       <select id="fFav"><option value="">All</option><option value="1">♥ Favorites</option><option value="0">Not favorites</option></select></label>
     <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, or an import-file row or folder import with no entry found yet">
@@ -143,6 +148,7 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
 </section>
 
 <main class="results">
+  <section class="cont" id="contRow" hidden aria-label="Continue listening"></section>
   <div class="rhead"><h2 id="count">0 CDs</h2><span id="countSub" class="muted"></span></div>
   <div id="list"></div>
 </main>
@@ -256,6 +262,7 @@ try { setUiZoom(JSON.parse(localStorage.getItem("otome.uiScale") || "0.75")); } 
   <button class="link-btn" data-sel="clear">Clear</button>
   <button class="btn" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
   <button class="btn translate" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. They queue on the Transcription tab and run one after another.">Transcribe selected</button>
+  <button class="btn" data-sel="heard" title="Mark the selected CDs as finished: for CDs you heard before the app kept a listening history">✓ Mark finished</button>
   <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
   <button class="btn primary del" data-sel="delete">🗑️ Delete</button>
 </div>

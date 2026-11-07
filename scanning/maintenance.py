@@ -618,8 +618,14 @@ def delete_alias(alias):
 
 def export_library():
     """Every CD with its cast, tags and your own fields (cover images stay in data/covers)."""
+    from core import listening
+    cds = db.list_cds()
+    history = listening.export_by_cd()
+    for cd in cds:
+        if cd["id"] in history:
+            cd["listening"] = history[cd["id"]]
     return {"app": "otome-cd", "version": 1, "exported_at": db.now(),
-            "cds": db.list_cds(), "va_aliases": aliases()}
+            "cds": cds, "va_aliases": aliases()}
 
 
 def import_library(data, replace=False):
@@ -647,11 +653,18 @@ def import_library(data, replace=False):
         existing = db.find_existing(rec)
         if existing and not replace:
             skipped += 1
+            target = existing
         elif existing:
             db.update_cd(existing, rec)
             db.mark_edited(existing, cd.get("edited") or [])
             updated += 1
+            target = existing
         else:
-            db.mark_edited(db.insert_cd(rec), cd.get("edited") or [])
+            target = db.insert_cd(rec)
+            db.mark_edited(target, cd.get("edited") or [])
             added += 1
+        if cd.get("listening"):
+            # listening history rides along (its rows are idempotent, so restoring twice adds nothing)
+            from core import listening
+            listening.import_for_cd(target, cd["listening"])
     return {"added": added, "updated": updated, "skipped": skipped}

@@ -46,11 +46,14 @@ def status():
 
 # ---------------------------------------------------------------- library
 
-def _cd_row(cd, pc_ids, wished):
-    return {"id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "series": cd.get("series"),
+def _cd_row(cd, pc_ids, wished, listens=None):
+    # pc_id: at home the list loads the PC's cover file for it (many CDs have no web cover, only the PC's file)
+    return {"listen": (listens or {}).get(cd["id"]),
+            "id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "series": cd.get("series"),
             "catalog_no": cd.get("catalog_no"), "cover_url": cd.get("cover_url"), "owned": cd["owned"],
             "favorite": cd["favorite"], "rating": cd.get("rating") or 0,
             "cast": [v["name"] for v in cd.get("voice_actors") or []][:4],
+            "pc_id": pc_ids.get(cd["id"]),
             "added_here": cd["id"] not in pc_ids, "wished": cd["id"] in wished}
 
 
@@ -60,18 +63,20 @@ def _marks():
     con = store._con()
     from core import pricewatch
     pricewatch._con()
-    return ({r[0] for r in con.execute("SELECT cd_id FROM pc_ids")},
+    return (dict(con.execute("SELECT cd_id, pc_id FROM pc_ids").fetchall()),
             {r[0] for r in con.execute("SELECT cd_id FROM wishlist")}, db)
 
 
 def library(query="", show="all"):
     pc_ids, wished, db = _marks()
+    from phone import store
+    listens = store.listen_states()
     q = db.norm(query) if query else ""
     rows = []
     for cd in db.list_cds():
         if q and not any(q in db.norm(cd.get(f) or "") for f in ("title", "title_jp", "series", "catalog_no")):
             continue
-        row = _cd_row(cd, pc_ids, wished)
+        row = _cd_row(cd, pc_ids, wished, listens)
         if (show == "owned" and not row["owned"]) or (show == "wanted" and row["owned"]) \
                 or (show == "added" and not row["added_here"]):
             continue
@@ -84,7 +89,8 @@ def cd(id):
     found = db.get_cd(int(id))
     if not found:
         raise ValueError("That CD isn't on the phone any more")
-    return found | _cd_row(found, pc_ids, wished)
+    from phone import store
+    return found | _cd_row(found, pc_ids, wished, store.listen_states())
 
 
 def edit(id, fields):
@@ -114,8 +120,10 @@ def bought(id):
 def _wish_item(item):
     import importers
     from core import db
-    found = db.get_cd(item["cd_id"])   # the phone shows web covers; the PC's cover files aren't here
+    from phone import pc
+    found = db.get_cd(item["cd_id"])   # a web cover, or the PC's cover file when at home
     item["cover_url"] = found and found.get("cover_url")
+    item["pc_id"] = pc.pc_id(item["cd_id"])
     def name(store):
         src = importers.SOURCES.get(store)
         return src.name if src else store
@@ -486,6 +494,13 @@ def dl_tracks(id):
     return downloads.local_tracks(int(id))
 
 
+def listen(id, track, ext_id, heard_s, length_s=None, reached_end=False, started_at=None, resume_t=None):
+    """One stretch of the Player playing a track; the PC gets it on the next sync."""
+    from phone import store
+    store.listen(int(id), track, ext_id, heard_s, length_s, reached_end, started_at, resume_t)
+    return {"ok": True}
+
+
 def offline_list():
     """Library rows for CDs with tracks on the phone (the Player away from home)."""
     from phone import downloads
@@ -499,4 +514,5 @@ status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
-                                    anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove)}
+                                    anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove,
+                                    listen)}

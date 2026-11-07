@@ -112,6 +112,16 @@ public class MainActivity extends Activity {
             }
         });
         web.loadUrl("file:///android_asset/index.html");
+        // Buttons on the now-playing card (drop-down panel, lock screen, earbuds) go to the page's player
+        NowPlaying.controls = (action, arg) -> runOnUiThread(() ->
+                web.evaluateJavascript("window.__media && __media(" + JSONObject.quote(action) + "," + arg + ")", null));
+    }
+
+    @Override
+    protected void onDestroy() {
+        NowPlaying.controls = null;
+        NowPlaying.stop(this);          // the page (and its audio) goes with this activity
+        super.onDestroy();
     }
 
     /** Pad the page clear of the status bar, navigation bar, cutout and keyboard. */
@@ -442,6 +452,17 @@ public class MainActivity extends Activity {
         public void openAnki() {
             Intent i = getPackageManager().getLaunchIntentForPackage(AnkiDroid.PACKAGE);
             if (i != null) runOnUiThread(() -> startActivity(i));
+        }
+
+        /** The player's state for the now-playing card (NowPlaying.update), or "" when nothing is loaded. */
+        @JavascriptInterface
+        public void nowPlaying(String json) {
+            try {
+                if (json == null || json.isEmpty()) NowPlaying.stop(MainActivity.this);
+                else NowPlaying.update(MainActivity.this, new JSONObject(json));
+            } catch (Exception e) {
+                Log.w(TAG, "nowPlaying", e);
+            }
         }
 
         /** Run phone/api.py's call(method, args); the answer comes back as window.__resolve(id, json). */

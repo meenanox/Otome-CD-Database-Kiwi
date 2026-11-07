@@ -8,7 +8,9 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <!-- Anki mining: add cards through AnkiDroid's API (asked the first time you mine) -->
     <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
-
+    <!-- Now playing: the media card (drop-down panel, lock screen) keeps playback going in the background -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <queries>
         <package android:name="com.ichi2.anki" />
     </queries>
@@ -31,6 +33,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- the now-playing card and its buttons (NowPlaying.java); the audio stays in the page -->
+        <service
+            android:name=".NowPlaying"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- lends a mined line's clip and the CD cover to AnkiDroid, one granted file at a time -->
         <provider
             android:name=".MediaShare"

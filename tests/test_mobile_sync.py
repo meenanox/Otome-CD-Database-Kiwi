@@ -143,7 +143,7 @@ def test_sync_applies_phone_changes_and_returns_the_index(server):
     assert pricewatch.item(b)["max_price"] == 1500 and len(pricewatch.item(b)["history"]) == 1
     assert len(shopping.listing()["items"]) == 1
     assert sorted(r["title"] for r in out["index"]) == ["Clockwork Butler", "Midnight Tea Party"]
-    assert set(out["index"][0]) == {"pc_id", *ms.INDEX_FIELDS}
+    assert set(out["index"][0]) == {"pc_id", "listen", *ms.INDEX_FIELDS}
     again = http(server, "/mobile/sync", {"payload": payload(price_log=[{"pc_id": b, "store": "dlsite-girls",
                  "price": 1320, "seen_at": "2026-11-06T01:00:00+00:00"}])}, token=token)[1]
     assert again["counts"]["prices"] == 0                      # the same reading only once

@@ -294,12 +294,13 @@ function wireHold(box) {
   box.addEventListener("contextmenu", e => { if (H.timer || Date.now() - H.fired < 800) e.preventDefault(); });
 }
 const enLineFor = i => P.en.length === P.ja.length ? (P.en[i] || {}).text || "" : "";
-// tok: the word clicked in Learning mode (its line is already split); else the first word with a dictionary entry
-async function openPicker(i, tok = -1) {
+// tok: the word clicked in Learning mode (its line is already split); else the first word with a dictionary entry.
+// follow: the audio moved on to this line (Learning), so it keeps playing
+async function openPicker(i, tok = -1, follow = false) {
   const seg = P.ja[i];
   if (!seg) return;
   K.line = i; K.data = null; K.sel = null;
-  if (!audio.paused) { K.resume = true; audio.pause(); }
+  if (!follow && !audio.paused) { K.resume = true; audio.pause(); }
   const box = $("#plPick", P.root);
   box.hidden = false;
   let d = LW.cache.get(seg.text);
@@ -600,9 +601,10 @@ function renderPlayerTracks() {
   if (!d) return;
   if (d.error) { box.innerHTML = `<li class="err">${esc(d.error)}</li>`; return; }
   if (!d.tracks.length) { box.innerHTML = `<li class="hint">No audio files found in this folder.</li>`; return; }
-  box.innerHTML = d.tracks.map(t => `<li data-path="${esc(t.path)}" class="${t.path === P.path ? "on" : ""}">
+  box.innerHTML = d.tracks.map(t => `<li data-path="${esc(t.path)}" class="${t.path === P.path ? "on" : ""}${t.listen && t.listen.played ? " heard" : ""}">
     <span class="pl-ix">${t.path === P.path && !audio.paused ? "❚❚" : "▶"}</span>
     <span class="pl-tn" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
+    ${listenMark(t)}
     ${t.summary ? `<span class="pill ready" title="${esc(t.summary.summary)}">Summary</span>` : ""}
     ${srtTags(t)}</li>`).join("");
 }
@@ -624,6 +626,16 @@ function renderSummary() {
     ${(s.characters || []).length ? `<p class="muted">With ${esc(s.characters.join(", "))}</p>` : ""}
     ${terms.length ? `<p class="muted">${terms.map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join(" · ")}</p>` : ""}`;
 }
+// a track's listening mark: ✓ heard (with a count past once), a bar for how much was heard so far, and
+// "extra" on cast talks / comments, which a CD is finished without
+function listenMark(t) {
+  const l = t.listen;
+  if (!l) return "";
+  const extra = l.extra ? `<span class="pill lh-extra" title="Cast talk or comment: not needed to finish the CD">extra</span>` : "";
+  if (l.played) return `${extra}<span class="lh-tick" title="Heard${l.played > 1 ? ` ${l.played} times` : ""}">✓${l.played > 1 ? `<small>${l.played}</small>` : ""}</span>`;
+  if (l.part > 0.02) return `${extra}<span class="lh-part" title="${Math.round(l.part * 100)}% heard"><i style="width:${Math.round(l.part * 100)}%"></i></span>`;
+  return extra;
+}
 const currentTrack = () => ((trackCache[P.cdId] || {}).tracks || []).find(t => t.path === P.path);
 
 function renderPlayerLines() {
@@ -641,6 +653,9 @@ function renderPlayerLines() {
   syncLine(true);
   renderListen();
   learnObserve();
+  // Learning starts with the picker open on the line at the playhead (the first one for a new track), so it is
+  // ready to click along without opening it first
+  if (P.mode === "learn" && K.line < 0 && P.lines === P.ja) openPicker(Math.max(0, P.idx), -1, true);
 }
 async function loadLines() {
   const t = currentTrack(), token = ++P.token;
@@ -759,6 +774,8 @@ function syncLine(force = false) {
   if (i === P.idx && !force) return;
   P.idx = i;
   renderListen();
+  // Learning: an open picker moves on with the audio, so you can click along line by line
+  if (P.mode === "learn" && K.line >= 0 && !K.busy && i >= 0 && i !== K.line && P.lines === P.ja) openPicker(i, -1, true);
   const box = $("#plLines", P.root);
   for (const el of $$(".pl-line.on, .pl-line.near", box)) el.classList.remove("on", "near");
   if (i < 0) return;
@@ -811,6 +828,79 @@ audio.addEventListener("error", () => {
   if (audio.error?.code === 4 && !src.includes("&convert=1") && P.path && P.load) return convertTrack(P.path);
   toast("Couldn't play that file.", true);
 });
+
+// ---- Listening history (core/listening.py): each stretch of playing one track is sent every 30 s while it
+// plays and when it stops. Only seconds actually played count as heard (a set of covered seconds, so seeking
+// forward or replaying a part doesn't add to it); the PC decides whether the track counts as played.
+const LH = { s: null, timer: 0 };
+const LH_SEND_MS = 30000, LH_BREAK_MS = 5 * 60000, LH_MIN_HEARD = 5, LH_END_S = 30;
+const lhId = () => `pc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+function lhStart() {
+  if (!P.cdId || !P.path) return;
+  const s = LH.s;
+  if (s && s.cd === P.cdId && s.track === P.path && !(s.pausedAt && Date.now() - s.pausedAt > LH_BREAK_MS)) {
+    s.pausedAt = 0; s.last = audio.currentTime; return;
+  }
+  if (s) lhSend(true);
+  LH.s = { cd: P.cdId, track: P.path, ext: lhId(), started: new Date().toISOString(), cover: new Set(),
+           last: audio.currentTime, end: false, pausedAt: 0, sentHeard: -1, len: null };
+}
+function lhTick() {
+  const s = LH.s;
+  if (!s || audio.paused || audio.seeking || s.cd !== P.cdId || s.track !== P.path) return;
+  const t = audio.currentTime, d = t - s.last;
+  // a normal step forward at up to 2× speed; anything bigger is a seek, which isn't hearing
+  if (d > 0 && d < 3) for (let k = Math.floor(s.last); k < Math.floor(t); k++) s.cover.add(k);
+  s.last = t;
+  if (isFinite(audio.duration) && audio.duration > 0) {
+    s.len = audio.duration;
+    if (t >= audio.duration - LH_END_S && s.cover.size) s.end = true;
+  }
+}
+async function lhSend(final = false, beacon = false) {
+  const s = LH.s;
+  if (!s) return;
+  if (final) LH.s = null;
+  if (s.cover.size < LH_MIN_HEARD && !s.end) return;          // a click through a track isn't a listen
+  if (s.cover.size === s.sentHeard && !final) return;
+  s.sentHeard = s.cover.size;
+  const here = s.cd === P.cdId && s.track === P.path;
+  const body = { cd_id: s.cd, track: s.track, ext_id: s.ext, heard_s: s.cover.size, length_s: s.len, reached_end: s.end,
+                 started_at: s.started, resume_t: here ? audio.currentTime : null };
+  if (beacon && navigator.sendBeacon) {
+    navigator.sendBeacon("/api/listens", new Blob([JSON.stringify(body)], { type: "application/json" }));
+    return;
+  }
+  try {
+    const { listen } = await api("/api/listens", { method: "POST", body, timeout: 30000 });
+    lhApply(s.cd, listen);
+  } catch { /* the next send carries the same stretch again */ }
+}
+function lhApply(cdId, listen) {
+  if (!listen) return;
+  const cd = cdById(cdId), before = cd && cd.listen;
+  if (cd) cd.listen = listen;
+  document.dispatchEvent(new CustomEvent("otome:listen", { detail: { cd: cdId, listen } }));
+  // a track newly counted as played: re-read the tick marks (they cover the track's copies too)
+  if (listen.played || !before || before.heard !== listen.heard || before.status !== listen.status) {
+    if (trackCache[cdId]) fetchAudio(cdId).then(() => { if (P.cdId === cdId && P.built) renderPlayerTracks(); }).catch(() => {});
+  }
+}
+audio.addEventListener("play", () => {
+  lhStart();
+  clearInterval(LH.timer);
+  LH.timer = setInterval(() => { lhTick(); lhSend(); }, LH_SEND_MS);
+});
+audio.addEventListener("timeupdate", lhTick);
+audio.addEventListener("seeked", () => { if (LH.s) LH.s.last = audio.currentTime; });
+audio.addEventListener("pause", () => {
+  clearInterval(LH.timer);
+  lhTick();
+  if (LH.s) { LH.s.pausedAt = Date.now(); lhSend(); }
+});
+// "ended" also moves on to the next track (stepTrack above): this stretch is done and reached the end
+audio.addEventListener("ended", () => { if (LH.s) { LH.s.end = true; lhSend(true); } });
+window.addEventListener("pagehide", () => { lhTick(); lhSend(true, true); });
 
 // ---- English subtitles (Transcription tab): translate each track's transcript with a local LLM server or a
 // web service. The engine settings are the Library's Translate options (same saved config).
@@ -1172,7 +1262,17 @@ views.player = {
     linked.push(...fillPlayerCds(opts.cd).filter(c => !linked.includes(c)));
     let cdId = opts.cd;
     let resume = null;
-    if (!cdId && !P.cdId && P.resume && linked.some(c => c.id === P.resume.cd)) { cdId = P.resume.cd; resume = P.resume; }
+    // Continue listening (Library) opens a CD at its saved spot
+    const spot = id => { const l = (cdById(id) || {}).listen; return l && l.resume ? { cd: id, path: l.resume.track, t: l.resume.t } : null; };
+    if (cdId && opts.resume) resume = spot(cdId);
+    if (!cdId && !P.cdId) {
+      // the newest spot from any device (listening history), else the one this browser kept from before it
+      let last = null;
+      try { last = (await api("/api/listening/last", { timeout: 15000 })).last; } catch { /* use the local one */ }
+      for (const r of [last, P.resume]) {
+        if (r && linked.some(c => c.id === r.cd)) { cdId = r.cd; resume = r; break; }
+      }
+    }
     P.resume = null;
     if (!cdId) cdId = P.cdId && linked.some(c => c.id === P.cdId) ? P.cdId : linked[0].id;
     if (!linked.some(c => c.id === cdId)) { toast("That CD has no audio folder linked yet.", true); cdId = linked[0].id; }

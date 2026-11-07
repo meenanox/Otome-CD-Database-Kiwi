@@ -1425,3 +1425,42 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pk-word b { font-size: 24px; }
 .pk-def ol { margin: 0; padding-left: 1.4em; line-height: 1.5; }
 .pk-btns { display: flex; gap: 8px; }
+
+/* ---- listening history: Player track marks, Library card marks, Continue listening */
+.pl-tracks li.heard .pl-tn { color: var(--muted); }
+.pl-tracks li.on.heard .pl-tn { color: inherit; }
+.lh-tick { flex: none; color: var(--green); font-weight: 700; font-size: 13px; }
+.lh-tick small { font-size: 10px; margin-left: 1px; vertical-align: super; }
+.lh-part { flex: none; width: 28px; height: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.lh-part i { display: block; height: 100%; background: var(--rose); }
+.pill.lh-extra { flex: none; color: var(--muted); background: transparent; border: 1px solid var(--line-strong); }
+.lh-badge { position: absolute; left: 10px; bottom: 10px; min-width: 34px; height: 34px; padding: 0 6px; border-radius: 999px;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--dot-bg); box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+.lh-badge.done { color: var(--green); font-size: 16px; grid-auto-flow: column; gap: 1px; }
+.lh-badge.done small { font-size: 10px; align-self: start; margin-top: 7px; }
+.lh-badge.ring { color: var(--rose-ink); width: 40px; height: 40px; padding: 0; font-size: 11px;
+  background: radial-gradient(closest-side, var(--dot-bg) 76%, transparent 78% 100%),
+              conic-gradient(var(--rose) calc(var(--p) * 1%), var(--line-strong) 0); }
+.labels-off .lh-badge { left: 6px; bottom: 6px; transform: scale(.85); transform-origin: left bottom; }
+
+.listen-box { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface, transparent); }
+.listen-box .lh-ico { font-size: 18px; color: var(--muted); flex: none; }
+.listen-box.lh-finished .lh-ico { color: var(--green); }
+.listen-box.lh-progress .lh-ico { color: var(--rose); }
+.listen-box .lh-txt { flex: 1; min-width: 0; font-size: 13.5px; color: var(--ink-2); }
+.listen-box select { flex: none; font-size: 13px; }
+
+.cont { margin: 0 0 22px; }
+.cont h3 { margin: 0 0 10px; font: 400 19px var(--serif); color: var(--title-ink); }
+.cont-row { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.cont-item { flex: none; width: 150px; display: grid; gap: 3px; text-align: left; border: 0; padding: 0; background: none; color: var(--ink); cursor: pointer; scroll-snap-align: start; }
+.cont-cover { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--cover-bg); display: grid; place-items: center; }
+.cont-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cont-cover .ph { width: 40%; height: 40%; color: var(--ph); }
+.cont-play { position: absolute; right: 8px; bottom: 8px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,255,255,.94); color: var(--rose); font-size: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.18); }
+.cont-item:hover .cont-cover, .cont-item:focus-visible .cont-cover { outline: 3px solid var(--rose-soft); }
+.cont-t { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cont-s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cont-bar { height: 3px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }
+.cont-bar i { display: block; height: 100%; background: var(--rose); }

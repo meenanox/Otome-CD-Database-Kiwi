@@ -31,6 +31,7 @@ from meta import cover_search
 from core import db
 from scanning import dupes
 from core import library
+from core import listening
 from core import rukoji_updates
 from core import suggest
 from core import tag_suggest
@@ -432,7 +433,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_get(self, path, q):
         if path == "/api/cds":
-            return {"cds": db.list_cds(), "hidden_cds": db.list_cds(hidden=True), "stats": db.stats()}
+            return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
+                    "stats": db.stats(), "continue": listening.continue_listening()}
+        if path == "/api/listening/last":
+            return {"last": listening.last_played()}
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -619,8 +623,12 @@ class Handler(BaseHTTPRequestHandler):
                     out["tracks"] = transcribe.add_lengths(cd["audio_dir"], transcribe.scan(cd["audio_dir"]))
                     for t in out["tracks"]:
                         t["summary"] = summarize.read(cd["audio_dir"], t["path"]) if t["transcript"] else None
+                    marks = listening.track_marks(cd["id"], out["tracks"])
+                    for t in out["tracks"]:
+                        t["listen"] = marks[t["path"]]
                 except FileNotFoundError as e:
                     out["error"] = str(e)
+            out["listen"] = listening.summary(cd["id"])
             return out
         m = re.fullmatch(r"/api/cds/(\d+)/transcript", path)
         if m:
@@ -656,6 +664,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path == "/api/listens":
+            # one stretch of the Player playing a track (sent every ~30 s while it plays, and when it stops)
+            try:
+                out = listening.record(data["cd_id"], data.get("track") or "", data["ext_id"], data.get("heard_s") or 0,
+                                       data.get("length_s"), bool(data.get("reached_end")), data.get("started_at"),
+                                       None, "pc", data.get("resume_t"))
+            except (KeyError, TypeError, ValueError) as e:
+                raise ApiError(f"Bad listen: {e}")
+            if out is None:
+                raise ApiError("No such CD", 404)
+            return {"listen": out}
+        if path == "/api/listening/status":
+            try:
+                out = listening.set_override(data.get("ids") or [], data.get("status"))
+            except ValueError as e:
+                raise ApiError(str(e))
+            return {"listen": {str(k): v for k, v in out.items()}}
         if path == "/api/anki/settings":
             try:
                 return {"settings": anki.save_settings(data)}

@@ -42,6 +42,23 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_outbox_edit ON outbox(cd_id) WHERE kind = 'edit';
 CREATE TABLE IF NOT EXISTS phone_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS listens_out (     -- stretches played on the phone, until the PC has them
+    ext_id      TEXT PRIMARY KEY,
+    cd_id       INTEGER NOT NULL,           -- the phone's cds.id
+    track       TEXT NOT NULL,              -- the PC's path for the track (streamed and downloaded alike)
+    heard_s     REAL NOT NULL DEFAULT 0,
+    length_s    REAL,
+    reached_end INTEGER NOT NULL DEFAULT 0,
+    started_at  TEXT NOT NULL,
+    ended_at    TEXT,
+    resume_t    REAL,
+    sent_heard  REAL NOT NULL DEFAULT -1,   -- what the PC last got; the stretch is resent once it grows
+    sent_end    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS listen_index (    -- each library CD's listening status, from the PC's index
+    pc_id INTEGER PRIMARY KEY,
+    data  TEXT NOT NULL
+);
 """
 
 
@@ -127,6 +144,11 @@ def load_index(rows, synced_at=None):
                 counts["updated"] += 1
             con.execute("INSERT OR REPLACE INTO pc_ids(cd_id, pc_id) VALUES (?, ?)", (cd_id, pc_id))
             mapped.add(cd_id)
+            if row.get("listen"):
+                con.execute("INSERT OR REPLACE INTO listen_index(pc_id, data) VALUES (?, ?)",
+                            (pc_id, json.dumps(row["listen"], ensure_ascii=False)))
+            else:
+                con.execute("DELETE FROM listen_index WHERE pc_id = ?", (pc_id,))
         gone = sorted(stale)
         for cd_id in gone:
             con.execute("DELETE FROM outbox WHERE cd_id = ?", (cd_id,))
@@ -139,6 +161,30 @@ def load_index(rows, synced_at=None):
         _set_meta(con, "index_synced_at", synced_at or db.now())
         con.commit()
     return counts
+
+
+def listen(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, started_at=None, resume_t=None):
+    """Record (or grow) one stretch of the phone's Player playing a track; it goes to the PC on the next sync."""
+    ts = db.now()
+    with db._lock:
+        con = _con()
+        con.execute("""INSERT INTO listens_out(ext_id, cd_id, track, heard_s, length_s, reached_end, started_at,
+                                               ended_at, resume_t) VALUES (?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(ext_id) DO UPDATE SET heard_s = MAX(heard_s, excluded.heard_s),
+                         length_s = COALESCE(excluded.length_s, length_s),
+                         reached_end = MAX(reached_end, excluded.reached_end),
+                         ended_at = excluded.ended_at, resume_t = COALESCE(excluded.resume_t, resume_t)""",
+                    (str(ext_id), int(cd_id), track, float(heard_s or 0), length_s, int(bool(reached_end)),
+                     started_at or ts, ts, resume_t))
+        con.commit()
+
+
+def listen_states():
+    """The phone's cds.id -> listening summary from the last index (status, heard, total, resume…)."""
+    with db._lock:
+        con = _con()
+        return {r[0]: json.loads(r[1]) for r in con.execute(
+            "SELECT p.cd_id, l.data FROM listen_index l JOIN pc_ids p ON p.pc_id = l.pc_id")}
 
 
 def check(record):
@@ -260,6 +306,13 @@ def pending():
                                                "seen_at": r[5]}
                             for r in con.execute("SELECT cd_id, store, price, list_price, pct, seen_at FROM price_log "
                                                  "WHERE seen_at > ? ORDER BY id", (since,)).fetchall()]
+        # listening: stretches the PC hasn't had yet, or that grew since (CDs added here wait for their PC id)
+        out["listens"] = []
+        for r in con.execute("SELECT * FROM listens_out WHERE heard_s > sent_heard OR reached_end > sent_end"):
+            pc_id = _pc_id(con, r["cd_id"])
+            if pc_id is not None:
+                out["listens"].append({"pc_id": pc_id, **{k: r[k] for k in (
+                    "ext_id", "track", "heard_s", "length_s", "reached_end", "started_at", "ended_at", "resume_t")}})
         out["shop_items"] = [dict(r) for r in con.execute(
             "SELECT store, url, title, cover_url, maker, note, max_price, added_at FROM shop_items").fetchall()]
         out["shop_log"] = [dict(r) for r in con.execute(
@@ -268,12 +321,19 @@ def pending():
         return out
 
 
-def ack(outbox_ids, synced_at=None):
-    """The PC has a pending() payload: adds wait (sent) for their review, everything else is done."""
+def ack(outbox_ids, synced_at=None, listens=None):
+    """The PC has a pending() payload: adds wait (sent) for their review, everything else is done.
+    listens: the payload's listens, now on the PC."""
     if not outbox_ids:
         outbox_ids = []
     with db._lock:
         con = _con()
+        for r in listens or []:
+            con.execute("UPDATE listens_out SET sent_heard = MAX(sent_heard, ?), sent_end = MAX(sent_end, ?) "
+                        "WHERE ext_id = ?", (r["heard_s"], int(bool(r.get("reached_end"))), r["ext_id"]))
+        # sent stretches are only kept a month (one still growing is resent from its own row until then)
+        con.execute("DELETE FROM listens_out WHERE sent_heard >= heard_s AND sent_end >= reached_end "
+                    "AND started_at < datetime('now', '-30 days')")
         ts = synced_at or db.now()
         marks = ",".join("?" * len(outbox_ids)) or "NULL"
         con.execute(f"UPDATE outbox SET sent_at = ? WHERE kind = 'add' AND id IN ({marks})", [ts, *outbox_ids])

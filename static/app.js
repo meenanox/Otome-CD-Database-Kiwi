@@ -10,7 +10,7 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
-  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "" },
+  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
   tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
 
@@ -205,13 +205,17 @@ async function load() {
   state.cds = data.cds;
   state.hiddenCds = data.hidden_cds || [];      // game-tokuten folders: usable in Player / Transcription, not in the library
   state.stats = data.stats;
+  state.cont = data.continue || [];
   renderHead();
   renderFacets();
   renderList();
+  renderCont();
   document.dispatchEvent(new CustomEvent("otome:cds"));
 }
 function patchLocal(cd) {
   const i = state.cds.findIndex(c => c.id === cd.id);
+  // a saved CD comes back without its listening summary (that lives in core/listening.py)
+  if (cd.listen === undefined && i >= 0) cd.listen = state.cds[i].listen;
   if (i >= 0) state.cds[i] = cd; else state.cds.push(cd);
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   renderHead(); renderFacets(); renderList();
@@ -244,6 +248,7 @@ function renderFacets() {
   if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
   fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
+  $("#fListen").classList.toggle("active", !!f.listen);
   $("#fFav").classList.toggle("active", !!f.fav);
   $("#fData").classList.toggle("active", !!f.data);
   state.tagList = tagIndex();
@@ -293,6 +298,7 @@ function matches(cd) {
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
+  if (f.listen && listenStatus(cd) !== f.listen) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
@@ -316,6 +322,9 @@ function sorted(list) {
     "series": (a, b) => cmpStr(a.series || "~", b.series || "~") || ((a.series_order ?? 1e9) - (b.series_order ?? 1e9)) || cmpStr(a.release_date, b.release_date),
     "added": (a, b) => cmpStr(b.added_at, a.added_at),
     "rating": (a, b) => (b.rating || 0) - (a.rating || 0) || cmpStr(a.title, b.title),
+    // never-heard CDs go last in both
+    "listened": (a, b) => cmpStr(lastHeard(b) || "", lastHeard(a) || "") || cmpStr(a.title, b.title),
+    "listened-old": (a, b) => cmpStr(lastHeard(a) || "~", lastHeard(b) || "~") || cmpStr(a.title, b.title),
   }[s] || ((a, b) => cmpStr(a.title, b.title));
   return l.sort(by);
 }
@@ -330,6 +339,89 @@ function groupKeys(cd) {
   }
 }
 
+// ------------------------------------------------------------ listening history (core/listening.py)
+const listenStatus = cd => (cd.listen && cd.listen.status) || "unheard";
+const lastHeard = cd => cd.listen && cd.listen.last_at;
+// a card's mark: nothing for Unheard, a ring with "3/7" for In progress, ✓ for Finished
+function listenBadge(cd) {
+  const l = cd.listen, st = listenStatus(cd);
+  if (st === "finished") return `<span class="lh-badge done" title="Finished${l.passes > 1 ? ` · listened ${l.passes} times` : ""}">✓${l.passes > 1 ? `<small>${l.passes}</small>` : ""}</span>`;
+  if (st !== "progress") return "";
+  const pct = l.total ? Math.round(l.heard / l.total * 100) : 0;
+  return `<span class="lh-badge ring" style="--p:${pct}" title="In progress: ${l.heard} of ${l.total || "?"} story tracks heard">${l.total ? `${l.heard}/${l.total}` : "…"}</span>`;
+}
+const ago = iso => {
+  if (!iso) return "";
+  const d = Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+  return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 60 ? `${d} days ago` : fmtDate(iso.slice(0, 10));
+};
+function listenLine(cd) {
+  const l = cd.listen, st = listenStatus(cd);
+  const bits = [];
+  if (st === "finished") bits.push(l.first_done ? `Finished ${fmtDate(l.first_done.slice(0, 10))}` : "Finished");
+  else if (st === "progress") bits.push(l.total ? `${l.heard} of ${l.total} story tracks heard` : "In progress");
+  else bits.push("Not heard yet");
+  if (l && l.passes > 1) bits.push(`listened ${l.passes} times`);
+  if (l && l.last_at) bits.push(`last ${ago(l.last_at)}`);
+  if (l && l.override) bits.push(l.override === "finished" ? "marked by hand" : "reset by hand");
+  return bits.join(" · ");
+}
+async function setListen(ids, status) {
+  try {
+    const { listen } = await api("/api/listening/status", { method: "POST", body: { ids, status } });
+    for (const [id, l] of Object.entries(listen)) {
+      const cd = state.cds.find(c => c.id === +id);
+      if (cd) cd.listen = l;
+      if (current && current.id === +id) current.listen = l;
+    }
+    renderList(); renderCont();
+    if (current && ids.includes(current.id) && !$("#detailOv").hidden) renderDetail();
+    return listen;
+  } catch (e) { toast(e.message, true); }
+}
+// the CD detail's listening box: where it stands, and Auto / Mark finished / Mark unheard
+function listenHTML(cd) {
+  const lc = state.cds.find(c => c.id === cd.id) || cd;     // a freshly saved CD has no summary of its own
+  const l = lc.listen, st = listenStatus(lc), ov = (l && l.override) || "auto";
+  return `<div class="listen-box lh-${st}">
+    <span class="lh-ico" aria-hidden="true">${st === "finished" ? "✓" : st === "progress" ? "◔" : "○"}</span>
+    <span class="lh-txt">${esc(listenLine(lc))}</span>
+    <select data-act="listen" aria-label="Listening status" title="Auto works it out from what you've played. Cast talks don't count.">
+      <option value="auto"${ov === "auto" ? " selected" : ""}>Auto</option>
+      <option value="finished"${ov === "finished" ? " selected" : ""}>Mark finished</option>
+      <option value="unheard"${ov === "unheard" ? " selected" : ""}>Mark unheard</option>
+    </select></div>`;
+}
+// Continue listening: CDs in progress, the most recent first; a click opens the Player at the saved spot
+function renderCont() {
+  const box = $("#contRow");
+  const list = (state.cont || []).map(id => state.cds.find(c => c.id === id))
+    .filter(cd => cd && listenStatus(cd) === "progress" && cd.audio_dir).slice(0, 8);
+  box.hidden = !list.length;
+  if (!list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<h3>Continue listening</h3><div class="cont-row">${list.map(cd => {
+    const src = coverSrc(cd), l = cd.listen, pct = l.total ? Math.round(l.heard / l.total * 100) : 0;
+    return `<button class="cont-item" data-cont="${cd.id}" title="Carry on with ${esc(cd.title)}">
+      <span class="cont-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}<span class="cont-play">▶</span></span>
+      <span class="cont-t">${esc(cd.title)}</span>
+      <span class="cont-s">${l.total ? `${l.heard}/${l.total} heard` : "In progress"}${l.last_at ? ` · ${esc(ago(l.last_at))}` : ""}</span>
+      <span class="cont-bar"><i style="width:${pct}%"></i></span></button>`;
+  }).join("")}</div>`;
+}
+$("#contRow").addEventListener("click", e => {
+  const b = e.target.closest("[data-cont]");
+  if (b) showView("player", { cd: +b.dataset.cont, resume: true });
+});
+// the Player reports each listen: keep the cards and the Continue row in step
+document.addEventListener("otome:listen", e => {
+  const { cd: id, listen } = e.detail;
+  const cd = state.cds.find(c => c.id === id);
+  if (cd) cd.listen = listen;
+  if (current && current.id === id) current.listen = listen;
+  state.cont = [id, ...(state.cont || []).filter(x => x !== id)];
+  if (document.body.dataset.view === "library") { renderList(); renderCont(); }
+});
+
 // ------------------------------------------------------------ list rendering
 const heartBtn = (cd, cls = "") => `<button class="heart${cd.favorite ? " on" : ""} ${cls}" data-fav="${cd.id}" aria-pressed="${!!cd.favorite}" title="${cd.favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${cd.favorite ? "Remove from favorites" : "Add to favorites"}">${cd.favorite ? "♥" : "♡"}</button>`;
 function cardHTML(cd) {
@@ -338,6 +430,7 @@ function cardHTML(cd) {
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
       ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
       ${heartBtn(cd, "cover-heart")}
+      ${listenBadge(cd)}
       ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
@@ -439,6 +532,7 @@ function renderDetail() {
       <button class="fmt ${formats.includes("CD") ? "on" : ""}" data-fmt="CD">CD</button>
       <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB<br>RIP</button>
     </div>
+    ${listenHTML(cd)}
     <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
     ${tagsHTML(cd, "rating")}
     ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
@@ -790,6 +884,7 @@ $("#detail").addEventListener("change", async e => {
     return;
   }
   if (t.dataset.act === "owned") return savePatch({ owned: t.checked });
+  if (t.dataset.act === "listen") return setListen([current.id], t.value);
   if (t.dataset.act === "notes") return savePatch({ notes: t.value });
   if (t.dataset.act === "tag-add") {
     const name = t.value.trim();
@@ -1704,12 +1799,12 @@ $("#manualForm").addEventListener("submit", async e => {
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
-  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
+  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
   $$(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fFav", "fav"); bind("#fData", "data");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fFav", "fav"); bind("#fData", "data");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $(".seg").addEventListener("click", e => {
@@ -1733,7 +1828,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
@@ -1822,6 +1917,12 @@ async function transcribeSelected(btn) {
     .filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
   if (started && typeof pollJobs === "function") { pollJobs(); loadOverview(); }   // Transcription tab's queue and progress
 }
+async function markFinishedSelected() {
+  const ids = [...state.sel];
+  if (!ids.length) return;
+  const done = await setListen(ids, "finished");
+  if (done) toast(`Marked ${ids.length} CD${ids.length === 1 ? "" : "s"} as finished`);
+}
 function clearSel() { state.sel.clear(); $$("#list .sel").forEach(el => el.classList.remove("sel")); renderSelBar(); }
 $("#selBar").addEventListener("click", e => {
   const act = e.target.closest("[data-sel]")?.dataset.sel;
@@ -1834,6 +1935,7 @@ $("#selBar").addEventListener("click", e => {
   }
   if (act === "meta") openMeta([...state.sel]);
   if (act === "transcribe") transcribeSelected(e.target.closest("[data-sel]"));
+  if (act === "heard") markFinishedSelected();
   if (act === "edit") openBulk();
   if (act === "delete") openDel();
 });

@@ -108,6 +108,7 @@ function buildPlayer() {
           <button id="plPlay" class="big" title="Play / pause (Space)" aria-label="Play">▶</button>
           <button id="plFwd" class="pl-skip" title="Forward 10 seconds" aria-label="Forward 10 seconds">+10</button>
           <button id="plNext" title="Next track (N)" aria-label="Next track">⏭</button>
+          <button id="plAuto" class="pl-auto" aria-pressed="false" title="Autoplay next: when a track ends, start the next one. Only for this CD.">Autoplay next</button>
         </div>
         <span class="pl-time" id="plCur">0:00</span>
         <input id="plSeek" type="range" min="0" max="1000" value="0" aria-label="Seek">
@@ -127,6 +128,7 @@ function buildPlayer() {
   q("#plPlay").addEventListener("click", togglePlay);
   q("#plPrev").addEventListener("click", () => stepTrack(-1));
   q("#plNext").addEventListener("click", () => stepTrack(1));
+  q("#plAuto").addEventListener("click", () => setAutoNext(P.cdId, !autoNext(P.cdId)));
   q("#plBack").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 10); syncLine(true); });
   q("#plFwd").addEventListener("click", () => { audio.currentTime += 10; syncLine(true); });
   q("#plSeek").addEventListener("input", e => {
@@ -582,6 +584,7 @@ async function openPlayerCd(cdId) {
     P.cdId = cdId; P.path = null; P.lines = []; P.starts = []; P.ja = []; P.en = []; P.twins = []; P.idx = -1; P.token++;
   }
   $("#plCd", P.root).value = cdId;
+  renderAutoNext();
   const src = coverSrc(cd);
   $("#plCover", P.root).innerHTML = src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG;
   $("#plMeta", P.root).innerHTML = `<h2>${esc(cd.title)}</h2>${altTitle(cd) ? `<p class="jp">${esc(altTitle(cd))}</p>` : ""}
@@ -752,6 +755,23 @@ function stepTrack(dir) {
   if (next) playTrack(next.path);
   else if (dir < 0 && i >= 0) audio.currentTime = 0;
 }
+// Autoplay next is remembered per CD: on for a CD whose tracks run on into each other, off (stop after each
+// track) for the rest. Kept in this browser's storage as {cdId: true}.
+const autoNext = cd => cd != null && !!store.get("otome.autoNext", {})[cd];
+function setAutoNext(cd, on) {
+  if (cd == null) return;
+  const all = store.get("otome.autoNext", {});
+  if (on) all[cd] = true; else delete all[cd];
+  store.set("otome.autoNext", all);
+  renderAutoNext();
+}
+function renderAutoNext() {
+  const b = P.built && $("#plAuto", P.root);
+  if (!b) return;
+  const on = autoNext(P.cdId);
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+}
 function stepLine(dir) {
   const i = Math.max(0, Math.min(P.lines.length - 1, (P.idx < 0 ? 0 : P.idx) + dir));
   const l = P.lines[i];
@@ -817,7 +837,7 @@ audio.addEventListener("pause", () => {
   if (P.built) { $("#plPlay", P.root).textContent = "▶"; renderPlayerTracks(); tick(); savePlayer(); }
 });
 audio.addEventListener("loadedmetadata", () => { if (P.built) tick(); });
-audio.addEventListener("ended", () => stepTrack(1));
+audio.addEventListener("ended", () => { if (autoNext(P.cdId)) stepTrack(1); });
 // tick() (which saves every 5 s) only runs on the Player tab: closing the app while listening elsewhere keeps the spot too
 window.addEventListener("pagehide", () => { if (P.built && P.path) savePlayer(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && P.built && P.path) savePlayer(); });
@@ -898,7 +918,7 @@ audio.addEventListener("pause", () => {
   lhTick();
   if (LH.s) { LH.s.pausedAt = Date.now(); lhSend(); }
 });
-// "ended" also moves on to the next track (stepTrack above): this stretch is done and reached the end
+// "ended" may also move on to the next track (Autoplay next, above): this stretch is done and reached the end
 audio.addEventListener("ended", () => { if (LH.s) { LH.s.end = true; lhSend(true); } });
 window.addEventListener("pagehide", () => { lhTick(); lhSend(true, true); });
 

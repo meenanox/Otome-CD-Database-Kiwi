@@ -91,6 +91,9 @@ html, body { overflow-x: hidden; }
 .pnow { font-size: 14px; margin-bottom: 6px; overflow-wrap: anywhere; }
 .pctl { display: flex; align-items: center; gap: 10px; }
 .pctl button { border: 1px solid var(--line-strong); background: var(--card); border-radius: 999px; width: 44px; height: 44px; font-size: 16px; cursor: pointer; }
+.pctl button.pauto { width: auto; height: 34px; padding: 0 12px; font-size: 13px; color: var(--muted, inherit); }
+.pctl button.pauto.on { background: var(--rose); border-color: var(--rose); color: #fff; }
+.pctl button.pauto.on::before { content: "✓ "; }
 .pctl button.big { width: 52px; height: 52px; font-size: 20px; border-color: var(--rose); background: var(--rose-soft); color: var(--rose-ink); }
 .pseek { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pseek input { flex: 1; accent-color: var(--rose); }

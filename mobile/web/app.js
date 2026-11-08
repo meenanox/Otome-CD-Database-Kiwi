@@ -566,9 +566,18 @@ audio.addEventListener("timeupdate", showTime);
 audio.addEventListener("loadedmetadata", showTime);
 audio.addEventListener("play", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "❚❚"; });
 audio.addEventListener("pause", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "▶"; });
+// Autoplay next is remembered per CD (as on the PC): on, the next track starts when one ends; off, it stops
+function autoNextAll() { try { return JSON.parse(localStorage.getItem("lite.autoNext") || "{}"); } catch (e) { return {}; } }
+const autoNext = id => id != null && !!autoNextAll()[id];
+function setAutoNext(id, on) {
+  const all = autoNextAll();
+  if (on) all[id] = true; else delete all[id];
+  try { localStorage.setItem("lite.autoNext", JSON.stringify(all)); } catch (e) { /* storage off */ }
+  for (const b of document.querySelectorAll(".pauto")) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+}
 audio.addEventListener("ended", () => {
   const n = state.now;
-  if (!n) return;
+  if (!n || !autoNext(n.id)) return;
   const next = n.tracks.findIndex((t, k) => k > n.idx && t.src);
   if (next >= 0) playTrack(next);
 });
@@ -699,6 +708,7 @@ async function playDetail(id) {
       <div class="pctl"><button data-act="prev" aria-label="Previous track">⏮</button>
         <button class="big" id="pp" data-act="pp" aria-label="Play or pause">${audio.paused ? "▶" : "❚❚"}</button>
         <button data-act="next" aria-label="Next track">⏭</button>
+        <button class="pauto${autoNext(n.id) ? " on" : ""}" data-act="autoNext" aria-pressed="${autoNext(n.id)}" title="When a track ends, start the next one (this CD only)">Autoplay</button>
         <select class="field" id="rate" aria-label="Speed" style="width:auto">${[0.75, 1, 1.25, 1.5, 2].map(r => `<option ${r === (n.rate || 1) ? "selected" : ""}>${r}</option>`).join("")}</select></div>
       <div class="pseek"><input type="range" id="seek" min="0" step="1" value="0" aria-label="Position"><span id="ptime">0:00 / 0:00</span></div></div>
     ${summaryHtml(cur)}
@@ -1177,6 +1187,7 @@ async function act(el, ev) {
     case "pp": if (!state.now) return; if (state.now.idx < 0) return playTrack(state.now.tracks.findIndex(t => t.src));
       return audio.paused ? audio.play() : audio.pause();
     case "prev": case "next": return skip(a);
+    case "autoNext": if (state.now) setAutoNext(state.now.id, !autoNext(state.now.id)); return;
     case "learn": state.learn = el.dataset.v === "1"; persist(); await renderDetail(); return learnStart();
     case "lang": state.lang = el.dataset.v; persist(); await renderDetail(); return showTime();
     case "lw": { const ln = el.closest(".line[data-k]"); return ln && openPicker(+ln.dataset.k, null, +el.dataset.n); }

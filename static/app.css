@@ -900,6 +900,9 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .pl-ctl button:hover { background: var(--rose-soft); color: var(--rose); }
 .pl-ctl button.big { width: 56px; height: 56px; font-size: 22px; background: linear-gradient(180deg, #c95a77, #b9486a); color: #fff; box-shadow: 0 4px 12px rgba(185,72,106,.3); }
 .pl-ctl button.big:hover { background: linear-gradient(180deg, #c95a77, #b9486a); color: #fff; filter: brightness(1.06); }
+.pl-ctl button.pl-auto { display: inline-flex; align-items: center; gap: 4px; width: auto; height: 30px; padding: 0 12px; margin-left: 4px; border-radius: 99px; font-size: 12.5px; white-space: nowrap; border: 1px solid var(--line, rgba(0,0,0,.15)); color: var(--muted); }
+.pl-ctl button.pl-auto.on, .pl-ctl button.pl-auto.on:hover { background: var(--rose); border-color: var(--rose); color: #fff; }
+.pl-ctl button.pl-auto.on::before { content: "✓ "; }
 .pl-time { font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 42px; text-align: center; }
 .pl-bar input[type=range] { accent-color: var(--rose); height: 6px; cursor: pointer; }
 #plSeek { flex: 1; min-width: 80px; }

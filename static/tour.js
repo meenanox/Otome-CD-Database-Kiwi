@@ -34,8 +34,8 @@ const TOURS = {
       body: "Library health checks and fixes, voice-actor name cleanup, deleted CDs, backups, optional tools like FFmpeg and the local catalogs." },
     { sel: "#activityBtn", title: "Activity",
       body: "Imports, scans and other long jobs run in the background. This shows what's running and what has finished." },
-    { sel: ".theme-row", title: "Make it yours",
-      body: "Pick a colour theme. That's it — enjoy your collection! You can replay this tour any time with the <b>?</b> button at the top." },
+    { sel: "#themeBtn", title: "Make it yours",
+      body: "This button, next to the tabs, picks a colour theme from any tab. The interface size is in the Library's filters. That's it — enjoy your collection! You can replay this tour any time with the <b>?</b> button at the top." },
   ] },
   transcribe: { view: "transcribe", steps: [
     { title: "How to make subtitles (.srt)",

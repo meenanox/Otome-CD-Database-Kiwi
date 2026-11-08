@@ -437,8 +437,8 @@ function cardHTML(cd) {
       ${altTitle(cd) ? `<div class="card-jp">${esc(altTitle(cd))}</div>` : ""}
       ${vaNames(cd) ? `<div class="card-va">${esc(vaNames(cd))}</div>` : ""}
       <div class="chips">
-        ${cd.label ? `<span class="chip label">${esc(cd.label)}</span>` : ""}
-        ${cd.series ? `<span class="chip series">${esc(cd.series)}</span>` : ""}
+        ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(cd.label)}</button>` : ""}
+        ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(cd.series)}" title="Show only ${esc(cd.series)}">${esc(cd.series)}</button>` : ""}
       </div>
     </div></article>`;
 }
@@ -1863,6 +1863,13 @@ $("#list").addEventListener("click", e => {
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
+  // a label/series chip on a card filters the library to it
+  const ch = e.target.closest("[data-chip]");
+  if (ch && !state.sel.size && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    state.f[ch.dataset.chip] = ch.dataset.val;
+    saveFilters(); renderFacets(); renderList();
+    return;
+  }
   const c = e.target.closest("[data-id]");
   if (!c) return;
   // shift/ctrl+click starts a selection; while one is open, plain clicks add to it
@@ -2449,19 +2456,43 @@ const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎃</text></svg>`);
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  $$("[data-theme-opt]").forEach(b => b.classList.toggle("on", b.dataset.themeOpt === t));
+  $$("[data-theme-opt]").forEach(b => {
+    const on = b.dataset.themeOpt === t;
+    b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+    if (on) { $("#themeBtn i").style.background = b.querySelector("i").style.background; $("#themeBtn").title = `Colour theme: ${b.textContent.trim()}`; }
+  });
   $("link[rel=icon]").href = t === "halloween" ? PUMPKIN_ICON : FAVICON;
 }
-$$("[data-theme-opt]").forEach(b => b.addEventListener("click", () => { store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt); }));
+// one swatch button beside the tabs opens the theme menu, so the theme can be changed from any tab
+function themeMenu(open) {
+  $("#themeMenu").hidden = !open;
+  $("#themeBtn").setAttribute("aria-expanded", open);
+  if (open) ($("#themeMenu .on") || $("#themeMenu button")).focus();
+}
+$("#themeBtn").addEventListener("click", () => themeMenu($("#themeMenu").hidden));
+$$("[data-theme-opt]").forEach(b => b.addEventListener("click", () => {
+  store.set("otome.theme", b.dataset.themeOpt); applyTheme(b.dataset.themeOpt);
+  themeMenu(false); $("#themeBtn").focus();
+}));
+document.addEventListener("click", e => { if (!$("#themeMenu").hidden && !e.target.closest("#themePick")) themeMenu(false); });
+$("#themePick").addEventListener("keydown", e => {
+  if ($("#themeMenu").hidden) return;
+  if (e.key === "Escape") { e.stopPropagation(); themeMenu(false); $("#themeBtn").focus(); return; }
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  const items = $$("#themeMenu button"), i = items.indexOf(document.activeElement);
+  items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+});
 applyTheme(store.get("otome.theme", ""));
 // interface size (the zoom itself is set in index.html before the page draws)
+// z is the Size button's value (0.75 / 0.85 / 1), relative to UI_BASE
 function applyUiScale(z) {
-  setUiZoom(z);
+  setUiZoom(z * UI_BASE);
   $$("[data-ui-scale]").forEach(b => b.classList.toggle("on", +b.dataset.uiScale === z));
   fitTop();
 }
-$$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiScale", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
-applyUiScale(uiZoom());
+$$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiSize", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
+applyUiScale(uiSize());
 // ------------------------------------------------------------ views: Library / Player / Transcription
 const VIEWS = ["library", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe

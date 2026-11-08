@@ -176,6 +176,8 @@ select.active { border-color: var(--rose); color: var(--rose-ink); }
 .chip.label { background: var(--rose-soft); color: var(--rose-ink); }
 .chip.series { background: var(--cream); color: var(--cream-ink); }
 .chip.tag { background: var(--tag-bg); color: var(--ink-2); }
+button.chip { border: 0; font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+button.chip:hover, button.chip:focus-visible { filter: brightness(.94); text-decoration: underline; }
 
 /* tags: pills; yours are a deeper shade of the theme's accent */
 .tags { margin: 22px 0 6px; }
@@ -768,6 +770,16 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 .theme-opt:hover { border-color: var(--rose); color: var(--rose-ink); }
 .theme-opt.on { border-color: var(--rose); background: var(--rose-soft); color: var(--rose-ink); font-weight: 600; }
 .theme-opt i { width: 20px; height: 20px; border-radius: 50%; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
+/* the one theme button left of the Library tab; its menu drops down from it */
+.theme-pick { position: relative; align-self: flex-end; margin: 0 6px 9px auto; }
+.theme-pick + .nav { margin-left: 0; }
+.theme-cur { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line-strong); background: var(--field); cursor: pointer; }
+.theme-cur:hover, .theme-cur[aria-expanded="true"] { border-color: var(--rose); box-shadow: 0 0 0 3px var(--rose-soft); }
+.theme-cur i { width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
+.theme-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; display: flex; flex-direction: column; gap: 6px;
+  min-width: 170px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.theme-menu .theme-opt { width: 100%; }
 
 /* scan for duplicates */
 .dup-group { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 16px; background: var(--card); }

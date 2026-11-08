@@ -11,6 +11,11 @@
     <!-- Now playing: the media card (drop-down panel, lock screen) keeps playback going in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Price alerts: notifications (asked when you turn them on), and the daily check kept after a restart -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- the daily check waits for a network: Android won't schedule that without this -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <package android:name="com.ichi2.anki" />
     </queries>
@@ -38,6 +43,11 @@
             android:name=".NowPlaying"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- the daily price check (PriceAlerts.java) -->
+        <service
+            android:name=".PriceAlerts"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- lends a mined line's clip and the CD cover to AnkiDroid, one granted file at a time -->
         <provider
             android:name=".MediaShare"

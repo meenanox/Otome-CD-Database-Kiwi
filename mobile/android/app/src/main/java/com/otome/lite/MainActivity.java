@@ -115,6 +115,30 @@ public class MainActivity extends Activity {
         // Buttons on the now-playing card (drop-down panel, lock screen, earbuds) go to the page's player
         NowPlaying.controls = (action, arg) -> runOnUiThread(() ->
                 web.evaluateJavascript("window.__media && __media(" + JSONObject.quote(action) + "," + arg + ")", null));
+        keepOpen(getIntent());
+    }
+
+    // ---------------------------------------------------------------- price alerts (PriceAlerts.java)
+    private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
+    private static final int ASK_NOTIFY = 9;
+    private volatile String pendingOpen;              // "wish:12" from a tapped alert, until the page takes it
+
+    @Override
+    protected void onNewIntent(Intent intent) {        // a tapped alert while the app is open
+        super.onNewIntent(intent);
+        if (keepOpen(intent)) web.evaluateJavascript("window.__open && __open()", null);
+    }
+
+    private boolean keepOpen(Intent i) {
+        String kind = i == null ? null : i.getStringExtra(PriceAlerts.EXTRA_KIND);
+        if (kind == null) return false;
+        pendingOpen = kind + ":" + i.getIntExtra(PriceAlerts.EXTRA_ID, 0);
+        return true;
+    }
+
+    private boolean canNotify() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || checkSelfPermission(NOTIFY) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     @Override
@@ -257,6 +281,10 @@ public class MainActivity extends Activity {
         if (code == ASK_ANKI) {
             boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             web.evaluateJavascript("window.__anki && __anki(" + ok + ")", null);
+        }
+        if (code == ASK_NOTIFY) {
+            boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            web.evaluateJavascript("window.__notify && __notify(" + ok + ")", null);
         }
         if (code == ASK_LOCAL_NETWORK) {
             boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -463,6 +491,38 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 Log.w(TAG, "nowPlaying", e);
             }
+        }
+
+        /** Price alerts on or off: the daily job, and (turning on) Android's OK to notify, answered as __notify(ok). */
+        @JavascriptInterface
+        public void priceAlerts(boolean on, boolean ask) {
+            Log.i(TAG, "price alerts " + (on ? "on" : "off") + (ask ? " (tapped)" : ""));
+            try {
+                PriceAlerts.schedule(MainActivity.this, on);  // also on each start: some phones drop jobs on force-stop
+            } catch (RuntimeException e) {
+                Log.e(TAG, "price alerts: couldn't schedule", e);
+            }
+            if (!on || !ask) return;
+            PriceAlerts.channel(MainActivity.this);
+            runOnUiThread(() -> {
+                if (canNotify()) web.evaluateJavascript("window.__notify && __notify(true)", null);
+                else requestPermissions(new String[]{NOTIFY}, ASK_NOTIFY);
+            });
+        }
+
+        /** Whether Android lets this app show notifications (off in Settings, or never allowed). */
+        @JavascriptInterface
+        public boolean canNotify() {
+            return MainActivity.this.canNotify()
+                    && getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        }
+
+        /** The item a tapped alert asked for ("wish:12" / "shop:3"), once; "" when none. */
+        @JavascriptInterface
+        public String takeOpen() {
+            String o = pendingOpen;
+            pendingOpen = null;
+            return o == null ? "" : o;
         }
 
         /** Run phone/api.py's call(method, args); the answer comes back as window.__resolve(id, json). */

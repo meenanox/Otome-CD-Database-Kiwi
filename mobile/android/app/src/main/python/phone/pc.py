@@ -145,12 +145,25 @@ def status():
 
 def sync():
     """Send what changed here, take the PC's library list back, and settle CDs the PC reviewed."""
+    sent_at = db.now()
     payload = store.pending()
     out = call("/mobile/sync", {"payload": payload}, timeout=SLOW)
     store.ack(out["ack"], out["synced_at"], payload.get("listens") if out.get("listens_ok") else None)
     counts = store.load_index(out["index"], out["synced_at"])
+    lists = None
+    if "lists" in out:                                  # an older PC app doesn't send them: the lists stay as they are
+        lists = store.load_lists(out["lists"], sent_at)
+        if not store.meta("lists_synced"):              # the first time: what arrives isn't news
+            from phone import alerts
+            if alerts.enabled():
+                alerts.seen()
+            with db._lock:
+                con = store._con()
+                store._set_meta(con, "lists_synced", out["synced_at"])
+                con.commit()
     dropped = store.settle(out.get("reviewed") or [])
-    return {"counts": out.get("counts"), "index": counts, "dropped": dropped, "summary": store.summary()}
+    return {"counts": out.get("counts"), "index": counts, "lists": lists, "dropped": dropped,
+            "summary": store.summary()}
 
 
 def pc_id(cd_id):

@@ -163,6 +163,93 @@ def load_index(rows, synced_at=None):
     return counts
 
 
+def load_lists(lists, sent_at):
+    """Mirror the PC's Wishlist and Shopping list (core/mobile_sync.lists), after load_index.
+
+    The PC applied this phone's own changes first, so its lists are the whole truth: entries
+    the PC doesn't have were removed there and leave here too. Kept anyway: CDs added on the
+    phone that wait for review, and entries made after sent_at (during the sync itself).
+    The PC's "≤ your ¥" targets win (the phone can't change them); a store's latest reading
+    is whichever side checked it last; price history is merged."""
+    counts = {"wish_added": 0, "wish_removed": 0, "shop_added": 0, "shop_removed": 0, "prices": 0}
+    with db._lock:
+        con = _con()
+        pricewatch._con()
+        shopping._con()
+        local = dict(con.execute("SELECT pc_id, cd_id FROM pc_ids").fetchall())
+        cd = lambda r: local.get(int(r["pc_id"]))  # noqa: E731
+
+        wish = {cd(w): w for w in lists.get("wishlist") or [] if cd(w)}
+        for cd_id, added in con.execute("SELECT cd_id, added_at FROM wishlist").fetchall():
+            if cd_id not in wish and _pc_id(con, cd_id) is not None and (added or "") < sent_at:
+                for table in ("wish_offers", "wish_links", "wishlist"):
+                    con.execute(f"DELETE FROM {table} WHERE cd_id = ?", (cd_id,))
+                counts["wish_removed"] += 1
+        for cd_id, w in wish.items():
+            if con.execute("INSERT OR IGNORE INTO wishlist(cd_id, max_price, added_at, checked_at) VALUES (?,?,?,?)",
+                           (cd_id, w.get("max_price") or 0, w.get("added_at"), w.get("checked_at"))).rowcount:
+                counts["wish_added"] += 1
+            else:
+                con.execute("UPDATE wishlist SET max_price = ?, checked_at = MAX(COALESCE(checked_at, ''), ?) "
+                            "WHERE cd_id = ?", (w.get("max_price") or 0, w.get("checked_at") or "", cd_id))
+        for r in lists.get("wish_links") or []:
+            if cd(r) in wish:
+                con.execute("INSERT OR REPLACE INTO wish_links(cd_id, store, url) VALUES (?,?,?)",
+                            (cd(r), r["store"], r["url"]))
+        for r in lists.get("wish_offers") or []:
+            if cd(r) not in wish:
+                continue
+            mine = con.execute("SELECT checked_at FROM wish_offers WHERE cd_id = ? AND store = ?",
+                               (cd(r), r["store"])).fetchone()
+            if not mine or (r.get("checked_at") or "") > (mine[0] or ""):
+                con.execute("INSERT OR REPLACE INTO wish_offers(cd_id, store, price, list_price, pct, ends, in_stock, "
+                            "error, checked_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (cd(r), r["store"], r.get("price"), r.get("list_price"), r.get("pct") or 0, r.get("ends"),
+                             r.get("in_stock"), r.get("error"), r.get("checked_at")))
+        for r in lists.get("price_log") or []:
+            if cd(r) in wish and not con.execute("SELECT 1 FROM price_log WHERE cd_id = ? AND store = ? AND seen_at = ?",
+                                                 (cd(r), r["store"], r.get("seen_at"))).fetchone():
+                con.execute("INSERT INTO price_log(cd_id, store, price, list_price, pct, seen_at) VALUES (?,?,?,?,?,?)",
+                            (cd(r), r["store"], r["price"], r.get("list_price"), r.get("pct") or 0, r.get("seen_at")))
+                counts["prices"] += 1
+
+        shop = {i["url"]: i for i in lists.get("shop_items") or []}
+        for item_id, url, added in con.execute("SELECT id, url, added_at FROM shop_items").fetchall():
+            if url not in shop and (added or "") < sent_at:
+                con.execute("DELETE FROM shop_log WHERE item_id = ?", (item_id,))
+                con.execute("DELETE FROM shop_items WHERE id = ?", (item_id,))
+                counts["shop_removed"] += 1
+        live = ("price", "list_price", "pct", "ends", "in_stock", "error", "checked_at")
+        for url, i in shop.items():
+            mine = con.execute("SELECT id, checked_at FROM shop_items WHERE url = ?", (url,)).fetchone()
+            if not mine:
+                con.execute("INSERT INTO shop_items(store, url, title, cover_url, maker, note, max_price, price, "
+                            "list_price, pct, ends, in_stock, error, added_at, checked_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (i["store"], url, i.get("title"), i.get("cover_url"), i.get("maker"), i.get("note") or "",
+                             i.get("max_price") or 0, *[i.get(f) for f in live[:-1]], i.get("added_at"),
+                             i.get("checked_at")))
+                counts["shop_added"] += 1
+                continue
+            con.execute("UPDATE shop_items SET title = COALESCE(?, title), cover_url = COALESCE(?, cover_url), "
+                        "maker = COALESCE(?, maker), note = ?, max_price = ? WHERE id = ?",
+                        (i.get("title"), i.get("cover_url"), i.get("maker"), i.get("note") or "",
+                         i.get("max_price") or 0, mine[0]))
+            if (i.get("checked_at") or "") > (mine[1] or ""):
+                con.execute(f"UPDATE shop_items SET {', '.join(f + ' = ?' for f in live)} WHERE id = ?",
+                            (*[i.get(f) for f in live], mine[0]))
+        ids = dict(con.execute("SELECT url, id FROM shop_items").fetchall())
+        for r in lists.get("shop_log") or []:
+            item_id = ids.get(r["url"])
+            if item_id and not con.execute("SELECT 1 FROM shop_log WHERE item_id = ? AND seen_at = ?",
+                                           (item_id, r.get("seen_at"))).fetchone():
+                con.execute("INSERT INTO shop_log(item_id, price, list_price, pct, seen_at) VALUES (?,?,?,?,?)",
+                            (item_id, r["price"], r.get("list_price"), r.get("pct") or 0, r.get("seen_at")))
+                counts["prices"] += 1
+        con.commit()
+    return counts
+
+
 def listen(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, started_at=None, resume_t=None):
     """Record (or grow) one stretch of the phone's Player playing a track; it goes to the PC on the next sync."""
     ts = db.now()

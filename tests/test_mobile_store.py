@@ -154,3 +154,67 @@ def test_ack_clears_the_outbox_and_moves_the_price_window():
     p = store.pending()
     assert (p["outbox_ids"], p["edits"], p["shop_removes"], p["since"]) == \
         ([], [], [], "2999-01-01T00:00:00+00:00")
+
+
+# ---------------------------------------------------------------- the PC's lists, mirrored after a sync
+
+URL = "https://www.dlsite.com/girls/work/=/product_id/RJ0100000{}.html"
+
+
+def pc_lists(wish=(), shop=()):
+    return {"wishlist": [{"pc_id": p, "max_price": m, "added_at": "2026-11-01T00:00:00+00:00",
+                          "checked_at": "2026-11-08T00:00:00+00:00"} for p, m in wish],
+            "wish_links": [{"pc_id": p, "store": "dlsite-girls", "url": URL.format(p)} for p, _ in wish],
+            "wish_offers": [{"pc_id": p, "store": "dlsite-girls", "price": 1400, "list_price": 2000, "pct": 30,
+                             "ends": None, "in_stock": 1, "error": None, "checked_at": "2026-11-08T00:00:00+00:00"}
+                            for p, _ in wish],
+            "price_log": [{"pc_id": p, "store": "dlsite-girls", "price": 1400, "list_price": 2000, "pct": 30,
+                           "seen_at": "2026-11-08T00:00:00+00:00"} for p, _ in wish],
+            "shop_items": [{"store": "dlsite-girls", "url": URL.format(n), "title": t, "note": "", "max_price": 0,
+                            "price": 990, "list_price": 1100, "pct": 10, "ends": None, "in_stock": 1, "error": None,
+                            "cover_url": None, "maker": None, "added_at": "2026-11-01T00:00:00+00:00",
+                            "checked_at": "2026-11-08T00:00:00+00:00"} for n, t in shop],
+            "shop_log": [{"url": URL.format(n), "price": 990, "list_price": 1100, "pct": 10,
+                          "seen_at": "2026-11-08T00:00:00+00:00"} for n, _ in shop]}
+
+
+SENT = "2026-11-08T12:00:00+00:00"
+
+
+def test_the_pcs_lists_come_to_the_phone():
+    store.load_index([pc(1, "Midnight Tea Party"), pc(2, "Clockwork Butler")])
+    counts = store.load_lists(pc_lists(wish=[(1, 1800)], shop=[(9, "Moonlit Tea")]), SENT)
+    assert counts == {"wish_added": 1, "wish_removed": 0, "shop_added": 1, "shop_removed": 0, "prices": 2}
+    w = pricewatch.listing()["items"]
+    assert [(i["title"], i["max_price"], i["best"]["price"]) for i in w] == [("Midnight Tea Party", 1800, 1400)]
+    assert len(pricewatch.item(cd_for(1))["history"]) == 1
+    s = shopping.listing()["items"]
+    assert [(i["title"], i["price"]) for i in s] == [("Moonlit Tea", 990)]
+    again = store.load_lists(pc_lists(wish=[(1, 1500)], shop=[(9, "Moonlit Tea")]), SENT)
+    assert again["prices"] == 0 and again["wish_added"] == 0                  # nothing twice
+    assert pricewatch.item(cd_for(1))["max_price"] == 1500                      # the PC's target wins
+
+
+def test_removed_on_the_pc_leaves_the_phone_but_new_and_unreviewed_stay():
+    store.load_index([pc(1, "Midnight Tea Party"), pc(2, "Clockwork Butler")])
+    store.load_lists(pc_lists(wish=[(1, 0), (2, 0)], shop=[(8, "Old Tea"), (9, "Moonlit Tea")]), SENT)
+    mine = store.add(record("RJ01000005", "Snowfall Shrine"))["cd_id"]          # added here, not reviewed yet
+    pricewatch.add(mine)
+    counts = store.load_lists(pc_lists(wish=[(2, 0)], shop=[(9, "Moonlit Tea")]), SENT)
+    assert counts["wish_removed"] == 1 and counts["shop_removed"] == 1
+    titles = sorted(i["title"] for i in pricewatch.listing()["items"])
+    assert titles == ["Clockwork Butler", "Snowfall Shrine"]
+    assert [i["title"] for i in shopping.listing()["items"]] == ["Moonlit Tea"]
+    sent = db.now()
+    pricewatch.add(cd_for(1))                                                   # wished during the sync itself
+    assert store.load_lists(pc_lists(wish=[(2, 0)], shop=[(9, "Moonlit Tea")]), sent)["wish_removed"] == 0
+
+
+def test_the_newer_price_reading_wins():
+    store.load_index([pc(1, "Midnight Tea Party")])
+    store.load_lists(pc_lists(wish=[(1, 0)]), SENT)
+    con = db.db()
+    con.execute("UPDATE wish_offers SET price = 1200, checked_at = '2026-11-09T00:00:00+00:00'")
+    con.commit()
+    store.load_lists(pc_lists(wish=[(1, 0)]), SENT)                            # the PC's is older
+    assert pricewatch.listing()["items"][0]["best"]["price"] == 1200

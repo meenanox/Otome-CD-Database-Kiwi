@@ -508,7 +508,32 @@ def offline_list():
     return [row | {"downloaded": have[row["id"]]} for row in library() if row["id"] in have]
 
 
-METHODS = {f.__name__: f for f in (dl_plan, dl_queue, dl_next, dl_done, dl_failed, dl_retry, dl_status, dl_remove,
+# ---------------------------------------------------------------- price alerts (phone/alerts.py)
+
+def alerts_status():
+    from phone import alerts
+    return {"on": alerts.enabled()}
+
+
+def alerts_set(on):
+    from phone import alerts
+    return alerts.set_enabled(bool(on))
+
+
+def alerts_seen():
+    """The Shop tab is showing fresh prices: nothing on it needs a notification later."""
+    from phone import alerts
+    return alerts.seen() if alerts.enabled() else {"seen": 0}
+
+
+def alerts_run():
+    """The daily job (PriceAlerts.java): check stale prices, return the notifications to show."""
+    from phone import alerts
+    return alerts.run()
+
+
+METHODS = {f.__name__: f for f in (alerts_status, alerts_set, alerts_seen, alerts_run,
+                                    dl_plan, dl_queue, dl_next, dl_done, dl_failed, dl_retry, dl_status, dl_remove,
                                     dl_saved, dl_missing, dl_tracks, offline_list,
 status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,

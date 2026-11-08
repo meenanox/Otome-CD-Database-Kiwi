@@ -535,7 +535,33 @@ def apply(device_id, payload):
     synced_at = db.now()
     _touch(device_id, synced_at)
     return {"ack": payload.get("outbox_ids") or [], "synced_at": synced_at, "counts": counts, "listens_ok": True,
-            "index": index(), "reviewed": decisions(device_id)}
+            "index": index(), "reviewed": decisions(device_id), "lists": lists()}
+
+
+def lists():
+    """The PC's Wishlist and Shopping list, as the phone mirrors them after a sync (phone/store.load_lists).
+    Sent after the phone's own changes are applied, so these already include them."""
+    with db._lock:
+        con = _con()
+        pricewatch._con()
+        shopping._con()
+        shown = {cd["id"] for cd in db.list_cds()}          # the phone only has these
+        rows = lambda sql: [dict(r) for r in con.execute(sql).fetchall()]  # noqa: E731
+        wish = [w for w in rows("SELECT cd_id, max_price, added_at, checked_at FROM wishlist") if w["cd_id"] in shown]
+        on = {w["cd_id"] for w in wish}
+        pick = lambda sql: [r for r in rows(sql) if r["cd_id"] in on]  # noqa: E731
+        return {
+            "wishlist": [{"pc_id": w.pop("cd_id"), **w} for w in wish],
+            "wish_links": [{"pc_id": r.pop("cd_id"), **r} for r in pick("SELECT cd_id, store, url FROM wish_links")],
+            "wish_offers": [{"pc_id": r.pop("cd_id"), **r} for r in pick(
+                "SELECT cd_id, store, price, list_price, pct, ends, in_stock, error, checked_at FROM wish_offers")],
+            "price_log": [{"pc_id": r.pop("cd_id"), **r} for r in pick(
+                "SELECT cd_id, store, price, list_price, pct, seen_at FROM price_log ORDER BY id")],
+            "shop_items": rows("SELECT store, url, title, cover_url, maker, note, max_price, price, list_price, pct, "
+                               "ends, in_stock, error, added_at, checked_at FROM shop_items"),
+            "shop_log": rows("SELECT i.url, l.price, l.list_price, l.pct, l.seen_at FROM shop_log l "
+                             "JOIN shop_items i ON i.id = l.item_id ORDER BY l.id"),
+        }
 
 
 def _wish(con, cd_id, w):

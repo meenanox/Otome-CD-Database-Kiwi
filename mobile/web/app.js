@@ -239,7 +239,7 @@ async function checkPrices(force) {
   const view = state.shopView, data = state.shopData;
   if (!data || data.view !== view) return;
   const ids = data.items.filter(i => force || isStale(i.checked_at, data.stale_hours || 12)).map(i => view === "wish" ? i.cd_id : i.id);
-  if (!ids.length) { if (force) toast("Nothing to check"); return; }
+  if (!ids.length) { if (force) toast("Nothing to check"); return alertsSeen(); }
   Object.assign(prices, {busy: true, done: 0, total: ids.length});
   renderList(true);
   for (const id of ids) {
@@ -252,12 +252,49 @@ async function checkPrices(force) {
   }
   prices.busy = false;
   if (state.tab === "shop") renderList(true);
+  alertsSeen();
 }
+
+/* ---- price alerts: a daily check while the app is closed (PriceAlerts.java + phone/alerts.py).
+   What the Shop tab has shown you isn't notified again. */
+let notifyWaiting = null;
+window.__notify = ok => { if (notifyWaiting) { notifyWaiting(ok); notifyWaiting = null; } };
+const alertsSeen = () => { if (state.alerts) call("alerts_seen").catch(() => {}); };
+// Acts at once: the button and Android's question don't wait for Python, which may be busy
+// re-checking prices one by one (that redraws the list, so a tap mid-redraw can be lost).
+function showBell() {
+  document.querySelectorAll('[data-act="alerts"]').forEach(b => {
+    b.classList.toggle("main", state.alerts);
+    b.textContent = state.alerts ? "🔔 Alerts on" : "🔕 Price alerts";
+  });
+}
+async function setAlerts(on) {
+  state.alerts = on;
+  showBell();
+  const asked = on && window.Py && Py.priceAlerts ? new Promise(res => { notifyWaiting = res; }) : null;
+  if (window.Py && Py.priceAlerts) Py.priceAlerts(on, true);
+  const saved = call("alerts_set", {on}).catch(e => { toast("Couldn't save price alerts: " + e.message, true); });
+  if (asked && !(await asked)) toast("Android didn't allow notifications: allow them for Otome Lite in Settings › Apps", true);
+  else toast(on ? "Price alerts on: prices are checked once a day, even with the app closed" : "Price alerts off");
+  await saved;
+  if (state.tab === "shop") renderList(true);
+}
+// a tapped alert: Shop tab, that list, that item
+window.__open = () => {
+  const o = window.Py && Py.takeOpen ? Py.takeOpen() : "";
+  const [kind, id] = o.split(":");
+  if (!["wish", "shop"].includes(kind)) return;
+  state.shopView = kind;
+  setTab("shop");
+  openItem(kind, id);
+};
 
 function priceBar(data) {
   const hint = prices.busy ? `Checking prices… ${prices.done} of ${prices.total}`
     : data.items.length ? `Prices older than ${data.stale_hours || 12} hours are checked when you open this.` : "";
-  return `<div class="bar"><button class="btn" data-act="checkPrices">↻ Refresh prices</button><span class="s">${hint}</span></div>`;
+  const off = state.alerts && window.Py && Py.canNotify && !Py.canNotify();
+  const bell = `<button class="btn ${state.alerts ? "main" : ""}" data-act="alerts" title="${state.alerts ? "Turn price alerts off" : "Get a notification for sales, prices at or under yours, and sales about to end"}">${state.alerts ? "🔔 Alerts on" : "🔕 Price alerts"}</button>`;
+  return `<div class="bar"><button class="btn" data-act="checkPrices">↻ Refresh prices</button>${bell}<span class="s">${off ? "Notifications are off for Otome Lite in Android's settings." : hint}</span></div>`;
 }
 
 async function shopList() {
@@ -1193,6 +1230,7 @@ async function act(el, ev) {
     case "lw": { const ln = el.closest(".line[data-k]"); return ln && openPicker(+ln.dataset.k, null, +el.dataset.n); }
     case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
     case "checkPrices": return checkPrices(true);
+    case "alerts": return setAlerts(!state.alerts);
     case "checkOne": {
       el.textContent = "Checking…";
       await call(state.shopView === "wish" ? "refresh_wish" : "refresh_shop", {id: el.dataset.id});
@@ -1326,3 +1364,9 @@ setInterval(() => {
 
 render();
 checkSavedFiles().then(() => checkPc(true));
+call("alerts_status").then(r => {
+  state.alerts = r.on;
+  if (r.on && window.Py && Py.priceAlerts) Py.priceAlerts(true, false);     // keep the daily job in place
+  if (state.tab === "shop") renderList(true);
+}, () => {});
+window.__open();

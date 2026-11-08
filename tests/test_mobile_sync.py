@@ -144,6 +144,13 @@ def test_sync_applies_phone_changes_and_returns_the_index(server):
     assert len(shopping.listing()["items"]) == 1
     assert sorted(r["title"] for r in out["index"]) == ["Clockwork Butler", "Midnight Tea Party"]
     assert set(out["index"][0]) == {"pc_id", "listen", *ms.INDEX_FIELDS}
+    # the PC's lists come back whole (the phone's additions already in them), for the phone to mirror
+    assert [(w["pc_id"], w["max_price"]) for w in out["lists"]["wishlist"]] == [(b, 1500)]
+    assert [p["price"] for p in out["lists"]["price_log"]] == [1320]
+    assert [i["url"] for i in out["lists"]["shop_items"]] == [
+        "https://www.dlsite.com/girls/work/=/product_id/RJ01000009.html"]
+    pricewatch.add(a, max_price=900)                           # wished on the PC: goes to the phone too
+    assert {w["pc_id"] for w in ms.lists()["wishlist"]} == {a, b}
     again = http(server, "/mobile/sync", {"payload": payload(price_log=[{"pc_id": b, "store": "dlsite-girls",
                  "price": 1320, "seen_at": "2026-11-06T01:00:00+00:00"}])}, token=token)[1]
     assert again["counts"]["prices"] == 0                      # the same reading only once

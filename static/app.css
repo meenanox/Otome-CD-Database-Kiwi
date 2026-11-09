@@ -823,7 +823,7 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 .nav-ic { margin-right: 8px; }
 .nav button.minor { margin-top: 14px; padding: 9px 22px 10px; font-size: 14px; font-weight: 500; }
 .nav button.minor.on { margin-top: 8px; padding: 12px 22px 11px; font-weight: 600; }
-.nav button.gear { padding-left: 18px; padding-right: 18px; font-size: 16px; }
+.nav button.gear, .nav button.icon-tab { padding-left: 18px; padding-right: 18px; font-size: 16px; }
 .nav-sep { align-self: center; width: 1px; height: 26px; margin: 12px 10px 0; background: var(--line-strong); }
 .nav-dot, .nav button.busy::after { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--rose);
   margin-left: 8px; animation: pulse 1.4s ease-in-out infinite; vertical-align: middle; }

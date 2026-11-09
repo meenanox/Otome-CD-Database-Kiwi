@@ -2483,10 +2483,10 @@ $("#themePick").addEventListener("keydown", e => {
   const items = $$("#themeMenu button"), i = items.indexOf(document.activeElement);
   items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
 });
-{ // retired themes: Rose goes back to Classic, Halloween becomes its unseasonal twin, Plum
+{ // retired themes: Rose goes back to Classic; Halloween (its unseasonal twin) and Dark (the other dark purple) become Plum
   let t = store.get("otome.theme", "");
   if (t === "rose") t = "";
-  if (t === "halloween") { t = "plum"; store.set("otome.theme", t); }
+  if (t === "halloween" || t === "midnight") { t = "plum"; store.set("otome.theme", t); }
   applyTheme(t);
 }
 // interface size (the zoom itself is set in index.html before the page draws)

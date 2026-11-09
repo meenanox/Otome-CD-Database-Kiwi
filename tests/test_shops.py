@@ -165,6 +165,11 @@ class BoothParseTests(unittest.TestCase):
         self.assertEqual(meta["extra"]["event"], "c95")
 
     def test_parse_search(self):
+        from importers.shops.booth import is_audio_category
+        self.assertTrue(is_audio_category("ボイスドラマ・ドラマCD / circle"))
+        self.assertTrue(is_audio_category("音楽一般 / circle"))
+        self.assertFalse(is_audio_category("3D衣装 / TUMEKIRIYA"))
+        self.assertFalse(is_audio_category("漫画・マンガ / PUKKA"))
         hits = self.source.parse_search(fixture("booth_search.html"))
         self.assertGreater(len(hits), 10)
         for h in hits:

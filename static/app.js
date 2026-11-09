@@ -5,7 +5,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const NOTE_SVG = `<span class="ph alt-ico">🎃</span><svg class="ph def-ico" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
+const NOTE_SVG = `<span class="ph xmas-ico">🎄</span><svg class="ph def-ico" viewBox="0 0 24 24"><path fill="currentColor" d="M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z"/></svg>`;
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
@@ -583,7 +583,7 @@ function renderDetail() {
     <div class="d-tools">
       <button class="btn ghost" data-act="meta-search" title="Look this CD up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
       <button class="btn ghost" data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
-      <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="alt-ico">👻</span> Edit details</button>
+      <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="xmas-ico">🎁</span> Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
     <div class="mode">
@@ -2532,8 +2532,8 @@ $("#dupOv").addEventListener("click", async e => {
 
 // ------------------------------------------------------------ theme
 const FAVICON = $("link[rel=icon]").href;
-const PUMPKIN_ICON = "data:image/svg+xml," + encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎃</text></svg>`);
+const TREE_ICON = "data:image/svg+xml," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎄</text></svg>`);
 function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   $$("[data-theme-opt]").forEach(b => {
@@ -2541,7 +2541,7 @@ function applyTheme(t) {
     b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
     if (on) { $("#themeBtn i").style.background = b.querySelector("i").style.background; $("#themeBtn").title = `Colour theme: ${b.textContent.trim()}`; }
   });
-  $("link[rel=icon]").href = t === "halloween" ? PUMPKIN_ICON : FAVICON;
+  $("link[rel=icon]").href = t === "christmas" ? TREE_ICON : FAVICON;
 }
 // one swatch button beside the tabs opens the theme menu, so the theme can be changed from any tab
 function themeMenu(open) {
@@ -2563,7 +2563,12 @@ $("#themePick").addEventListener("keydown", e => {
   const items = $$("#themeMenu button"), i = items.indexOf(document.activeElement);
   items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
 });
-applyTheme(store.get("otome.theme", ""));
+{ // retired themes: Rose goes back to Classic; Halloween (its unseasonal twin) and Dark (the other dark purple) become Plum
+  let t = store.get("otome.theme", "");
+  if (t === "rose") t = "";
+  if (t === "halloween" || t === "midnight") { t = "plum"; store.set("otome.theme", t); }
+  applyTheme(t);
+}
 // interface size (the zoom itself is set in index.html before the page draws)
 // z is the Size button's value (0.75 / 0.85 / 1), relative to UI_BASE
 function applyUiScale(z) {
@@ -2574,7 +2579,7 @@ function applyUiScale(z) {
 $$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiSize", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
 applyUiScale(uiSize());
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "voice", "diary", "wishlist", "shopping", "secondhand", "player", "learning", "transcribe", "tokuten", "maintenance"];
+const VIEWS = ["library", "voices", "diary", "wishlist", "shopping", "secondhand", "player", "learning", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -3090,8 +3095,11 @@ $("#viewMaintenance").addEventListener("submit", async e => {
   } catch (err) { toast(err.message, true); }
 });
 
+// show the Collection narrowed to one filter value (the Voices tab's "Show in Collection")
+function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFacets(); renderList(); showView("library"); }
+
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
-  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
+  listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr };
 
 // ------------------------------------------------------------ boot

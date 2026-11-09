@@ -21,6 +21,19 @@ from .base import MetadataSource, SourceError, empty_metadata
 
 BASE = "https://booth.pm"
 
+# BOOTH's 音声作品 and 音楽 sub-categories (the first part of a hit's category).
+AUDIO_CATEGORIES = {
+    "ボイスドラマ・ドラマCD", "ボイス", "ささやき・癒し系", "音声作品（その他）",
+    "音楽一般", "音楽（その他）", "ゲーム音楽", "ボカロ", "東方", "アニメ・ゲーム音楽",
+}
+
+
+def is_audio_category(category):
+    """True for a voice-work / music hit; a hit with no category is kept."""
+    if not category:
+        return True
+    return category.split(" / ")[0].strip() in AUDIO_CATEGORIES
+
 
 class BoothSource(MetadataSource):
     name = "booth"
@@ -40,9 +53,13 @@ class BoothSource(MetadataSource):
         return self.parse_product(html, canonical)
 
     def search(self, query: str) -> list[dict]:
+        # Site-wide search: BOOTH is mostly VRChat outfits, goods and manga, so
+        # keep only hits whose category is a voice-work or music one. (The
+        # /browse/{category}?q= form isn't usable: with no match it pads the
+        # page with unrelated "recommended" items.)
         url = f"{BASE}/ja/search/{quote(query)}"
         html = self._get(url)
-        return self.parse_search(html)
+        return [h for h in self.parse_search(html) if is_audio_category(h.get("category"))]
 
     # ------------------------------------------------------------- parse
     def parse_product(self, html: str, source_url: str) -> dict:

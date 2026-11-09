@@ -18,8 +18,20 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 import webbrowser
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import socketserver
+
+
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    """The standard server, minus its name lookup at start-up: HTTPServer.server_bind asks the network
+    for this PC's full name (socket.getfqdn), which for 0.0.0.0 can stall for many seconds on Windows
+    and made Pair mobile hang. Nothing here uses server_name."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = str(host), port
 
 import requests
 

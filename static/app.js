@@ -2499,7 +2499,7 @@ function applyUiScale(z) {
 $$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiSize", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
 applyUiScale(uiSize());
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
+const VIEWS = ["library", "voices", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -3014,8 +3014,11 @@ $("#viewMaintenance").addEventListener("submit", async e => {
   } catch (err) { toast(err.message, true); }
 });
 
+// show the Collection narrowed to one filter value (the Voices tab's "Show in Collection")
+function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFacets(); renderList(); showView("library"); }
+
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
-  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize };
+  listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

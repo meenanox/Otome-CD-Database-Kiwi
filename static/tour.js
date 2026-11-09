@@ -22,6 +22,8 @@ const TOURS = {
       body: "Narrow the library by label, series, voice actor, type or tag, and switch between grid and list view. <b>Reset</b> clears everything." },
     { sel: "#list", title: "Your CDs",
       body: "Click a cover to open its details — tracks, cast, rating, notes and links. <b>Shift+click</b> several covers to edit or delete them together." },
+    { sel: '[data-nav="voices"]', title: "Voices",
+      body: "Every voice actor in your collection, with how many characters they play and how much of their work you've heard. Click one to open a folder of all their CDs." },
     { sel: '[data-nav="player"]', title: "Player",
       body: "Listen to owned CDs with the transcript following along. The player stays at the bottom while you browse." },
     { sel: '[data-nav="transcribe"]', title: "Transcription",

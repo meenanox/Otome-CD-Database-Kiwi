@@ -131,6 +131,11 @@ def yomitan(path, body, settings=None):
         raise AnkiError(f"Yomitan API sent something that isn't JSON for {path}.")
 
 
+def status_or_raise():
+    """Raise AnkiError when AnkiConnect isn't answering."""
+    call("version")
+
+
 def status():
     """What the Anki panel shows: connected?, the deck and note type, missing fields, FFmpeg."""
     s = get_settings()
@@ -444,12 +449,30 @@ def _yomitan_fields(line, start, end, s, media=None):
     return fields, fmt.get("model") or s["model"], plain(entry.get("expression") or text), end
 
 
-def _dict_fields(line, start, end, s):
+def _dict_fields(line, start, end, s, headword=None):
     """The card from the built-in dictionaries (Jitendex + JPDB), with Lapis' field names. No word audio: that
-    comes with Yomitan's API, which fetches it the way Yomitan always does."""
+    comes with Yomitan's API, which fetches it the way Yomitan always does.
+    headword (spelling, reading, meanings) is the word as Jiten found it (pre-study): it's looked up as written,
+    so the card keeps that spelling (こっち, not 此方), and Jiten's meanings fill in when the dictionary has none."""
     from audio import dictionary
     if not dictionary.installed("jitendex"):
-        raise AnkiError("Install the dictionaries first: Maintenance → Tools & catalogs → Dictionaries & mining.")
+        raise AnkiError("Install the dictionaries first: 📖 Learning → Setup → Dictionaries & mining.")
+    if headword:
+        word, reading, meanings = (list(headword) + [None, None])[:3]
+        e = dictionary.entry_by_word(word, reading)
+        if not e:
+            reading = reading or word
+            gloss = "<ol>" + "".join(f"<li>{html.escape(m)}</li>" for m in (meanings or [])) + "</ol>"
+            fields = {"Expression": word, "ExpressionFurigana": dictionary.furigana_plain(word, reading),
+                      "ExpressionReading": reading, "MainDefinition": gloss, "Glossary": gloss,
+                      "SelectionText": "", "SentenceFurigana": ""}
+            return fields, s["model"], word, end
+        freq = dictionary.frequency(e["expr"], e["reading"])
+        freq = "" if freq is None else str(freq)
+        return ({"Expression": e["expr"], "ExpressionFurigana": dictionary.furigana_plain(e["expr"], e["reading"]),
+                 "ExpressionReading": e["reading"], "MainDefinition": dictionary.glossary_html(e, with_tags=False),
+                 "Glossary": dictionary.glossary_html(e), "Frequency": freq, "FreqSort": freq,
+                 "SelectionText": "", "SentenceFurigana": ""}, s["model"], e["expr"], end)
     m = dictionary.entry_for(line, start, end)
     if not m:
         raise AnkiError(f"「{line[start:end]}」 isn't in the dictionary.")
@@ -465,7 +488,7 @@ def _dict_fields(line, start, end, s):
 
 
 def build_pick(cd, audio_path, track_path, segments, line_index, start, end, en=None, track_index=None,
-               source="web", engine=None, media=None):
+               source="web", engine=None, media=None, headword=None):
     """The word picker's card for the word at line[start:end], looked up with Yomitan when its API is on (your
     own card format and pitch), else with the built-in dictionaries, with this line's audio and cover.
     Returns {fields, model, expression, tags, deck, info}; with media given, the files are collected there
@@ -487,7 +510,7 @@ def build_pick(cd, audio_path, track_path, segments, line_index, start, end, en=
             if engine == "yomitan":
                 raise
     if fields is None:
-        fields, model, expr, end = _dict_fields(line, start, end, s)
+        fields, model, expr, end = _dict_fields(line, start, end, s, headword)
     fields[s["field_sentence"]] = _sentence(line, start, end)
     line_fields, tags, info = _line_fields(cd, audio_path, track_path, segments, en, i, track_index, source, s,
                                            media)

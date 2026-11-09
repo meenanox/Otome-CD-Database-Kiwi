@@ -516,6 +516,17 @@ def line(text):
             "frequency": installed("jpdb")}
 
 
+def entry_by_word(word, reading=None):
+    """The entry for a word as written (with its reading to tell homographs apart), or None."""
+    if not word or not installed("jitendex"):
+        return None
+    found = _entries(_db(), word)
+    for e in found:
+        e["_by"] = "expr" if e["expr"] == word else "reading"
+    found = [e for e in found if e["_by"] == "expr"] or ([e for e in found if hira(e["reading"]) == hira(word)])
+    return best_entry(found, reading) if found else None
+
+
 def entry_for(text, start, end):
     """The dictionary entry the picker showed for text[start:end] (re-found, so the card matches the preview)."""
     toks = tokens(text)

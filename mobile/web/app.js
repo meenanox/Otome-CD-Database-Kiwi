@@ -226,7 +226,8 @@ async function libraryList() {
       <div class="grow"><div class="t">${esc(c.title)}</div>
         <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
         <div class="s">${esc(c.cast.join(", "))}</div>
-        <div>${c.owned ? `<span class="pill owned">Owned</span>` : ""}${c.added_here ? `<span class="pill rose">Added here</span>` : ""}${c.wished ? `<span class="pill">On wishlist</span>` : ""}${listenPill(c)}${c.rating ? `<span class="pill">${"★".repeat(c.rating)}</span>` : ""}</div>
+        <div>${c.owned ? `<span class="pill owned">Owned</span>` : ""}${c.added_here ? `<span class="pill rose">Added here</span>` : ""}${c.wished ? `<span class="pill">On wishlist</span>` : ""}${listenPill(c)}${diffPill(c.jiten)}${c.rating ? `<span class="pill">${"★".repeat(c.rating)}</span>` : ""}</div>
+        ${diffLine(c.jiten)}
       </div></div>`).join("");
 }
 
@@ -662,6 +663,11 @@ audio.addEventListener("seeked", () => { if (LH.s) LH.s.last = audio.currentTime
 audio.addEventListener("pause", () => { clearInterval(LH.timer); lhTick(); if (LH.s) { LH.s.pausedAt = Date.now(); lhSave(); } });
 audio.addEventListener("ended", () => { if (LH.s) { LH.s.end = true; lhSave(true); } });
 document.addEventListener("visibilitychange", () => { if (document.hidden) { lhTick(); if (LH.s) lhSave(); } });
+// difficulty for the user (the PC's 📖 Learning, from Jiten): a label pill and, in lists, a coverage bar
+const DIFF = {easy: "Easy", comfortable: "Comfortable", stretch: "Stretch", hard: "Hard"};
+const diffPill = j => j && DIFF[j.label] ? `<span class="pill diff-${j.label}">${DIFF[j.label]}</span>` : "";
+const diffLine = j => j && DIFF[j.label] ? `<div class="diff-line diff-${j.label}"><div class="diff-bar"><i style="width:${j.word_cov}%"></i></div>
+  <span class="s">${j.word_cov}% words · ${j.line_comp}% lines · ${j.new} new</span></div>` : "";
 // the status from the PC's last sync: ✓ finished, "3/7" in progress, nothing for unheard
 function listenPill(c) {
   const l = c && c.listen;
@@ -730,7 +736,7 @@ async function playDetail(id) {
   const n = state.now, cur = n.tracks[n.idx];
   const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">
       <span>${t.local ? "⤓ " : ""}${esc(t.folder ? t.folder + " / " : "")}${esc(t.name)}${t.transcript || (t.segments && t.segments.length) ? " ·字" : ""}${t.src ? "" : " (format not playable on the phone)"}</span>
-      <span class="s">${t.listen && t.listen.played ? `<b class="heard" title="Heard">✓</b> ` : ""}${t.listen && t.listen.extra ? "extra · " : ""}${t.length ? clock(t.length) : ""}</span></div>`).join("");
+      <span class="s">${t.jiten ? diffPill(t.jiten) + " " : ""}${t.listen && t.listen.played ? `<b class="heard" title="Heard">✓</b> ` : ""}${t.listen && t.listen.extra ? "extra · " : ""}${t.length ? clock(t.length) : ""}</span></div>`).join("");
   const shown = shownLines(n), twins = shown === n.segments ? twinLines(n) : [];
   const lines = shown === n.segments
     ? n.segments.map((s, k) => `<div class="line" data-act="line" data-t="${s.start}" data-k="${k}">${learnHtml(s.text) || esc(s.text)}${twins[k] ? `<em class="en">${esc(twins[k])}</em>` : ""}</div>`).join("")
@@ -1098,6 +1104,9 @@ async function cdDetail(id) {
       ${c.has_audio || c.on_phone ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
       ${c.has_audio ? `<button class="btn" data-act="openDl" data-id="${c.id}">⤓ ${c.on_phone ? "On phone" : "Download to phone"}</button>` : ""}
     </div>
+    ${c.jiten && DIFF[c.jiten.label] ? `<div class="sect">Difficulty for you ${diffPill(c.jiten)}</div><div class="diff-tiles">
+      <div><span class="s">Words</span><b>${c.jiten.word_cov}%</b></div><div><span class="s">Lines</span><b>${c.jiten.line_comp}%</b></div>
+      <div><span class="s">New</span><b>${c.jiten.new}</b></div></div><div class="s">${c.jiten.new_common} of the new words are common.</div>` : ""}
     ${c.synopsis ? `<div class="sect">Story</div><div style="white-space:pre-wrap">${esc(c.synopsis)}</div>` : ""}
     ${c.added_here ? `<div class="s">Added on the phone. It waits for review on your PC at the next sync.</div>` : ""}
     ${c.cast.length ? `<div class="sect">Cast</div><div>${esc(c.cast.join(", "))}</div>` : ""}

@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS listen_index (    -- each library CD's listening stat
     pc_id INTEGER PRIMARY KEY,
     data  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jiten_index (     -- each library CD's difficulty for the user (PC's audio/jiten.py)
+    pc_id INTEGER PRIMARY KEY,
+    data  TEXT NOT NULL
+);
 """
 
 
@@ -149,6 +153,11 @@ def load_index(rows, synced_at=None):
                             (pc_id, json.dumps(row["listen"], ensure_ascii=False)))
             else:
                 con.execute("DELETE FROM listen_index WHERE pc_id = ?", (pc_id,))
+            if row.get("jiten"):
+                con.execute("INSERT OR REPLACE INTO jiten_index(pc_id, data) VALUES (?, ?)",
+                            (pc_id, json.dumps(row["jiten"], ensure_ascii=False)))
+            else:
+                con.execute("DELETE FROM jiten_index WHERE pc_id = ?", (pc_id,))
         gone = sorted(stale)
         for cd_id in gone:
             con.execute("DELETE FROM outbox WHERE cd_id = ?", (cd_id,))
@@ -272,6 +281,14 @@ def listen_states():
         con = _con()
         return {r[0]: json.loads(r[1]) for r in con.execute(
             "SELECT p.cd_id, l.data FROM listen_index l JOIN pc_ids p ON p.pc_id = l.pc_id")}
+
+
+def jiten_states():
+    """The phone's cds.id -> difficulty badge (label, word_cov, line_comp, new…) from the last index."""
+    with db._lock:
+        con = _con()
+        return {r[0]: json.loads(r[1]) for r in con.execute(
+            "SELECT p.cd_id, j.data FROM jiten_index j JOIN pc_ids p ON p.pc_id = j.pc_id")}
 
 
 def check(record):

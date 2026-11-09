@@ -10,6 +10,7 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
+  jiten: { enabled: false, ratings: {} },
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
   tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
 };
@@ -249,6 +250,7 @@ function renderFacets() {
   fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
   $("#fOwned").classList.toggle("active", !!f.owned);
   $("#fListen").classList.toggle("active", !!f.listen);
+  $("#fDiff").classList.toggle("active", !!f.diff);
   $("#fFav").classList.toggle("active", !!f.fav);
   $("#fData").classList.toggle("active", !!f.data);
   state.tagList = tagIndex();
@@ -299,6 +301,7 @@ function matches(cd) {
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.listen && listenStatus(cd) !== f.listen) return false;
+  if (f.diff && state.jiten.enabled && (diffOf(cd) ? diffOf(cd).label : "none") !== f.diff) return false;
   if (f.q) {
     const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
       cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
@@ -325,6 +328,9 @@ function sorted(list) {
     // never-heard CDs go last in both
     "listened": (a, b) => cmpStr(lastHeard(b) || "", lastHeard(a) || "") || cmpStr(a.title, b.title),
     "listened-old": (a, b) => cmpStr(lastHeard(a) || "~", lastHeard(b) || "~") || cmpStr(a.title, b.title),
+    // unrated CDs go last in both
+    "easiest": (a, b) => diffKey(b) - diffKey(a) || cmpStr(a.title, b.title),
+    "hardest": (a, b) => (diffKey(a) < 0) - (diffKey(b) < 0) || diffKey(a) - diffKey(b) || cmpStr(a.title, b.title),
   }[s] || ((a, b) => cmpStr(a.title, b.title));
   return l.sort(by);
 }
@@ -338,6 +344,33 @@ function groupKeys(cd) {
     default: return [""];
   }
 }
+
+// ------------------------------------------------------------ difficulty for you (audio/jiten.py)
+// state.jiten.ratings: {cd id: {label, word_cov, line_comp, new, new_common, ...}} once a Jiten key is set
+const DIFF = { easy: "Easy", comfortable: "Comfortable", stretch: "Stretch", hard: "Hard" };
+const diffOf = cd => (state.jiten.ratings || {})[cd.id] || null;
+// line comprehension first, word coverage to break ties; unrated is -1
+const diffKey = cd => { const r = diffOf(cd); return r && r.label ? r.line_comp * 1000 + (r.word_cov || 0) : -1; };
+const diffPill = r => r && r.label ? `<span class="diff-pill diff-${r.label}">${DIFF[r.label]}</span>` : "";
+const diffStats = r => `${r.word_cov}% words · ${r.line_comp}% lines · ${r.new} new`;
+function diffCard(cd) {
+  if (!state.jiten.enabled) return "";
+  const r = diffOf(cd);
+  if (!r || !r.label) return cd.audio_dir ? `<div class="diff-line muted" title="Transcribe this CD to see how hard it is for you">Transcribe to rate</div>` : "";
+  return `<div class="diff-line" title="${esc(diffStats(r))} (${r.new_common} common) — from your Jiten known words">
+    <div class="diff-bar diff-${r.label}"><i style="width:${r.word_cov}%"></i></div><small>${esc(diffStats(r))}</small></div>`;
+}
+async function loadJiten() {
+  try {
+    const r = await api("/api/jiten/ratings", { timeout: 20000 });
+    state.jiten = { enabled: !!r.enabled, ratings: r.ratings || {}, job: r.job };
+  } catch { return; }
+  $("#fDiffWrap").hidden = !state.jiten.enabled;
+  for (const o of $$("#sort option[data-diff]")) o.hidden = !state.jiten.enabled;
+  if (document.body.dataset.view === "library") renderList();
+  document.dispatchEvent(new CustomEvent("otome:jiten"));
+}
+document.addEventListener("otome:jiten-changed", loadJiten);
 
 // ------------------------------------------------------------ listening history (core/listening.py)
 const listenStatus = cd => (cd.listen && cd.listen.status) || "unheard";
@@ -431,6 +464,7 @@ function cardHTML(cd) {
       ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
       ${heartBtn(cd, "cover-heart")}
       ${listenBadge(cd)}
+      ${state.jiten.enabled ? diffPill(diffOf(cd)).replace("diff-pill", `diff-pill on-cover${listenBadge(cd) ? " beside-listen" : ""}`) : ""}
       ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
       <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
@@ -440,6 +474,7 @@ function cardHTML(cd) {
         ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(cd.label)}</button>` : ""}
         ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(cd.series)}" title="Show only ${esc(cd.series)}">${esc(cd.series)}</button>` : ""}
       </div>
+      ${diffCard(cd)}
     </div></article>`;
 }
 function tableHTML(list) {
@@ -585,12 +620,53 @@ function renderDetail() {
       `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li><label class="m-check"><input type="checkbox" data-obtained data-store="${esc(b.store || "")}" data-item="${esc(i)}" ${obtained.has((b.store || "") + "\u0001" + i) ? "checked" : ""}> <span>${esc(i)}</span> <span class="muted">Obtained</span></label></li>`).join("")}</ul>`).join("")}</div>` : ""}
     ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
     ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
+    ${state.jiten.enabled ? `<div class="sec">Difficulty for you</div><div id="diffBox"></div>` : ""}
     <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
   </section>`;
   renderAudioBox();
+  renderDiffBox();
   const adding = $("#detail .tag-in");
   if (adding) adding.focus();
 }
+
+// the detail's Difficulty section: the CD's numbers and each transcribed track's
+const baseName = p => p.split(/[\\/]/).pop();
+async function renderDiffBox() {
+  const box = $("#diffBox"), cd = current;
+  if (!box || !cd) return;
+  if (!cd.audio_dir) { box.innerHTML = `<p class="hint">Link the CD's audio folder and transcribe it to see how hard it is for you.</p>`; return; }
+  box.innerHTML = `<p class="hint">Loading…</p>`;
+  let r = null;
+  try { r = (await api(`/api/jiten/cd?id=${cd.id}`)).rating; } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+  if (current !== cd) return;
+  const btns = `<div class="diff-btns"><button class="btn" data-diff-act="rate">${r ? "Rate again" : "Rate this CD"}</button>
+    ${r && r.label ? `<button class="btn" data-diff-act="prestudy">📖 Pre-study…</button>` : ""}</div>`;
+  if (!r || !r.label) { box.innerHTML = `<p class="hint">${r ? "No transcribed story tracks yet." : "Not rated yet."} Transcribe the CD, then rate it against your Jiten known words.</p>${btns}`; return; }
+  const tracks = Object.entries(r.tracks || {}).sort((a, b) => cmpStr(a[0], b[0]));
+  const bar = (n, l) => `<span class="diff-cell"><span class="diff-bar diff-${l}"><i style="width:${n}%"></i></span>${n}%</span>`;
+  box.innerHTML = `<p>${diffPill(r)} ${esc(diffStats(r))} <span class="muted">(${r.new_common} common) · ${r.rated} of ${r.total} tracks transcribed</span></p>
+    <table class="diff-table"><thead><tr><th>Track</th><th>Words</th><th>Lines</th><th>New</th><th></th></tr></thead><tbody>
+    ${tracks.map(([p, t]) => `<tr${t.story ? "" : ` class="muted" title="An extra (cast talk and the like): not counted in the CD's numbers"`}>
+      <td>${esc(baseName(p))}</td><td>${t.label ? bar(t.word_cov, t.label) : "–"}</td><td>${t.label ? bar(t.line_comp, t.label) : "–"}</td>
+      <td>${t.new}</td><td>${diffPill(t)}</td></tr>`).join("")}</tbody></table>${btns}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-diff-act]");
+  if (!b || !current) return;
+  const cd = current;
+  if (b.dataset.diffAct === "prestudy") { closeDetail(); return showView("learning", { tab: "prestudy", cd: cd.id }); }
+  try {
+    await api("/api/jiten/rate", { method: "POST", body: { ids: [cd.id] } });
+    toast("Rating this CD against your Jiten words…");
+    const wait = async () => {
+      const j = (await api("/api/jiten/settings")).job;
+      if (j.state === "running") return setTimeout(wait, 1500);
+      if (j.state === "error") toast(j.error, true);
+      await loadJiten(); renderDiffBox();
+    };
+    setTimeout(wait, 1500);
+  } catch (err) { toast(err.message, true); }
+});
 
 // ------------------------------------------------------------ translate options
 function trPanelHtml() {
@@ -1054,7 +1130,7 @@ async function renderDicts() {
   try { r = await api("/api/dict/status"); } catch { dictTimer = setTimeout(renderDicts, 3000); return; }
   const busy = r.packs.some(p => p.job && p.job.state === "running");
   box.innerHTML = `<h3 class="tools-h">Dictionaries &amp; mining</h3>
-    <p class="hint">For the Player's word picker: hold a subtitle line, pick a word, and it becomes an Anki card (with the line's
+    <p class="hint">For the word picker: hold a subtitle line, pick a word, and it becomes an Anki card (with the line's
       audio and the CD cover). Each is optional; Jitendex is the one that makes cards possible.</p>
     <table class="src-table"><tbody>${r.packs.map(p => {
       const j = p.job, running = j && j.state === "running";
@@ -1070,11 +1146,15 @@ async function renderDicts() {
         <td class="muted">${esc(p.about)}${detail}${err}</td><td>${btn}</td></tr>`;
     }).join("")}</tbody></table>
     <p class="hint">The dictionaries are kept in <b>data\\dictionaries</b> (about 270 MB once installed). Anki needs the
-      AnkiConnect add-on; the deck, note type and fields are set in the Player's <b>Anki</b> panel.</p>`;
+      AnkiConnect add-on; the deck, note type and fields are set in <b>Anki mining</b> above.</p>`;
   clearTimeout(dictTimer);
   if (busy) dictTimer = setTimeout(renderDicts, 1000);
 }
-$("#maintOut").addEventListener("click", async e => {
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-learning-setup]")) return;
+  e.preventDefault(); showView("learning", { tab: "setup" });
+});
+document.addEventListener("click", async e => {
   const inst = e.target.closest("[data-dict-install]"), rem = e.target.closest("[data-dict-remove]");
   if (!inst && !rem) return;
   try {
@@ -1799,12 +1879,12 @@ $("#manualForm").addEventListener("submit", async e => {
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
-  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
+  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fDiff").value = state.f.diff || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
   $$(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fFav", "fav"); bind("#fData", "data");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $(".seg").addEventListener("click", e => {
@@ -1828,7 +1908,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "", diff: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
@@ -2494,7 +2574,7 @@ function applyUiScale(z) {
 $$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set("otome.uiSize", +b.dataset.uiScale); applyUiScale(+b.dataset.uiScale); }));
 applyUiScale(uiSize());
 // ------------------------------------------------------------ views: Library / Player / Transcription
-const VIEWS = ["library", "wishlist", "shopping", "secondhand", "player", "transcribe", "tokuten", "maintenance"];
+const VIEWS = ["library", "voice", "diary", "wishlist", "shopping", "secondhand", "player", "learning", "transcribe", "tokuten", "maintenance"];
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -2692,8 +2772,9 @@ async function setMTab(t) {
 
 // optional tools and the local catalogs (both drawn by the Add CD code above)
 async function renderToolsTab() {
-  $("#maintOut").innerHTML = `<div id="toolsBox"></div><div id="dictBox"></div><div id="catalogBox"></div>`;
-  await Promise.all([renderTools(), renderDicts(), pollCatalogs()]);
+  $("#maintOut").innerHTML = `<div id="toolsBox"></div><p class="hint">Dictionaries &amp; mining moved to
+    <a href="#learning" data-learning-setup>📖 Learning → Setup</a>.</p><div id="catalogBox"></div>`;
+  await Promise.all([renderTools(), pollCatalogs()]);
 }
 function openTools() { M.tab = "tools"; showView("maintenance"); }
 
@@ -3010,7 +3091,8 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 });
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
-  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize };
+  openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
+  loadJiten, diffPill, diffStats, DIFF, cmpStr };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
@@ -3023,7 +3105,7 @@ applyTokuten(store.get("otome.hideTokuten", false));
 api("/api/sources").then(r => { state.sources = r.sources; renderSourcesSelect(); renderScanSources(); renderTools(); pollCatalogs(); pollWhisperPill(); });
 pollActivity();
 api("/api/wishlist").then(r => { state.wish = new Set(r.items.map(i => i.cd_id)); }).catch(() => {});
-load().then(loadOverview).then(() => pollColl()).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
+load().then(loadOverview).then(() => { loadJiten(); return pollColl(); }).catch(e => { $("#list").innerHTML = `<div class="err">Couldn't load the library: ${esc(e.message)}</div>`; });
 
 // ------------------------------------------------------------ suggest similar CDs
 const sug = { cd: null, opts: null, steps: [], i: 0, ans: {}, unowned: true, results: null, busy: false };

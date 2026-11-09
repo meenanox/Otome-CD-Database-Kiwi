@@ -1,0 +1,340 @@
+/* 📖 Learning: Learn (the Player's page in Learning mode), Difficulty, Pre-study and Setup.
+   Loaded after app.js and audio.js (window.OtomeApp, window.OtomeAudio). Back end: audio/jiten.py. */
+(() => {
+"use strict";
+const { $, $$, esc, api, toast, state, store, showView, views, coverSrc, NOTE_SVG, renderDicts, loadJiten,
+  diffPill, diffStats, DIFF, cmpStr } = window.OtomeApp;
+const root = $("#viewLearning");
+const TABS = [["learn", "Learn", "The whole transcript with every word clickable: click one to look it up and mine it"],
+  ["difficulty", "Difficulty", "How hard each CD is for you, from your Jiten known words"],
+  ["prestudy", "Pre-study", "Learn a CD's new words in Anki before you listen"],
+  ["setup", "Setup", "Jiten key, Anki mining and dictionaries"]];
+const L = { built: false, tab: store.get("otome.learnTab", "learn"), timer: 0, deckTimer: 0, diffFilter: "",
+  pre: { cd: 0, track: "", limit: 40, common: true, data: null, busy: false, picked: new Set() } };
+if (!TABS.some(t => t[0] === L.tab)) L.tab = "learn";
+const out = () => $("#lrnOut", root);
+const cdById = id => state.cds.find(c => c.id === id);
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+// Jiten's tracks are keyed by their path; the file name is what people recognise
+const fileName = p => (p || "").split(/[\\/]/).pop();
+
+function build() {
+  L.built = true;
+  root.innerHTML = `<div class="lrn">
+    <nav class="mtabs lrn-tabs" aria-label="Learning">${TABS.map(([k, label, tip]) =>
+      `<button data-ltab="${k}" title="${esc(tip)}">${label}</button>`).join("")}</nav>
+    <div class="lrn-learn" id="lrnLearn"></div>
+    <div class="lrn-out" id="lrnOut"></div></div>`;
+  $(".lrn-tabs", root).addEventListener("click", e => { const b = e.target.closest("[data-ltab]"); if (b) setTab(b.dataset.ltab); });
+  root.addEventListener("click", onClick);
+  root.addEventListener("change", onChange);
+}
+
+async function setTab(tab, opts = {}) {
+  L.tab = tab; store.set("otome.learnTab", tab);
+  document.body.dataset.ltab = tab;
+  for (const b of $$("[data-ltab]", root)) b.classList.toggle("on", b.dataset.ltab === tab);
+  const learn = tab === "learn";
+  $("#lrnLearn", root).hidden = !learn;
+  out().hidden = learn;
+  root.classList.toggle("is-learn-tab", learn);
+  clearTimeout(L.timer);
+  if (learn) return window.OtomeAudio.enterLearn($("#lrnLearn", root), opts.cd ? { cd: opts.cd } : {});
+  window.OtomeAudio.leaveLearn();
+  if (tab === "difficulty") return renderDifficulty();
+  if (tab === "prestudy") { if (opts.cd) { L.pre.cd = opts.cd; L.pre.track = ""; L.pre.data = null; } return renderPrestudy(); }
+  return renderSetup();
+}
+
+views.learning = {
+  show(opts = {}) {
+    if (!L.built) build();
+    setTab(opts.tab || L.tab, opts);
+  },
+  hide() {
+    document.body.dataset.ltab = "";
+    clearTimeout(L.timer);
+    window.OtomeAudio.leaveLearn();
+  },
+};
+
+const needKey = () => `<div class="lrn-card"><h3>Connect Jiten first</h3>
+  <p class="hint">Difficulty ratings and pre-study decks use your known words on <a href="https://jiten.moe" target="_blank" rel="noopener">Jiten</a>.
+    Make an API key in Jiten's settings and paste it into Setup.</p>
+  <button class="btn primary" data-go-tab="setup">Open Setup</button></div>`;
+
+// ---------------------------------------------------------------- Difficulty
+function jobLine(j) {
+  if (!j || j.state === "idle") return "";
+  if (j.state === "running") return `<div class="lrn-job"><span class="spin"></span> ${esc(j.step || "Working…")}
+    ${j.total ? `<span class="muted">${j.done} of ${j.total}</span><div class="tx-prog"><div style="width:${pct(j.done, j.total)}%"></div></div>` : ""}</div>`;
+  if (j.state === "error") return `<div class="lrn-job bad">${esc(j.error || "Something went wrong")}</div>`;
+  return "";
+}
+async function renderDifficulty() {
+  clearTimeout(L.timer);
+  const box = out();
+  let r;
+  try { r = await api("/api/jiten/ratings", { timeout: 20000 }); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (L.tab !== "difficulty") return;
+  if (!r.enabled) { box.innerHTML = needKey(); return; }
+  state.jiten = { enabled: true, ratings: r.ratings || {}, job: r.job };
+  const rated = state.cds.filter(c => (r.ratings[c.id] || {}).label).map(c => [c, r.ratings[c.id]]);
+  const unrated = state.cds.filter(c => c.audio_dir && !(r.ratings[c.id] || {}).label).length;
+  const counts = Object.fromEntries(Object.keys(DIFF).map(k => [k, rated.filter(([, x]) => x.label === k).length]));
+  const shown = rated.filter(([, x]) => !L.diffFilter || x.label === L.diffFilter)
+    .sort((a, b) => b[1].line_comp - a[1].line_comp || b[1].word_cov - a[1].word_cov || cmpStr(a[0].title, b[0].title));
+  const last = r.settings && r.settings.last_refresh ? new Date(r.settings.last_refresh * 1000).toLocaleString() : "never";
+  const running = r.job && r.job.state === "running";
+  box.innerHTML = `<div class="lrn-head">
+      <div><h2>Difficulty for you</h2><p class="hint">How much of each CD you'd understand, from your known words on Jiten.
+        A track is <b>Easy</b> when you know every word in most of its lines. Known words last checked: ${esc(last)}.</p></div>
+      <div class="lrn-head-btns">
+        <button class="btn primary" data-act="rate" ${running ? "disabled" : ""} title="Send new transcripts to Jiten and rate every CD with transcripts">Rate my library</button>
+        <button class="btn" data-act="refresh" ${running ? "disabled" : ""} title="Check your known words again (no transcripts are sent)">Refresh known words</button></div></div>
+    ${jobLine(r.job)}
+    <div class="lrn-chips">
+      <button class="chip${L.diffFilter ? "" : " on"}" data-diff-filter="">All ${rated.length}</button>
+      ${Object.entries(DIFF).map(([k, l]) => `<button class="chip diff-chip diff-${k}${L.diffFilter === k ? " on" : ""}" data-diff-filter="${k}">${l} ${counts[k]}</button>`).join("")}
+      ${unrated ? `<span class="muted">${unrated} CD${unrated === 1 ? "" : "s"} with audio not rated yet (no transcript, or not rated)</span>` : ""}</div>
+    ${shown.length ? `<div class="lrn-list">${shown.map(([c, x]) => {
+      const src = coverSrc(c);
+      return `<div class="lrn-row">
+        <div class="lrn-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}</div>
+        <div class="lrn-info"><b>${esc(c.title)}</b>
+          <div class="diff-line"><div class="diff-bar diff-${x.label}"><i style="width:${x.word_cov}%"></i></div>
+            <small>${esc(diffStats(x))} <span class="muted">(${x.new_common} common)</span></small></div></div>
+        ${diffPill(x)}
+        <div class="lrn-row-btns"><button class="btn" data-learn-cd="${c.id}" title="Open in Learn">📖 Learn</button>
+          <button class="btn" data-pre-cd="${c.id}" title="Make a pre-study deck of its new words">Pre-study…</button></div></div>`;
+    }).join("")}</div>`
+      : `<p class="hint">${rated.length ? "No CDs with that rating." : "Nothing rated yet. Transcribe some CDs, then press Rate my library."}</p>`}`;
+  if (running) L.timer = setTimeout(() => { renderDifficulty(); }, 2000);
+  else if (r.job && r.job.state === "done" && L.wasRunning) loadJiten();
+  L.wasRunning = running;
+}
+
+// ---------------------------------------------------------------- Pre-study
+function preCds() {
+  const rated = (state.jiten && state.jiten.ratings) || {};
+  return state.cds.filter(c => c.audio_dir).sort((a, b) => !!(rated[b.id] || {}).label - !!(rated[a.id] || {}).label || cmpStr(a.title, b.title));
+}
+async function renderPrestudy() {
+  const box = out(), p = L.pre;
+  if (!state.jiten.enabled) { box.innerHTML = needKey(); return; }
+  const cds = preCds(), rated = state.jiten.ratings || {};
+  if (!p.cd && cds.length) p.cd = (cds.find(c => (rated[c.id] || {}).label) || cds[0]).id;
+  let tracks = [];
+  if (p.cd) {
+    try { const r = (await api(`/api/jiten/cd?id=${p.cd}`)).rating; tracks = Object.entries((r && r.tracks) || {}).sort((a, b) => cmpStr(a[0], b[0])); } catch { /* no tracks list */ }
+  }
+  if (L.tab !== "prestudy") return;
+  const d = p.data;
+  box.innerHTML = `<div class="lrn-head"><div><h2>Pre-study deck</h2>
+      <p class="hint">The common words of a CD you don't know yet, each on a line where it's (ideally) the only new word, made into
+        Anki cards like your mined ones: the actor's line as audio, the cover, the source. Words you already have in Anki are skipped
+        and your existing cards are never changed.</p></div></div>
+    <div class="lrn-card lrn-form">
+      <label class="field"><span>CD</span><select id="preCd">${cds.map(c => `<option value="${c.id}" ${c.id === p.cd ? "selected" : ""}>${(rated[c.id] || {}).label ? "" : "(not rated) "}${esc(c.title)}</option>`).join("")}</select></label>
+      <label class="field"><span>Tracks</span><select id="preTrack"><option value="">Every story track</option>
+        ${tracks.map(([path, t]) => `<option value="${esc(path)}" ${path === p.track ? "selected" : ""}>${esc(fileName(path))}${t.label ? ` · ${DIFF[t.label]} · ${t.new} new` : ""}</option>`).join("")}</select></label>
+      <label class="field"><span>Up to</span><input id="preLimit" type="number" min="1" max="200" value="${p.limit}"></label>
+      <label class="pl-anki-check"><input type="checkbox" id="preCommon" ${p.common ? "checked" : ""}> Common words only</label>
+      <button class="btn primary" data-act="find" ${p.busy ? "disabled" : ""}>${p.busy ? "Finding words…" : "Find words"}</button>
+    </div>
+    <div id="preDeckJob"></div>
+    ${d ? preList(d) : ""}`;
+  pollDeck();
+}
+function preList(d) {
+  const p = L.pre;
+  if (!d.words.length) return `<p class="hint">No new words to study${d.in_anki.length ? ` (${d.in_anki.length} are already in Anki)` : ""}. ${p.common ? "Try with Common words only off." : ""}</p>`;
+  const n = d.words.filter((w, i) => p.picked.has(i)).length;
+  const mark = u => esc(u.text.slice(0, u.start)) + `<b>${esc(u.text.slice(u.start, u.end))}</b>` + esc(u.text.slice(u.end));
+  return `<div class="lrn-card">
+    <div class="pre-summary"><span><b>${d.words.length}</b> words from ${d.total_unknown} new ones · deck <b>${esc(d.deck)}</b> · tag <code>${esc(d.tag)}</code></span>
+      ${d.in_anki.length ? `<span class="muted" title="${esc(d.in_anki.join("、"))}">${d.in_anki.length} already in Anki, skipped</span>` : ""}
+      <span class="pre-btns"><button class="link-btn" data-act="all">All</button> <button class="link-btn" data-act="none">None</button>
+        <button class="btn primary" data-act="make" ${n ? "" : "disabled"}>Create ${n} card${n === 1 ? "" : "s"}</button></span></div>
+    <table class="pre-table"><thead><tr><th></th><th>Word</th><th>Meaning</th><th>Line</th><th>Track</th></tr></thead><tbody>
+    ${d.words.map((w, i) => `<tr class="${p.picked.has(i) ? "" : "off"}">
+      <td><input type="checkbox" data-pick="${i}" ${p.picked.has(i) ? "checked" : ""} aria-label="Include ${esc(w.spelling)}"></td>
+      <td><b class="pre-word">${esc(w.spelling)}</b><br><small>${esc(w.reading)}</small>
+        <br><small class="muted" title="Jiten frequency rank · times on this CD">#${w.freq ?? "?"} · ×${w.count}</small></td>
+      <td class="muted">${esc((w.meanings || []).join("; "))}</td>
+      <td class="pre-line">${mark(w.use)}${w.use.others ? ` <small class="muted">+${w.use.others} new</small>` : ""}</td>
+      <td class="muted"><small>${esc(w.use.track_no ? "Track " + String(w.use.track_no).padStart(2, "0") : fileName(w.use.track))}</small></td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+async function findWords() {
+  const p = L.pre;
+  p.cd = +$("#preCd", root).value; p.track = $("#preTrack", root).value;
+  p.limit = Math.max(1, Math.min(200, +$("#preLimit", root).value || 40)); p.common = $("#preCommon", root).checked;
+  p.busy = true; p.data = null; renderPrestudy();
+  try {
+    p.data = await api("/api/jiten/prestudy/preview", { method: "POST", timeout: 300000,
+      body: { cd_id: p.cd, track: p.track, limit: p.limit, common_only: p.common } });
+    p.picked = new Set(p.data.words.map((_, i) => i));
+  } catch (e) { toast(e.message, true); }
+  p.busy = false;
+  if (L.tab === "prestudy") renderPrestudy();
+}
+async function makeDeck() {
+  const p = L.pre, d = p.data;
+  const words = d.words.filter((_, i) => p.picked.has(i));
+  if (!words.length) return;
+  try {
+    await api("/api/jiten/prestudy/make", { method: "POST", body: { cd_id: d.cd.id, words } });
+    toast(`Making ${words.length} cards…`);
+    pollDeck();
+  } catch (e) { toast(e.message, true); }
+}
+async function pollDeck() {
+  clearTimeout(L.deckTimer);
+  const box = $("#preDeckJob", root);
+  if (!box) return;
+  let j;
+  try { j = (await api("/api/jiten/prestudy/job")).job; } catch { return; }
+  if (!j || j.state === "idle") { box.innerHTML = ""; return; }
+  if (j.state === "running") {
+    box.innerHTML = `<div class="lrn-job"><span class="spin"></span> Making cards for ${esc(j.title)}: ${j.done} of ${j.total}
+      <div class="tx-prog"><div style="width:${pct(j.done, j.total)}%"></div></div></div>`;
+    L.deckTimer = setTimeout(pollDeck, 1200);
+    return;
+  }
+  if (j.state === "error") { box.innerHTML = `<div class="lrn-job bad">${esc(j.error)}</div>`; return; }
+  const sk = j.skipped || [];
+  box.innerHTML = `<div class="lrn-job ok">Made ${j.made.length} card${j.made.length === 1 ? "" : "s"} for ${esc(j.title)} in <b>${esc(j.deck || "")}</b>.
+    ${sk.length ? `<details><summary>${sk.length} skipped</summary><ul>${sk.map(s => `<li>${esc(s.word)}: ${esc(s.why)}</li>`).join("")}</ul></details>` : ""}</div>`;
+  if (L.deckToast !== j.made.length + "|" + j.title && j.done === j.total) {
+    if (L.deckToast !== undefined) toast(`Pre-study deck ready: ${j.made.length} cards`);
+    L.deckToast = j.made.length + "|" + j.title;
+  }
+}
+
+// ---------------------------------------------------------------- Setup
+async function renderSetup() {
+  const box = out();
+  let r;
+  try { r = await api("/api/jiten/settings"); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (L.tab !== "setup") return;
+  const s = r.settings, v = k => esc(String(s[k] ?? ""));
+  box.innerHTML = `<div class="lrn-card" id="jitenBox">
+      <h3 class="tools-h">Jiten</h3>
+      <p class="hint"><a href="https://jiten.moe" target="_blank" rel="noopener">Jiten</a> knows which Japanese words you know. With your API key
+        the app rates how hard each CD is for you and finds the words for pre-study decks. Make a key on Jiten: Settings → API keys.
+        It stays on this PC (data\\jiten.json) and is never sent to the phone.</p>
+      <div class="pl-anki-grid">
+        <label class="field"><span>API key ${s.has_key ? `<span class="pill ready">saved ${esc(s.key_hint)}</span>` : `<span class="pill planned">not set</span>`}</span>
+          <input id="jkKey" type="password" autocomplete="off" placeholder="${s.has_key ? "Paste a new key to replace it" : "ak_…"}"></label>
+        <label class="field"><span>Pre-study deck</span><input id="jkDeck" value="${v("prestudy_deck")}"></label>
+        <label class="field" title="Jiten's frequency rank: words ranked this or better count as common"><span>Common = rank up to</span><input id="jkRank" type="number" min="1" value="${v("common_rank")}"></label>
+      </div>
+      <details class="pl-anki-more"><summary>Labels (share of lines where you know every word)</summary><div class="pl-anki-grid">
+        <label class="field"><span>Easy from (%)</span><input id="jkEasy" type="number" min="0" max="100" value="${v("easy")}"></label>
+        <label class="field"><span>Comfortable from (%)</span><input id="jkComf" type="number" min="0" max="100" value="${v("comfortable")}"></label>
+        <label class="field"><span>Stretch from (%)</span><input id="jkStretch" type="number" min="0" max="100" value="${v("stretch")}"></label>
+      </div><p class="hint">Below Stretch is Hard.</p></details>
+      <div class="pl-anki-btns"><button class="btn primary" data-act="jsave">Save</button>
+        <button class="btn" data-act="jtest" ${s.has_key ? "" : "disabled"}>Test key</button>
+        ${s.has_key ? `<button class="link-btn" data-act="jforget">Remove key</button>` : ""}<span id="jkMsg" class="muted"></span></div>
+      ${s.has_key ? `<div class="lrn-sync"><h4>Send my Anki words to Jiten</h4>
+        <p class="hint">Marks the words of the Anki cards you've reviewed (${esc(s.sync_query)}) as known on Jiten, so the ratings
+          match what you really know. This changes your Jiten account; nothing is removed there.</p>
+        <button class="btn" data-act="sync">Count my Anki words…</button> <span id="jkSync" class="muted"></span></div>` : ""}
+    </div>
+    <div class="lrn-card" id="setupAnki"></div>
+    <div class="lrn-card" id="dictBox"></div>`;
+  window.OtomeAudio.mountAnki($("#setupAnki", root));
+  renderDicts();
+}
+async function saveJiten(extra = {}) {
+  const val = id => $(id, root).value;
+  const body = { prestudy_deck: val("#jkDeck"), common_rank: val("#jkRank"), easy: val("#jkEasy"),
+    comfortable: val("#jkComf"), stretch: val("#jkStretch"), ...extra };
+  const key = val("#jkKey").trim();
+  if (key) body.api_key = key;
+  if (key) {
+    const t = await api("/api/jiten/test", { method: "POST", body: { key } });
+    if (!t.ok) throw new Error(t.error);
+  }
+  await api("/api/jiten/settings", { method: "POST", body });
+}
+async function syncAnki(btn) {
+  const msg = $("#jkSync", root);
+  btn.disabled = true; msg.textContent = "Reading your Anki cards…";
+  try {
+    const dry = await api("/api/jiten/anki-sync", { method: "POST", timeout: 600000, body: { dry_run: true } });
+    if (!dry.resolved) { msg.textContent = `Found ${dry.found} words in Anki, but none matched Jiten's dictionary.`; return; }
+    if (!confirm(`Mark ${dry.resolved} words from your Anki cards as known on your Jiten account?\n(${dry.found} words found in Anki; ${dry.resolved} matched Jiten's dictionary.)`)) { msg.textContent = ""; return; }
+    msg.textContent = "Sending…";
+    const r = await api("/api/jiten/anki-sync", { method: "POST", timeout: 600000, body: {} });
+    msg.textContent = `Marked ${r.sent} words as known on Jiten. Refreshing the ratings…`;
+    await api("/api/jiten/refresh", { method: "POST" }).catch(() => {});
+  } catch (e) { msg.textContent = ""; toast(e.message, true); }
+  finally { btn.disabled = false; }
+}
+
+// ---------------------------------------------------------------- events
+async function onClick(e) {
+  const go = e.target.closest("[data-go-tab]");
+  if (go) return setTab(go.dataset.goTab);
+  const f = e.target.closest("[data-diff-filter]");
+  if (f) { L.diffFilter = f.dataset.diffFilter; return renderDifficulty(); }
+  const lc = e.target.closest("[data-learn-cd]");
+  if (lc) return setTab("learn", { cd: +lc.dataset.learnCd });
+  const pc = e.target.closest("[data-pre-cd]");
+  if (pc) return setTab("prestudy", { cd: +pc.dataset.preCd });
+  const pick = e.target.closest("[data-pick]");
+  if (pick) {
+    const i = +pick.dataset.pick;
+    pick.checked ? L.pre.picked.add(i) : L.pre.picked.delete(i);
+    pick.closest("tr").classList.toggle("off", !pick.checked);
+    const n = L.pre.picked.size, mk = $("[data-act=make]", root);
+    if (mk) { mk.textContent = `Create ${n} card${n === 1 ? "" : "s"}`; mk.disabled = !n; }
+    return;
+  }
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const act = b.dataset.act;
+  try {
+    if (act === "rate" || act === "refresh") {
+      await api(`/api/jiten/${act}`, { method: "POST", body: {} });
+      L.wasRunning = true;
+      return renderDifficulty();
+    }
+    if (act === "find") return findWords();
+    if (act === "make") return makeDeck();
+    if (act === "all" || act === "none") {
+      L.pre.picked = new Set(act === "all" ? L.pre.data.words.map((_, i) => i) : []);
+      return renderPrestudy();
+    }
+    if (act === "jsave") {
+      b.disabled = true;
+      await saveJiten();
+      toast("Jiten settings saved");
+      document.dispatchEvent(new CustomEvent("otome:jiten-changed"));
+      return renderSetup();
+    }
+    if (act === "jtest") {
+      const t = await api("/api/jiten/test", { method: "POST", body: {} });
+      $("#jkMsg", root).textContent = t.ok ? `The key works${t.expires ? ` (expires ${t.expires})` : ""}.` : t.error;
+      return;
+    }
+    if (act === "jforget") {
+      if (!confirm("Remove the Jiten API key from this PC? Ratings stay, but won't update until you add a key again.")) return;
+      await api("/api/jiten/settings", { method: "POST", body: { api_key: "" } });
+      document.dispatchEvent(new CustomEvent("otome:jiten-changed"));
+      return renderSetup();
+    }
+    if (act === "sync") return syncAnki(b);
+  } catch (err) { b.disabled = false; toast(err.message, true); }
+}
+function onChange(e) {
+  if (e.target.id === "preCd") { L.pre.cd = +e.target.value; L.pre.track = ""; L.pre.data = null; renderPrestudy(); }
+  if (e.target.id === "preTrack") { L.pre.track = e.target.value; L.pre.data = null; }
+}
+document.addEventListener("otome:jiten", () => {
+  if (document.body.dataset.view === "learning" && L.tab === "difficulty") renderDifficulty();
+});
+})();

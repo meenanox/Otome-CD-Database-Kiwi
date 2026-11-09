@@ -46,9 +46,9 @@ def status():
 
 # ---------------------------------------------------------------- library
 
-def _cd_row(cd, pc_ids, wished, listens=None):
+def _cd_row(cd, pc_ids, wished, listens=None, jitens=None):
     # pc_id: at home the list loads the PC's cover file for it (many CDs have no web cover, only the PC's file)
-    return {"listen": (listens or {}).get(cd["id"]),
+    return {"listen": (listens or {}).get(cd["id"]), "jiten": (jitens or {}).get(cd["id"]),
             "id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "series": cd.get("series"),
             "catalog_no": cd.get("catalog_no"), "cover_url": cd.get("cover_url"), "owned": cd["owned"],
             "favorite": cd["favorite"], "rating": cd.get("rating") or 0,
@@ -70,13 +70,13 @@ def _marks():
 def library(query="", show="all"):
     pc_ids, wished, db = _marks()
     from phone import store
-    listens = store.listen_states()
+    listens, jitens = store.listen_states(), store.jiten_states()
     q = db.norm(query) if query else ""
     rows = []
     for cd in db.list_cds():
         if q and not any(q in db.norm(cd.get(f) or "") for f in ("title", "title_jp", "series", "catalog_no")):
             continue
-        row = _cd_row(cd, pc_ids, wished, listens)
+        row = _cd_row(cd, pc_ids, wished, listens, jitens)
         if (show == "owned" and not row["owned"]) or (show == "wanted" and row["owned"]) \
                 or (show == "added" and not row["added_here"]):
             continue
@@ -90,7 +90,7 @@ def cd(id):
     if not found:
         raise ValueError("That CD isn't on the phone any more")
     from phone import store
-    return found | _cd_row(found, pc_ids, wished, store.listen_states())
+    return found | _cd_row(found, pc_ids, wished, store.listen_states(), store.jiten_states())
 
 
 def edit(id, fields):

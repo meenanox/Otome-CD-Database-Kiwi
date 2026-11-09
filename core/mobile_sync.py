@@ -156,9 +156,19 @@ def _touch(device_id, synced_at):
 def index():
     """The phone's copy of the library: INDEX_FIELDS of every CD that isn't hidden."""
     from core import listening
+    from audio import jiten
     states = listening.all_states()
-    return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}, "listen": states.get(cd["id"])}
+    rated = jiten.ratings() if jiten.has_key() else {}
+    return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}, "listen": states.get(cd["id"]),
+             "jiten": _badge(rated.get(cd["id"]))}
             for cd in db.list_cds()]
+
+
+def _badge(r):
+    """A CD's difficulty for the phone: only the numbers its badge shows."""
+    if not r or not r.get("label"):
+        return None
+    return {k: r.get(k) for k in ("label", "word_cov", "line_comp", "new", "new_common")}
 
 
 def hello():
@@ -246,12 +256,16 @@ def tracks(cd_id):
     from audio import summarize
     from core import listening
     marks = listening.track_marks(cd["id"], found)       # ✓ heard / partly heard / extra, per track
+    from audio import jiten
+    rating = jiten.cd_rating(cd["id"]) if jiten.has_key() else None
+    rated = (rating or {}).get("tracks") or {}
     keep = ("path", "name", "folder", "transcript", "translation", "langs", "nosfx", "alt_mix", "length")
     # the track summary (summarize.py) rides along: the phone shows it above the lines
     return {"error": None,
             "tracks": [{k: t.get(k) for k in keep} | {"playable": os.path.splitext(t["name"])[1].lower() in PLAYABLE,
                                                       "summary": _summary(summarize, cd["audio_dir"], t),
-                                                      "listen": marks.get(t["path"])}
+                                                      "listen": marks.get(t["path"]),
+                                                      "jiten": _badge(rated.get(t["path"]))}
                        for t in found if not t.get("format_of")]}
 
 

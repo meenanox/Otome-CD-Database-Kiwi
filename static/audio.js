@@ -79,8 +79,9 @@ function buildPlayer() {
           <span class="pl-seg" role="group" aria-label="View">
             <button id="plModeListen" data-mode="listen" title="One large line at a time">Listen</button>
             <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
-            <button id="plModeLearn" data-mode="learn" title="The whole transcript with every word clickable: click one to look it up and mine it">Learning</button>
           </span>
+          <button id="plLearnBtn" class="pl-learn-btn" title="Open this track in 📖 Learning: every word clickable, to look it up and mine it. The audio keeps playing.">📖 Learn</button>
+          <button id="plBackBtn" class="pl-back-btn" title="Back to the Player (the audio keeps playing)">◀ Player</button>
           <span class="pl-seg" id="plLang" role="group" aria-label="Subtitle language" hidden>
             <button data-lang="ja" title="Japanese only">日本語</button>
             <button data-lang="both" title="Japanese with English underneath">JP + EN</button>
@@ -96,7 +97,6 @@ function buildPlayer() {
         </div>
       </div>
       <div class="pl-job" id="plJob" hidden></div>
-      <div class="pl-anki" id="plAnki" hidden></div>
       <div class="pl-pick" id="plPick" hidden></div>
       <details class="pl-sum" id="plSum" hidden open></details>
       <div class="pl-lines" id="plLines"></div>
@@ -153,11 +153,9 @@ function buildPlayer() {
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   q("#plMine").addEventListener("click", () => mineLine());
-  q("#plAnkiBtn").addEventListener("click", () => toggleAnki());
-  q("#plAnki").addEventListener("click", ankiClick);
-  q("#plAnki").addEventListener("change", e => {
-    if (e.target.id === "akTap") { H.tap = e.target.checked; store.set("otome.tapMine", H.tap); }
-  });
+  q("#plAnkiBtn").addEventListener("click", () => showView("learning", { tab: "setup" }));
+  q("#plLearnBtn").addEventListener("click", () => showView("learning", { tab: "learn" }));
+  q("#plBackBtn").addEventListener("click", () => showView("player"));
   wireHold(q("#plLines")); wireHold(q("#plListen"));
   q("#plPick").addEventListener("click", pickerClick);
   const lines = q("#plLines");
@@ -180,7 +178,7 @@ function buildPlayer() {
   P.size = saved.size || 30; P.follow = saved.follow !== false;
   audio.playbackRate = audio.defaultPlaybackRate = saved.rate || 1; audio.volume = saved.vol ?? 1;
   q("#plRate").value = String(audio.playbackRate); q("#plVol").value = audio.volume;
-  P.mode = ["listen", "learn"].includes(saved.mode) ? saved.mode : "read";
+  P.mode = saved.mode === "listen" ? "listen" : "read";      // Learning is only ever on inside 📖 Learning
   P.lang = ["ja", "en", "both"].includes(saved.lang) ? saved.lang : "both";
   setSize(P.size); setFollow(P.follow); setMode(P.mode);
   P.resume = saved.cd ? saved : null;
@@ -191,12 +189,12 @@ function buildPlayer() {
 
 function savePlayer() {
   store.set("otome.player", { cd: P.cdId, path: P.path, t: audio.currentTime || 0, rate: audio.playbackRate,
-    vol: audio.volume, size: P.size, follow: P.follow, mode: P.mode, lang: P.lang });
+    vol: audio.volume, size: P.size, follow: P.follow, mode: P.mode === "learn" ? home.mode || "read" : P.mode, lang: P.lang });
 }
 // ---- Anki mining (audio/anki.py): Yomitan makes the card (Shift-hover a word, Alt+E); this fills in the line's
 // audio, the CD cover, the source and the English line, tags it and moves it to the CD deck. With "automatically"
 // on, the Player looks for such a card every few seconds while a subtitled track is open.
-const A = { st: null, open: false, busy: false, timer: 0, offline: 0 };
+const A = { st: null, open: false, busy: false, timer: 0, offline: 0, box: null };   // box: Learning → Setup's Anki panel
 async function ankiStatus() {
   try { A.st = await api("/api/anki/status", { timeout: 20000 }); } catch (e) { A.st = { error: e.message, connected: false }; }
   A.offline = A.st.connected ? 0 : Date.now();
@@ -442,14 +440,20 @@ async function pickerClick(e) {
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && K.line >= 0 && view() === "player") closePicker(); });
 
-function toggleAnki(open = !A.open) {
-  A.open = open;
-  $("#plAnki", P.root).hidden = !open;
-  $("#plAnkiBtn", P.root).classList.toggle("on", open);
-  if (open) { renderAnki(); ankiStatus(); }
+// Learning → Setup shows the Anki settings in box
+function mountAnki(box) {
+  if (A.box !== box) {
+    A.box = box;
+    box.addEventListener("click", ankiClick);
+    box.addEventListener("change", e => {
+      if (e.target.id === "akTap") { H.tap = e.target.checked; store.set("otome.tapMine", H.tap); }
+    });
+  }
+  A.open = true;
+  renderAnki(); ankiStatus();
 }
 function renderAnki() {
-  const box = $("#plAnki", P.root), st = A.st;
+  const box = A.box, st = A.st;
   if (!box || !A.open) return;
   if (!st) { box.innerHTML = `<p class="muted">Checking Anki…</p>`; return; }
   const s = st.settings || {}, v = k => esc(String(s[k] ?? ""));
@@ -460,13 +464,13 @@ function renderAnki() {
   const opts = (id, list) => `<datalist id="${id}">${(list || []).map(x => `<option value="${esc(x)}">`).join("")}</datalist>`;
   box.innerHTML = `<div class="pl-anki-h"><b>⛏ Anki mining</b> ${badge}
       ${st.ffmpeg === false ? ` <span class="pill bad">FFmpeg isn't installed (Maintenance → Tools)</span>` : ""}
-      <button class="link-btn" data-anki="close" aria-label="Close">✕</button></div>
+</div>
     <p class="muted"><b>Hold a line</b> in the subtitles, pick a word, and press ⛏ Mine: the card gets the word, its reading and
       definitions, this line's audio, the CD cover, the source and the English line, tagged <i>CD::title</i>, <i>Track03</i> and
       <i>OtomeAudioWeb</i>, in the deck below. Cards you add with Yomitan yourself (Shift-hover, Alt+E) get the same treatment;
       press <b>⛏ Mine</b> (or M) if one doesn't by itself.</p>
     <p>Words are looked up with ${st.yomitan ? `<span class="pill ready">Yomitan (API on)</span> — your own card format, dictionaries and pitch`
-      : `<span class="pill planned">the built-in dictionaries</span> <small>(Maintenance → Tools &amp; catalogs → Dictionaries &amp; mining).
+      : `<span class="pill planned">the built-in dictionaries</span> <small>(Dictionaries &amp; mining, below).
         With Firefox open and Yomitan's settings → General → <i>Enable Yomitan API</i> on, Yomitan does it instead, with your pitch dictionaries.</small>`}</p>
     <div class="pl-anki-grid">
       <label class="field"><span>Deck</span><input id="akDeck" list="akDecks" value="${v("deck")}"></label>
@@ -495,12 +499,11 @@ function renderAnki() {
 async function ankiClick(e) {
   const b = e.target.closest("[data-anki]");
   if (!b) return;
-  if (b.dataset.anki === "close") return toggleAnki(false);
   if (b.dataset.anki === "check") return ankiStatus();
-  const val = id => $(id, P.root).value;
+  const val = id => $(id, A.box).value;
   try {
     await api("/api/anki/settings", { method: "POST", body: { deck: val("#akDeck"), model: val("#akModel"),
-      pad_before: val("#akPadB"), pad_after: val("#akPadA"), auto: $("#akAuto", P.root).checked,
+      pad_before: val("#akPadB"), pad_after: val("#akPadA"), auto: $("#akAuto", A.box).checked,
       field_sentence: val("#akFSent"), field_audio: val("#akFAudio"), field_picture: val("#akFPic"),
       field_misc: val("#akFMisc"), url: val("#akUrl"), yomitan_url: val("#akYUrl"), card_format: val("#akFmt"),
       engine: val("#akEngine") } });
@@ -824,7 +827,7 @@ function tick() {
   if (Date.now() - P.saved > 5000) { P.saved = Date.now(); savePlayer(); }
   if (!audio.paused) P.raf = requestAnimationFrame(tick);
 }
-const view = () => document.body.dataset.view;
+const view = () => { const v = document.body.dataset.view; return v === "learning" && document.body.dataset.ltab === "learn" ? "player" : v; };
 function kick() { if (!P.raf && P.built) P.raf = requestAnimationFrame(tick); }
 
 audio.addEventListener("play", () => {
@@ -1303,6 +1306,32 @@ views.player = {
   },
   hide() { savePlayer(); },
 };
+// 📖 Learning → Learn borrows the Player's page: it moves into slot in Learning mode, and back to its own
+// place for the Player. The audio element isn't in the page, so playback carries on either way.
+const home = { parent: P.root.parentNode, next: P.root.nextSibling, mode: null };
+async function enterLearn(slot, opts = {}) {
+  if (P.root.parentNode !== slot) { slot.appendChild(P.root); }
+  P.root.hidden = false;
+  P.root.classList.add("in-learning");
+  await views.player.show(opts);
+  if (!P.built) return;
+  if (P.mode !== "learn") home.mode = P.mode;
+  setMode("learn");
+}
+function leaveLearn() {
+  if (P.root.parentNode === home.parent) return;
+  home.parent.insertBefore(P.root, home.next);
+  P.root.classList.remove("in-learning");
+  P.root.hidden = document.body.dataset.view !== "player";
+  if (P.built && P.mode === "learn") setMode(home.mode || "read");
+  savePlayer();
+}
+const playerShow = views.player.show;
+views.player.show = function (opts = {}) {
+  if (document.body.dataset.view === "player") leaveLearn();
+  return playerShow.call(this, opts);
+};
+window.OtomeAudio = { enterLearn, leaveLearn, mountAnki, audio, cdById };
 const currentTrack_exists = path => ((trackCache[P.cdId] || {}).tracks || []).some(t => t.path === path);
 // state.cds can arrive after the tab was opened straight from the URL
 document.addEventListener("otome:cds", () => {

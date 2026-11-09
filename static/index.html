@@ -63,11 +63,16 @@ setUiZoom(uiSize() * UI_BASE);</script>
     </div>
   </div>
   <nav class="nav" id="mainNav" aria-label="Sections">
-    <button data-nav="library" class="on">Library</button>
-    <button data-nav="tokuten">🎮 Tokuten</button>
+    <button data-nav="library" class="on">💿 Collection</button>
+    <button data-nav="voice">🎤 Voice</button>
+    <button data-nav="diary">Diary</button>
+    <span class="nav-sep" aria-hidden="true"></span>
     <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
+    <button data-nav="learning">📖 Learning</button>
+    <button data-nav="tokuten">🎮 Tokuten</button>
     <button data-nav="transcribe">Transcription</button>
-    <button data-nav="shopping">🛒 Shopping</button>
+    <span class="nav-sep" aria-hidden="true"></span>
+    <button data-nav="shopping">🛍️ Shopping</button>
     <button data-nav="maintenance">Maintenance</button>
   </nav>
   <div class="top-actions">
@@ -107,6 +112,8 @@ setUiZoom(uiSize() * UI_BASE);</script>
         <option value="rating">Rating</option>
         <option value="listened">Recently listened</option>
         <option value="listened-old">Least recently listened</option>
+        <option value="easiest" data-diff hidden>Easiest for me</option>
+        <option value="hardest" data-diff hidden>Hardest for me</option>
       </select></label>
     <label class="field"><span>Group</span>
       <select id="group">
@@ -134,6 +141,9 @@ setUiZoom(uiSize() * UI_BASE);</script>
     <label class="field" title="Finished: every story track heard (cast talks don't count). In progress: some heard. Unheard: none yet">
       <span>Listened</span>
       <select id="fListen"><option value="">All</option><option value="unheard">Unheard</option><option value="progress">In progress</option><option value="finished">Finished</option></select></label>
+    <label class="field" id="fDiffWrap" hidden title="How hard a CD is for you: the share of its lines where you know every word (📖 Learning)">
+      <span>Difficulty</span>
+      <select id="fDiff"><option value="">All</option><option value="easy">Easy</option><option value="comfortable">Comfortable</option><option value="stretch">Stretch</option><option value="hard">Hard</option><option value="none">Not rated</option></select></label>
     <label class="field"><span>Favorites</span>
       <select id="fFav"><option value="">All</option><option value="1">♥ Favorites</option><option value="0">Not favorites</option></select></label>
     <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, or an import-file row or folder import with no entry found yet">
@@ -173,6 +183,13 @@ setUiZoom(uiSize() * UI_BASE);</script>
 <!-- shopping: links you paste, watched for price and sales (no library CD needed) -->
 <div id="viewShopping" data-view-pane="shopping" hidden></div>
 <div id="viewSecondhand" data-view-pane="secondhand" hidden></div>
+
+<!-- voice and diary: placeholders, designed later -->
+<div id="viewVoice" data-view-pane="voice" hidden><div class="blank-view"><h2>🎤 Voice</h2><p class="hint">Coming soon.</p></div></div>
+<div id="viewDiary" data-view-pane="diary" hidden><div class="blank-view"><h2>Diary</h2><p class="hint">Coming soon.</p></div></div>
+
+<!-- learning: Learning mode (the Player's view moves in here), difficulty, pre-study, setup (learning.js) -->
+<div id="viewLearning" data-view-pane="learning" hidden></div>
 
 <!-- tokuten: every store bonus in the library, marked have / want -->
 <div id="viewTokuten" data-view-pane="tokuten" hidden></div>
@@ -376,6 +393,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
 <div id="toasts" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 <script src="/static/audio.js"></script>
+<script src="/static/learning.js"></script>
 <script src="/static/tokuten.js"></script>
 <script src="/static/wishlist.js"></script>
 <script src="/static/shopping.js"></script>

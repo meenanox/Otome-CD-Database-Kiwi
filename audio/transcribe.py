@@ -1194,6 +1194,9 @@ def start(cd, paths=None, overrides=None, prompt=None):
             for t in threads:
                 t.join()
             job["state"] = "cancelled" if job["cancel"] else "done"
+            if job["state"] == "done":
+                from audio import jiten         # rate the new transcripts against the user's known words
+                jiten.after_transcribe(cd["id"])
         except Exception as e:
             job.update(state="error", error=f"{type(e).__name__}: {e}")
         finally:

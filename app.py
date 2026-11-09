@@ -55,6 +55,7 @@ from audio import summarize
 from audio import vocab
 from audio import anki
 from audio import dictionary
+from audio import jiten
 from audio import transcribe
 from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
@@ -432,6 +433,34 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(str(e))
         raise ApiError("Not found", 404)
 
+    def jiten_post(self, path, data):
+        """📖 Learning: Jiten key, ratings, pre-study decks, Anki → Jiten."""
+        try:
+            if path == "/api/jiten/settings":
+                return {"settings": jiten.save_settings(data)}
+            if path == "/api/jiten/test":
+                return jiten.test(data.get("key") or None)
+            if path == "/api/jiten/rate":
+                ids = [int(i) for i in data.get("ids") or []] or None
+                return {"job": jiten.start("rate", ids)}
+            if path == "/api/jiten/refresh":
+                return {"job": jiten.start("refresh")}
+            if path == "/api/jiten/prestudy/preview":
+                return jiten.preview(data.get("cd_id") or 0, data.get("track") or None,
+                                     max(1, min(200, int(data.get("limit") or 40))),
+                                     data.get("common_only", True) is not False, max(1, int(data.get("min_count") or 1)))
+            if path == "/api/jiten/prestudy/make":
+                return {"job": jiten.make_deck(data.get("cd_id") or 0, data.get("words"))}
+            if path == "/api/jiten/anki-sync":
+                return jiten.anki_to_jiten(dry_run=bool(data.get("dry_run")))
+        except ValueError as e:
+            raise ApiError(str(e))
+        except RuntimeError as e:
+            raise ApiError(str(e), 409)
+        except (jiten.JitenError, anki.AnkiError) as e:
+            raise ApiError(str(e), 502 if "reach" in str(e) or "answering" in str(e) else 400)
+        raise ApiError("Unknown Jiten action", 404)
+
     def api_get(self, path, q):
         if path == "/api/cds":
             return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
@@ -605,6 +634,18 @@ class Handler(BaseHTTPRequestHandler):
                     "meta_job": bulkmeta.job_view()}
         if path == "/api/anki/status":
             return anki.status()
+        if path == "/api/jiten/settings":   # 📖 Learning → Setup
+            return {"settings": jiten.public(), "job": jiten.view_job(), "deck_job": jiten.deck_job()}
+        if path == "/api/jiten/ratings":    # difficulty badges: every rated CD (refreshes known states about daily)
+            if not jiten.has_key():
+                return {"ratings": {}, "job": jiten.view_job(), "enabled": False}
+            jiten.maybe_refresh()
+            return {"ratings": {str(k): v for k, v in jiten.ratings().items()}, "job": jiten.view_job(),
+                    "enabled": True, "settings": jiten.public()}
+        if path == "/api/jiten/cd":         # one CD's rating with its tracks
+            return {"rating": jiten.cd_rating(int(q.get("id") or 0)) if jiten.has_key() else None}
+        if path == "/api/jiten/prestudy/job":
+            return {"job": jiten.deck_job()}
         if path == "/api/dict/status":
             return dictionary.status()
         if path == "/api/transcribe/jobs":
@@ -713,6 +754,8 @@ class Handler(BaseHTTPRequestHandler):
                 return {"settings": anki.save_settings(data)}
             except ValueError as e:
                 raise ApiError(str(e))
+        if path.startswith("/api/jiten/"):
+            return self.jiten_post(path, data)
         if path == "/api/dict/install":     # Maintenance → Dictionaries & mining
             try:
                 return dictionary.start_install(data.get("pack"))

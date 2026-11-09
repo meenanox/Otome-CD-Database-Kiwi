@@ -3,14 +3,15 @@
 (() => {
 "use strict";
 const { $, $$, esc, api, toast, state, store, showView, views, coverSrc, NOTE_SVG, renderDicts, loadJiten,
-  diffPill, diffStats, DIFF, cmpStr } = window.OtomeApp;
+  diffPill, diffStats, DIFF, cmpStr, cdMatches } = window.OtomeApp;
 const root = $("#viewLearning");
 const TABS = [["learn", "Learn", "The whole transcript with every word clickable: click one to look it up and mine it"],
   ["difficulty", "Difficulty", "How hard each CD is for you, from your Jiten known words"],
   ["prestudy", "Pre-study", "Learn a CD's new words in Anki before you listen"],
   ["setup", "Setup", "Jiten key, Anki mining and dictionaries"]];
 const L = { built: false, tab: store.get("otome.learnTab", "learn"), timer: 0, deckTimer: 0, diffFilter: "",
-  pre: { cd: 0, track: "", limit: 40, common: true, data: null, busy: false, picked: new Set() } };
+  pre: { cd: 0, track: "", limit: 40, common: true, data: null, busy: false, picked: new Set(),
+    picking: true, q: "", show: "", more: 0 } };   // picking: the cover grid is open; show: "" | "rated" | "none" | a label
 if (!TABS.some(t => t[0] === L.tab)) L.tab = "learn";
 const out = () => $("#lrnOut", root);
 const cdById = id => state.cds.find(c => c.id === id);
@@ -42,7 +43,7 @@ async function setTab(tab, opts = {}) {
   if (learn) return window.OtomeAudio.enterLearn($("#lrnLearn", root), opts.cd ? { cd: opts.cd } : {});
   window.OtomeAudio.leaveLearn();
   if (tab === "difficulty") return renderDifficulty();
-  if (tab === "prestudy") { if (opts.cd) { L.pre.cd = opts.cd; L.pre.track = ""; L.pre.data = null; } return renderPrestudy(); }
+  if (tab === "prestudy") { if (opts.cd) { L.pre.cd = opts.cd; L.pre.track = ""; L.pre.data = null; L.pre.picking = false; } return renderPrestudy(); }
   return renderSetup();
 }
 
@@ -119,13 +120,56 @@ function preCds() {
   const rated = (state.jiten && state.jiten.ratings) || {};
   return state.cds.filter(c => c.audio_dir).sort((a, b) => !!(rated[b.id] || {}).label - !!(rated[a.id] || {}).label || cmpStr(a.title, b.title));
 }
+const PICK_PAGE = 60;
+// the CD picker: a search box, rating chips and a grid of covers, instead of one very long dropdown
+function prePickable() {
+  const p = L.pre, rated = state.jiten.ratings || {};
+  return preCds().filter(c => {
+    const lab = (rated[c.id] || {}).label || "";
+    if (p.show === "rated" ? !lab : p.show === "none" ? lab : p.show && lab !== p.show) return false;
+    return !p.q.trim() || cdMatches(c, p.q);
+  });
+}
+function prePicker() {
+  const p = L.pre, rated = state.jiten.ratings || {}, all = preCds();
+  const n = k => all.filter(c => { const l = (rated[c.id] || {}).label || ""; return k === "rated" ? l : k === "none" ? !l : l === k; }).length;
+  const chip = (k, label, cls = "") => `<button class="chip${cls}${p.show === k ? " on" : ""}" data-pre-show="${k}">${label} ${k ? n(k) : all.length}</button>`;
+  return `<div class="lrn-card pre-pick">
+    <div class="pre-pick-top">
+      <input id="preQ" class="pre-q" type="search" placeholder="Search title, cast, character, label, series…" value="${esc(p.q)}" autocomplete="off">
+      ${p.cd ? `<button class="btn" data-act="pickclose">Cancel</button>` : ""}</div>
+    <div class="lrn-chips">${chip("", "All")}${chip("rated", "Rated")}
+      ${Object.entries(DIFF).map(([k, l]) => chip(k, l, ` diff-chip diff-${k}`)).join("")}${chip("none", "Not rated")}</div>
+    <div id="preGrid">${preGrid()}</div></div>`;
+}
+function preGrid() {
+  const p = L.pre, rated = state.jiten.ratings || {}, list = prePickable(), max = PICK_PAGE + p.more;
+  if (!list.length) return `<p class="hint">No CDs match.</p>`;
+  return `<div class="pre-grid">${list.slice(0, max).map(c => {
+    const src = coverSrc(c), r = rated[c.id];
+    return `<button class="pre-tile${c.id === p.cd ? " on" : ""}" data-pre-pick="${c.id}" title="${esc(c.title)}">
+      <span class="pre-tile-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
+        ${r && r.label ? diffPill(r).replace('class="diff-pill', 'class="diff-pill on-cover') : `<span class="pre-unrated">Not rated</span>`}</span>
+      <span class="pre-tile-t">${esc(c.title)}</span>
+      ${r && r.label ? `<small class="muted">${r.new} new · ${r.line_comp}% of lines</small>` : ""}</button>`;
+  }).join("")}</div>
+  ${list.length > max ? `<p class="pre-more"><button class="btn" data-act="pickmore">Show more (${list.length - max} left)</button></p>` : ""}`;
+}
+function preChosen(c) {
+  const r = (state.jiten.ratings || {})[c.id], src = coverSrc(c);
+  return `<div class="pre-chosen">
+    <div class="lrn-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</div>
+    <div class="pre-chosen-t"><b>${esc(c.title)}</b>
+      <span>${r && r.label ? `${diffPill(r)} <small class="muted">${esc(diffStats(r))}</small>` : `<small class="muted">Not rated yet</small>`}</span></div>
+    <button class="btn" data-act="pick">Change CD</button></div>`;
+}
 async function renderPrestudy() {
   const box = out(), p = L.pre;
   if (!state.jiten.enabled) { box.innerHTML = needKey(); return; }
-  const cds = preCds(), rated = state.jiten.ratings || {};
-  if (!p.cd && cds.length) p.cd = (cds.find(c => (rated[c.id] || {}).label) || cds[0]).id;
+  const cd = p.cd && cdById(p.cd);
+  if (!cd) { p.cd = 0; p.picking = true; }
   let tracks = [];
-  if (p.cd) {
+  if (cd && !p.picking) {
     try { const r = (await api(`/api/jiten/cd?id=${p.cd}`)).rating; tracks = Object.entries((r && r.tracks) || {}).sort((a, b) => cmpStr(a[0], b[0])); } catch { /* no tracks list */ }
   }
   if (L.tab !== "prestudy") return;
@@ -134,17 +178,19 @@ async function renderPrestudy() {
       <p class="hint">The common words of a CD you don't know yet, each on a line where it's (ideally) the only new word, made into
         Anki cards like your mined ones: the actor's line as audio, the cover, the source. Words you already have in Anki are skipped
         and your existing cards are never changed.</p></div></div>
-    <div class="lrn-card lrn-form">
-      <label class="field"><span>CD</span><select id="preCd">${cds.map(c => `<option value="${c.id}" ${c.id === p.cd ? "selected" : ""}>${(rated[c.id] || {}).label ? "" : "(not rated) "}${esc(c.title)}</option>`).join("")}</select></label>
+    ${p.picking ? prePicker() : `<div class="lrn-card">
+      ${preChosen(cd)}
+      <div class="lrn-form">
       <label class="field"><span>Tracks</span><select id="preTrack"><option value="">Every story track</option>
         ${tracks.map(([path, t]) => `<option value="${esc(path)}" ${path === p.track ? "selected" : ""}>${esc(fileName(path))}${t.label ? ` · ${DIFF[t.label]} · ${t.new} new` : ""}</option>`).join("")}</select></label>
       <label class="field"><span>Up to</span><input id="preLimit" type="number" min="1" max="200" value="${p.limit}"></label>
       <label class="pl-anki-check"><input type="checkbox" id="preCommon" ${p.common ? "checked" : ""}> Common words only</label>
       <button class="btn primary" data-act="find" ${p.busy ? "disabled" : ""}>${p.busy ? "Finding words…" : "Find words"}</button>
-    </div>
+    </div></div>
     <div id="preDeckJob"></div>
-    ${d ? preList(d) : ""}`;
-  pollDeck();
+    ${d ? preList(d) : ""}`}`;
+  if (p.picking) { const q = $("#preQ", box); if (q && !q.dataset.touched) q.focus({ preventScroll: true }); }
+  else pollDeck();
 }
 function preList(d) {
   const p = L.pre;
@@ -168,7 +214,7 @@ function preList(d) {
 }
 async function findWords() {
   const p = L.pre;
-  p.cd = +$("#preCd", root).value; p.track = $("#preTrack", root).value;
+  p.track = $("#preTrack", root).value;
   p.limit = Math.max(1, Math.min(200, +$("#preLimit", root).value || 40)); p.common = $("#preCommon", root).checked;
   p.busy = true; p.data = null; renderPrestudy();
   try {
@@ -285,6 +331,15 @@ async function onClick(e) {
   if (lc) return setTab("learn", { cd: +lc.dataset.learnCd });
   const pc = e.target.closest("[data-pre-cd]");
   if (pc) return setTab("prestudy", { cd: +pc.dataset.preCd });
+  const pp = e.target.closest("[data-pre-pick]");
+  if (pp) { Object.assign(L.pre, { cd: +pp.dataset.prePick, track: "", data: null, picking: false }); return renderPrestudy(); }
+  const ps = e.target.closest("[data-pre-show]");
+  if (ps) {
+    L.pre.show = ps.dataset.preShow; L.pre.more = 0;
+    $$("[data-pre-show]", root).forEach(b => b.classList.toggle("on", b === ps));
+    $("#preGrid", root).innerHTML = preGrid();
+    return;
+  }
   const pick = e.target.closest("[data-pick]");
   if (pick) {
     const i = +pick.dataset.pick;
@@ -304,6 +359,8 @@ async function onClick(e) {
       return renderDifficulty();
     }
     if (act === "find") return findWords();
+    if (act === "pick" || act === "pickclose") { L.pre.picking = act === "pick"; return renderPrestudy(); }
+    if (act === "pickmore") { L.pre.more += PICK_PAGE; $("#preGrid", root).innerHTML = preGrid(); return; }
     if (act === "make") return makeDeck();
     if (act === "all" || act === "none") {
       L.pre.picked = new Set(act === "all" ? L.pre.data.words.map((_, i) => i) : []);
@@ -331,9 +388,15 @@ async function onClick(e) {
   } catch (err) { b.disabled = false; toast(err.message, true); }
 }
 function onChange(e) {
-  if (e.target.id === "preCd") { L.pre.cd = +e.target.value; L.pre.track = ""; L.pre.data = null; renderPrestudy(); }
   if (e.target.id === "preTrack") { L.pre.track = e.target.value; L.pre.data = null; }
 }
+// searching only redraws the grid, so the box keeps its focus
+root.addEventListener("input", e => {
+  if (e.target.id !== "preQ") return;
+  e.target.dataset.touched = "1";
+  L.pre.q = e.target.value; L.pre.more = 0;
+  $("#preGrid", root).innerHTML = preGrid();
+});
 document.addEventListener("otome:jiten", () => {
   if (document.body.dataset.view === "learning" && L.tab === "difficulty") renderDifficulty();
 });

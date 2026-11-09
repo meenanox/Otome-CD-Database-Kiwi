@@ -1614,7 +1614,27 @@ body.mini-pip { margin: 0; background: var(--card); }
 .lrn-row-btns { display: flex; gap: 6px; }
 .lrn-form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .lrn-form .field { min-width: 160px; }
-.lrn-form #preCd { max-width: 420px; }
+/* Pre-study's CD picker: search, rating chips and a grid of covers */
+.pre-pick-top { display: flex; gap: 10px; align-items: center; }
+.pre-q { flex: 1; height: 46px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; font: inherit; background: var(--field); color: var(--ink); }
+.pre-pick .lrn-chips { margin: 12px 0; }
+.pre-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 14px; }
+.pre-tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.pre-tile-cover { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--cover-bg); color: var(--ph); transition: border-color .12s, transform .12s, box-shadow .12s; }
+.pre-tile-cover img { width: 100%; height: 100%; object-fit: cover; }
+.pre-tile-cover > svg { width: 40%; }
+.pre-tile:hover .pre-tile-cover, .pre-tile:focus-visible .pre-tile-cover { border-color: var(--rose); transform: translateY(-1px); box-shadow: var(--shadow); }
+.pre-tile.on .pre-tile-cover { border: 2px solid var(--rose); }
+.pre-tile .diff-pill.on-cover { left: 8px; bottom: 8px; }
+.pre-unrated { position: absolute; left: 8px; bottom: 8px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; }
+.pre-tile-t { font-size: 13.5px; font-weight: 500; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.pre-tile:hover .pre-tile-t { color: var(--rose-ink); }
+.pre-more { text-align: center; margin: 16px 0 0; }
+.pre-chosen { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.pre-chosen .lrn-cover { width: 72px; height: 72px; flex: none; }
+.pre-chosen-t { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.pre-chosen-t b { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .pre-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); } }
 .lrn-form #preLimit { width: 80px; }
 .lrn-sync { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .lrn-sync h4 { margin: 0 0 4px; }

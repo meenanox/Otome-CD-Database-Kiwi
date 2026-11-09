@@ -302,17 +302,19 @@ function matches(cd) {
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.listen && listenStatus(cd) !== f.listen) return false;
   if (f.diff && state.jiten.enabled && (diffOf(cd) ? diffOf(cd).label : "none") !== f.diff) return false;
-  if (f.q) {
-    const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
-      cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
-      ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
-      ...(cd.credits || []).map(c => c.name),
-      ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as]),
-      (cd.catalog_no || "").replace(/[\s-]/g, "")].join(" ");    // KDSD00881 finds KDSD-00881
-    const text = searchText(hay);
-    if (!searchWords(f.q).every(w => text.includes(w))) return false;
-  }
+  if (f.q && !cdMatches(cd, f.q)) return false;
   return true;
+}
+// the Collection's search: every word of q somewhere in a CD's titles, label, series, tags, cast, credits...
+function cdMatches(cd, q) {
+  const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
+    cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
+    ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
+    ...(cd.credits || []).map(c => c.name),
+    ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as]),
+    (cd.catalog_no || "").replace(/[\s-]/g, "")].join(" ");    // KDSD00881 finds KDSD-00881
+  const text = searchText(hay);
+  return searchWords(q).every(w => text.includes(w));
 }
 const cmpStr = (a, b) => (a || "").localeCompare(b || "", "en", { numeric: true, sensitivity: "base" });
 function sorted(list) {
@@ -3100,7 +3102,7 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFace
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

@@ -10,7 +10,7 @@ import threading
 import unicodedata
 from datetime import datetime, timezone
 
-from core import va_names
+from core import romaji, va_names
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The phone app (mobile/) points these at its own storage; on the PC they're never set.
@@ -243,13 +243,15 @@ def _attach(cds):
     con = db()
     ids = [c["id"] for c in cds]
     marks = ",".join("?" * len(ids))
-    vas, tags, items = {}, {}, {}
+    vas, tags, items, en = {}, {}, {}, {}
     for r in con.execute(
         f"""SELECT cva.cd_id, va.id, va.name, va.name_jp, cva.character, cva.credited_as
             FROM cd_voice_actors cva JOIN voice_actors va ON va.id = cva.va_id
             WHERE cva.cd_id IN ({marks}) ORDER BY cva.position""", ids):
-        vas.setdefault(r[0], []).append(
-            {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4], "credited_as": r[5]})
+        va = {"id": r[1], "name": r[2], "name_jp": r[3], "character": r[4], "credited_as": r[5]}
+        if r[1] not in en:      # romaji for EN mode and who a pen name belongs to (va_names.english)
+            en[r[1]] = va_names.english(va)
+        vas.setdefault(r[0], []).append({**va, **en[r[1]]})
     for r in con.execute(
         f"""SELECT ct.cd_id, t.id, t.name, t.key, t.name_jp, t.name_en, t.kind, ct.origin
             FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
@@ -260,6 +262,15 @@ def _attach(cds):
             tags.setdefault(r[0], []).append(r[2])
     for c in cds:
         c["voice_actors"] = vas.get(c["id"], [])
+        # romaji readings for the JP / EN switch, when a title, series or label is only in Japanese;
+        # the CD's cast are spelled as the cast list has them (core/romaji.py)
+        cast = tuple((jp, v["name_en"]) for v in c["voice_actors"] if v.get("name_en")
+                     for jp in {v.get("name_jp"), v["name"]} if jp and JAPANESE.search(jp))
+        for field, text in (("title_reading", c.get("title_jp") or c.get("title")),
+                            ("series_reading", c.get("series_jp") or c.get("series")), ("label_reading", c.get("label"))):
+            reading = romaji.title(text, cast if field == "title_reading" else ())
+            if reading:
+                c[field] = reading
         c["tags"] = tags.get(c["id"], [])
         c["tag_items"] = items.get(c["id"], [])
     return cds

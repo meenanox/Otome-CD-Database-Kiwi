@@ -508,7 +508,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/convert":
             return convert.options()
         if path == "/api/seiyuu/suggestions":
-            return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases()}
+            from core import va_names
+            names = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
+            return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases(),
+                    "missing_en": va_names.missing_english(names),
+                    "unasked_en": len(va_names.missing_english(names, unasked=True))}
         if path == "/api/tokuten":
             return tokuten.listing()
         if path == "/api/wishlist":
@@ -1322,6 +1326,10 @@ class Handler(BaseHTTPRequestHandler):
                                          data.get("canonical_jp"), dry)
             if path == "/api/seiyuu/backfill-romanizations":
                 return maintenance.backfill_romanizations(dry)
+            if path == "/api/seiyuu/lookup-romaji":     # EN names for Japanese-only voice actors (va_names.english)
+                from core import va_names
+                names = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
+                return va_names.lookup_vndb(va_names.missing_english(names, unasked=True), log=library.console)
             if path == "/api/seiyuu/pin":
                 return maintenance.pin(data.get("canonical_jp"), data.get("canonical_en"))
         except ValueError as e:

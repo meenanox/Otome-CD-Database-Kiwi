@@ -1662,3 +1662,6 @@ body.mini-pip { margin: 0; background: var(--card); }
 #viewPlayer .pl-back-btn { display: none; }
 #viewPlayer.in-learning .pl-back-btn { display: inline-block; }
 #viewPlayer.in-learning .pl-learn-btn, #viewPlayer.in-learning .pl-seg[aria-label="View"] { display: none; }
+/* JP / EN switch beside the grid/list view buttons */
+.lang-seg button { font-weight: 700; font-size: 13px; letter-spacing: .04em; width: 44px; }
+.vas .pen.unsure { font-style: italic; opacity: .8; }

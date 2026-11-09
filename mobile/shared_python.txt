@@ -7,6 +7,8 @@ core/__init__.py
 core/db.py
 core/genre_tags.py
 core/va_names.py
+# romaji readings for the JP / EN switch; without fugashi (not on the phone) it gives none
+core/romaji.py
 core/store_ids.py
 # STELLA PLAYER asks whether it has an offline catalog; the phone never has one, so it reads the site.
 core/catalogs.py

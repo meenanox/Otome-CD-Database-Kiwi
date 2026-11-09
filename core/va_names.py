@@ -146,3 +146,131 @@ def directory():
 def resolve(va):
     d = directory()
     return d.resolve(va) if d else va
+
+
+# ---------------------------------------------------------------- English names for the JP/EN switch
+# Japanese-only credits (DLsite, otomex, pokedora…) get a romaji name to show in EN mode. Sources, best first:
+# the DLsite がるまに directory (tools/dlsite_va_scrape.py: pen-name romaji and who is behind it, with a trust
+# label), the rukoji index above, and VNDB staff records (looked up from Maintenance > CV names). Nothing here
+# changes the library; it only labels what is shown.
+TRUSTED = ("checked", "confirmed", "single source", "fan lists agree")    # pen-name links shown as fact
+_json_cache = {}
+
+
+def dlsite_dir():
+    from core import db
+    return os.path.join(db.DATA_DIR, "catalogs", "dlsite_va")
+
+
+def _load(path):
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    hit = _json_cache.get(path)
+    if not hit or hit[0] != mtime:
+        try:
+            with open(path, encoding="utf-8") as f:
+                hit = (mtime, json.load(f))
+        except (OSError, ValueError):
+            hit = (mtime, {})
+        _json_cache[path] = hit
+    return hit[1]
+
+
+def jp_key(name):
+    """Japanese name as the directories store it: no spaces, no trailing ※ marks."""
+    return re.sub(r"[\s　・･※*＊]", "", name or "")
+
+
+def _dlsite():
+    data = _load(os.path.join(dlsite_dir(), "dlsite_va_names.json"))
+    if "_by" not in data:
+        data["_by"] = {jp_key(r["name_jp"]): r for r in data.get("voice_actors") or []}
+    return data["_by"]
+
+
+def _vndb():
+    return _load(os.path.join(dlsite_dir(), "vndb_cache.json"))
+
+
+def _vndb_names(staff, k):
+    """(romaji of this name, (main jp, main romaji) when the name is someone's other name) from a VNDB record."""
+    if not isinstance(staff, dict) or not staff.get("aliases"):
+        return None, None
+    aliases = staff["aliases"]
+    same = [a for a in aliases if jp_key(a.get("name")) == k]
+    main = next((a for a in aliases if a.get("ismain")), None)
+    mine = next((a for a in same if a.get("ismain")), same[0] if same else None)
+    if not mine:
+        return None, None
+    pen = (jp_key(main["name"]), main.get("latin")) if main and main is not mine and jp_key(main["name"]) != k else None
+    return mine.get("latin"), pen
+
+
+def english(va):
+    """{"name", "name_jp", "credited_as"} → {"name_en", "pen"}: the romaji to show in EN mode and, for a pen
+    name, who it belongs to ({"jp", "en", "trust", "source"}). Empty dict when there is nothing to add."""
+    from core import db
+    name = (va.get("name") or "").strip()
+    out = {}
+    if name and not db.JAPANESE.search(name):
+        out["name_en"] = name
+    k = jp_key(name if db.JAPANESE.search(name) else va.get("name_jp"))
+    if not k:
+        return out
+    rec = _dlsite().get(k)
+    if rec:
+        if rec.get("romaji"):
+            out.setdefault("name_en", rec["romaji"])
+        if rec.get("is_alias") and rec.get("mainstream_jp") and rec.get("confidence"):
+            trust = rec["confidence"]
+            out["pen"] = {"jp": rec["mainstream_jp"], "en": rec.get("mainstream_romaji"), "source": "DLsite directory",
+                          "trust": trust, "sure": any(trust.startswith(t) for t in TRUSTED)}
+    d = directory()
+    hit = d.by_jp.get(k) if d else None
+    if hit:
+        main, alias = hit
+        if alias and not db.JAPANESE.search(alias):
+            out.setdefault("name_en", alias)
+        elif not alias:
+            out.setdefault("name_en", main["name"])
+        if alias and "pen" not in out:
+            out["pen"] = {"jp": main.get("name_jp"), "en": main["name"], "source": "rukoji", "trust": "stated", "sure": True}
+    latin, pen = _vndb_names(_vndb().get(k), k)
+    if latin:
+        out.setdefault("name_en", latin)
+    if pen and "pen" not in out:
+        out["pen"] = {"jp": pen[0], "en": pen[1], "source": "VNDB", "trust": "stated", "sure": True}
+    pen = out.get("pen")
+    if pen and pen.get("en") and out.get("name_en") and db.same_person(pen["en"], out["name_en"]):
+        del out["pen"]          # one person, two spellings (中澤まさとも / 中澤匡智): not a pen name
+    if "name_en" not in out and re.fullmatch(r"[ぁ-ゖァ-ヺー]+", k):     # kana only: spell it out (くっきーたん)
+        try:        # the phone app doesn't ship tools/
+            from tools.dlsite_va_scrape import kana_romaji
+        except ImportError:
+            return out
+        if kana_romaji(k):
+            out["name_en"] = kana_romaji(k)
+    return out
+
+
+def missing_english(names, unasked=False):
+    """The Japanese-only names (from the library) that no directory gives a romaji name yet;
+    unasked=True: only those VNDB hasn't been asked about."""
+    from core import db
+    return sorted({jp_key(n) for n in names if n and db.JAPANESE.search(n) and jp_key(n)
+                   and not english({"name": n}).get("name_en") and not (unasked and jp_key(n) in _vndb())})
+
+
+def lookup_vndb(names, log=print):
+    """Ask VNDB about these Japanese names (20 a request, at VNDB's pace); answers go into the shared cache."""
+    from tools import dlsite_va_scrape as s
+    cache = s.load(s.VNDB_CACHE, {})
+    todo = {jp_key(n): {"name_jp": jp_key(n)} for n in names if jp_key(n) and jp_key(n) not in cache}
+    if todo:
+        s.vndb_lookup(todo, cache)
+    _json_cache.pop(s.VNDB_CACHE, None)
+    found = sum(1 for k in todo if english({"name": k}).get("name_en"))
+    log(f"VNDB: {found} of {len(todo)} names found")
+    return {"asked": len(todo), "found": found}

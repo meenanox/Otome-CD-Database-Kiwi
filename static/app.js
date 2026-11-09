@@ -12,7 +12,7 @@ const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
   jiten: { enabled: false, ratings: {} },
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
-  tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false,
+  tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false, metaLang: "en",
 };
 
 // ------------------------------------------------------------ utils
@@ -84,7 +84,24 @@ const TOKUTEN_RE = /特典|tokuten/i;
 const BUNDLED_RE = /(購入|限定|DL|達成|共通|\+[^)）]*)特典|特典[^】」』)）]{0,12}(付|つき|追加)/i;
 const isTokuten = cd => [cd.cd_type, ...(cd.tags || [])].some(s => TOKUTEN_RE.test(s || ""))
   || [cd.title, cd.title_jp, cd.title_en].some(s => TOKUTEN_RE.test(s || "") && !BUNDLED_RE.test(s));
-const vaNames = cd => (cd.voice_actors || []).map(v => v.name).join(", ");
+// JP / EN switch (library toolbar): Japanese or romaji for titles, cast, series and labels (never a translation).
+// Romaji comes from the CD (title_romaji, a Latin title) or else the server's reading of the Japanese
+// (core/romaji.py: title_reading…; cast: va_names.english). With nothing in the chosen script the other is shown.
+const HAS_JP = /[\u3040-\u30ff\u3400-\u9fff]/;
+const enTitle = cd => cd.title_romaji || (HAS_JP.test(cd.title || "") ? "" : cd.title) || cd.title_reading || "";
+const jpTitle = cd => cd.title_jp || (HAS_JP.test(cd.title || "") ? cd.title : "") || "";
+const shownTitle = cd => (state.metaLang === "jp" ? jpTitle(cd) || enTitle(cd) : enTitle(cd) || jpTitle(cd)) || cd.title || "";
+const otherTitle = cd => { const o = state.metaLang === "jp" ? enTitle(cd) : jpTitle(cd); return o && o !== shownTitle(cd) ? o : ""; };
+const vaShown = v => (state.metaLang === "jp" ? v.name_jp || v.name : v.name_en || v.name) || "";
+const vaOther = v => { const o = state.metaLang === "jp" ? v.name_en || (HAS_JP.test(v.name) ? "" : v.name) : v.name_jp; return o && o !== vaShown(v) ? o : ""; };
+const seriesShown = cd => state.metaLang === "jp" ? cd.series_jp || cd.series || ""
+  : (HAS_JP.test(cd.series || "") ? cd.series_reading : cd.series) || cd.series || "";
+const labelShown = cd => (state.metaLang === "en" && HAS_JP.test(cd.label || "") && cd.label_reading) || cd.label || "";
+// a pen name's owner, in the chosen language first: "pen name of 熊谷健太郎 (Kumagai Kentarou)"
+const penOwner = v => { const [a, b] = state.metaLang === "jp" ? [v.pen.jp, v.pen.en] : [v.pen.en, v.pen.jp];
+  return `pen name of ${a || b}${a && b ? ` (${b})` : ""}`; };
+const penTip = v => `${penOwner(v)} · ${v.pen.sure ? "" : "not confirmed: "}${v.pen.trust} (${v.pen.source})`;
+const vaNames = cd => (cd.voice_actors || []).map(vaShown).join(", ");
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
@@ -307,11 +324,11 @@ function matches(cd) {
 }
 // the Collection's search: every word of q somewhere in a CD's titles, label, series, tags, cast, credits...
 function cdMatches(cd, q) {
-  const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
+  const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.title_reading, cd.series_reading, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
     cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
     ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
     ...(cd.credits || []).map(c => c.name),
-    ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.character, v.credited_as]),
+    ...(cd.voice_actors || []).flatMap(v => [v.name, v.name_jp, v.name_en, v.character, v.credited_as, v.pen && v.pen.jp, v.pen && v.pen.en]),
     (cd.catalog_no || "").replace(/[\s-]/g, "")].join(" ");    // KDSD00881 finds KDSD-00881
   const text = searchText(hay);
   return searchWords(q).every(w => text.includes(w));
@@ -469,12 +486,12 @@ function cardHTML(cd) {
       ${state.jiten.enabled ? diffPill(diffOf(cd)).replace("diff-pill", `diff-pill on-cover${listenBadge(cd) ? " beside-listen" : ""}`) : ""}
       ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
-      <h3 class="card-title" title="${esc(cd.title)}">${esc(cd.title)}</h3>
-      ${altTitle(cd) ? `<div class="card-jp">${esc(altTitle(cd))}</div>` : ""}
+      <h3 class="card-title" title="${esc(shownTitle(cd))}">${esc(shownTitle(cd))}</h3>
+      ${otherTitle(cd) ? `<div class="card-jp">${esc(otherTitle(cd))}</div>` : ""}
       ${vaNames(cd) ? `<div class="card-va">${esc(vaNames(cd))}</div>` : ""}
       <div class="chips">
-        ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(cd.label)}</button>` : ""}
-        ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(cd.series)}" title="Show only ${esc(cd.series)}">${esc(cd.series)}</button>` : ""}
+        ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(labelShown(cd))}</button>` : ""}
+        ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(cd.series)}" title="Show only ${esc(cd.series)}">${esc(seriesShown(cd))}</button>` : ""}
       </div>
       ${diffCard(cd)}
     </div></article>`;
@@ -483,9 +500,9 @@ function tableHTML(list) {
   return `<table class="table"><thead><tr><th></th><th>Title</th><th>Voice actors</th><th>Label</th><th>Series</th><th>Release</th><th>Owned</th></tr></thead><tbody>
   ${list.map(cd => `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
     <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverSrc(cd))}" alt="">` : `<div class="thumb"></div>`}</td>
-    <td><div class="t">${esc(cd.title)}</div><div class="tj">${esc(altTitle(cd))}</div></td>
+    <td><div class="t">${esc(shownTitle(cd))}</div><div class="tj">${esc(otherTitle(cd))}</div></td>
     <td class="va">${esc(vaNames(cd))}</td>
-    <td>${esc(cd.label || "")}</td><td>${esc(cd.series || "")}</td>
+    <td>${esc(labelShown(cd))}</td><td>${esc(seriesShown(cd))}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
     <td>${heartBtn(cd, "row-heart")}${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -546,7 +563,7 @@ function renderDetail() {
   const formats = cd.formats || [];
   const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
   const filterLink = (field, val) => val ? `<a data-filter="${field}" data-val="${esc(val)}">${esc(val)}</a>` : "";
-  const subtitle = translated ? (tr.title || cd.title_en || altTitle(cd)) : altTitle(cd);
+  const subtitle = translated ? (tr.title || cd.title_en || otherTitle(cd)) : otherTitle(cd);
   const links = [];
   if (safeUrl(cd.source_url)) links.push(`<a href="${esc(safeUrl(cd.source_url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))} entry ↗</a>`);
   for (const l of cd.links || []) if (safeUrl(l.url)) links.push(`<a href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="${esc(l.note || "")}">${esc(l.label)} ↗${l.note ? ` <small>(${esc(l.note)})</small>` : ""}</a>`);
@@ -595,7 +612,7 @@ function renderDetail() {
     </div>
     ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
     ${translated ? `<p class="tr-via">Translated${tr.engine ? ` with ${esc(tr.engine)}` : ""} · <a data-act="tr-open">Re-translate</a></p>` : ""}
-    <h2 class="d-title">${esc(cd.title)}</h2>
+    <h2 class="d-title">${esc(shownTitle(cd))}</h2>
     ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}
     <dl class="facts">
       ${fact("Release", esc(fmtDate(cd.release_date)))}
@@ -615,7 +632,7 @@ function renderDetail() {
     </dl>
     ${tagsHTML(cd, "notes")}
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(v.name)}</a>${v.name_jp ? ` <span class="jp">/ ${esc(v.name_jp)}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}</span>`).join("")}</div>` : ""}
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -1882,16 +1899,22 @@ $("#manualForm").addEventListener("submit", async e => {
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
   $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fDiff").value = state.f.diff || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
-  $$(".seg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
+  $$("#viewSeg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
+  $$("#langSeg button").forEach(b => { b.classList.toggle("on", b.dataset.lang === state.metaLang); b.setAttribute("aria-pressed", String(b.dataset.lang === state.metaLang)); });
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
 bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
-$(".seg").addEventListener("click", e => {
+$("#viewSeg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   state.view = b.dataset.view; saveFilters(); syncControls(); renderList();
+});
+$("#langSeg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.metaLang = b.dataset.lang; store.set("otome.metaLang", state.metaLang); syncControls(); renderList();
+  if (current && !$("#detailOv").hidden) renderDetail();
 });
 function applyLabels(hide) {
   $("#list").classList.toggle("labels-off", hide);
@@ -2917,6 +2940,13 @@ async function renderCv() {
       <p class="hint">Some imports keep only the Japanese name. Reuse romanizations already known elsewhere in the library (exact Japanese match).</p>
       <div class="m-btns"><button class="btn" data-m="cv-fill-prev">Preview</button><button class="btn primary" data-m="cv-fill">Apply</button></div>
       <div id="cvFillOut"></div></div>
+    <div class="m-box"><h3>English names for the JP / EN switch</h3>
+      <p class="hint">Cast credited only in Japanese get a romaji name from the DLsite voice actor directory and the rukoji index.
+        ${d.missing_en.length ? `${plural(d.missing_en.length, "name")} still ${d.missing_en.length === 1 ? "has" : "have"} none: ${esc(d.missing_en.slice(0, 12).join(", "))}${d.missing_en.length > 12 ? "…" : ""}.
+        ${d.unasked_en ? `VNDB can fill most of the ${plural(d.unasked_en, "name")} it hasn't been asked about yet (about 2 seconds per 20 names).`
+          : "VNDB doesn't know these either; pin a spelling below if you know one."} Only labels change; the library is not edited.` : "Every voice actor has one."}</p>
+      ${d.unasked_en ? `<div class="m-btns"><button class="btn primary" data-m="cv-vndb">Look up on VNDB</button></div>` : ""}
+      <div id="cvVndbOut"></div></div>
     <div class="m-box"><h3>Pin canon spelling</h3>
       <p class="hint">Lock a Japanese name to one romanization. Existing and future imports use it.</p>
       <form class="m-form" id="pinForm"><input name="jp" placeholder="JP name (e.g. 茶介)" required><input name="en" placeholder="EN spelling (e.g. Chasuke)" required><button class="btn primary">Pin</button></form></div>
@@ -3071,6 +3101,12 @@ $("#viewMaintenance").addEventListener("click", async e => {
     else if (m === "cv-use") await cvUse(+b.dataset.i);
     else if (m === "cv-fill-prev") await cvFill(true);
     else if (m === "cv-fill") await cvFill(false);
+    else if (m === "cv-vndb") {
+      $("#cvVndbOut").innerHTML = `<p class="hint">Asking VNDB…</p>`;
+      const r = await api("/api/seiyuu/lookup-romaji", { method: "POST", body: {} });
+      toast(`VNDB knew ${r.found} of ${plural(r.asked, "name")}`);
+      await renderCv(); load().catch(() => {});
+    }
     else if (m === "cv-del") { await api("/api/seiyuu/aliases/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderCv(); }
     else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderIgnored(); }
     else if (m === "export") await mExport();
@@ -3109,6 +3145,7 @@ state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.tagLang = store.get("otome.tagLang", "en") === "jp" ? "jp" : "en";
 state.tagPlace = TAG_PLACES.includes(store.get("otome.tagPlace", "both")) ? store.get("otome.tagPlace", "both") : "both";
 state.view = store.get("otome.view", "grid");
+state.metaLang = store.get("otome.metaLang", "en") === "jp" ? "jp" : "en";
 syncControls();
 applyLabels(store.get("otome.hideLabels", false));
 applyTokuten(store.get("otome.hideTokuten", false));

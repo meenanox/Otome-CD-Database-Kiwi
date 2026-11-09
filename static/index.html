@@ -154,7 +154,10 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <span class="knob"></span><span>Hide tokuten</span></button>
     <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
       <span class="knob"></span><span>Hide labels</span></button>
-    <div class="seg" role="group" aria-label="View">
+    <div class="seg lang-seg" id="langSeg" role="group" aria-label="Titles and names in" title="Titles, cast, series and labels in Japanese or in romaji (read from the Japanese, not translated). Names that can't be read stay in Japanese">
+      <button data-lang="jp" aria-pressed="false">JP</button><button data-lang="en" aria-pressed="false">EN</button>
+    </div>
+    <div class="seg" id="viewSeg" role="group" aria-label="View">
       <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
         <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
       <button data-view="list" title="List view" aria-label="List view">

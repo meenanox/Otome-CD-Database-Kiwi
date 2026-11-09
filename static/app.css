@@ -1586,6 +1586,18 @@ body.mini-pip { margin: 0; background: var(--card); }
 .diff-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .lrn { height: calc(calc(100vh / var(--z, 1)) - var(--top-h, 110px)); display: flex; flex-direction: column; }
 .lrn-tabs { padding: 0 32px; margin-bottom: 0; flex: none; }
+.lrn-tabs { align-items: center; }
+.lrn-known { margin-left: auto; padding: 4px 12px; border-radius: 99px; background: var(--panel); color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; }
+.lrn-known b { color: var(--rose-ink); font-weight: 700; }
+.lrn-known:not([hidden]) + .help-btn { margin-left: 8px !important; }
+.jk-card { margin: 14px auto 4px; padding: 14px 18px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.jk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 24px; }
+.jk-stat span { display: block; color: var(--muted); font-size: 13.5px; }
+.jk-stat b { font: 700 30px/1.15 var(--sans, inherit); color: var(--rose-ink); font-variant-numeric: tabular-nums; }
+.jk-split { margin: 8px 0 0; font-size: 12.5px; }
+.lrn-tabs button.help-btn { margin: 4px 0 4px auto; padding: 4px 0; min-width: 30px; border: 1.5px solid var(--rose); border-radius: 99px;
+  background: var(--rose-soft); color: var(--rose-ink); font-weight: 700; }
+.lrn-tabs button.help-btn:hover { background: var(--rose); color: #fff; }
 .lrn-learn { flex: 1; min-height: 0; }
 .lrn-learn > #viewPlayer { height: 100%; }
 .lrn-out { flex: 1; overflow: auto; padding: 18px 32px 40px; }

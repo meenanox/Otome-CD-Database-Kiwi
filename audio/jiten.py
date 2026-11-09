@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from core import db
@@ -486,12 +487,46 @@ def _run(kind, cd_ids):
         s = get_settings()
         s["last_refresh"] = time.time()
         _write(s)
+        _known["at"] = 0
         _job.update(state="done", step=None, finished=time.time())
     except Exception as e:
         _job.update(state="error", error=str(e) if isinstance(e, JitenError) else f"{type(e).__name__}: {e}",
                     finished=time.time())
     finally:
         _job.pop("queued", None)
+
+
+_known = {"at": 0, "data": None}
+KNOWN_TTL = 600                 # the totals are read again after 10 minutes, or when asked to
+
+
+def known_totals(force=False):
+    """The user's Jiten totals, as their profile card shows them: words known (young + mature + mastered +
+    mastered by word sets), with the split; kanji known, characters read and titles finished when the profile
+    can be found by its display name. Cached for a few minutes."""
+    if not force and _known["data"] and time.time() - _known["at"] < KNOWN_TTL:
+        return _known["data"]
+    a = call("/api/user/vocabulary/known-ids/amount") or {}
+    split = {k: int(a.get(k) or 0) for k in ("young", "mature", "mastered", "wordSetMastered", "blacklisted")}
+    out = {"words": split["young"] + split["mature"] + split["mastered"] + split["wordSetMastered"],
+           "split": split, "kanji": None, "characters": None, "titles": None, "name": None,
+           "coverage_at": None, "at": time.time()}
+    try:
+        name = (call("/api/user/profile") or {}).get("displayName") or ""
+        out["name"] = name or None
+        if name:
+            snap = (call("/api/user/profile/" + urllib.parse.quote(name) + "/overview") or {}).get("snapshot") or {}
+            if snap.get("wordsKnown") is not None:
+                out["words"] = int(snap["wordsKnown"])
+            out.update(kanji=snap.get("kanjiKnown"), characters=snap.get("characters"), titles=snap.get("titlesFinished"))
+    except JitenError:
+        pass                    # the word count above is enough
+    try:
+        out["coverage_at"] = (call("/api/user/metadata") or {}).get("coverageRefreshedAt")
+    except JitenError:
+        pass
+    _known.update(at=time.time(), data=out)
+    return out
 
 
 def maybe_refresh():

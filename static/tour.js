@@ -63,14 +63,49 @@ const TOURS = {
     { title: "7. Listen with subtitles",
       body: "When a track says <b>SRT</b>, press <b>▶ Play</b> to hear it in the Player with the transcript following along — in Japanese, English or both. The .srt also works in VLC and other media players." },
   ] },
+  // ltab: the Learning sub-tab the step is on (switched to, then the tour waits for it to draw)
+  learning: { view: "learning", steps: [
+    { title: "Learning Japanese with your CDs",
+      body: "📖 Learning turns any CD with Japanese subtitles into study material: click a word to look it up, and send it to Anki as a card with the actor's line as audio. Three things to set up, then you're mining:<br><b>1.</b> your Jiten API key<br><b>2.</b> Anki with AnkiConnect<br><b>3.</b> mining a word in Learn" },
+    { ltab: "setup", sel: "#jitenBox", title: "1. Make a Jiten API key",
+      body: "<a href=\"https://jiten.moe\" target=\"_blank\" rel=\"noopener\">jiten.moe</a> keeps track of the words you know. Sign in there, open <b>Settings → API keys</b> and create a key. It starts with <code>ak_</code>. Copy it." },
+    { sel: "#jkKey", title: "Paste it and Save",
+      body: "Paste the key here and press <b>Save</b>. It's checked with Jiten as it saves, and the pill turns to <b>saved</b>. <b>Test key</b> checks it again later. The key stays on this PC and never goes to the phone." },
+    { sel: "#jitenBox .lrn-sync", title: "Optional: send your Anki words",
+      body: "Already studying in Anki? This marks the words of your reviewed cards as known on Jiten, so the difficulty ratings match what you really know. It asks before changing anything." },
+    { sel: "#setupAnki", wait: true, title: "2. Install AnkiConnect",
+      body: "Mining needs Anki on this PC with the AnkiConnect add-on. In Anki: <b>Tools → Add-ons → Get Add-ons…</b>, enter code <code>2055176203</code>, then restart Anki. Keep Anki open while you mine: the pill up top says <b>Connected</b> once the app can reach it." },
+    { sel: "#setupAnki .pl-anki-grid", wait: true, title: "Deck and note type",
+      body: "Pick the <b>Deck</b> new cards go into and your <b>Note type</b> (Lapis by default), then <b>Save</b> and <b>Check connection</b>. A red pill means the note type or some fields weren't found; the field names are under <b>Fields and address</b>." },
+    { sel: "#dictBox", wait: true, title: "A dictionary for look-ups",
+      body: "Words are looked up in a dictionary installed here (Jitendex), or by Yomitan if you turn on its API: Yomitan's settings → General → <b>Enable Yomitan API</b>. Either works; Yomitan uses your own card format and pitch dictionaries." },
+    { ltab: "learn", sel: "#plCd", title: "3. Open a CD in Learn",
+      body: "Back on <b>Learn</b>, choose a CD here and a track below. It needs Japanese subtitles; make them on the Transcription tab if it has none. The audio plays just like in the Player." },
+    { sel: "#plLines", title: "Click a word",
+      body: "The whole transcript is shown with every word clickable. Click one you don't know: its line opens above as a <b>⛏ Pick a word</b> card, with the reading and meanings. The audio keeps playing." },
+    { title: "Mine it",
+      body: "On the pick card, check it's the word you meant: click a neighbour to choose that instead, or <b>Shift+click</b> to widen the selection when a word was split apart. Then press <b>⛏ Mine 「word」</b>. The card gets the word, reading, meanings, this line's audio, the CD cover, the source and the English line, tagged with the CD and track." },
+    { sel: "#plMine", title: "Mining with Yomitan instead",
+      body: "Prefer Yomitan? Shift-hover a word and add it with Alt+E as usual, then press <b>⛏ Mine</b> (or <b>M</b>) to put this line's audio, cover and source on that card. With <b>Fill in Yomitan's new cards automatically</b> on in Setup, it happens by itself." },
+    { title: "You're ready ♡",
+      body: "Your mined cards are in Anki. With the Jiten key in, <b>Difficulty</b> rates how hard each CD is for you, and <b>Pre-study</b> makes cards of a CD's new words before you listen. Replay this guide with the <b>?</b> on the Learning page." },
+  ] },
 };
 
-let tour = null, i = 0, root = null, spot = null, card = null;
+let tour = null, i = 0, root = null, spot = null, card = null, opener = null, moving = false;
 
 const visible = el => el && el.offsetParent !== null && el.offsetHeight > 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// switch to the step's sub-tab, and give a step that's drawn after a fetch a moment to appear
+async function prepare(s) {
+  if (s.ltab && document.body.dataset.ltab !== s.ltab) { const b = $(`[data-ltab="${s.ltab}"]`); if (b) b.click(); }
+  if (!s.sel || !(s.ltab || s.wait)) return;
+  for (let t = 0; t < 25 && !visible($(s.sel)); t++) await sleep(100);
+}
 function start(name = "main") {
   if (root || !TOURS[name]) return;
   tour = TOURS[name];
+  opener = document.activeElement;
   if (document.body.dataset.view !== tour.view) $(`[data-nav="${tour.view}"]`).click();
   scrollTo(0, 0);
   root = document.createElement("div");
@@ -91,13 +126,22 @@ function end() {
   window.removeEventListener("resize", place);
   root.remove();
   root = spot = card = null;
-  const back = tour === TOURS.main ? $("#tourBtn") : $("[data-tour-open]");
+  const back = tour === TOURS.main ? $("#tourBtn") : visible(opener) ? opener : null;
   if (back) back.focus();
 }
-function go(n) {
-  const steps = tour.steps;
-  // skip steps whose target isn't on screen (e.g. no CD chosen yet, or hidden by the current layout)
-  while (n > 0 && n < steps.length - 1 && steps[n].sel && !visible($(steps[n].sel))) n += n > i ? 1 : -1;
+async function go(n) {
+  if (moving || !root) return;
+  const steps = tour.steps, dir = n > i ? 1 : -1;
+  moving = true;
+  try {
+    // skip steps whose target isn't on screen (e.g. no CD chosen yet, or hidden by the current layout)
+    while (n >= 0 && n < steps.length) {
+      await prepare(steps[n]);
+      if (!root) return;
+      if (n === 0 || n === steps.length - 1 || !steps[n].sel || visible($(steps[n].sel))) break;
+      n += dir;
+    }
+  } finally { moving = false; }
   if (n < 0) return;
   if (n >= steps.length) return end();
   i = n;

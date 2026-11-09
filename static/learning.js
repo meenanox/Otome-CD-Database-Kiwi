@@ -23,10 +23,16 @@ function build() {
   L.built = true;
   root.innerHTML = `<div class="lrn">
     <nav class="mtabs lrn-tabs" aria-label="Learning">${TABS.map(([k, label, tip]) =>
-      `<button data-ltab="${k}" title="${esc(tip)}">${label}</button>`).join("")}</nav>
+      `<button data-ltab="${k}" title="${esc(tip)}">${label}</button>`).join("")}
+      <span class="lrn-known" id="lrnKnown" hidden></span>
+      <button class="help-btn" data-tour-open="learning" title="How to set up Jiten and Anki, and mine a word" aria-label="Learning guide">?</button></nav>
     <div class="lrn-learn" id="lrnLearn"></div>
     <div class="lrn-out" id="lrnOut"></div></div>`;
-  $(".lrn-tabs", root).addEventListener("click", e => { const b = e.target.closest("[data-ltab]"); if (b) setTab(b.dataset.ltab); });
+  $(".lrn-tabs", root).addEventListener("click", e => {
+    const b = e.target.closest("[data-ltab]");
+    if (b) setTab(b.dataset.ltab);
+    else if (e.target.closest("#lrnKnown")) loadKnown(true);
+  });
   root.addEventListener("click", onClick);
   root.addEventListener("change", onChange);
 }
@@ -47,10 +53,50 @@ async function setTab(tab, opts = {}) {
   return renderSetup();
 }
 
+// ---------------------------------------------------------------- known words (Jiten's own totals)
+const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n.toLocaleString();
+const ago = t => {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+};
+async function loadKnown(force = false) {
+  let r;
+  try { r = await api(`/api/jiten/known${force ? "?force=1" : ""}`, { timeout: 30000 }); } catch { r = null; }
+  L.known = r && r.enabled ? r : null;
+  paintKnown();
+}
+function paintKnown() {
+  const chip = $("#lrnKnown", root), k = L.known && L.known.known;
+  if (chip) {
+    chip.hidden = !L.known;
+    chip.innerHTML = !L.known ? "" : k ? `<b>${num(k.words)}</b> words known` : `Jiten: ${esc(L.known.error || "")}`;
+    chip.title = k ? `Your known words on Jiten${k.name ? ` (${k.name})` : ""}, checked ${ago(k.at)}. Click to check again.` : "Click to try again";
+  }
+  const box = $("#lrnKnownCard", root);
+  if (box) box.innerHTML = knownCard();
+}
+function knownCard() {
+  if (!L.known) return "";
+  const k = L.known.known;
+  if (!k) return `<div class="lrn-job bad">Couldn't read your known words from Jiten: ${esc(L.known.error || "")}</div>`;
+  const s = k.split, stat = (label, v, tip = "") => `<div class="jk-stat"${tip ? ` title="${esc(tip)}"` : ""}><span>${label}</span><b>${num(v)}</b></div>`;
+  return `<div class="jk-card">
+    <div class="jk-stats">
+      ${stat("Words known", k.words, `Young ${s.young.toLocaleString()} · Mature ${s.mature.toLocaleString()} · Mastered ${s.mastered.toLocaleString()} · Word sets ${s.wordSetMastered.toLocaleString()}`)}
+      ${k.kanji != null ? stat("Kanji known", k.kanji) : ""}
+      ${k.characters != null ? stat("Characters", k.characters) : ""}
+      ${k.titles != null ? stat("Titles finished", k.titles) : ""}
+    </div>
+    <p class="hint jk-split">Young ${num(s.young)} · Mature ${num(s.mature)} · Mastered ${num(s.mastered)} · Word sets ${num(s.wordSetMastered)}
+      — from <a href="https://jiten.moe" target="_blank" rel="noopener">Jiten</a>${k.name ? ` (${esc(k.name)})` : ""}, checked ${ago(k.at)}.
+      <button class="link-btn" data-act="known">Check again</button></p></div>`;
+}
+
 views.learning = {
   show(opts = {}) {
     if (!L.built) build();
     setTab(opts.tab || L.tab, opts);
+    if (!L.known || Date.now() / 1000 - ((L.known.known || {}).at || 0) > 600) loadKnown();
   },
   hide() {
     document.body.dataset.ltab = "";
@@ -93,6 +139,7 @@ async function renderDifficulty() {
       <div class="lrn-head-btns">
         <button class="btn primary" data-act="rate" ${running ? "disabled" : ""} title="Send new transcripts to Jiten and rate every CD with transcripts">Rate my library</button>
         <button class="btn" data-act="refresh" ${running ? "disabled" : ""} title="Check your known words again (no transcripts are sent)">Refresh known words</button></div></div>
+    <div id="lrnKnownCard">${knownCard()}</div>
     ${jobLine(r.job)}
     <div class="lrn-chips">
       <button class="chip${L.diffFilter ? "" : " on"}" data-diff-filter="">All ${rated.length}</button>
@@ -111,7 +158,7 @@ async function renderDifficulty() {
     }).join("")}</div>`
       : `<p class="hint">${rated.length ? "No CDs with that rating." : "Nothing rated yet. Transcribe some CDs, then press Rate my library."}</p>`}`;
   if (running) L.timer = setTimeout(() => { renderDifficulty(); }, 2000);
-  else if (r.job && r.job.state === "done" && L.wasRunning) loadJiten();
+  else if (r.job && r.job.state === "done" && L.wasRunning) { loadJiten(); loadKnown(true); }
   L.wasRunning = running;
 }
 
@@ -317,6 +364,7 @@ async function syncAnki(btn) {
     const r = await api("/api/jiten/anki-sync", { method: "POST", timeout: 600000, body: {} });
     msg.textContent = `Marked ${r.sent} words as known on Jiten. Refreshing the ratings…`;
     await api("/api/jiten/refresh", { method: "POST" }).catch(() => {});
+    loadKnown(true);
   } catch (e) { msg.textContent = ""; toast(e.message, true); }
   finally { btn.disabled = false; }
 }
@@ -358,6 +406,7 @@ async function onClick(e) {
       L.wasRunning = true;
       return renderDifficulty();
     }
+    if (act === "known") return loadKnown(true);
     if (act === "find") return findWords();
     if (act === "pick" || act === "pickclose") { L.pre.picking = act === "pick"; return renderPrestudy(); }
     if (act === "pickmore") { L.pre.more += PICK_PAGE; $("#preGrid", root).innerHTML = preGrid(); return; }
@@ -370,6 +419,7 @@ async function onClick(e) {
       b.disabled = true;
       await saveJiten();
       toast("Jiten settings saved");
+      loadKnown(true);
       document.dispatchEvent(new CustomEvent("otome:jiten-changed"));
       return renderSetup();
     }
@@ -381,6 +431,7 @@ async function onClick(e) {
     if (act === "jforget") {
       if (!confirm("Remove the Jiten API key from this PC? Ratings stay, but won't update until you add a key again.")) return;
       await api("/api/jiten/settings", { method: "POST", body: { api_key: "" } });
+      L.known = null; paintKnown();
       document.dispatchEvent(new CustomEvent("otome:jiten-changed"));
       return renderSetup();
     }

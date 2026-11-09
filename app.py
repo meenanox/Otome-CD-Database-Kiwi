@@ -654,6 +654,13 @@ class Handler(BaseHTTPRequestHandler):
             jiten.maybe_refresh()
             return {"ratings": {str(k): v for k, v in jiten.ratings().items()}, "job": jiten.view_job(),
                     "enabled": True, "settings": jiten.public()}
+        if path == "/api/jiten/known":      # the user's Jiten totals (words / kanji known), for 📖 Learning
+            if not jiten.has_key():
+                return {"enabled": False}
+            try:
+                return {"enabled": True, "known": jiten.known_totals(force=q.get("force") == "1")}
+            except jiten.JitenError as e:
+                return {"enabled": True, "error": str(e)}
         if path == "/api/jiten/cd":         # one CD's rating with its tracks
             return {"rating": jiten.cd_rating(int(q.get("id") or 0)) if jiten.has_key() else None}
         if path == "/api/jiten/prestudy/job":

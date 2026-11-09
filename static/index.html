@@ -63,12 +63,14 @@ setUiZoom(uiSize() * UI_BASE);</script>
     </div>
   </div>
   <nav class="nav" id="mainNav" aria-label="Sections">
-    <button data-nav="library" class="on">Library</button>
-    <button data-nav="tokuten">🎮 Tokuten</button>
-    <button data-nav="player">Player<span class="nav-dot" id="navDot" hidden></span></button>
-    <button data-nav="transcribe">Transcription</button>
-    <button data-nav="shopping">🛒 Shopping</button>
-    <button data-nav="maintenance">Maintenance</button>
+    <button data-nav="library" class="on"><span class="nav-ic" aria-hidden="true">💿</span>Collection</button>
+    <span class="nav-sep" aria-hidden="true"></span>
+    <button data-nav="player" class="minor">Player<span class="nav-dot" id="navDot" hidden></span></button>
+    <button data-nav="transcribe" class="minor">Transcription</button>
+    <button data-nav="tokuten" class="minor">Tokuten</button>
+    <button data-nav="shopping" class="minor">Shopping</button>
+    <span class="nav-sep" aria-hidden="true"></span>
+    <button data-nav="maintenance" class="minor gear" title="Maintenance" aria-label="Maintenance">⚙</button>
   </nav>
   <div class="top-actions">
     <button class="crawl-pill" id="catalogPill" hidden></button>

@@ -1,6 +1,6 @@
 # Diary — design
 
-Date: 2026-11-09. Status: approved by the user 2026-11-09, not built yet.
+Date: 2026-11-09. Status: approved by the user 2026-11-09 (Summary review added and approved the same day). Not built yet.
 
 ## Why
 
@@ -24,12 +24,15 @@ a calendar of the user's listening where they can log sessions and write reviews
 - Works on the **phone** too, and syncs both ways with the PC.
 - An **R18 blur switch** at the top of the Diary.
 - Diary data is **never lost**: it's in the library database, so daily backups cover it.
+- A **Summary review** sub-tab: a snapshot of the user's listening for a chosen **month or year**
+  (added 2026-11-09, see *Summary review* below).
 
 ## Non-goals (for now)
 
 - Entries about things outside the library's audio: games, events, concerts, general personal notes.
   The user's words: *"Just keep diary to CDs and audio related things for now, and audio related learning."*
-- A timeline/journal reading view, stats, streaks, year-in-review. (The data allows them later.)
+- A timeline/journal reading view, streaks, tier lists, all-time or custom-range summaries. (The data allows
+  them later.)
 - Rich text, images or attachments in notes. Plain text.
 - Making pre-study decks from the Diary (that stays in 📖 Learning).
 
@@ -60,6 +63,10 @@ a calendar of the user's listening where they can log sessions and write reviews
   backup and sync code, slow per-CD lookups) and appending to the CD's notes field (C: no sessions, history
   or learning items).
 - **UI** as in the draft shown in the conversation (described below), accepted as drawn.
+- **Summary review** (added after the first approval): a snapshot of the user's data over time, modelled on a
+  year-in-review screenshot the user shared (headline numbers, month-by-month chart, best of the year,
+  franchises, series, voices heard most). The user left the period choice to Claude with "Month and year make
+  most sense", so it's **Month or Year**.
 
 ## How it works
 
@@ -199,6 +206,47 @@ Claude's calls on the data:
   "R18 CD · label", and the item's notes and learning words blurred. Tap/click reveals that one item.
   Default **off**. Untagged R18 CDs aren't caught (they can be tagged in bulk in the Library).
 
+## Summary review
+
+The Diary gets two sub-tabs under the main tab bar: **Calendar** (everything above) and **Summary**
+(Claude's call on the names; the user's screenshot also had "Tier lists", which is left out for now).
+
+**Period picker (Claude's calls):** a **Month | Year** switch and ‹ period › arrows (or a dropdown of the years
+and months that have data). It opens on the current month and remembers the last choice per device. Everything
+below is computed for the chosen period on the fly from `listens`, `diary_*`, `learning_log` and the CDs' own
+fields. Nothing new is stored.
+
+**Headline numbers**
+- **Finished**: CDs that became Finished during the period (their last story track played, a Mark finished, or a
+  ticked Count as listened). A relisten finished again in the period counts too, shown as "31 finished
+  (3 relistens)".
+- **Started**: CDs whose first story track was ever played during the period.
+- **Hours heard**: sum of `heard_s` for listens in the period. Diary-made listens (`device = 'diary'`) count
+  toward finished/started but **not** hours, since no one timed them (Claude's call).
+- **Average rating**: the mean of diary stars given during the period, on the app's 5-star scale, with
+  "from N entries". If there are none, the mean current rating of the CDs finished in the period, labelled as such.
+- **Reviews written**: diary items with notes or stars made in the period.
+- **Words mined**: from `learning_log` (an addition over the screenshot, because Learning is part of the Diary).
+
+**Charts and lists**
+- **Over time**: bars for *CDs finished* and *hours heard*, by month for a Year and by day for a Month.
+- **Best of {period}**: up to 10 CDs listened to in the period, ranked by the stars given in that period's
+  diary entries, falling back to the CD's current rating, ties broken by hours heard. Cover, title, stars,
+  rank badge. Click opens the CD.
+- **Franchises** and **Series**: CDs listened to (any story track played) per `series`. Where a series name has
+  "›" (e.g. "DIABOLIK LOVERS › …"), the part before it is the franchise; otherwise franchise = series. Bars with counts.
+- **Voices you heard most**: cast of the CDs listened to, counted per CD, using the merged CV names
+  (`va_aliases`). Click a name to open their 🎤 Voice page (or the Library filtered by them if that isn't built).
+- **Learning** (small card): words mined, pre-study decks made, the CDs most words came from.
+- Empty periods show a short "Nothing heard in {period}" line instead of empty charts.
+
+**R18**: the same **Blur R18** switch sits at the top of both sub-tabs and blurs Adult covers and titles in
+Best of and in the lists.
+
+**Phone (Claude's call, open to change)**: Summary is **PC-only** at first. The phone doesn't hold the PC's full
+play log, so a phone summary needs either the PC to send the computed summary in the sync answer or the full
+log synced down. That can come later.
+
 ## Left to the builder
 
 - Endpoint shapes, `core/diary.py` layout, how the calendar query is cached for a month.
@@ -215,3 +263,4 @@ Claude's calls on the data:
 3. Count as listened + linked rating + CD detail Diary section.
 4. Learning log recording (+ the Anki backfill button).
 5. Phone: store tables, sync both ways, phone Diary UI.
+6. Summary review sub-tab (PC). It only reads existing data, so it could also be built right after step 1.

@@ -685,7 +685,8 @@ def match(info, cands, series_name=None, in_series=False):
     for r in ranked:
         c = r[2]
         if c["kind"] == "catalog":
-            c.setdefault("existing_id", db.find_existing(c["record"]))
+            if "existing_id" not in c:      # (setdefault would look it up again even when it's known)
+                c["existing_id"] = db.find_existing(c["record"])
             if c["existing_id"] in lib_ids:
                 continue
         if any(o[2]["key"] == c["key"] for o in out):

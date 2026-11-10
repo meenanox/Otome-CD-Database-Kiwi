@@ -309,20 +309,37 @@ def find_existing(record):
                               (record["source"], str(record["source_id"]))).fetchone()
             if row:
                 return row[0]
+        by_catalog, by_title = _existing_index(con)
         cat = norm_catalog(record.get("catalog_no"))
-        if cat:
-            for row in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL").fetchall():
-                if norm_catalog(row[1]) == cat:
-                    return row[0]
+        if cat and cat in by_catalog:
+            return by_catalog[cat]
         keys = {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k}
-        if keys:
-            for row in con.execute("SELECT id, title, title_jp, catalog_no FROM cds").fetchall():
-                theirs = norm_catalog(row[3])
-                if cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)):
-                    continue        # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
-                if norm(row[1]) in keys or (row[2] and norm(row[2]) in keys):
-                    return row[0]
-        return None
+        hits = [(pos, cd_id) for k in keys for pos, cd_id, theirs in by_title.get(k, ())
+                # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
+                if not (cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)))]
+        return min(hits)[1] if hits else None
+
+
+_existing = {"con": None, "stamp": None, "index": None}
+
+
+def _existing_index(con):
+    """find_existing's view of the library: ({catalogue no. key: cd id}, {title key: [(row order, cd id,
+    catalogue no. key)]}). Rebuilt only after the library database changed (by this app or anything else),
+    so matching many records against the library reads it once, not once per record. Call with _lock held."""
+    stamp = (con.total_changes, con.execute("PRAGMA data_version").fetchone()[0])
+    if _existing["con"] is con and _existing["stamp"] == stamp:
+        return _existing["index"]
+    by_catalog, by_title = {}, {}
+    for cd_id, catalog_no in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL").fetchall():
+        by_catalog.setdefault(norm_catalog(catalog_no), cd_id)
+    for pos, (cd_id, title, title_jp, catalog_no) in enumerate(
+            con.execute("SELECT id, title, title_jp, catalog_no FROM cds").fetchall()):
+        theirs = norm_catalog(catalog_no)
+        for k in {norm(title), norm(title_jp)} - {""}:
+            by_title.setdefault(k, []).append((pos, cd_id, theirs))
+    _existing.update(con=con, stamp=stamp, index=(by_catalog, by_title))
+    return _existing["index"]
 
 
 # ---------------------------------------------------------------- writing

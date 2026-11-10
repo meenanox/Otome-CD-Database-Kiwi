@@ -86,10 +86,15 @@ function setTab(tab) {
   list.scrollTop = 0;
 }
 /* The + in the menu isn't a section: it adds whatever belongs to the section you're in.
-   Library and Player: find a CD to add. Diary: a new entry on the chosen day. Shop: a price to watch. */
+   Library and Player: find a CD to add. Diary: pick a CD for a new entry on the chosen day. Shop: a price to watch. */
 const PLUS = {library: "Add CD", add: "Add CD", player: "Add CD", diary: "New entry", shop: "Add item"};
 async function plus() {
-  if (state.tab === "diary") return dyNew();
+  if (state.tab === "diary") {            // an entry is about a CD: pick one for the chosen day
+    if (state.sel) closeItem();
+    const f = list.querySelector('[data-dy="find"]');
+    if (f) { f.scrollIntoView({block: "center"}); f.focus(); }
+    return;
+  }
   if (state.tab === "shop") {
     state.shopView = "shop";
     state.sel = null;

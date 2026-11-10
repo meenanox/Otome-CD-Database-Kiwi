@@ -2942,7 +2942,8 @@ async function renderCv() {
       <div id="cvFillOut"></div></div>
     <div class="m-box"><h3>English names for the JP / EN switch</h3>
       <p class="hint">Cast credited only in Japanese get a romaji name from the DLsite voice actor directory and the rukoji index.
-        ${d.missing_en.length ? `${plural(d.missing_en.length, "name")} still ${d.missing_en.length === 1 ? "has" : "have"} none: ${esc(d.missing_en.slice(0, 12).join(", "))}${d.missing_en.length > 12 ? "…" : ""}.
+        ${!d.missing_en ? "Restart the app to see which names still have none (it is running older code than this page)."
+          : d.missing_en.length ? `${plural(d.missing_en.length, "name")} still ${d.missing_en.length === 1 ? "has" : "have"} none: ${esc(d.missing_en.slice(0, 12).join(", "))}${d.missing_en.length > 12 ? "…" : ""}.
         ${d.unasked_en ? `VNDB can fill most of the ${plural(d.unasked_en, "name")} it hasn't been asked about yet (about 2 seconds per 20 names).`
           : "VNDB doesn't know these either; pin a spelling below if you know one."} Only labels change; the library is not edited.` : "Every voice actor has one."}</p>
       ${d.unasked_en ? `<div class="m-btns"><button class="btn primary" data-m="cv-vndb">Look up on VNDB</button></div>` : ""}

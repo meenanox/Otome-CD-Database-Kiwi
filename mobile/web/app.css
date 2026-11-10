@@ -260,3 +260,25 @@ textarea.field { min-height: 84px; resize: vertical; }
 .dy-quick { display: flex; flex-wrap: wrap; gap: 6px; }
 .dy-entry { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .dy-st { color: var(--star); }
+
+/* Diary, take two: entries per CD, series search, the entry page */
+.dy-cw.has .dy-cv { box-shadow: 0 0 0 2px var(--star); }
+.dy-minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 8px 0; }
+.dy-mini { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 5px;
+           text-align: left; font-size: 12px; cursor: pointer; }
+.dy-mini span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dy-mcv { width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; object-fit: cover; background: var(--cover-bg);
+          display: grid; place-items: center; font-size: 24px; color: var(--muted); }
+.dy-fh { padding: 8px 0 0; }
+#dyFound .row { padding-left: 0; padding-right: 0; }
+.dy-crumbs { color: var(--rose-ink); }
+.dy-status { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.dy-status b.finished { color: var(--green); }
+.dy-status b.progress { color: var(--star); }
+.dy-when label { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.dy-scales { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; }
+.dy-scale { display: flex; justify-content: space-between; align-items: center; }
+.dy-ico button { border: 0; background: none; font-size: 20px; padding: 2px 3px; filter: grayscale(1); opacity: .35; cursor: pointer; }
+.dy-ico button.on { filter: none; opacity: 1; }
+.dy-words { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.dy-words span { background: var(--rose-soft); color: var(--rose-ink); border-radius: 6px; padding: 1px 7px; font-size: 13px; }

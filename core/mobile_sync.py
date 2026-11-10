@@ -559,11 +559,18 @@ def apply(device_id, payload):
                 counts["diary"] += 1
         except (KeyError, TypeError, ValueError):
             continue
+    for n in payload.get("cd_notes") or []:
+        try:
+            if int(n["pc_id"]) in known and diary.learning_notes_synced(int(n["pc_id"]), n.get("notes"), n["updated_at"]):
+                counts["diary"] += 1
+        except (KeyError, TypeError, ValueError):
+            continue
     synced_at = db.now()
     _touch(device_id, synced_at)
     return {"ack": payload.get("outbox_ids") or [], "synced_at": synced_at, "counts": counts, "listens_ok": True,
             "index": index(), "reviewed": decisions(device_id), "lists": lists(),
-            "diary_ok": True, "diary": diary.changed_since(since), "diary_days": diary.phone_days()}
+            "diary_ok": True, "diary": diary.changed_since(since), "diary_days": diary.phone_days(),
+            "cd_notes": diary.all_learning_notes()}
 
 
 def lists():

@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS diary_items (
     data        TEXT NOT NULL DEFAULT '{}',
     listened    INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS diary_cd_notes (  -- learning notes per CD (the phone's cds.id)
+    cd_id      INTEGER PRIMARY KEY,
+    notes      TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    dirty      INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS diary_days (     -- the PC's calendar: what was played and learned each day
     day  TEXT PRIMARY KEY,
     data TEXT NOT NULL
@@ -50,8 +56,13 @@ def _con():
     from phone import store
     con = store._con()
     con.executescript(SCHEMA)
-    if "dirty" not in {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}
+    if "dirty" not in cols:
         con.execute("ALTER TABLE diary_sessions ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0")
+    if "end_day" not in cols:                   # an entry covers From (day) to To (end_day)
+        con.execute("ALTER TABLE diary_sessions ADD COLUMN end_day TEXT")
+    if "dirty" not in {r[1] for r in con.execute("PRAGMA table_info(diary_cd_notes)")}:
+        con.execute("ALTER TABLE diary_cd_notes ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0")
     return con
 
 
@@ -89,12 +100,14 @@ def _sessions(con, where, args):
 
 
 def _write(con, s, dirty):
-    con.execute("""INSERT INTO diary_sessions(uid, day, time, notes, created_at, updated_at, deleted, device, dirty)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+    end = s.get("end_day") if s.get("end_day") and s["end_day"] > s["day"] else None
+    con.execute("""INSERT INTO diary_sessions(uid, day, time, notes, created_at, updated_at, deleted, device, dirty, end_day)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(uid) DO UPDATE SET day = excluded.day, time = excluded.time, notes = excluded.notes,
-                     updated_at = excluded.updated_at, deleted = excluded.deleted, dirty = excluded.dirty""",
+                     updated_at = excluded.updated_at, deleted = excluded.deleted, dirty = excluded.dirty,
+                     end_day = excluded.end_day""",
                 (s["uid"], s["day"], s.get("time") or None, s.get("notes") or "", s.get("created_at") or s["updated_at"],
-                 s["updated_at"], 1 if s.get("deleted") else 0, s.get("device") or "phone", 1 if dirty else 0))
+                 s["updated_at"], 1 if s.get("deleted") else 0, s.get("device") or "phone", 1 if dirty else 0, end))
     con.execute("DELETE FROM diary_items WHERE session_uid = ?", (s["uid"],))
     for pos, it in enumerate(s.get("items") or []):
         if not isinstance(it, dict) or it.get("kind") not in KINDS:
@@ -195,9 +208,46 @@ def month(start, end):
             else:
                 t["heard_s"] = max(t["heard_s"], r["heard_s"])
                 t["played"] = t["played"] or bool(r["reached_end"])
-        for s in _sessions(con, "day >= ? AND day <= ? AND deleted = 0", (start, end)):
-            day(s["day"])["sessions"].append(s)
+        from datetime import date, timedelta
+        for s in _sessions(con, "day <= ? AND COALESCE(end_day, day) >= ? AND deleted = 0", (end, start)):
+            d, last = max(s["day"], start), min(s.get("end_day") or s["day"], end)
+            while d <= last:                    # an entry shows on every day from From to To
+                day(d)["sessions"].append(s)
+                d = (date.fromisoformat(d) + timedelta(days=1)).isoformat()
     return days
+
+
+def cd_page(cd_id):
+    """A CD's diary entries, the words mined from it (from the PC's recent calendar) and its learning notes."""
+    cd_id = int(cd_id)
+    with db._lock:
+        con = _con()
+        to_pc, _ = _maps(con)
+        pc = to_pc.get(cd_id)
+        words, seen = [], set()
+        if pc is not None:
+            for d, data in con.execute("SELECT day, data FROM diary_days ORDER BY day DESC"):
+                for l in json.loads(data).get("learning") or []:
+                    if l.get("kind") == "words" and l.get("cd_id") == pc:
+                        for w in l.get("words") or []:
+                            if w not in seen:
+                                seen.add(w)
+                                words.append({"word": w, "day": d})
+        n = con.execute("SELECT notes FROM diary_cd_notes WHERE cd_id = ?", (cd_id,)).fetchone()
+    return {"entries": for_cd(cd_id), "words": words, "learning_notes": n[0] if n else ""}
+
+
+def set_notes(cd_id, notes):
+    with db._lock:
+        con = _con()
+        con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at, dirty) VALUES (?,?,?,1) ON CONFLICT(cd_id) "
+                    "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at, dirty = 1",
+                    (int(cd_id), str(notes or ""), db.now()))
+        con.commit()
+
+
+def get_session(uid):
+    return get(uid)
 
 
 # ---------------------------------------------------------------- sync
@@ -213,6 +263,41 @@ def pending(con):
         s.pop("dirty")
         out.append(dict(s, items=items))
     return out
+
+
+def pending_notes(con):
+    to_pc, _ = _maps(con)
+    return [{"pc_id": to_pc[r[0]], "notes": r[1], "updated_at": r[2]} for r in
+            con.execute("SELECT cd_id, notes, updated_at FROM diary_cd_notes WHERE dirty = 1") if r[0] in to_pc]
+
+
+def notes_sent(notes):
+    with db._lock:
+        con = _con()
+        _, to_local = _maps(con)
+        for n in notes or []:
+            local = to_local.get(n["pc_id"])
+            if local:
+                con.execute("UPDATE diary_cd_notes SET dirty = 0 WHERE cd_id = ? AND updated_at = ?", (local, n["updated_at"]))
+        con.commit()
+
+
+def load_notes(notes):
+    """The PC's learning notes (PC ids); a newer edit here that hasn't gone yet stays."""
+    with db._lock:
+        con = _con()
+        _, to_local = _maps(con)
+        for n in notes or []:
+            local = to_local.get(n.get("cd_id"))
+            if not local:
+                continue
+            mine = con.execute("SELECT updated_at FROM diary_cd_notes WHERE cd_id = ?", (local,)).fetchone()
+            if mine and mine[0] >= n["updated_at"]:
+                continue
+            con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at, dirty) VALUES (?,?,?,0) ON CONFLICT(cd_id) "
+                        "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at, dirty = 0",
+                        (local, n.get("notes") or "", n["updated_at"]))
+        con.commit()
 
 
 def sent(con, sessions):

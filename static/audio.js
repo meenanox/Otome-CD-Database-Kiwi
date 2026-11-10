@@ -156,7 +156,6 @@ function buildPlayer() {
   q("#plAnkiBtn").addEventListener("click", () => showView("learning", { tab: "setup" }));
   q("#plLearnBtn").addEventListener("click", () => showView("learning", { tab: "learn" }));
   q("#plBackBtn").addEventListener("click", () => showView("player"));
-  wireHold(q("#plLines")); wireHold(q("#plListen"));
   q("#plPick").addEventListener("click", pickerClick);
   const lines = q("#plLines");
   lines.addEventListener("click", e => {
@@ -218,6 +217,7 @@ function ankiPayload(auto) {
     t: audio.currentTime || 0, index: list.findIndex(x => x.path === t.path) + 1, source: "web" };
 }
 async function mineLine(auto = false) {
+  if (!inLearn()) return;
   const body = ankiPayload(auto), t = currentTrack();
   if (!body) { if (!auto) toast("Play a track first.", true); return; }
   if (!t.transcript) { if (!auto) toast("This track has no Japanese subtitles yet — transcribe it first.", true); return; }
@@ -250,48 +250,21 @@ async function mineLine(auto = false) {
 // automatic: every 3 s while the Player shows a subtitled track; when Anki is closed, look again every 30 s
 function ankiTick() {
   const st = A.st;
-  if (!P.built || view() !== "player" || document.hidden || !st || !st.settings || !st.settings.auto) return;
+  if (!P.built || view() !== "player" || !inLearn() || document.hidden || !st || !st.settings || !st.settings.auto) return;
   if (!st.connected) { if (Date.now() - A.offline > 30000) ankiStatus(); return; }
   const t = currentTrack();
   if (t && t.transcript) mineLine(true);
 }
-// ---- word picker: hold a subtitle line (or tap it, with "tap to pick" on) → the line opens as words → pick one →
-// ⛏ Mine makes the whole card (looked up with Yomitan's API when it's on, else the built-in dictionaries from
-// Maintenance → Tools & catalogs), with the line's audio, the CD cover, the source and the tags
-const H = { timer: 0, x: 0, y: 0, fired: 0, tap: store.get("otome.tapMine", false) === true, el: null };
+// ---- word picker (📖 Learning → Learn only): click a word → the line opens as words → pick one →
+// ⛏ Mine makes the whole card (looked up with Yomitan's API when it's on, else the built-in dictionaries),
+// with the line's audio, the CD cover, the source and the tags. The plain Player doesn't mine.
 const K = { line: -1, data: null, sel: null, resume: false, busy: false };
-const HOLD_MS = 450;
+const inLearn = () => P.root.classList.contains("in-learning");
 function lineAtEl(el) {
   const ln = el && el.closest(".pl-line[data-i], .pl-cur");
   if (!ln || P.lang === "en" || !P.ja.length) return null;
   const i = ln.classList.contains("pl-cur") ? P.idx : +ln.dataset.i;
   return i >= 0 && P.ja[i] ? { i, el: ln } : null;
-}
-function holdCancel() { clearTimeout(H.timer); H.timer = 0; if (H.el) H.el.classList.remove("holding"); H.el = null; }
-function holdStart(e) {
-  if (e.button !== 0 || H.tap || P.mode === "learn" || e.target.closest("em, small")) return;
-  const at = lineAtEl(e.target);
-  if (!at) return;
-  H.x = e.clientX; H.y = e.clientY; H.el = at.el;
-  at.el.classList.add("holding");
-  H.timer = setTimeout(() => { H.fired = Date.now(); holdCancel(); openPicker(at.i); }, HOLD_MS);
-}
-function holdMove(e) { if (H.timer && Math.hypot(e.clientX - H.x, e.clientY - H.y) > 10) holdCancel(); }
-// a hold that opened the picker (or a tap in tap mode) mustn't also seek to the line
-function holdClick(e) {
-  if (Date.now() - H.fired < 800) { e.stopPropagation(); e.preventDefault(); H.fired = 0; return; }
-  if (!H.tap || P.mode === "learn") return;
-  const at = lineAtEl(e.target);
-  if (!at) return;
-  e.stopPropagation(); e.preventDefault();
-  openPicker(at.i);
-}
-function wireHold(box) {
-  box.addEventListener("pointerdown", holdStart);
-  box.addEventListener("pointermove", holdMove);
-  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(ev, holdCancel);
-  box.addEventListener("click", holdClick, true);
-  box.addEventListener("contextmenu", e => { if (H.timer || Date.now() - H.fired < 800) e.preventDefault(); });
 }
 const enLineFor = i => P.en.length === P.ja.length ? (P.en[i] || {}).text || "" : "";
 // tok: the word clicked in Learning mode (its line is already split); else the first word with a dictionary entry.
@@ -445,9 +418,6 @@ function mountAnki(box) {
   if (A.box !== box) {
     A.box = box;
     box.addEventListener("click", ankiClick);
-    box.addEventListener("change", e => {
-      if (e.target.id === "akTap") { H.tap = e.target.checked; store.set("otome.tapMine", H.tap); }
-    });
   }
   A.open = true;
   renderAnki(); ankiStatus();
@@ -465,7 +435,7 @@ function renderAnki() {
   box.innerHTML = `<div class="pl-anki-h"><b>⛏ Anki mining</b> ${badge}
       ${st.ffmpeg === false ? ` <span class="pill bad">FFmpeg isn't installed (Maintenance → Tools)</span>` : ""}
 </div>
-    <p class="muted"><b>Hold a line</b> in the subtitles, pick a word, and press ⛏ Mine: the card gets the word, its reading and
+    <p class="muted">In <b>Learn</b>, click a word in the transcript and press ⛏ Mine: the card gets the word, its reading and
       definitions, this line's audio, the CD cover, the source and the English line, tagged <i>CD::title</i>, <i>Track03</i> and
       <i>OtomeAudioWeb</i>, in the deck below. Cards you add with Yomitan yourself (Shift-hover, Alt+E) get the same treatment;
       press <b>⛏ Mine</b> (or M) if one doesn't by itself.</p>
@@ -478,7 +448,6 @@ function renderAnki() {
       <label class="field"><span>Audio before (s)</span><input id="akPadB" type="number" min="0" max="3" step="0.05" value="${v("pad_before")}"></label>
       <label class="field"><span>Audio after (s)</span><input id="akPadA" type="number" min="0" max="3" step="0.05" value="${v("pad_after")}"></label>
       <label class="pl-anki-check"><input type="checkbox" id="akAuto" ${s.auto ? "checked" : ""}> Fill in Yomitan's new cards automatically</label>
-      <label class="pl-anki-check"><input type="checkbox" id="akTap" ${H.tap ? "checked" : ""}> Tap a line to pick a word (tapping no longer jumps to it)</label>
       <label class="field"><span>Look words up with</span><select id="akEngine">
         ${[["auto", "Yomitan when it's on, else built-in"], ["builtin", "Built-in dictionaries"], ["yomitan", "Yomitan only"]]
           .map(([k, l]) => `<option value="${k}" ${s.engine === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -1338,6 +1307,7 @@ function leaveLearn() {
   if (P.root.parentNode === home.parent) return;
   home.parent.insertBefore(P.root, home.next);
   P.root.classList.remove("in-learning");
+  if (K.line >= 0) closePicker(false);
   P.root.hidden = document.body.dataset.view !== "player";
   if (P.built && P.mode === "learn") setMode(home.mode || "read");
   savePlayer();

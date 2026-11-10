@@ -1420,7 +1420,6 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pl-anki-more summary { cursor: pointer; color: var(--ink-2); margin-bottom: 8px; }
 .pl-anki-btns { display: flex; gap: 8px; }
 .pl-line.mined { background: var(--green-soft); transition: background .3s; }
-.pl-line.holding, .pl-cur.holding { outline: 2px dashed var(--rose); outline-offset: 2px; }
 .pl-line.mining, .pl-cur.mining { cursor: progress; opacity: .75; }
 .pl-cur.mined { background: var(--green-soft); border-radius: 14px; transition: background .3s; }
 .pl-tx, .pl-cur { -webkit-touch-callout: none; }
@@ -1666,6 +1665,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 /* the Player's page inside 📖 Learning: Learning mode only, with a way back */
 #viewPlayer .pl-back-btn { display: none; }
 #viewPlayer.in-learning .pl-back-btn { display: inline-block; }
+#viewPlayer:not(.in-learning) .pl-mine, #viewPlayer:not(.in-learning) #plAnkiBtn, #viewPlayer:not(.in-learning) .pl-pick { display: none; }
 #viewPlayer.in-learning .pl-learn-btn, #viewPlayer.in-learning .pl-seg[aria-label="View"] { display: none; }
 /* JP / EN switch in the header, left of the theme button */
 .lang-seg { align-self: flex-end; height: 38px; margin: 0 0 9px auto; }

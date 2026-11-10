@@ -349,6 +349,24 @@ def _add_learning(chips, r):
         chips.append({"kind": "prestudy", "cd_id": r["cd_id"], "deck": data.get("deck"), "cards": data.get("cards") or 0})
 
 
+PHONE_DAYS = 400
+
+
+def phone_days(days=PHONE_DAYS):
+    """The calendar of the last ``days`` days without its sessions (they sync on their own): what the phone's
+    Diary shows for plays and learning."""
+    end = date.today()
+    cal = calendar((end - timedelta(days=days)).isoformat(), end.isoformat())
+    out = {}
+    for d, x in cal.items():
+        if x["cds"] or x["learning"] or x["finished"]:
+            out[d] = {"cds": [{"cd_id": c["cd_id"], "logged": c["logged"],
+                               "tracks": [{"track": t["track"], "played": t["played"], "heard_s": round(t["heard_s"])}
+                                          for t in c["tracks"]]} for c in x["cds"]],
+                      "finished": x["finished"], "learning": x["learning"]}
+    return out
+
+
 # ------------------------------------------------------------------ learning log
 def log_learning(kind, cd_id=None, track=None, word=None, data=None, device="pc", ext_id=None, at=None):
     """Note a word mined or a pre-study deck made. Never raises: a log entry must never break mining."""

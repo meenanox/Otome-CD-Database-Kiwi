@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS listen_index (    -- each library CD's listening stat
     pc_id INTEGER PRIMARY KEY,
     data  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cd_flags (        -- per library CD: tagged Adult on the PC (the Diary's R18 blur)
+    pc_id INTEGER PRIMARY KEY,
+    adult INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS jiten_index (     -- each library CD's difficulty for the user (PC's audio/jiten.py)
     pc_id INTEGER PRIMARY KEY,
     data  TEXT NOT NULL
@@ -153,6 +157,8 @@ def load_index(rows, synced_at=None):
                             (pc_id, json.dumps(row["listen"], ensure_ascii=False)))
             else:
                 con.execute("DELETE FROM listen_index WHERE pc_id = ?", (pc_id,))
+            con.execute("INSERT OR REPLACE INTO cd_flags(pc_id, adult) VALUES (?, ?)",
+                        (pc_id, 1 if row.get("adult") else 0))
             if row.get("jiten"):
                 con.execute("INSERT OR REPLACE INTO jiten_index(pc_id, data) VALUES (?, ?)",
                             (pc_id, json.dumps(row["jiten"], ensure_ascii=False)))
@@ -291,6 +297,13 @@ def jiten_states():
             "SELECT p.cd_id, j.data FROM jiten_index j JOIN pc_ids p ON p.pc_id = j.pc_id")}
 
 
+def adult_ids():
+    """The phone's cds.id of every CD tagged Adult on the PC."""
+    with db._lock:
+        return {r[0] for r in _con().execute(
+            "SELECT p.cd_id FROM cd_flags f JOIN pc_ids p ON p.pc_id = f.pc_id WHERE f.adult = 1")}
+
+
 def check(record):
     """Where an imported record stands: in_library (on the PC), added_away (added here, not yet
     reviewed on the PC) or new."""
@@ -417,6 +430,9 @@ def pending():
             if pc_id is not None:
                 out["listens"].append({"pc_id": pc_id, **{k: r[k] for k in (
                     "ext_id", "track", "heard_s", "length_s", "reached_end", "started_at", "ended_at", "resume_t")}})
+        from phone import diary
+        diary._con()
+        out["diary"] = diary.pending(con)
         out["shop_items"] = [dict(r) for r in con.execute(
             "SELECT store, url, title, cover_url, maker, note, max_price, added_at FROM shop_items").fetchall()]
         out["shop_log"] = [dict(r) for r in con.execute(
@@ -425,9 +441,9 @@ def pending():
         return out
 
 
-def ack(outbox_ids, synced_at=None, listens=None):
+def ack(outbox_ids, synced_at=None, listens=None, diary_sessions=None):
     """The PC has a pending() payload: adds wait (sent) for their review, everything else is done.
-    listens: the payload's listens, now on the PC."""
+    listens / diary_sessions: the payload's listens and diary sessions, now on the PC."""
     if not outbox_ids:
         outbox_ids = []
     with db._lock:
@@ -438,6 +454,10 @@ def ack(outbox_ids, synced_at=None, listens=None):
         # sent stretches are only kept a month (one still growing is resent from its own row until then)
         con.execute("DELETE FROM listens_out WHERE sent_heard >= heard_s AND sent_end >= reached_end "
                     "AND started_at < datetime('now', '-30 days')")
+        if diary_sessions:
+            from phone import diary
+            diary._con()
+            diary.sent(con, diary_sessions)
         ts = synced_at or db.now()
         marks = ",".join("?" * len(outbox_ids)) or "NULL"
         con.execute(f"UPDATE outbox SET sent_at = ? WHERE kind = 'add' AND id IN ({marks})", [ts, *outbox_ids])

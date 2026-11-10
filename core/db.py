@@ -613,8 +613,11 @@ def delete_cd(cd_id, ignore=False):
                 con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)",
                                 [(k, cd["title"], "deleted", ts) for k in ignore_keys(dict(cd))])
         row = con.execute("SELECT cover_path FROM cds WHERE id = ?", (cd_id,)).fetchone()
-        from core import diary      # what was written about it stays in the Diary
-        diary.cd_deleted(con, cd_id)
+        try:                        # what was written about it stays in the Diary (PC only: not on the phone)
+            from core import diary
+            diary.cd_deleted(con, cd_id)
+        except ImportError:
+            pass
         con.execute("DELETE FROM cds WHERE id = ?", (cd_id,))
         con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
         con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
@@ -642,8 +645,11 @@ def merge_cds(keep_id, remove_ids, data):
             # the removed copies' listening history moves to the kept CD before they go
             from core import listening
             listening.merge_into(con, keep_id, remove_ids)
-            from core import diary
-            diary.merge_into(con, keep_id, remove_ids)
+            try:
+                from core import diary
+                diary.merge_into(con, keep_id, remove_ids)
+            except ImportError:     # the phone has no core/diary.py
+                pass
             # first, so the kept CD can take over a removed copy's (source, source_id)
             con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
             fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]

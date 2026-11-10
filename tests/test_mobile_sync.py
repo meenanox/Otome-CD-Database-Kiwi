@@ -143,7 +143,7 @@ def test_sync_applies_phone_changes_and_returns_the_index(server):
     assert pricewatch.item(b)["max_price"] == 1500 and len(pricewatch.item(b)["history"]) == 1
     assert len(shopping.listing()["items"]) == 1
     assert sorted(r["title"] for r in out["index"]) == ["Clockwork Butler", "Midnight Tea Party"]
-    assert set(out["index"][0]) == {"pc_id", "listen", "jiten", *ms.INDEX_FIELDS}
+    assert set(out["index"][0]) == {"pc_id", "listen", "jiten", "adult", *ms.INDEX_FIELDS}
     # the PC's lists come back whole (the phone's additions already in them), for the phone to mirror
     assert [(w["pc_id"], w["max_price"]) for w in out["lists"]["wishlist"]] == [(b, 1500)]
     assert [p["price"] for p in out["lists"]["price_log"]] == [1320]

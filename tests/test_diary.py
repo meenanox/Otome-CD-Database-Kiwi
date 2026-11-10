@@ -121,3 +121,21 @@ def test_backup_round_trip():
     maintenance.import_library(dump)
     back = diary.get_session(s["uid"])
     assert back and back["items"][0]["notes"] == "keep me" and back["items"][0]["cd_id"] == cd
+
+
+def test_phone_sessions_arrive_and_the_answer_carries_the_diary():
+    from core import mobile_sync
+    cd = add_cd("From the phone")
+    payload = {"since": "", "outbox_ids": [], "diary": [
+        {"uid": "phone-1", "day": "2026-10-01", "notes": "bus ride", "updated_at": "2026-10-01T10:00:00+00:00",
+         "created_at": "2026-10-01T10:00:00+00:00", "deleted": False,
+         "items": [{"uid": "pi-1", "kind": "cd", "pc_id": cd, "stars": 3, "listened": True},
+                   {"uid": "pi-2", "kind": "cd", "pc_id": 999999}]}]}
+    out = mobile_sync.apply("phone-a", payload)
+    s = diary.get_session("phone-1")
+    assert out["counts"]["diary"] == 1 and s["items"][0]["cd_id"] == cd and s["items"][1]["cd_id"] is None
+    assert listening.summary(cd)["status"] == "finished" and db.get_cd(cd)["rating"] == 3
+    assert any(x["uid"] == "phone-1" for x in out["diary"]) and out["diary_ok"]
+    assert isinstance(out["diary_days"], dict)
+    # the same copy again changes nothing
+    assert mobile_sync.apply("phone-a", payload)["counts"]["diary"] == 0

@@ -223,3 +223,40 @@ textarea.field { min-height: 84px; resize: vertical; }
 .diff-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0; }
 .diff-tiles > div { background: var(--panel); border-radius: 10px; padding: 8px; display: grid; }
 .diff-tiles b { font-size: 18px; }
+
+/* ---------------- Diary (the phone's calendar and log sessions) */
+.dy-head .dy-title { text-align: center; font-size: 16px; }
+.btn.sm { min-height: 34px; padding: 4px 12px; }
+.dy-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 4px 10px 8px; }
+.dy-grid > .s { text-align: center; }
+.dy-cell { display: flex; flex-direction: column; align-items: stretch; min-height: 58px; padding: 3px; border: 1px solid var(--line);
+           border-radius: 8px; background: var(--card); text-align: left; cursor: pointer; min-width: 0; }
+.dy-grid.week .dy-cell { min-height: 150px; }
+.dy-cell.out { opacity: .45; }
+.dy-cell.sel { border: 2px solid var(--rose); padding: 2px; }
+.dy-cell.now .dy-n { color: var(--rose); font-weight: 700; }
+.dy-n { display: flex; justify-content: space-between; font-size: 12px; }
+.dy-n i { font-style: normal; font-size: 10px; }
+.dy-cvs { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; align-items: center; }
+.dy-cw { position: relative; }
+.dy-cw b { position: absolute; right: -3px; bottom: -3px; width: 13px; height: 13px; border-radius: 50%; background: var(--green);
+           color: #fff; font-size: 9px; display: grid; place-items: center; }
+.dy-cv { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; background: var(--cover-bg); flex: none;
+         display: grid; place-items: center; font-size: 11px; color: var(--muted); overflow: hidden; }
+.dy-grid.week .dy-cv { width: 34px; height: 34px; }
+.dy-pad { padding-left: 16px; padding-right: 16px; }
+.dy-chip { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.dy-chip .dy-cv, .dy-item .dy-cv { width: 40px; height: 40px; font-size: 18px; }
+.dy-tr { padding-left: 50px; }
+.dy-blur { display: inline-block; overflow: hidden; border-radius: 4px; }
+.dy-blur > * { filter: blur(6px); }
+.dy-blurtext { filter: blur(5px); }
+.dy-blurtext:focus { filter: none; }
+.dy-when { display: flex; gap: 8px; }
+.dy-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.dy-item .stars button { font-size: 22px; }
+.dy-tick { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.dy-notes { min-height: 54px; margin-top: 6px; }
+.dy-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.dy-entry { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.dy-st { color: var(--star); }

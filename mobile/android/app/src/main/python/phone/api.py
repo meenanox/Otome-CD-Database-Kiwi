@@ -532,6 +532,49 @@ def alerts_run():
     return alerts.run()
 
 
+# ---------------------------------------------------------------- Diary (phone/diary.py)
+
+def _diary_cds(ids):
+    """Title, cover and R18 flag of the CDs a calendar or session mentions."""
+    from core import db
+    from phone import store
+    pc_ids = dict(store._con().execute("SELECT cd_id, pc_id FROM pc_ids").fetchall())
+    adult = store.adult_ids()
+    out = {}
+    for i in {i for i in ids if i}:
+        cd = db.get_cd(int(i))
+        if cd:
+            out[str(cd["id"])] = {"id": cd["id"], "title": cd["title"], "cover_url": cd.get("cover_url"),
+                                  "pc_id": pc_ids.get(cd["id"]), "rating": cd.get("rating") or 0,
+                                  "adult": cd["id"] in adult, "label": cd.get("label")}
+    return out
+
+
+def diary_month(start, end):
+    from phone import diary
+    days = diary.month(start, end)
+    ids = [c["cd_id"] for x in days.values() for c in x["cds"]]
+    ids += [l.get("cd_id") for x in days.values() for l in x["learning"]]
+    ids += [it.get("cd_id") for x in days.values() for s in x["sessions"] for it in s["items"]]
+    return {"days": days, "cds": _diary_cds(ids)}
+
+
+def diary_save(session):
+    from phone import diary
+    s = diary.save(session)
+    return {"session": s, "cds": _diary_cds([it.get("cd_id") for it in s["items"]])}
+
+
+def diary_delete(uid):
+    from phone import diary
+    return {"session": diary.delete(uid)}
+
+
+def diary_cd(id):
+    from phone import diary
+    return {"entries": diary.for_cd(int(id))}
+
+
 METHODS = {f.__name__: f for f in (alerts_status, alerts_set, alerts_seen, alerts_run,
                                     dl_plan, dl_queue, dl_next, dl_done, dl_failed, dl_retry, dl_status, dl_remove,
                                     dl_saved, dl_missing, dl_tracks, offline_list,
@@ -540,4 +583,4 @@ status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
                                     anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove,
-                                    listen)}
+                                    listen, diary_month, diary_save, diary_delete, diary_cd)}

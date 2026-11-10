@@ -1,6 +1,6 @@
 # Diary — design
 
-Date: 2026-11-09. Status: approved 2026-11-09. PC side built 2026-11-10 (core/diary.py, static/diary.js): calendar, sessions, Count as listened, linked rating, CD panel section, learning log, Summary review. Phone (build step 5) and the Anki backfill button not built yet.
+Date: 2026-11-09. Status: approved 2026-11-09. Built 2026-11-10: PC (core/diary.py, static/diary.js) and phone, Otome Lite 0.1.13 (phone/diary.py, Diary tab; sessions sync both ways, the PC sends the last 400 days of plays and learning). Not built: the "Import past mining from Anki" button.
 
 ## Why
 

@@ -160,7 +160,7 @@ def index():
     states = listening.all_states()
     rated = jiten.ratings() if jiten.has_key() else {}
     return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}, "listen": states.get(cd["id"]),
-             "jiten": _badge(rated.get(cd["id"]))}
+             "jiten": _badge(rated.get(cd["id"])), "adult": "Adult" in (cd.get("tags") or [])}
             for cd in db.list_cds()]
 
 
@@ -548,10 +548,22 @@ def apply(device_id, payload):
                 counts["listens"] += 1
         except (KeyError, TypeError, ValueError):
             continue
+    # diary sessions written on the phone (items carry PC ids); the newer edit wins
+    from core import diary
+    counts["diary"] = 0
+    for sess in payload.get("diary") or []:
+        try:
+            items = [dict(it, cd_id=int(it["pc_id"]) if it.get("pc_id") and int(it["pc_id"]) in known else None)
+                     for it in sess.get("items") or [] if isinstance(it, dict)]
+            if diary.save_session(dict(sess, items=items), device_id, sess.get("updated_at") or db.now()):
+                counts["diary"] += 1
+        except (KeyError, TypeError, ValueError):
+            continue
     synced_at = db.now()
     _touch(device_id, synced_at)
     return {"ack": payload.get("outbox_ids") or [], "synced_at": synced_at, "counts": counts, "listens_ok": True,
-            "index": index(), "reviewed": decisions(device_id), "lists": lists()}
+            "index": index(), "reviewed": decisions(device_id), "lists": lists(),
+            "diary_ok": True, "diary": diary.changed_since(since), "diary_days": diary.phone_days()}
 
 
 def lists():

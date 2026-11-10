@@ -148,8 +148,12 @@ def sync():
     sent_at = db.now()
     payload = store.pending()
     out = call("/mobile/sync", {"payload": payload}, timeout=SLOW)
-    store.ack(out["ack"], out["synced_at"], payload.get("listens") if out.get("listens_ok") else None)
+    store.ack(out["ack"], out["synced_at"], payload.get("listens") if out.get("listens_ok") else None,
+              payload.get("diary") if out.get("diary_ok") else None)
     counts = store.load_index(out["index"], out["synced_at"])
+    if "diary" in out:                                  # an older PC app has no Diary
+        from phone import diary
+        diary.load(out["diary"], out.get("diary_days"))
     lists = None
     if "lists" in out:                                  # an older PC app doesn't send them: the lists stay as they are
         lists = store.load_lists(out["lists"], sent_at)

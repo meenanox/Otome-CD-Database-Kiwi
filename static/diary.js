@@ -1,8 +1,9 @@
-/* Diary: a calendar of what you listened to and learned, log sessions you write yourself, and Summary review.
-   Loaded after app.js (window.OtomeApp). Back end: core/diary.py. Design: docs/specs/2026-11-09-diary-design.md */
+/* Diary: a calendar of what you listened to and learned, one entry per CD (From–To) with its own diary page,
+   and Summary review. Loaded after app.js (window.OtomeApp). Back end: core/diary.py.
+   Design: docs/specs/2026-11-09-diary-design.md */
 (() => {
 "use strict";
-const { $, $$, esc, api, toast, state, store, views, coverSrc, NOTE_SVG, openDetail, showView, plural } = window.OtomeApp;
+const { $, $$, esc, api, toast, state, store, views, coverSrc, NOTE_SVG, openDetail, showView, plural, fmtDate } = window.OtomeApp;
 
 const root = $("#viewDiary");
 const D = {
@@ -10,10 +11,11 @@ const D = {
   r18: !!store.get("otome.diaryBlur", false), day: today(), days: {}, range: null, saving: {},
   per: Object.assign({ kind: "month", year: new Date().getFullYear(), month: new Date().getMonth() + 1 },
                      store.get("otome.diaryPeriod", {})),
-  years: null, search: {},
+  years: null, q: "", series: null, entry: null,     // entry: {uid, i} of the diary page that's open
 };
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SCALES = [["spice", "Spice", "🌶️"], ["fluff", "Fluff", "🩷"], ["angst", "Angst", "💧"], ["comedy", "Comedy", "😆"]];
 
 // ---------------------------------------------------------------- helpers
 function today() { return iso(new Date()); }
@@ -26,9 +28,11 @@ const isAdult = cd => !!cd && (cd.tags || []).includes("Adult");
 const fileName = p => (p || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 const uid = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("");
 const longDay = s => parse(s).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+const shortDay = s => parse(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const range = s => s.end_day && s.end_day !== s.day ? `${shortDay(s.day)} – ${shortDay(s.end_day)}` : shortDay(s.day);
 function cover(cd, cls = "dy-cv") {
   const src = cd && coverSrc(cd);
-  return `<span class="${cls}${isAdult(cd) ? " adult" : ""}">${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : NOTE_SVG}</span>`;
+  return `<span class="${cls}${isAdult(cd) ? " adult" : ""}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" draggable="false">` : NOTE_SVG}</span>`;
 }
 function titleOf(cd, fallback) {
   if (!cd) return `<span class="muted">${esc(fallback || "Removed CD")} · no longer in library</span>`;
@@ -38,6 +42,8 @@ function stars(n, act, label = "stars") {
   return `<span class="dy-stars" role="group" aria-label="${label}">${[1, 2, 3, 4, 5].map(i =>
     `<button data-act="${act}" data-v="${i}" class="${i <= (n || 0) ? "on" : ""}" aria-label="${i} star${i > 1 ? "s" : ""}">★</button>`).join("")}</span>`;
 }
+// a calendar entry's CD item (entries hold one CD; older sessions may hold several)
+const cdItems = s => s.items.map((it, i) => [it, i]).filter(([it]) => it.kind === "cd" || it.kind === "track");
 
 // ---------------------------------------------------------------- shell
 function build() {
@@ -54,15 +60,17 @@ function build() {
   root.addEventListener("input", onInput);
   root.addEventListener("change", onChange);
   root.addEventListener("dragstart", onDragStart);
-  root.addEventListener("dragover", e => { const z = e.target.closest("[data-drop]"); if (z) { e.preventDefault(); z.classList.add("over"); } });
-  root.addEventListener("dragleave", e => { const z = e.target.closest("[data-drop]"); if (z) z.classList.remove("over"); });
+  root.addEventListener("dragend", () => $$(".dy-cell.over", root).forEach(c => c.classList.remove("over")));
+  root.addEventListener("dragover", e => { const z = e.target.closest(".dy-cell"); if (z) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; z.classList.add("over"); } });
+  root.addEventListener("dragleave", e => { const z = e.target.closest(".dy-cell"); if (z && !z.contains(e.relatedTarget)) z.classList.remove("over"); });
   root.addEventListener("drop", onDrop);
 }
 function setTab(t) {
   D.tab = t === "summary" ? "summary" : "calendar";
   store.set("otome.diaryTab", D.tab);
   $$("[data-dtab]", root).forEach(b => b.classList.toggle("on", b.dataset.dtab === D.tab));
-  D.tab === "summary" ? renderSummary() : loadCalendar();
+  if (D.tab === "summary") { D.entry = null; return renderSummary(); }
+  return D.entry ? renderEntry() : loadCalendar();
 }
 
 // ---------------------------------------------------------------- calendar
@@ -72,16 +80,16 @@ function rangeFor() {
   const last = iso(new Date(d.getFullYear(), d.getMonth() + 1, 0));
   return [monday(first), addDays(monday(last), 6)];
 }
-async function loadCalendar() {
+async function loadCalendar(draw = true) {
   const [from, to] = rangeFor();
   D.range = [from, to];
-  renderCalendar();
+  if (draw && !D.entry) renderCalendar();
   try {
     const r = await api(`/api/diary/calendar?from=${from}&to=${to}`);
     if (D.range[0] !== from || D.range[1] !== to) return;
     D.days = r.days || {};
   } catch (e) { toast(e.message, true); }
-  if (D.tab === "calendar") renderCalendar();
+  if (draw && D.tab === "calendar" && !D.entry) renderCalendar();
 }
 function title() {
   const d = parse(D.day);
@@ -107,166 +115,161 @@ function renderCalendar() {
     <div class="dy-main">
       <div class="dy-cal ${D.mode}">
         <div class="dy-grid">${WEEKDAYS.map(w => `<div class="dy-wd">${w}</div>`).join("")}${cells.join("")}</div>
-        <p class="hint dy-legend"><span class="dy-done">✓</span> finished that day · <span>✎</span> has a log · <span>📖</span> words learned</p>
+        <p class="hint dy-legend">Drag a CD onto a day to start its diary entry. Click a cover to open its diary page.
+          <span class="dy-done">✓</span> finished · <span class="dy-has">✎</span> has an entry · 📖 words learned</p>
       </div>
-      <div class="dy-day" id="dyDay">${dayPanel()}</div>
+      <div class="dy-side">
+        <div class="dy-add">
+          <h3>Add to your diary</h3>
+          <input type="search" id="dyFind" placeholder="Search a series or title" value="${esc(D.q)}" aria-label="Search a series or title" autocomplete="off">
+          <div id="dyFound">${foundHTML()}</div>
+        </div>
+        <div class="dy-day" id="dyDay">${dayPanel()}</div>
+      </div>
     </div>`;
 }
+// what a day shows: entries first (covers you wrote about), then what was only played
+function dayCds(d) {
+  const x = D.days[d] || {}, out = new Map();
+  for (const s of x.sessions || []) for (const [it] of cdItems(s)) if (it.cd_id && !out.has(it.cd_id)) out.set(it.cd_id, { cd_id: it.cd_id, entry: s.uid });
+  for (const c of x.cds || []) if (!out.has(c.cd_id)) out.set(c.cd_id, { cd_id: c.cd_id, entry: null });
+  return [...out.values()];
+}
 function dayCell(d, outside) {
-  const x = D.days[d] || {}, cds = x.cds || [], fin = new Set(x.finished || []);
-  const max = D.mode === "week" ? 12 : 3;
-  const shown = cds.slice(0, max);
-  return `<button class="dy-cell${outside ? " out" : ""}${d === D.day ? " sel" : ""}${d === today() ? " now" : ""}" data-act="day" data-d="${d}"
+  const x = D.days[d] || {}, cds = dayCds(d), fin = new Set(x.finished || []);
+  const max = D.mode === "week" ? 12 : 4;
+  return `<div class="dy-cell${outside ? " out" : ""}${d === D.day ? " sel" : ""}${d === today() ? " now" : ""}" data-act="day" data-d="${d}" role="button" tabindex="0"
       aria-label="${esc(longDay(d))}${cds.length ? `, ${plural(cds.length, "CD")}` : ""}">
-    <span class="dy-num">${parse(d).getDate()}<span class="dy-marks">${(x.sessions || []).length ? "✎" : ""}${(x.learning || []).length ? "📖" : ""}</span></span>
-    <span class="dy-covers">${shown.map(c => { const cd = cdById(c.cd_id);
-      return `<span class="dy-cvw">${cover(cd)}${fin.has(c.cd_id) ? `<span class="dy-done">✓</span>` : ""}</span>`; }).join("")}
-      ${cds.length > max ? `<span class="dy-more">+${cds.length - max}</span>` : ""}</span></button>`;
+    <span class="dy-num">${parse(d).getDate()}<span class="dy-marks">${(x.learning || []).length ? "📖" : ""}</span></span>
+    <span class="dy-covers">${cds.slice(0, max).map(c => { const cd = cdById(c.cd_id);
+      return `<button class="dy-cvw${c.entry ? " has" : ""}" data-act="cover" data-cd="${c.cd_id}" data-entry="${c.entry || ""}" data-d="${d}" title="${esc(cd ? cd.title : "")}">${cover(cd)}${fin.has(c.cd_id) ? `<span class="dy-done">✓</span>` : ""}${c.entry ? `<span class="dy-has">✎</span>` : ""}</button>`; }).join("")}
+      ${cds.length > max ? `<span class="dy-more">+${cds.length - max}</span>` : ""}</span></div>`;
+}
+
+// ---------------------------------------------------------------- finding CDs to drag in
+function seriesOf(cd) { return (cd.series || "").trim(); }
+function foundHTML() {
+  const q = D.q.trim().toLowerCase();
+  if (D.series != null) {
+    const cds = state.cds.filter(c => seriesOf(c) === D.series)
+      .sort((a, b) => (a.series_order ?? 1e9) - (b.series_order ?? 1e9) || (a.release_date || "").localeCompare(b.release_date || ""));
+    return `<div class="dy-found-head"><button class="link-btn" data-act="series-back">‹ All results</button><b>${esc(D.series)}</b><span class="muted sm">${plural(cds.length, "CD")}</span></div>
+      <div class="dy-minis">${cds.map(mini).join("")}</div>`;
+  }
+  if (q.length < 2) return `<p class="hint">Type part of a series or CD title, then drag a card onto the calendar.</p>`;
+  const hit = c => [c.title, c.title_jp, c.title_romaji, c.series, c.series_jp, c.catalog_no].some(v => v && v.toLowerCase().includes(q));
+  const series = new Map();
+  for (const c of state.cds) {
+    const s = seriesOf(c);
+    if (s && [s, c.series_jp].some(v => v && v.toLowerCase().includes(q))) series.set(s, (series.get(s) || []).concat(c));
+  }
+  const cds = state.cds.filter(hit).slice(0, 24);
+  if (!series.size && !cds.length) return `<p class="hint">Nothing in your library matches “${esc(D.q)}”.</p>`;
+  return `${series.size ? `<div class="sec sm">Series</div><div class="dy-series">${[...series].slice(0, 12).map(([s, list]) =>
+      `<button class="dy-ser" data-act="series" data-s="${esc(s)}">${cover(list.find(c => coverSrc(c)) || list[0])}<span><b>${esc(s)}</b><small>${plural(list.length, "CD")}</small></span></button>`).join("")}</div>` : ""}
+    ${cds.length ? `<div class="sec sm">CDs</div><div class="dy-minis">${cds.map(mini).join("")}</div>` : ""}`;
+}
+function mini(cd) {
+  const drag = { cd_id: cd.id };
+  return `<div class="dy-mini${isAdult(cd) ? " adult" : ""}" draggable="true" data-drag='${esc(JSON.stringify(drag))}' title="Drag onto a day — or click to add it to ${esc(shortDay(D.day))}" data-act="mini" data-cd="${cd.id}">
+    ${cover(cd, "dy-mcv")}<span class="dy-mt">${titleOf(cd)}</span></div>`;
 }
 
 // ---------------------------------------------------------------- the selected day
 function dayPanel() {
   const x = D.days[D.day] || {}, fin = new Set(x.finished || []);
-  const cds = x.cds || [], learning = x.learning || [], sessions = x.sessions || [];
-  const listened = cds.map(c => {
-    const cd = cdById(c.cd_id), drag = { kind: "cd", cd_id: c.cd_id, title: cd ? cd.title : "", heard: true };
-    const tracks = c.tracks.filter(t => t.played || t.heard_s > 5);
-    return `<div class="dy-chip" draggable="true" data-drag='${esc(JSON.stringify(drag))}'>${cover(cd)}
-        <span class="dy-chip-t">${titleOf(cd)}</span>
-        <span class="muted sm">${fin.has(c.cd_id) ? `<span class="dy-ok">✓ finished</span>` : c.logged ? "logged" : ""}</span>
-        <button class="icon-btn sm" data-act="quick-add" title="Add to a session" aria-label="Add to a session">+</button></div>
-      ${tracks.map(t => { const td = { kind: "track", cd_id: c.cd_id, track: t.track, title: fileName(t.track), heard: true };
-        return `<div class="dy-chip dy-track" draggable="true" data-drag='${esc(JSON.stringify(td))}'>
-          <span class="dy-chip-t">${esc(fileName(t.track))}</span><span class="muted sm">${t.played ? "✓" : Math.round(t.heard_s / 60) + " min"}</span>
-          <button class="icon-btn sm" data-act="quick-add" title="Add to a session" aria-label="Add to a session">+</button></div>`; }).join("")}`;
-  }).join("");
-  const learn = learning.map(l => {
-    const cd = cdById(l.cd_id);
-    const label = l.kind === "words" ? `${plural(l.words.length, "word")} mined` : `Pre-study deck · ${plural(l.cards, "card")}`;
-    const drag = l.kind === "words" ? { kind: "words", cd_id: l.cd_id, title: cd ? cd.title : "", data: { words: l.words } }
-      : { kind: "prestudy", cd_id: l.cd_id, title: cd ? cd.title : "", data: { deck: l.deck, cards: l.cards } };
-    return `<div class="dy-chip dy-learn${isAdult(cd) ? " adult" : ""}" draggable="true" data-drag='${esc(JSON.stringify(drag))}' title="${esc((l.words || []).join("、"))}">
-      <span class="dy-lic">📖</span><span class="dy-chip-t">${esc(label)}${cd ? ` · ${titleOf(cd)}` : ""}</span>
-      <button class="icon-btn sm" data-act="quick-add" title="Add to a session" aria-label="Add to a session">+</button></div>`;
-  }).join("");
-  return `<div class="dy-day-head"><h3>${esc(longDay(D.day))}</h3>
-      <button class="btn primary sm" data-act="new-session">+ Log session</button></div>
-    ${listened || learn ? `<div class="sec">Listened this day <span class="muted sm">· drag into a session</span></div>
-      <div class="dy-tray">${listened}${learn}</div>` : `<p class="hint">Nothing played in the app this day. You can still log a session and add any CD from your library.</p>`}
-    ${sessions.length ? `<div class="sec">Sessions</div>` : ""}
-    <div class="dy-sessions">${sessions.map(sessionCard).join("")}</div>`;
+  const entries = x.sessions || [];
+  const inEntry = new Set(entries.flatMap(s => cdItems(s).map(([it]) => it.cd_id)));
+  const played = (x.cds || []).filter(c => !inEntry.has(c.cd_id));
+  const entryRows = entries.flatMap(s => cdItems(s).map(([it, i]) => { const cd = cdById(it.cd_id);
+    return `<button class="dy-entry-row${isAdult(cd) ? " adult" : ""}" data-act="open-entry" data-uid="${s.uid}" data-i="${i}">${cover(cd)}
+      <span class="dy-er-t"><b>${it.kind === "track" ? esc(it.title || fileName(it.track)) : titleOf(cd, it.title)}</b>
+      <small>${esc(range(s))}${it.stars ? ` · <span class="dy-st">${"★".repeat(it.stars)}</span>` : ""}</small></span><span class="dy-chev">›</span></button>`; })).join("");
+  const playedRows = played.map(c => { const cd = cdById(c.cd_id);
+    return `<div class="dy-chip" draggable="true" data-drag='${esc(JSON.stringify({ cd_id: c.cd_id, heard: true }))}'>${cover(cd)}
+      <span class="dy-chip-t">${titleOf(cd)}</span><span class="muted sm">${fin.has(c.cd_id) ? `<span class="dy-ok">✓ finished</span>` : ""}</span>
+      <button class="btn ghost sm" data-act="start-entry" data-cd="${c.cd_id}" data-heard="1">+ Entry</button></div>`; }).join("");
+  const learn = (x.learning || []).map(l => { const cd = cdById(l.cd_id);
+    return `<div class="dy-chip dy-learn${isAdult(cd) ? " adult" : ""}" title="${esc((l.words || []).join("、"))}"><span class="dy-lic">📖</span>
+      <span class="dy-chip-t">${l.kind === "words" ? plural(l.words.length, "word") + " mined" : "Pre-study deck · " + plural(l.cards, "card")}${cd ? ` · ${titleOf(cd)}` : ""}</span></div>`; }).join("");
+  return `<div class="dy-day-head"><h3>${esc(longDay(D.day))}</h3></div>
+    ${entryRows ? `<div class="sec sm">Diary entries</div><div class="dy-entries-list">${entryRows}</div>` : ""}
+    ${playedRows ? `<div class="sec sm">Played this day</div><div class="dy-tray">${playedRows}</div>` : ""}
+    ${learn ? `<div class="sec sm">Learning</div><div class="dy-tray">${learn}</div>` : ""}
+    ${!entryRows && !playedRows && !learn ? `<p class="hint">Nothing on this day yet. Drag a CD here from the search above.</p>` : ""}`;
 }
-function sessionCard(s) {
-  return `<div class="dy-sess" data-sess="${s.uid}">
-    <div class="dy-sess-head">
-      <input type="date" value="${s.day}" data-f="day" aria-label="Session date" title="Move this session to another day">
-      <input type="time" value="${esc(s.time || "")}" data-f="time" aria-label="Session time">
-      <button class="link-btn danger" data-act="del-session">Delete session</button></div>
-    ${s.items.map((it, i) => itemRow(it, i)).join("")}
-    <div class="dy-drop" data-drop>Drop a CD, track or words here, or
-      <span class="dy-search"><input type="search" placeholder="search your library" data-f="search" aria-label="Add a CD from your library">
-        <span class="dy-results" hidden></span></span></div>
-    <textarea data-f="notes" rows="2" placeholder="Notes for this session">${esc(s.notes || "")}</textarea>
-  </div>`;
-}
-function itemRow(it, i) {
-  const cd = it.cd_id ? cdById(it.cd_id) : null;
-  const head = it.kind === "track" ? `${esc(it.title || fileName(it.track))} <span class="muted sm">· ${cd ? esc(cd.title) : ""}</span>`
-    : it.kind === "words" ? `📖 ${plural((it.data.words || []).length, "word")} mined${cd ? ` · ${esc(cd.title)}` : ""}`
-    : it.kind === "prestudy" ? `📖 Pre-study deck${it.data.cards ? ` · ${plural(it.data.cards, "card")}` : ""}${cd ? ` · ${esc(cd.title)}` : ""}`
-    : titleOf(cd, it.title);
-  const audio = it.kind === "cd" || it.kind === "track";
-  const tick = !audio || !cd ? "" : it.heard
-    ? `<span class="muted sm">✓ played in the app this day</span>`
-    : `<label class="m-check sm"><input type="checkbox" data-act="listened" ${it.listened ? "checked" : ""}> Count as listened</label>`;
-  return `<div class="dy-item${isAdult(cd) ? " adult" : ""}" data-i="${i}">
-    ${audio ? cover(cd) : `<span class="dy-cv dy-lic">📖</span>`}
-    <div class="dy-item-body">
-      <div class="dy-item-top"><a class="dy-open" data-act="open-cd">${head}</a>
-        <button class="icon-btn sm" data-act="rm-item" aria-label="Remove from session">×</button></div>
-      ${it.kind === "words" ? `<div class="dy-words">${(it.data.words || []).map(w => `<span>${esc(w)}</span>`).join("")}</div>` : ""}
-      <div class="dy-item-meta">${audio ? stars(it.stars, "star", it.kind === "cd" ? "Rating" : "Track stars") : ""}${tick}</div>
-      <textarea data-f="item-notes" rows="1" placeholder="${it.kind === "cd" ? "Your review…" : "Notes…"}">${esc(it.notes || "")}</textarea>
-    </div></div>`;
-}
+function rerenderDay() { const box = $("#dyDay", root); if (box) box.innerHTML = dayPanel(); }
 
-// ---------------------------------------------------------------- editing sessions
+// ---------------------------------------------------------------- entries
 function findSession(u) {
   for (const x of Object.values(D.days)) { const s = (x.sessions || []).find(s => s.uid === u); if (s) return s; }
-  return null;
-}
-function dayData(d) { return D.days[d] || (D.days[d] = { cds: [], finished: [], learning: [], sessions: [] }); }
-async function save(s, { reload = false } = {}) {
-  clearTimeout(D.saving[s.uid]);
-  delete D.saving[s.uid];
-  try {
-    const r = await api("/api/diary/session", { method: "POST", body: { session: s } });
-    Object.assign(s, { updated_at: r.session.updated_at });
-    // the server's copy says which ticks really made a listen
-    r.session.items.forEach((it, i) => { if (s.items[i]) s.items[i].listened = it.listened; });
-    if (reload) {
-      await loadCalendar();
-      document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: s.items.map(i => i.cd_id).filter(Boolean) } }));
-    }
-  } catch (e) { toast(e.message, true); }
-}
-function saveSoon(s) { clearTimeout(D.saving[s.uid]); D.saving[s.uid] = setTimeout(() => save(s), 700); }
-function rerenderDay() { const box = $("#dyDay", root); if (box) box.innerHTML = dayPanel(); }
-async function newSession(items = []) {
-  const now = new Date();
-  const s = { uid: uid(), day: D.day, time: D.day === today() ? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` : "",
-              notes: "", items };
-  dayData(D.day).sessions.push(s);
-  rerenderDay();
-  await save(s, { reload: items.length > 0 });
-  const box = $(`[data-sess="${s.uid}"] textarea[data-f="notes"]`, root);
-  if (box && !items.length) box.focus();
-  return s;
-}
-function addItem(s, drag) {
-  const it = { uid: uid(), kind: drag.kind, cd_id: drag.cd_id || null, track: drag.track || null, title: drag.title || "",
-               stars: null, notes: "", data: drag.data || {}, listened: false, heard: !!drag.heard };
-  if (it.heard) it.data = Object.assign({}, it.data, { heard_day: s.day });
-  if (s.items.some(x => x.kind === it.kind && x.cd_id === it.cd_id && (x.track || "") === (it.track || "") && it.kind !== "words"))
-    return toast("That's already in this session.");
-  // a CD's current rating is the starting point for a new review
-  if (it.kind === "cd") { const cd = cdById(it.cd_id); if (cd && cd.rating) it.stars = cd.rating; }
-  s.items.push(it);
-  rerenderDay();
-  save(s, { reload: true });
+  return D.entry && D.entry.s && D.entry.s.uid === u ? D.entry.s : null;
 }
 // items dragged in from the day's own plays are real listens; the flag rides in data so it survives a reload
 function hydrate() {
   for (const x of Object.values(D.days)) for (const s of x.sessions || [])
     for (const it of s.items) it.heard = !!(it.data && it.data.heard_day && it.data.heard_day === s.day);
 }
+async function save(s, { reload = true } = {}) {
+  clearTimeout(D.saving[s.uid]);
+  delete D.saving[s.uid];
+  try {
+    const r = await api("/api/diary/session", { method: "POST", body: { session: s } });
+    Object.assign(s, { updated_at: r.session.updated_at, end_day: r.session.end_day });
+    r.session.items.forEach((it, i) => { if (s.items[i]) s.items[i].listened = it.listened; });
+    if (reload) {
+      await loadCalendar(!D.entry);
+      document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: s.items.map(i => i.cd_id).filter(Boolean) } }));
+    }
+    return s;
+  } catch (e) { toast(e.message, true); }
+}
+function saveSoon(s) { clearTimeout(D.saving[s.uid]); D.saving[s.uid] = setTimeout(() => save(s, { reload: false }), 700); }
+async function startEntry(cdId, day, heard = false) {
+  const cd = cdById(cdId);
+  const it = { uid: uid(), kind: "cd", cd_id: cdId, title: cd ? cd.title : "", stars: cd && cd.rating ? cd.rating : null,
+               notes: "", listened: false, data: heard ? { heard_day: day } : {} };
+  const s = { uid: uid(), day, end_day: null, time: "", notes: "", items: [it] };
+  const saved = await save(s, { reload: false });
+  if (!saved) return;
+  D.day = day;
+  await loadCalendar(false);
+  openEntry(s.uid, 0, s);
+}
+function openEntry(u, i = 0, s = null) {
+  s = s || findSession(u);
+  if (!s) return toast("That entry isn't here any more.", true);
+  D.entry = { uid: u, i: +i, s };
+  renderEntry();
+}
+function closeEntry() { D.entry = null; loadCalendar(); }
 
 function onDragStart(e) {
   const el = e.target.closest("[data-drag]");
-  if (el) { e.dataTransfer.setData("application/x-otome-diary", el.dataset.drag); e.dataTransfer.effectAllowed = "copy"; }
+  if (el) { e.dataTransfer.setData("application/x-otome-diary", el.dataset.drag); e.dataTransfer.setData("text/plain", ""); e.dataTransfer.effectAllowed = "copy"; }
 }
 function onDrop(e) {
-  const z = e.target.closest("[data-drop]");
+  const z = e.target.closest(".dy-cell");
   if (!z) return;
   e.preventDefault();
   z.classList.remove("over");
   const raw = e.dataTransfer.getData("application/x-otome-diary");
-  const s = findSession(z.closest("[data-sess]").dataset.sess);
-  if (raw && s) addItem(s, JSON.parse(raw));
+  if (!raw) return;
+  const drag = JSON.parse(raw), day = z.dataset.d;
+  const have = (D.days[day] && D.days[day].sessions || []).find(s => cdItems(s).some(([it]) => it.cd_id === drag.cd_id));
+  if (have) return openEntry(have.uid, cdItems(have).find(([it]) => it.cd_id === drag.cd_id)[1], have);
+  startEntry(drag.cd_id, day, !!drag.heard && day === D.day);
 }
 
 async function onClick(e) {
   const tab = e.target.closest("[data-dtab]");
   if (tab) return setTab(tab.dataset.dtab);
   const el = e.target.closest("[data-act]");
-  if (!el) {
-    // a blurred R18 item: the first click shows just that one
-    const bl = e.target.closest(".adult, .adult-t");
-    if (bl && D.r18) bl.classList.add("shown");
-    return;
-  }
-  const a = el.dataset.act, sessEl = el.closest("[data-sess]"), s = sessEl && findSession(sessEl.dataset.sess);
-  const itEl = el.closest("[data-i]"), it = s && itEl && s.items[+itEl.dataset.i];
+  // a blurred R18 item: the first click shows just that one
+  const bl = e.target.closest(".adult, .adult-t");
+  if (bl && D.r18 && !bl.classList.contains("shown")) { bl.classList.add("shown"); if (!el || el.dataset.act === "mini") return; }
+  if (!el) return;
+  const a = el.dataset.act;
   if (a === "prev" || a === "next") {
     const k = a === "prev" ? -1 : 1, d = parse(D.day);
     D.day = D.mode === "week" ? addDays(D.day, 7 * k) : iso(new Date(d.getFullYear(), d.getMonth() + k, 1));
@@ -274,6 +277,12 @@ async function onClick(e) {
   }
   if (a === "today") { D.day = today(); return loadCalendar(); }
   if (a === "mode") { D.mode = el.dataset.v; store.set("otome.diaryMode", D.mode); return loadCalendar(); }
+  if (a === "cover") {
+    e.stopPropagation();
+    D.day = el.dataset.d;
+    if (el.dataset.entry) { const s = findSession(el.dataset.entry); return openEntry(el.dataset.entry, cdItems(s).find(([it]) => it.cd_id === +el.dataset.cd)[1], s); }
+    return startEntry(+el.dataset.cd, el.dataset.d, true);
+  }
   if (a === "day") {
     const d = el.dataset.d, same = D.range && d >= D.range[0] && d <= D.range[1] && (D.mode === "week" || parse(d).getMonth() === parse(D.day).getMonth());
     D.day = d;
@@ -281,41 +290,24 @@ async function onClick(e) {
     $$(".dy-cell", root).forEach(c => c.classList.toggle("sel", c.dataset.d === d));
     return rerenderDay();
   }
-  if (a === "new-session") return newSession();
-  if (a === "quick-add") {
-    const drag = JSON.parse(el.closest("[data-drag]").dataset.drag);
-    const ss = dayData(D.day).sessions;
-    return ss.length ? addItem(ss[ss.length - 1], drag) : newSession([]).then(n => addItem(n, drag));
-  }
-  if (a === "del-session" && s) {
-    if (!confirm("Delete this session and what you wrote in it? Listens it counted are taken back.")) return;
-    try { await api("/api/diary/session/delete", { method: "POST", body: { uid: s.uid } }); } catch (err) { return toast(err.message, true); }
-    toast("Session deleted");
-    await loadCalendar();
-    return document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: s.items.map(i => i.cd_id).filter(Boolean) } }));
-  }
-  if (a === "rm-item" && it) { s.items.splice(+itEl.dataset.i, 1); rerenderDay(); return save(s, { reload: true }); }
-  if (a === "star" && it) {
-    const v = +el.dataset.v;
-    it.stars = it.stars === v ? null : v;
-    rerenderDay();
-    return save(s, { reload: true });
-  }
-  if (a === "open-cd" && it && it.cd_id) return openDetail(it.cd_id);
-  if (a === "pick-cd" && s) {
-    const cd = cdById(+el.dataset.id);
-    sessEl.querySelector("[data-f=search]").value = "";
-    return addItem(s, { kind: "cd", cd_id: cd.id, title: cd.title });
-  }
+  if (a === "series") { D.series = el.dataset.s; $("#dyFound", root).innerHTML = foundHTML(); return; }
+  if (a === "series-back") { D.series = null; $("#dyFound", root).innerHTML = foundHTML(); return; }
+  if (a === "mini") return startEntry(+el.dataset.cd, D.day);
+  if (a === "start-entry") return startEntry(+el.dataset.cd, D.day, el.dataset.heard === "1");
+  if (a === "open-entry") return openEntry(el.dataset.uid, +el.dataset.i);
+  return entryClick(el, a);
 }
 function onInput(e) {
-  const f = e.target.dataset.f, sessEl = e.target.closest("[data-sess]");
-  if (!f || !sessEl) return;
-  const s = findSession(sessEl.dataset.sess);
-  if (!s) return;
-  if (f === "notes") { s.notes = e.target.value; saveSoon(s); }
-  else if (f === "item-notes") { s.items[+e.target.closest("[data-i]").dataset.i].notes = e.target.value; saveSoon(s); }
-  else if (f === "search") searchLibrary(e.target);
+  if (e.target.id === "dyFind") { D.q = e.target.value; D.series = null; $("#dyFound", root).innerHTML = foundHTML(); return; }
+  const f = e.target.dataset.f;
+  if (!f || !D.entry) return;
+  const s = D.entry.s, it = s.items[D.entry.i];
+  if (f === "notes") { it.notes = e.target.value; saveSoon(s); }
+  if (f === "lnotes") {
+    clearTimeout(D.lnTimer);
+    D.lnTimer = setTimeout(() => api("/api/diary/cd-notes", { method: "POST", body: { cd_id: it.cd_id, notes: e.target.value } })
+      .then(() => { const n = $("#dyLnSaved", root); if (n) n.textContent = "Saved"; }).catch(err => toast(err.message, true)), 700);
+  }
 }
 async function onChange(e) {
   if (e.target.id === "dyBlur") {
@@ -325,32 +317,146 @@ async function onChange(e) {
     $$(".shown", root).forEach(x => x.classList.remove("shown"));
     return;
   }
-  const f = e.target.dataset.f, sessEl = e.target.closest("[data-sess]");
-  const s = sessEl && findSession(sessEl.dataset.sess);
-  if (!s) return;
-  if (e.target.dataset.act === "listened") {
-    s.items[+e.target.closest("[data-i]").dataset.i].listened = e.target.checked;
-    return save(s, { reload: true });
+  return entryChange(e);
+}
+
+// ---------------------------------------------------------------- a CD's diary page
+const STATUS = { finished: ["Finished", "ok"], progress: ["In progress", "prog"], unheard: ["Not heard yet", ""] };
+async function renderEntry() {
+  const body = $("#dyBody", root), E = D.entry;
+  if (!body || !E) return;
+  const s = E.s, it = s.items[E.i] || s.items[0], cd = it.cd_id ? cdById(it.cd_id) : null;
+  const listen = (cd && cd.listen) || { status: "unheard" };
+  const [stLabel, stCls] = STATUS[listen.status] || STATUS.unheard;
+  const scales = (it.data && it.data.scales) || {};
+  const series = cd && cd.series ? cd.series.split("›").map(x => x.trim()) : [];
+  const cast = cd ? (cd.voice_actors || []).slice(0, 4).map(v => `${v.character ? esc(v.character) + " — " : ""}${esc(v.name_en || v.name)}`).join(" · ") : "";
+  body.innerHTML = `<div class="dy-page${isAdult(cd) ? " adult" : ""}">
+    <button class="link-btn dy-back" data-act="back">← Diary</button>
+    <div class="dy-hero">${cover(cd, "dy-hcv")}
+      <div class="dy-hero-t">
+        ${series.length ? `<div class="dy-crumbs">${series.map(esc).join(" <span>›</span> ")}</div>` : ""}
+        <h2>${it.kind === "track" ? esc(it.title || fileName(it.track)) : titleOf(cd, it.title)}</h2>
+        <div class="dy-pills">${cd && cd.owned ? `<span class="pill ok">✓ Owned</span>` : ""}${isAdult(cd) ? `<span class="pill">R18</span>` : ""}
+          ${cd && cd.release_date ? `<span class="muted sm">${esc(fmtDate(cd.release_date))}</span>` : ""}${cd && cd.runtime ? `<span class="muted sm"> · ${esc(cd.runtime)}</span>` : ""}</div>
+        ${cast ? `<div class="dy-cast">${cast}</div>` : ""}
+        ${cd ? `<button class="btn ghost sm" data-act="open-cd">Open in library</button>` : ""}
+      </div></div>
+    <div class="dy-cols">
+      <section class="dy-panel dy-mine">
+        <h3>My diary</h3>
+        <div class="dy-status"><b class="${stCls}">${stLabel}</b>
+          ${cd ? `<select data-f="status" aria-label="Listening status"><option value="auto" ${!listen.override ? "selected" : ""}>Auto (from what I've played)</option>
+            <option value="finished" ${listen.override === "finished" ? "selected" : ""}>Mark finished</option><option value="unheard" ${listen.override === "unheard" ? "selected" : ""}>Mark unheard</option></select>` : ""}</div>
+        <div class="dy-dates"><label>From<input type="date" data-f="day" value="${s.day}"></label>
+          <label>To<input type="date" data-f="end" value="${s.end_day || s.day}" min="${s.day}"></label></div>
+        <div class="dy-rate">${cd ? `<button class="dy-heart${cd.favorite ? " on" : ""}" data-act="fav" aria-pressed="${!!cd.favorite}" aria-label="Favourite">${cd.favorite ? "♥" : "♡"}</button>` : ""}
+          ${stars(it.stars, "star", "Rating")}</div>
+        <div class="dy-scales">${SCALES.map(([k, label, ico]) => `<div class="dy-scale"><span>${label}</span><span class="dy-ico" role="group" aria-label="${label}">${[1, 2, 3, 4, 5].map(n =>
+          `<button data-act="scale" data-k="${k}" data-v="${n}" class="${n <= (scales[k] || 0) ? "on" : ""}" aria-label="${label} ${n} of 5">${ico}</button>`).join("")}</span></div>`).join("")}</div>
+        ${cd ? (it.heard ? `<p class="muted sm">✓ played in the app on ${esc(shortDay(s.day))}</p>`
+          : `<label class="m-check sm"><input type="checkbox" data-f="listened" ${it.listened ? "checked" : ""}> Count as listened (dated ${esc(shortDay(s.end_day || s.day))})</label>`) : ""}
+        <label class="dy-lbl">Notes</label>
+        <textarea data-f="notes" rows="5" placeholder="My thoughts…">${esc(it.notes || "")}</textarea>
+        <div id="dyOther"></div>
+        <div class="dy-page-foot"><button class="link-btn" data-act="relisten">+ New entry (relisten)</button>
+          <button class="link-btn danger" data-act="del-entry">Delete entry</button></div>
+      </section>
+      <div class="dy-right">
+        <section class="dy-panel"><h3>📖 Learning</h3><div id="dyLearn"><p class="hint">Loading…</p></div></section>
+        <section class="dy-panel"><h3>Parts</h3><div id="dyParts"><p class="hint">Loading…</p></div></section>
+      </div>
+    </div></div>`;
+  if (cd) { fillLearning(cd); fillParts(cd); }
+  else { $("#dyLearn", body).innerHTML = $("#dyParts", body).innerHTML = `<p class="hint">This CD isn't in your library any more.</p>`; }
+}
+async function fillLearning(cd) {
+  let r;
+  try { r = await api(`/api/diary/cd/${cd.id}`); } catch (e) { $("#dyLearn", root).innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const box = $("#dyLearn", root), other = $("#dyOther", root);
+  if (!box || !D.entry) return;
+  box.innerHTML = `${r.words.length ? `<p class="muted sm">${plural(r.words.length, "new word")} mined from this CD</p>
+      <div class="dy-words">${r.words.slice(0, 120).map(w => `<span title="${esc(w.day || "")}${w.track ? " · " + esc(fileName(w.track)) : ""}">${esc(w.word)}</span>`).join("")}</div>`
+      : `<p class="hint">No words mined from this CD yet. Mine them in 📖 Learning or the Player's word picker.</p>`}
+    ${r.decks.length ? `<p class="muted sm">${r.decks.map(d => `Pre-study deck · ${plural(d.data.cards || 0, "card")}`).join(" · ")}</p>` : ""}
+    <label class="dy-lbl">Learning notes <span class="muted sm" id="dyLnSaved"></span></label>
+    <textarea data-f="lnotes" rows="4" placeholder="Grammar, phrases, things to look up…">${esc(r.learning_notes || "")}</textarea>`;
+  const others = r.entries.filter(x => x.session !== D.entry.uid && x.kind === "cd");
+  if (other && others.length) other.innerHTML = `<label class="dy-lbl">Other entries for this CD</label><div class="dy-others">${others.map(x =>
+    `<button class="link-btn" data-act="open-other" data-uid="${x.session}">${esc(range({ day: x.day, end_day: x.end_day }))}${x.stars ? ` <span class="dy-st">${"★".repeat(x.stars)}</span>` : ""}</button>`).join("")}</div>`;
+}
+async function fillParts(cd) {
+  const box = () => $("#dyParts", root);
+  let tracks = [];
+  if (cd.audio_dir) { try { tracks = (await api(`/api/cds/${cd.id}/audio`)).tracks || []; } catch { tracks = []; } }
+  if (!box() || !D.entry) return;
+  if (tracks.length) {
+    box().innerHTML = `<ol class="dy-parts">${tracks.map(t => { const l = t.listen || {};
+      return `<li class="${l.extra ? "extra" : ""}"><span>${esc(t.title || fileName(t.path))}</span><span class="muted sm">${l.played ? `<span class="dy-ok">✓</span>` : l.part ? Math.round(l.part * 100) + "%" : ""}${t.length ? " " + Math.floor(t.length / 60) + ":" + String(Math.round(t.length % 60)).padStart(2, "0") : ""}</span></li>`; }).join("")}</ol>`;
+  } else if ((cd.tracks || []).length) {
+    box().innerHTML = `<ol class="dy-parts">${cd.tracks.map(t => `<li><span>${esc(t.title)}</span><span class="muted sm">${esc(t.duration || "")}</span></li>`).join("")}</ol>`;
+  } else box().innerHTML = `<p class="hint">No tracklist yet.</p>`;
+}
+async function entryClick(el, a) {
+  const E = D.entry;
+  if (!E) return;
+  const s = E.s, it = s.items[E.i], cd = it.cd_id ? cdById(it.cd_id) : null;
+  if (a === "back") return closeEntry();
+  if (a === "open-cd" && cd) return openDetail(cd.id);
+  if (a === "open-other") return openByUid(el.dataset.uid, it.cd_id);
+  if (a === "star") { const v = +el.dataset.v; it.stars = it.stars === v ? null : v; renderEntry(); return save(s); }
+  if (a === "scale") {
+    const k = el.dataset.k, v = +el.dataset.v, sc = Object.assign({}, (it.data && it.data.scales) || {});
+    sc[k] = sc[k] === v ? 0 : v;
+    it.data = Object.assign({}, it.data || {}, { scales: sc });
+    renderEntry();
+    return save(s, { reload: false });
   }
-  if (f === "time") { s.time = e.target.value; return save(s); }
-  if (f === "day" && e.target.value) {
-    const from = s.day;
-    s.day = e.target.value;
-    for (const it of s.items) it.listened = it.listened && !it.heard;      // a real play stays on its own day
-    dayData(from).sessions = dayData(from).sessions.filter(x => x !== s);
-    D.day = s.day;
-    await save(s, { reload: true });
-    toast(`Moved to ${longDay(s.day)}`);
+  if (a === "fav" && cd) {
+    try { await api(`/api/cds/${cd.id}`, { method: "PATCH", body: { favorite: !cd.favorite } }); cd.favorite = !cd.favorite; }
+    catch (err) { return toast(err.message, true); }
+    document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: [cd.id] } }));
+    return renderEntry();
+  }
+  if (a === "relisten" && cd) return startEntry(cd.id, today());
+  if (a === "del-entry") {
+    if (!confirm("Delete this diary entry and what you wrote in it? A listen it counted is taken back.")) return;
+    // a session holding only this CD goes; from an older multi-CD session just this CD leaves
+    if (s.items.length > 1) { s.items.splice(E.i, 1); await save(s); }
+    else { try { await api("/api/diary/session/delete", { method: "POST", body: { uid: s.uid } }); } catch (err) { return toast(err.message, true); } }
+    toast("Entry deleted");
+    document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: [it.cd_id] } }));
+    return closeEntry();
   }
 }
-function searchLibrary(input) {
-  const box = input.nextElementSibling, q = input.value.trim().toLowerCase();
-  if (q.length < 2) { box.hidden = true; return; }
-  const hits = state.cds.filter(c => [c.title, c.title_jp, c.title_romaji, c.catalog_no, c.series]
-    .some(v => v && v.toLowerCase().includes(q))).slice(0, 8);
-  box.innerHTML = hits.length ? hits.map(c => `<button data-act="pick-cd" data-id="${c.id}">${cover(c)}<span>${titleOf(c)}</span></button>`).join("")
-    : `<span class="muted sm">No CD matches “${esc(input.value)}”.</span>`;
-  box.hidden = false;
+async function entryChange(e) {
+  const E = D.entry, f = e.target.dataset.f;
+  if (!E || !f) return;
+  const s = E.s, it = s.items[E.i];
+  if (f === "listened") { it.listened = e.target.checked; await save(s); return renderEntry(); }
+  if (f === "day" && e.target.value) {
+    const len = s.end_day ? (parse(s.end_day) - parse(s.day)) / 864e5 : 0;
+    s.day = e.target.value;
+    s.end_day = len ? addDays(s.day, len) : null;        // moving From keeps the entry's length
+    for (const x of s.items) if (x.heard) x.listened = false;
+    D.day = s.day;
+    await save(s);
+    return renderEntry();
+  }
+  if (f === "end" && e.target.value) {
+    s.end_day = e.target.value > s.day ? e.target.value : null;
+    await save(s);
+    return renderEntry();
+  }
+  if (f === "status" && it.cd_id) {
+    let r;
+    try { r = await api("/api/listening/status", { method: "POST", body: { ids: [it.cd_id], status: e.target.value } }); }
+    catch (err) { return toast(err.message, true); }
+    const cd = cdById(it.cd_id);
+    if (cd && r.listen[it.cd_id]) cd.listen = r.listen[it.cd_id];
+    document.dispatchEvent(new CustomEvent("otome:diary", { detail: { cds: [it.cd_id] } }));
+    return renderEntry();
+  }
 }
 
 // ---------------------------------------------------------------- Summary review
@@ -462,6 +568,20 @@ root.addEventListener("click", e => {
   }
 });
 
+
+// an entry that may be outside the loaded month (another entry for the same CD, or from the CD panel)
+async function openByUid(u, cdId) {
+  let s = findSession(u);
+  if (!s) {
+    try { s = (await api(`/api/diary/session?uid=${encodeURIComponent(u)}`)).session; } catch (err) { return toast(err.message, true); }
+    if (!s || s.deleted) return toast("That entry isn't here any more.", true);
+    for (const x of s.items) x.heard = !!(x.data && x.data.heard_day === s.day);
+  }
+  const hit = cdItems(s).find(([x]) => x.cd_id === cdId);
+  D.day = s.day;
+  openEntry(s.uid, hit ? hit[1] : 0, s);
+}
+
 // ---------------------------------------------------------------- the CD panel's Diary section
 async function fillCdPanel(cd) {
   const box = $("#dDiary");
@@ -469,35 +589,32 @@ async function fillCdPanel(cd) {
   let r;
   try { r = await api(`/api/diary/cd/${cd.id}`); } catch { return; }
   if (+box.dataset.cd !== cd.id) return;
-  const entries = r.entries || [];
-  const rated = entries.filter(e => e.kind === "cd" && e.stars).slice().reverse();
+  const entries = (r.entries || []).filter(e => e.kind === "cd");
+  const rated = entries.filter(e => e.stars).slice().reverse();
   const history = rated.length ? `<p class="hint dy-rhist">${rated.map(e => `★${e.stars} ${esc(e.day)}`).join(" → ")} · now ${cd.rating ? "★" + cd.rating : "unrated"}</p>` : "";
-  box.innerHTML = `<div class="sec">Diary <button class="link-btn" data-diary-log="${cd.id}">+ Log</button></div>
-    ${entries.length ? `<ul class="dy-entries">${entries.map(e => `<li><a data-diary-day="${e.day}">${esc(e.day)}</a>
+  box.innerHTML = `<div class="sec">Diary <button class="link-btn" data-diary-log="${cd.id}">+ New entry</button></div>
+    ${entries.length ? `<ul class="dy-entries">${entries.map(e => `<li><a data-diary-entry="${e.session}" data-cd="${cd.id}">${esc(range({ day: e.day, end_day: e.end_day }))}</a>
       ${e.stars ? `<span class="dy-stars ro">${"★".repeat(e.stars)}</span>` : ""}
-      ${e.kind === "track" ? `<span class="muted">${esc(fileName(e.track))}</span>` : ""}
       <span class="dy-entry-n">${esc((e.notes || "").split("\n")[0].slice(0, 120))}</span></li>`).join("")}</ul>${history}`
     : `<p class="hint">No diary entries yet.</p>`}`;
 }
 document.addEventListener("otome:detail", e => fillCdPanel(e.detail));
 document.addEventListener("click", e => {
-  const day = e.target.closest("[data-diary-day]"), log = e.target.closest("[data-diary-log]");
-  if (day) showView("diary", { day: day.dataset.diaryDay });
-  if (log) showView("diary", { day: today(), addCd: +log.dataset.diaryLog });
+  const en = e.target.closest("[data-diary-entry]"), log = e.target.closest("[data-diary-log]");
+  if (en) showView("diary", { entry: en.dataset.diaryEntry, cd: +en.dataset.cd });
+  if (log) showView("diary", { addCd: +log.dataset.diaryLog });
 });
 // a listen recorded by the Player shows on today's cell next time the tab is opened
-document.addEventListener("otome:listen", () => { if (!root.hidden && D.tab === "calendar") loadCalendar(); });
+document.addEventListener("otome:listen", () => { if (!root.hidden && D.tab === "calendar" && !D.entry) loadCalendar(); });
 
 views.diary = {
   async show(opts = {}) {
     if (!D.built) build();
-    if (opts.day) { D.day = opts.day; D.tab = "calendar"; }
+    if (opts.entry || opts.addCd) { D.tab = "calendar"; $$("[data-dtab]", root).forEach(b => b.classList.toggle("on", b.dataset.dtab === "calendar")); }
+    if (opts.entry) return openByUid(opts.entry, opts.cd);
+    if (opts.addCd) { D.day = today(); await loadCalendar(false); return startEntry(opts.addCd, today()); }
+    if (opts.day) { D.day = opts.day; D.tab = "calendar"; D.entry = null; }
     setTab(D.tab);
-    if (opts.addCd) {
-      await loadCalendar();
-      const cd = cdById(opts.addCd);
-      if (cd) { const s = await newSession([]); addItem(s, { kind: "cd", cd_id: cd.id, title: cd.title }); }
-    }
   },
 };
 })();

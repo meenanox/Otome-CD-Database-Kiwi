@@ -175,6 +175,32 @@ Claude's calls on the data:
   with no extra work. The manual JSON export/import (Maintenance → Backup) must add them too.
 - Tests should check a diary round trip through both.
 
+## Redesign (2026-11-10): one entry per CD, From–To, a diary page per CD
+
+After using the first build the user asked for a different shape, shown with a reference screenshot of a
+per-CD diary page. Decided with the user:
+
+- **An entry is one CD over a From–To period** (chosen over day sessions holding several CDs). Stored as a
+  session with one CD item and a new `end_day` column (NULL = one day). The calendar shows the entry's cover on
+  every day from From to To. A synced copy without `end_day` (an older phone) keeps the one already stored.
+- **Series search → mini-cards → drag onto the calendar.** The Calendar's side panel has a search box: matching
+  series (click one to see all its CDs) and matching CDs, as small cover cards. Dragging a card onto a day starts
+  that CD's entry there (or opens the existing one) and opens its diary page. Clicking a card adds it to the
+  selected day.
+- **Click a cover on a day → that CD's diary page**; click a day → its entries and plays in the side panel.
+- **The diary page**, laid out like the user's screenshot:
+  - *My diary*: listening status with Auto / Mark finished / Mark unheard, From and To dates, the favourite
+    heart, stars, **Spice / Fluff / Angst / Comedy** enjoyment scales (1–5 each, stored in the item's
+    `data.scales`), Count as listened (dated on To), notes, other entries for the CD, new entry (relisten),
+    delete.
+  - *📖 Learning* (in place of the screenshot's AI summary): words mined from the CD (learning log) and
+    **learning notes**, kept per CD across its entries in a new `diary_cd_notes` table.
+  - *Parts*: the tracklist, from the audio folder with ✓ for played tracks, else the catalogue tracklist.
+- Claude's calls: clicking a cover that only has a play (no entry yet) starts an entry for it; moving From keeps
+  the entry's length; the scales' icons are 🌶️ 🩷 💧 😆.
+- The phone keeps its session screens for now: it stores and syncs `end_day` and the scales, shows an entry on
+  each day of its range, but doesn't edit the scales yet.
+
 ## Where it shows (as in the approved draft)
 
 **Diary tab (PC)**

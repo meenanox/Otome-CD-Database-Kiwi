@@ -50,8 +50,11 @@ def _con():
     from phone import store
     con = store._con()
     con.executescript(SCHEMA)
-    if "dirty" not in {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}:
+    cols = {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}
+    if "dirty" not in cols:
         con.execute("ALTER TABLE diary_sessions ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0")
+    if "end_day" not in cols:                   # an entry covers From (day) to To (end_day)
+        con.execute("ALTER TABLE diary_sessions ADD COLUMN end_day TEXT")
     return con
 
 
@@ -89,12 +92,14 @@ def _sessions(con, where, args):
 
 
 def _write(con, s, dirty):
-    con.execute("""INSERT INTO diary_sessions(uid, day, time, notes, created_at, updated_at, deleted, device, dirty)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+    end = s.get("end_day") if s.get("end_day") and s["end_day"] > s["day"] else None
+    con.execute("""INSERT INTO diary_sessions(uid, day, time, notes, created_at, updated_at, deleted, device, dirty, end_day)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(uid) DO UPDATE SET day = excluded.day, time = excluded.time, notes = excluded.notes,
-                     updated_at = excluded.updated_at, deleted = excluded.deleted, dirty = excluded.dirty""",
+                     updated_at = excluded.updated_at, deleted = excluded.deleted, dirty = excluded.dirty,
+                     end_day = excluded.end_day""",
                 (s["uid"], s["day"], s.get("time") or None, s.get("notes") or "", s.get("created_at") or s["updated_at"],
-                 s["updated_at"], 1 if s.get("deleted") else 0, s.get("device") or "phone", 1 if dirty else 0))
+                 s["updated_at"], 1 if s.get("deleted") else 0, s.get("device") or "phone", 1 if dirty else 0, end))
     con.execute("DELETE FROM diary_items WHERE session_uid = ?", (s["uid"],))
     for pos, it in enumerate(s.get("items") or []):
         if not isinstance(it, dict) or it.get("kind") not in KINDS:
@@ -195,8 +200,12 @@ def month(start, end):
             else:
                 t["heard_s"] = max(t["heard_s"], r["heard_s"])
                 t["played"] = t["played"] or bool(r["reached_end"])
-        for s in _sessions(con, "day >= ? AND day <= ? AND deleted = 0", (start, end)):
-            day(s["day"])["sessions"].append(s)
+        from datetime import date, timedelta
+        for s in _sessions(con, "day <= ? AND COALESCE(end_day, day) >= ? AND deleted = 0", (end, start)):
+            d, last = max(s["day"], start), min(s.get("end_day") or s["day"], end)
+            while d <= last:                    # an entry shows on every day from From to To
+                day(d)["sessions"].append(s)
+                d = (date.fromisoformat(d) + timedelta(days=1)).isoformat()
     return days
 
 

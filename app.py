@@ -488,11 +488,13 @@ class Handler(BaseHTTPRequestHandler):
                 return {"days": diary.calendar(q.get("from") or "", q.get("to") or "")}
             if path == "/api/diary/summary":
                 return diary.summary(q.get("kind") or "month", q.get("year") or 0, q.get("month"))
+            if path == "/api/diary/session":
+                return {"session": diary.get_session(q.get("uid") or "")}
             if path == "/api/diary/periods":
                 return {"years": diary.periods()}
             m = re.fullmatch(r"/api/diary/cd/(\d+)", path)
             if m:
-                return {"entries": diary.for_cd(int(m.group(1)))}
+                return diary.cd_page(int(m.group(1)))
         except (ValueError, TypeError) as e:
             raise ApiError(str(e))
         raise ApiError("Not found", 404)
@@ -797,6 +799,12 @@ class Handler(BaseHTTPRequestHandler):
                 return {"session": diary.save_session(data.get("session"))}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
+        if path == "/api/diary/cd-notes":
+            try:
+                diary.set_learning_notes(data.get("cd_id") or 0, data.get("notes"))
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
+            return {"ok": True}
         if path == "/api/diary/session/delete":
             try:
                 return {"session": diary.delete_session(data.get("uid") or "")}

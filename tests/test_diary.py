@@ -139,3 +139,26 @@ def test_phone_sessions_arrive_and_the_answer_carries_the_diary():
     assert isinstance(out["diary_days"], dict)
     # the same copy again changes nothing
     assert mobile_sync.apply("phone-a", payload)["counts"]["diary"] == 0
+
+
+def test_entry_spans_from_to_and_keeps_scales():
+    cd = add_cd("Long listen")
+    s = session("2026-02-03", [{"kind": "cd", "cd_id": cd, "listened": True, "data": {"scales": {"spice": 4, "comedy": 2}}}],
+                end_day="2026-02-05")
+    cal = diary.calendar("2026-02-01", "2026-02-28")
+    assert [d for d in sorted(cal) if any(x["uid"] == s["uid"] for x in cal[d]["sessions"])] ==         ["2026-02-03", "2026-02-04", "2026-02-05"]
+    rows = db.db().execute("SELECT started_at FROM listens WHERE cd_id = ? AND device = 'diary'", (cd,)).fetchall()
+    assert diary.local_day(rows[0][0]) == "2026-02-05"            # counted on To
+    assert diary.get_session(s["uid"])["items"][0]["data"]["scales"] == {"spice": 4, "comedy": 2}
+    # a copy without end_day (an older phone) keeps To; an explicit empty one clears it
+    no_end = {k: v for k, v in s.items() if k != "end_day"}
+    assert diary.save_session(dict(no_end, notes="x"))["end_day"] == "2026-02-05"
+    assert diary.save_session(dict(s, end_day=None))["end_day"] is None
+
+
+def test_cd_page_words_and_learning_notes():
+    cd = add_cd("Page")
+    diary.log_learning("mined", cd, "01.mp3", "囁く", ext_id="page-1")
+    diary.set_learning_notes(cd, "〜てみろ")
+    p = diary.cd_page(cd)
+    assert [w["word"] for w in p["words"]] == ["囁く"] and p["learning_notes"] == "〜てみろ"

@@ -464,6 +464,9 @@ $("#contRow").addEventListener("click", e => {
   const b = e.target.closest("[data-cont]");
   if (b) showView("player", { cd: +b.dataset.cont, resume: true });
 });
+// a Diary session changed ratings or counted listens: reload the library once the edits settle
+let diaryReload = 0;
+document.addEventListener("otome:diary", () => { clearTimeout(diaryReload); diaryReload = setTimeout(() => load().catch(() => {}), 1200); });
 // the Player reports each listen: keep the cards and the Continue row in step
 document.addEventListener("otome:listen", e => {
   const { cd: id, listen } = e.detail;
@@ -557,7 +560,12 @@ async function openDetail(id) {
 }
 function closeDetail() { state.tagAdding = false; $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
 
+// the Diary fills its section of the panel (diary.js) after every render
 function renderDetail() {
+  renderDetailBody();
+  if (current) document.dispatchEvent(new CustomEvent("otome:detail", { detail: current }));
+}
+function renderDetailBody() {
   const cd = current, tr = cd.translations || {}, translated = mode === "translate";
   const src = coverSrc(cd);
   const formats = cd.formats || [];
@@ -631,6 +639,7 @@ function renderDetail() {
       <dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>
     </dl>
     ${tagsHTML(cd, "notes")}
+    <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>
     ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
       `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : ""}
     ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>

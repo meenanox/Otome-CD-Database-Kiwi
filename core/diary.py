@@ -1,0 +1,514 @@
+"""Diary: log sessions on a calendar, the learning log, and the numbers behind Summary review.
+
+A **session** belongs to one day and holds **items**: a CD, one of its tracks, or a learning chip (words mined,
+a pre-study deck), each with optional stars and notes. Sessions are written whole (items and all) and carry a
+text uid and ``updated_at``, so the PC and the phone can both make them and the newer edit wins. A deleted
+session stays as a tombstone so the delete reaches the other device.
+
+The calendar itself is worked out from ``listens`` (listening history) and ``learning_log``; nothing about it
+is stored. Stars given to a CD set the CD's rating when that entry is the CD's newest-dated rated one; the
+entry keeps the stars it was given. "Count as listened" writes ``listens`` rows with device 'diary', dated on
+the session's day, so CDs heard before the app tracked plays can be logged.
+
+Design: docs/specs/2026-11-09-diary-design.md.
+"""
+import json
+import secrets
+from datetime import date, datetime, time, timedelta, timezone
+
+from core import db
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS diary_sessions (
+    uid        TEXT PRIMARY KEY,
+    day        TEXT NOT NULL,              -- local date 'YYYY-MM-DD'
+    time       TEXT,                       -- optional 'HH:MM'
+    notes      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,              -- the newer edit wins between devices
+    deleted    INTEGER NOT NULL DEFAULT 0, -- tombstone, so a delete syncs
+    device     TEXT NOT NULL DEFAULT 'pc'
+);
+CREATE INDEX IF NOT EXISTS ix_diary_sessions_day ON diary_sessions(day);
+CREATE TABLE IF NOT EXISTS diary_items (
+    uid         TEXT PRIMARY KEY,
+    session_uid TEXT NOT NULL,
+    pos         INTEGER NOT NULL DEFAULT 0,
+    kind        TEXT NOT NULL,             -- cd | track | words | prestudy
+    cd_id       INTEGER,                   -- no foreign key: a deleted CD's entries stay (cd_id becomes NULL)
+    track       TEXT,
+    title       TEXT,                      -- the CD / track title when added, shown if the CD goes away
+    stars       INTEGER,                   -- 1..5, the stars given at the time
+    notes       TEXT NOT NULL DEFAULT '',
+    data        TEXT NOT NULL DEFAULT '{}',
+    listened    INTEGER NOT NULL DEFAULT 0 -- "Count as listened" ticked
+);
+CREATE INDEX IF NOT EXISTS ix_diary_items_session ON diary_items(session_uid);
+CREATE INDEX IF NOT EXISTS ix_diary_items_cd ON diary_items(cd_id);
+CREATE TABLE IF NOT EXISTS learning_log (
+    id      INTEGER PRIMARY KEY,
+    at      TEXT NOT NULL,
+    kind    TEXT NOT NULL,                 -- mined | prestudy
+    cd_id   INTEGER,
+    track   TEXT,
+    word    TEXT,
+    data    TEXT NOT NULL DEFAULT '{}',
+    device  TEXT NOT NULL DEFAULT 'pc',
+    ext_id  TEXT,
+    UNIQUE (device, ext_id)
+);
+CREATE INDEX IF NOT EXISTS ix_learning_log_at ON learning_log(at);
+"""
+
+KINDS = ("cd", "track", "words", "prestudy")
+DIARY_DEVICE = "diary"
+
+
+def _con():
+    con = db.db()
+    con.executescript(SCHEMA)
+    from core import listening
+    listening._con()
+    return con
+
+
+def new_uid():
+    return secrets.token_hex(8)
+
+
+# ------------------------------------------------------------------ dates
+def local_day(ts):
+    """The local calendar day of a stored UTC timestamp ('2026-11-09T15:30:00+00:00')."""
+    if not ts:
+        return None
+    try:
+        d = datetime.fromisoformat(ts)
+    except ValueError:
+        return ts[:10]
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone().date().isoformat()
+
+
+def _utc_for(day, hhmm=None):
+    """A stored timestamp for a local day (and time, noon when none): what diary-made listens are dated."""
+    h, m = 12, 0
+    if hhmm:
+        try:
+            h, m = (int(x) for x in hhmm.split(":")[:2])
+        except ValueError:
+            pass
+    local = datetime.combine(date.fromisoformat(day), time(h, m)).astimezone()
+    return local.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _check_day(day):
+    try:
+        return date.fromisoformat(str(day)).isoformat()
+    except ValueError:
+        raise ValueError("A session needs a date like 2026-11-09")
+
+
+def _utc_bounds(start, end):
+    """UTC strings a day either side of a local date range, to narrow a query before local_day() decides."""
+    lo = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+    hi = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
+    return lo, hi
+
+
+# ------------------------------------------------------------------ sessions
+def _item_row(r, listened_ids):
+    it = dict(r)
+    try:
+        it["data"] = json.loads(it.get("data") or "{}")
+    except ValueError:
+        it["data"] = {}
+    # the tick shows what's really in the log (Mark unheard / Auto can take a diary listen back)
+    it["listened"] = bool(it["listened"]) and it["uid"] in listened_ids
+    it.pop("session_uid", None)
+    return it
+
+
+def _listened_ids(con, item_uids):
+    if not item_uids:
+        return set()
+    out = set()
+    for r in con.execute("SELECT ext_id FROM listens WHERE device = ?", (DIARY_DEVICE,)):
+        out.add(r[0].split("|", 1)[0])
+    return out & set(item_uids)
+
+
+def _sessions(con, where, args, with_deleted=False):
+    rows = con.execute(f"SELECT * FROM diary_sessions WHERE {where}{'' if with_deleted else ' AND deleted = 0'} "
+                       "ORDER BY day, COALESCE(time, ''), created_at", args).fetchall()
+    if not rows:
+        return []
+    uids = [r["uid"] for r in rows]
+    items = con.execute(f"SELECT * FROM diary_items WHERE session_uid IN ({','.join('?' * len(uids))}) "
+                        "ORDER BY pos", uids).fetchall()
+    heard = _listened_ids(con, [i["uid"] for i in items])
+    by = {}
+    for i in items:
+        by.setdefault(i["session_uid"], []).append(_item_row(i, heard))
+    return [dict(r, deleted=bool(r["deleted"]), items=by.get(r["uid"], [])) for r in rows]
+
+
+def get_session(uid):
+    with db._lock:
+        s = _sessions(_con(), "uid = ?", (uid,), with_deleted=True)
+    return s[0] if s else None
+
+
+def save_session(data, device="pc", updated_at=None):
+    """Create or replace a whole session (its items included). With ``updated_at`` (a synced copy) it only
+    lands if it's newer than what's here. Returns the stored session, or None when an older copy lost."""
+    if not isinstance(data, dict):
+        raise ValueError("Bad session")
+    day = _check_day(data.get("day"))
+    uid = str(data.get("uid") or new_uid())[:40]
+    ts = updated_at or db.now()
+    hhmm = (data.get("time") or "").strip()[:5] or None
+    items = data.get("items") or []
+    if not isinstance(items, list):
+        raise ValueError("Bad session items")
+    touched, rated = set(), set()
+    with db._lock:
+        con = _con()
+        old = con.execute("SELECT * FROM diary_sessions WHERE uid = ?", (uid,)).fetchone()
+        if old and updated_at and old["updated_at"] >= updated_at:
+            return None
+        old_items = {r["uid"]: dict(r) for r in con.execute("SELECT * FROM diary_items WHERE session_uid = ?", (uid,))}
+        touched |= {r["cd_id"] for r in old_items.values() if r["cd_id"]}
+        con.execute("""INSERT INTO diary_sessions(uid, day, time, notes, created_at, updated_at, deleted, device)
+                       VALUES (?,?,?,?,?,?,?,?)
+                       ON CONFLICT(uid) DO UPDATE SET day = excluded.day, time = excluded.time, notes = excluded.notes,
+                         updated_at = excluded.updated_at, deleted = excluded.deleted""",
+                    (uid, day, hhmm, str(data.get("notes") or ""), (old and old["created_at"]) or data.get("created_at") or ts,
+                     ts, 1 if data.get("deleted") else 0, (old and old["device"]) or device))
+        con.execute("DELETE FROM diary_items WHERE session_uid = ?", (uid,))
+        keep = []
+        for pos, it in enumerate(items):
+            if not isinstance(it, dict) or it.get("kind") not in KINDS:
+                continue
+            iuid = str(it.get("uid") or new_uid())[:40]
+            cd_id = int(it["cd_id"]) if it.get("cd_id") else None
+            if cd_id and not con.execute("SELECT 1 FROM cds WHERE id = ?", (cd_id,)).fetchone():
+                cd_id = None
+            stars = it.get("stars")
+            stars = int(stars) if stars and 1 <= int(stars) <= 5 else None
+            listened = 1 if it.get("listened") and cd_id and it["kind"] in ("cd", "track") else 0
+            con.execute("""INSERT INTO diary_items(uid, session_uid, pos, kind, cd_id, track, title, stars, notes, data, listened)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        (iuid, uid, pos, it["kind"], cd_id, it.get("track") or None, it.get("title") or None, stars,
+                         str(it.get("notes") or ""), json.dumps(it.get("data") or {}, ensure_ascii=False), listened))
+            keep.append((iuid, it["kind"], cd_id, it.get("track") or "", listened))
+            if stars and it["kind"] == "cd" and cd_id:
+                old_it = old_items.get(iuid)
+                if not old_it or old_it["stars"] != stars or (old and old["day"] != day):
+                    rated.add(iuid)
+            if cd_id:
+                touched.add(cd_id)
+        deleted = bool(data.get("deleted"))
+        _sync_listens(con, uid, day, hhmm, [] if deleted else keep, list(old_items))
+        con.commit()
+    _after_change(touched, rated)
+    return get_session(uid)
+
+
+def delete_session(uid):
+    s = get_session(uid)
+    if not s:
+        raise ValueError("No such session")
+    return save_session(dict(s, deleted=True))
+
+
+def _sync_listens(con, session_uid, day, hhmm, items, old_item_uids):
+    """Make the diary-made listens match the ticked items: added, moved to the session's day, or taken back."""
+    at = _utc_for(day, hhmm)
+    want = {}
+    for iuid, kind, cd_id, track, listened in items:
+        if listened:
+            want[f"{iuid}|{track if kind == 'track' else ''}"] = (cd_id, track if kind == "track" else "")
+    gone = set(old_item_uids) | {k.split("|", 1)[0] for k in want}
+    for iuid in gone:
+        for r in con.execute("SELECT ext_id FROM listens WHERE device = ? AND (ext_id = ? OR ext_id LIKE ?)",
+                             (DIARY_DEVICE, iuid, iuid + "|%")).fetchall():
+            if r[0] not in want:
+                con.execute("DELETE FROM listens WHERE device = ? AND ext_id = ?", (DIARY_DEVICE, r[0]))
+    for ext, (cd_id, track) in want.items():
+        con.execute("""INSERT INTO listens(cd_id, track, heard_s, played, started_at, ended_at, device, ext_id)
+                       VALUES (?, ?, 0, 1, ?, ?, ?, ?)
+                       ON CONFLICT(device, ext_id) DO UPDATE SET cd_id = excluded.cd_id, track = excluded.track,
+                         started_at = excluded.started_at, ended_at = excluded.ended_at""",
+                    (cd_id, track, at, at, DIARY_DEVICE, ext))
+        con.execute("INSERT OR IGNORE INTO listen_state(cd_id) VALUES (?)", (cd_id,))
+
+
+def _after_change(cd_ids, rated=None):
+    """Listening status and the linked rating follow a saved session."""
+    from core import listening
+    for cd_id in cd_ids:
+        if not db.get_cd(cd_id):
+            continue
+        with db._lock:
+            con = _con()
+            last = con.execute("SELECT MAX(started_at) FROM listens WHERE cd_id = ?", (cd_id,)).fetchone()[0]
+            con.execute("UPDATE listen_state SET last_at = ? WHERE cd_id = ?", (last, cd_id))
+            con.commit()
+        listening.refresh(cd_id)
+        newest = newest_rated(cd_id)
+        # only stars given in this save move the CD's rating, and only from its newest-dated entry: a rating
+        # changed in the CD panel since then stays until a newer entry rates it again
+        if newest and newest[0] in (rated or ()) and (db.get_cd(cd_id) or {}).get("rating") != newest[1]:
+            db.update_cd(cd_id, {"rating": newest[1]})
+
+
+def newest_rated(cd_id):
+    """(item uid, stars) of the CD's newest-dated diary entry with stars, or None."""
+    with db._lock:
+        r = _con().execute("""SELECT i.uid, i.stars FROM diary_items i JOIN diary_sessions s ON s.uid = i.session_uid
+                              WHERE i.cd_id = ? AND i.kind = 'cd' AND i.stars IS NOT NULL AND s.deleted = 0
+                              ORDER BY s.day DESC, COALESCE(s.time, '') DESC, s.updated_at DESC LIMIT 1""",
+                           (int(cd_id),)).fetchone()
+    return (r[0], r[1]) if r else None
+
+
+def for_cd(cd_id):
+    """A CD's diary entries, newest first: what the CD detail panel lists (and its rating history)."""
+    with db._lock:
+        con = _con()
+        rows = con.execute("""SELECT s.uid AS session, s.day, s.time, i.uid, i.kind, i.track, i.stars, i.notes
+                              FROM diary_items i JOIN diary_sessions s ON s.uid = i.session_uid
+                              WHERE i.cd_id = ? AND s.deleted = 0
+                              ORDER BY s.day DESC, COALESCE(s.time, '') DESC""", (int(cd_id),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def changed_since(since=""):
+    """Every session (tombstones included) edited after ``since``: what a phone sync takes back."""
+    with db._lock:
+        return _sessions(_con(), "updated_at > ?", (since or "",), with_deleted=True)
+
+
+# ------------------------------------------------------------------ calendar
+def calendar(start, end):
+    """Per local day from ``start`` to ``end`` (inclusive): what was played (CDs with their tracks), CDs
+    finished, learning, and sessions."""
+    start, end = _check_day(start), _check_day(end)
+    lo, hi = _utc_bounds(start, end)
+    days = {}
+
+    def day(d):
+        return days.setdefault(d, {"cds": {}, "finished": [], "learning": [], "sessions": []})
+
+    with db._lock:
+        con = _con()
+        for r in con.execute("""SELECT cd_id, track, heard_s, played, started_at, device FROM listens
+                                WHERE started_at >= ? AND started_at < ? ORDER BY started_at""", (lo, hi)):
+            d = local_day(r["started_at"])
+            if not (start <= d <= end):
+                continue
+            c = day(d)["cds"].setdefault(r["cd_id"], {"cd_id": r["cd_id"], "tracks": {}, "heard_s": 0.0,
+                                                      "logged": False, "whole": False})
+            c["heard_s"] += r["heard_s"] or 0
+            if r["device"] == DIARY_DEVICE:
+                c["logged"] = True
+            if r["track"]:
+                t = c["tracks"].setdefault(r["track"], {"track": r["track"], "played": False, "heard_s": 0.0})
+                t["played"] = t["played"] or bool(r["played"])
+                t["heard_s"] += r["heard_s"] or 0
+            elif r["played"]:
+                c["whole"] = True
+                day(d)["finished"].append(r["cd_id"])
+        for r in con.execute("SELECT cd_id, first_done FROM listen_state WHERE first_done >= ? AND first_done < ?", (lo, hi)):
+            d = local_day(r["first_done"])
+            if start <= d <= end and r["cd_id"] not in day(d)["finished"]:
+                day(d)["finished"].append(r["cd_id"])
+        for r in con.execute("SELECT * FROM learning_log WHERE at >= ? AND at < ? ORDER BY at", (lo, hi)):
+            d = local_day(r["at"])
+            if start <= d <= end:
+                _add_learning(day(d)["learning"], r)
+        for s in _sessions(con, "day >= ? AND day <= ?", (start, end)):
+            day(s["day"])["sessions"].append(s)
+    for d in days.values():
+        d["cds"] = [dict(c, tracks=list(c["tracks"].values())) for c in d["cds"].values()]
+    return days
+
+
+def _add_learning(chips, r):
+    """Learning log rows grouped into chips: one per CD for words mined, one per pre-study deck."""
+    data = json.loads(r["data"] or "{}")
+    if r["kind"] == "mined":
+        for c in chips:
+            if c["kind"] == "words" and c["cd_id"] == r["cd_id"]:
+                if r["word"] and r["word"] not in c["words"]:
+                    c["words"].append(r["word"])
+                return
+        chips.append({"kind": "words", "cd_id": r["cd_id"], "words": [r["word"]] if r["word"] else []})
+    else:
+        chips.append({"kind": "prestudy", "cd_id": r["cd_id"], "deck": data.get("deck"), "cards": data.get("cards") or 0})
+
+
+# ------------------------------------------------------------------ learning log
+def log_learning(kind, cd_id=None, track=None, word=None, data=None, device="pc", ext_id=None, at=None):
+    """Note a word mined or a pre-study deck made. Never raises: a log entry must never break mining."""
+    try:
+        with db._lock:
+            con = _con()
+            con.execute("""INSERT OR IGNORE INTO learning_log(at, kind, cd_id, track, word, data, device, ext_id)
+                           VALUES (?,?,?,?,?,?,?,?)""",
+                        (at or db.now(), kind, int(cd_id) if cd_id else None, track, word,
+                         json.dumps(data or {}, ensure_ascii=False), device, ext_id))
+            con.commit()
+    except Exception:  # pragma: no cover
+        pass
+
+
+# ------------------------------------------------------------------ summary review
+def period_bounds(kind, year, month=None):
+    year = int(year)
+    if kind == "year":
+        return date(year, 1, 1).isoformat(), date(year, 12, 31).isoformat()
+    month = int(month or 1)
+    nxt = date(year + (month == 12), month % 12 + 1, 1)
+    return date(year, month, 1).isoformat(), (nxt - timedelta(days=1)).isoformat()
+
+
+def summary(kind, year, month=None):
+    """The numbers for Summary review. CDs come back as ids (the page has their titles, covers, series and
+    cast), so series / franchise / voice tallies are made by the page."""
+    if kind not in ("year", "month"):
+        raise ValueError("Period must be year or month")
+    start, end = period_bounds(kind, year, month)
+    lo, hi = _utc_bounds(start, end)
+    buckets = 12 if kind == "year" else date.fromisoformat(end).day
+    bucket = (lambda d: int(d[5:7]) - 1) if kind == "year" else (lambda d: int(d[8:10]) - 1)
+    finished_n, hours = [0] * buckets, [0.0] * buckets
+    finished, relistens, listened, started = [], [], set(), []
+    stars, reviews, words, decks, words_by_cd = {}, 0, 0, 0, {}
+    inside = lambda d: d and start <= d <= end
+    with db._lock:
+        con = _con()
+        first_any = {r[0]: r[1] for r in con.execute(
+            "SELECT cd_id, MIN(started_at) FROM listens WHERE heard_s > 0 OR played = 1 GROUP BY cd_id")}
+        first_done = {r[0]: r[1] for r in con.execute("SELECT cd_id, first_done FROM listen_state WHERE first_done IS NOT NULL")}
+        done_days = {}
+        for r in con.execute("SELECT cd_id, track, heard_s, played, started_at, device FROM listens "
+                             "WHERE started_at >= ? AND started_at < ?", (lo, hi)):
+            d = local_day(r["started_at"])
+            if not inside(d):
+                continue
+            listened.add(r["cd_id"])
+            if r["device"] != DIARY_DEVICE:
+                hours[bucket(d)] += (r["heard_s"] or 0) / 3600
+            if r["track"] == "" and r["played"]:
+                done_days.setdefault(r["cd_id"], d)
+        for cd_id, ts in first_done.items():
+            d = local_day(ts)
+            if inside(d):
+                done_days[cd_id] = min(done_days.get(cd_id, d), d)
+        for cd_id, d in sorted(done_days.items(), key=lambda x: x[1]):
+            finished.append(cd_id)
+            finished_n[bucket(d)] += 1
+            if first_done.get(cd_id) and local_day(first_done[cd_id]) < start:
+                relistens.append(cd_id)
+        for cd_id, ts in first_any.items():
+            if inside(local_day(ts)):
+                started.append(cd_id)
+        for r in con.execute("""SELECT i.cd_id, i.kind, i.stars, i.notes, s.day FROM diary_items i
+                                JOIN diary_sessions s ON s.uid = i.session_uid
+                                WHERE s.deleted = 0 AND s.day >= ? AND s.day <= ?
+                                ORDER BY s.day, COALESCE(s.time, '')""", (start, end)):
+            if r["stars"] or (r["notes"] or "").strip():
+                reviews += 1
+            if r["stars"] and r["cd_id"] and r["kind"] == "cd":
+                stars[r["cd_id"]] = r["stars"]          # the period's newest stars per CD
+        for r in con.execute("SELECT * FROM learning_log WHERE at >= ? AND at < ?", (lo, hi)):
+            if not inside(local_day(r["at"])):
+                continue
+            if r["kind"] == "mined":
+                words += 1
+                if r["cd_id"]:
+                    words_by_cd[r["cd_id"]] = words_by_cd.get(r["cd_id"], 0) + 1
+            else:
+                decks += 1
+    return {"kind": kind, "start": start, "end": end,
+            "finished": finished, "relistens": relistens, "started": started, "listened": sorted(listened),
+            "hours": round(sum(hours), 2), "by_bucket": {"finished": finished_n, "hours": [round(h, 2) for h in hours]},
+            "stars": {str(k): v for k, v in stars.items()}, "reviews": reviews,
+            "words": words, "decks": decks, "words_by_cd": {str(k): v for k, v in words_by_cd.items()}}
+
+
+def periods():
+    """The years with any listening, diary or learning data (newest first), for the Summary picker."""
+    years = set()
+    with db._lock:
+        con = _con()
+        for sql in ("SELECT MIN(started_at), MAX(started_at) FROM listens",
+                    "SELECT MIN(day), MAX(day) FROM diary_sessions WHERE deleted = 0",
+                    "SELECT MIN(at), MAX(at) FROM learning_log"):
+            lo, hi = con.execute(sql).fetchone()
+            if lo and hi:
+                years.update(range(int(lo[:4]), int(hi[:4]) + 1))
+    years.add(date.today().year)
+    return sorted(years, reverse=True)
+
+
+# ------------------------------------------------------------------ CDs going away, backup
+def cd_deleted(con, cd_id):
+    """A deleted CD's diary entries stay, keeping their title snapshot (called inside db.delete_cd)."""
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "diary_items" in have:
+        for r in con.execute("SELECT uid FROM diary_items WHERE cd_id = ? AND title IS NULL", (cd_id,)).fetchall():
+            t = con.execute("SELECT title FROM cds WHERE id = ?", (cd_id,)).fetchone()
+            con.execute("UPDATE diary_items SET title = ? WHERE uid = ?", (t and t[0], r[0]))
+        con.execute("UPDATE diary_items SET cd_id = NULL WHERE cd_id = ?", (cd_id,))
+    if "learning_log" in have:
+        con.execute("UPDATE learning_log SET cd_id = NULL WHERE cd_id = ?", (cd_id,))
+
+
+def merge_into(con, keep_id, remove_ids):
+    """Duplicates merged into one CD: their diary entries and learning move to the kept CD."""
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for i in remove_ids:
+        if "diary_items" in have:
+            con.execute("UPDATE diary_items SET cd_id = ? WHERE cd_id = ?", (keep_id, i))
+        if "learning_log" in have:
+            con.execute("UPDATE learning_log SET cd_id = ? WHERE cd_id = ?", (keep_id, i))
+
+
+def export_all():
+    """Every session (with items) and the learning log, for Maintenance → Backup's JSON file.
+    CDs are named by their backup position-independent keys: id plus title, remapped on import."""
+    with db._lock:
+        con = _con()
+        sessions = _sessions(con, "1 = 1", (), with_deleted=True)
+        log = [dict(r) for r in con.execute("SELECT * FROM learning_log ORDER BY id")]
+    for s in sessions:
+        for it in s["items"]:
+            it["listened"] = bool(it["listened"])
+    return {"sessions": sessions, "learning": log}
+
+
+def import_all(data, id_map):
+    """Put a backup's diary back. ``id_map`` maps the backup's CD ids to this library's; sessions already here
+    keep whichever copy was edited last, learning rows already here are skipped."""
+    if not isinstance(data, dict):
+        return {"sessions": 0}
+    n = 0
+    for s in data.get("sessions") or []:
+        if not isinstance(s, dict) or not s.get("uid") or not s.get("day"):
+            continue
+        s = dict(s, items=[dict(it, cd_id=id_map.get(it.get("cd_id"))) for it in s.get("items") or [] if isinstance(it, dict)])
+        try:
+            if save_session(s, s.get("device") or "pc", s.get("updated_at") or db.now()):
+                n += 1
+        except ValueError:
+            continue
+    for r in data.get("learning") or []:
+        if isinstance(r, dict) and r.get("at") and r.get("kind"):
+            data_ = r.get("data")
+            log_learning(r["kind"], id_map.get(r.get("cd_id")), r.get("track"), r.get("word"),
+                         json.loads(data_) if isinstance(data_, str) else data_, r.get("device") or "pc",
+                         r.get("ext_id") or f"backup-{r.get('id')}-{r['at']}", r["at"])
+    return {"sessions": n}

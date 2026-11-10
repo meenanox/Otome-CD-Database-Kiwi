@@ -714,6 +714,10 @@ def _make(cd, words):
                 _deck["skipped"].append({"word": w["spelling"], "why": why})
             _deck["done"] += 1
         _deck.update(state="done", deck=deck, finished=time.time())
+        if _deck["made"]:
+            from core import diary      # the Diary's learning log
+            diary.log_learning("prestudy", cd["id"], data={"deck": deck, "cards": len(_deck["made"]),
+                                                            "words": _deck["made"][:200]})
     except Exception as e:
         _deck.update(state="error", error=str(e), finished=time.time())
 

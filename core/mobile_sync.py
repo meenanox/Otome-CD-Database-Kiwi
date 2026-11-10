@@ -444,6 +444,8 @@ def anki_card(data):
     except anki.AnkiError as e:
         raise ValueError(str(e))
     card["media"] = [{"name": n, "data": base64.b64encode(b).decode("ascii")} for n, b in media.items()]
+    from core import diary      # the phone adds it to AnkiDroid itself; the Diary notes the word now
+    diary.log_learning("mined", cd["id"], data.get("path"), card.get("expression"), {"source": "phone"}, device="phone")
     return card
 
 

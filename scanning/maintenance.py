@@ -624,8 +624,9 @@ def export_library():
     for cd in cds:
         if cd["id"] in history:
             cd["listening"] = history[cd["id"]]
+    from core import diary
     return {"app": "otome-cd", "version": 1, "exported_at": db.now(),
-            "cds": cds, "va_aliases": aliases()}
+            "cds": cds, "va_aliases": aliases(), "diary": diary.export_all()}
 
 
 def import_library(data, replace=False):
@@ -633,6 +634,7 @@ def import_library(data, replace=False):
     if not isinstance(data, dict) or not isinstance(data.get("cds"), list):
         raise ValueError("That isn't an Otome CD backup file.")
     added = updated = skipped = 0
+    id_map = {}
     with db._lock:
         con = db.db()
         for a in data.get("va_aliases") or []:
@@ -663,8 +665,13 @@ def import_library(data, replace=False):
             target = db.insert_cd(rec)
             db.mark_edited(target, cd.get("edited") or [])
             added += 1
+        if cd.get("id") is not None:
+            id_map[cd["id"]] = target
         if cd.get("listening"):
             # listening history rides along (its rows are idempotent, so restoring twice adds nothing)
             from core import listening
             listening.import_for_cd(target, cd["listening"])
+    if data.get("diary"):
+        from core import diary
+        diary.import_all(data["diary"], id_map)
     return {"added": added, "updated": updated, "skipped": skipped}

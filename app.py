@@ -44,7 +44,7 @@ from meta import cover_search
 from core import db
 from scanning import dupes
 from core import library
-from core import listening
+from core import diary, listening
 from core import rukoji_updates
 from core import suggest
 from core import tag_suggest
@@ -473,7 +473,33 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(str(e), 502 if "reach" in str(e) or "answering" in str(e) else 400)
         raise ApiError("Unknown Jiten action", 404)
 
+    @staticmethod
+    def logged_mine(cd, data, res):
+        """A card mined from the Player goes in the Diary's learning log (once per Anki note)."""
+        if res and res.get("matched") and res.get("note_id"):
+            diary.log_learning("mined", cd["id"], data.get("path"), res.get("expression"),
+                               {"note_id": res["note_id"]}, ext_id=f"anki-{res['note_id']}")
+        return res
+
+    def diary_get(self, path, q):
+        """Diary: the calendar, a CD's entries, Summary review."""
+        try:
+            if path == "/api/diary/calendar":
+                return {"days": diary.calendar(q.get("from") or "", q.get("to") or "")}
+            if path == "/api/diary/summary":
+                return diary.summary(q.get("kind") or "month", q.get("year") or 0, q.get("month"))
+            if path == "/api/diary/periods":
+                return {"years": diary.periods()}
+            m = re.fullmatch(r"/api/diary/cd/(\d+)", path)
+            if m:
+                return {"entries": diary.for_cd(int(m.group(1)))}
+        except (ValueError, TypeError) as e:
+            raise ApiError(str(e))
+        raise ApiError("Not found", 404)
+
     def api_get(self, path, q):
+        if path.startswith("/api/diary/"):
+            return self.diary_get(path, q)
         if path == "/api/cds":
             return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
                     "stats": db.stats(), "continue": listening.continue_listening()}
@@ -766,6 +792,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("The backup folder doesn't exist yet (no backup has been made)", 404)
             os.startfile(folder) if hasattr(os, "startfile") else None
             return {"ok": True}
+        if path == "/api/diary/session":
+            try:
+                return {"session": diary.save_session(data.get("session"))}
+            except (ValueError, TypeError) as e:
+                raise ApiError(str(e))
+        if path == "/api/diary/session/delete":
+            try:
+                return {"session": diary.delete_session(data.get("uid") or "")}
+            except ValueError as e:
+                raise ApiError(str(e))
         if path == "/api/listening/status":
             try:
                 out = listening.set_override(data.get("ids") or [], data.get("status"))
@@ -803,9 +839,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("That track or its subtitles aren't in this CD's folder any more — open the CD again.")
             en = data.get("translation") and transcribe.resolve(cd["audio_dir"], data["translation"])
             try:
-                return anki.mine_pick(cd, full, data.get("path"), transcribe.read_subtitles(ja), data.get("line"),
-                                      data.get("start"), data.get("end"), transcribe.read_subtitles(en) if en else None,
-                                      data.get("index"), "app" if data.get("source") == "app" else "web")
+                return self.logged_mine(cd, data, anki.mine_pick(
+                    cd, full, data.get("path"), transcribe.read_subtitles(ja), data.get("line"),
+                    data.get("start"), data.get("end"), transcribe.read_subtitles(en) if en else None,
+                    data.get("index"), "app" if data.get("source") == "app" else "web"))
             except anki.AnkiError as e:
                 raise ApiError(str(e), 502 if "answering" in str(e) else 400)
         if path == "/api/anki/mine":        # Player: fill in the card Yomitan just made from one of this track's lines
@@ -818,10 +855,10 @@ class Handler(BaseHTTPRequestHandler):
             if not ja:
                 raise ApiError("This track has no Japanese subtitles to match the card against.")
             try:
-                return anki.mine(cd, full, data.get("path"), transcribe.read_subtitles(ja),
-                                 transcribe.read_subtitles(en) if en else None, data.get("t"), data.get("index"),
-                                 "app" if data.get("source") == "app" else "web", bool(data.get("auto")),
-                                 data.get("note_id"))
+                return self.logged_mine(cd, data, anki.mine(
+                    cd, full, data.get("path"), transcribe.read_subtitles(ja),
+                    transcribe.read_subtitles(en) if en else None, data.get("t"), data.get("index"),
+                    "app" if data.get("source") == "app" else "web", bool(data.get("auto")), data.get("note_id")))
             except anki.AnkiError as e:
                 raise ApiError(str(e), 502 if "answering" in str(e) else 400)
         if path == "/api/activity/clear":

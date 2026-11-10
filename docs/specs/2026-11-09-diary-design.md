@@ -1,6 +1,6 @@
 # Diary — design
 
-Date: 2026-11-09. Status: approved by the user 2026-11-09 (Summary review added and approved the same day). Not built yet.
+Date: 2026-11-09. Status: approved 2026-11-09. PC side built 2026-11-10 (core/diary.py, static/diary.js): calendar, sessions, Count as listened, linked rating, CD panel section, learning log, Summary review. Phone (build step 5) and the Anki backfill button not built yet.
 
 ## Why
 

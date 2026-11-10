@@ -7,9 +7,11 @@ Every file is written to a .part file first, checked, and only then given its re
     (catches a wrong, garbled or cut-off track)
   - tags (title, artist, album, track) and embedded cover art are copied and checked
 
-Originals are never deleted: they are kept, or moved to a "<folder> (converted originals)" folder
-beside the one being converted, with the same layout, so they can be put back by hand. Every run
-writes a log (one JSON line per file) to data/convert_logs.
+Originals: kept where they are, moved to a "<folder> (converted originals)" folder beside the one
+being converted (same layout, so they can be put back by hand), moved there and then packed into
+"<folder> (converted originals).zip", or - only when asked, and only for lossless conversions,
+where the new file is proven identical - deleted once the new file has passed its check. Every
+run writes a log (one JSON line per file) to data/convert_logs.
 
 Transcripts are matched by file name without the extension, so 01.wav -> 01.flac keeps them.
 """
@@ -23,6 +25,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 from audio import optional_tools as tools
@@ -62,6 +65,8 @@ DURATION_TOLERANCE = 0.2        # seconds
 MIN_CORRELATION = 0.9
 SILENT_RMS = 30                 # 16-bit RMS of a block; about -60 dBFS
 
+ORIGINALS = ("move", "keep", "zip", "delete")
+
 _jobs = {}
 
 
@@ -100,6 +105,14 @@ def _check_options(root, mode, preset, target, out_dir):
         if os.path.normcase(out_dir) == os.path.normcase(root):
             raise ConvertError("The copies need a different folder from the originals.")
     return root, mode, preset, target, out_dir if target == "export" else None
+
+
+def _check_originals(originals, preset, target="replace"):
+    if originals not in ORIGINALS:
+        raise ConvertError("Choose what happens to the originals.")
+    if originals == "delete" and target == "replace" and not PRESETS[preset].get("lossless"):
+        raise ConvertError("Originals are only deleted after a lossless conversion (WAV → FLAC), where the new "
+                           "file is checked bit for bit. Move or zip them instead.")
 
 
 def _inside(path, folder):
@@ -368,7 +381,12 @@ def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe):
             raise ConvertError(f"{os.path.basename(dst)} appeared while converting")
         os.replace(part, dst)
         res["bytes_out"] = os.path.getsize(dst)
-        if target == "replace" and originals == "move":
+        if target == "replace" and originals == "delete":
+            if not res["checks"].get("bit_exact"):      # never without the sample-for-sample check
+                raise ConvertError("not checked bit for bit, so the original stays")
+            os.remove(src)
+            res["original"] = "deleted"
+        elif target == "replace" and originals in ("move", "zip"):
             moved = _free_name(os.path.join(originals_dir(root), os.path.relpath(src, root)))
             os.makedirs(os.path.dirname(moved), exist_ok=True)
             shutil.move(src, moved)
@@ -427,7 +445,7 @@ def rewrite_cues(folder, renamed, root, originals):
             lines.append(line)
         if not hit:
             continue
-        if originals == "move":
+        if originals in ("move", "zip"):
             keep = _free_name(os.path.join(originals_dir(root), os.path.relpath(path, root)))
             os.makedirs(os.path.dirname(keep), exist_ok=True)
             shutil.copy2(path, keep)
@@ -450,6 +468,42 @@ def copy_images(src_dir, dst_dir):
                 shutil.copy2(os.path.join(src_dir, fn), dst)
                 n += 1
     return n
+
+
+def zip_originals(root):
+    """Pack "<root> (converted originals)" into a .zip beside it, check the zip (every file listed
+    with its size, every CRC), and only then remove the folder. Returns the zip's path, or None when
+    there is nothing to pack. The zip is written as .part first, so a half-written one never counts."""
+    folder = originals_dir(root)
+    files = []
+    for dirpath, dirs, names in os.walk(folder):
+        dirs.sort()
+        files += [os.path.join(dirpath, n) for n in sorted(names)]
+    if not files:
+        return None
+    dst = _free_name(folder + ".zip")
+    part = dst + ".part"
+    want = {os.path.relpath(f, folder).replace(os.sep, "/"): os.path.getsize(f) for f in files}
+    try:
+        # WAVs barely shrink in a zip; the fastest level gets nearly all there is to get
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
+            for f in files:
+                z.write(f, os.path.relpath(f, folder).replace(os.sep, "/"))
+        with zipfile.ZipFile(part) as z:
+            if {i.filename: i.file_size for i in z.infolist()} != want:
+                raise ConvertError("the zip doesn't hold every original")
+            bad = z.testzip()
+            if bad:
+                raise ConvertError(f"{bad} didn't survive zipping")
+        os.replace(part, dst)
+    finally:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    shutil.rmtree(folder)
+    return dst
 
 
 # ---------------------------------------------------------------- background job
@@ -475,8 +529,7 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
         raise ConvertError("A conversion is already running — wait for it or stop it first.")
     ffmpeg, ffprobe = _ffmpeg()
     pl = plan(root, mode, preset, target, out_dir)
-    if originals not in ("move", "keep"):
-        raise ConvertError("Choose what happens to the originals.")
+    _check_originals(originals, pl["preset"], pl["target"])
     todo = [i | {"root": pl["root"]} for i in pl["items"] if not i["skip"]]
     job = _new_job(pl, originals, todo, [i for i in pl["items"] if i["skip"]])
     _launch(job, todo, originals, ffmpeg, ffprobe)
@@ -487,7 +540,7 @@ def _new_job(pl, originals, todo, skipped, **extra):
     os.makedirs(LOG_DIR, exist_ok=True)
     job = {"id": uuid.uuid4().hex[:12], "kind": "convert", "state": "running", "root": pl["root"],
            "mode": pl["mode"], "preset": pl["preset"], "target": pl["target"], "out_dir": pl["out_dir"],
-           "originals": originals, "originals_dir": pl["originals_dir"] if originals == "move" else None,
+           "originals": originals, "originals_dir": pl["originals_dir"] if originals == "move" else None, "zips": [],
            "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": len(skipped),
            "bytes_in": 0, "bytes_out": 0, "current": "", "cancel": False, "started": time.time(),
            "problems": [{k: i.get(k) for k in ("src", "rel")} | {"status": "skipped", "reason": i["skip"]}
@@ -538,6 +591,17 @@ def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
                 list(pool.map(one, todo))
             for folder, (root, names) in renamed.items():
                 job["cues"] += len(rewrite_cues(folder, names, root, originals))
+            if originals == "zip" and job["target"] == "replace":
+                # after the files, and after a Stop too: whatever was moved aside gets packed
+                for root in sorted({root for root, _ in renamed.values()}):
+                    job["current"] = f"Zipping the originals of {os.path.basename(root)}…"
+                    try:
+                        z = zip_originals(root)
+                        if z:
+                            job["zips"].append(z)
+                    except (ConvertError, OSError, ValueError, zipfile.BadZipFile) as e:
+                        job["problems"].append({"src": originals_dir(root), "status": "warning",
+                                                "reason": f"couldn't zip the originals, so they're still in this folder: {e}"})
             if job["target"] == "export":
                 for folder in sorted({os.path.dirname(i["src"]) for i in todo}):
                     rel = os.path.relpath(folder, job["root"])
@@ -590,14 +654,26 @@ def scan_library(cds):
     return out
 
 
+def library_targets(cds, cd_ids):
+    """The chosen CDs (one card, a Ctrl+click selection, or all of them) as start_library wants them:
+    [{id, title, folder}] for the ids in cd_ids only, leaving out CDs with no folder on this PC."""
+    ids = {int(i) for i in cd_ids or []}
+    out = []
+    for cd in cds:
+        folder = library_folder(cd) if cd["id"] in ids else None
+        if folder:
+            out.append({"id": cd["id"], "title": cd["title"], "folder": folder})
+    return out
+
+
 def start_library(cds, originals="move", on_converted=None):
     """WAV -> FLAC for several imported CDs in one job. Each file is converted, checked bit for bit,
-    then replaces its WAV (moved to "<CD folder> (converted originals)", or left in place).
+    then replaces its WAV. originals: "move" (to "<CD folder> (converted originals)"), "zip" (that
+    folder packed into a .zip beside the CD), "delete" (the WAV goes once its FLAC matched), "keep".
     cds: [{id, title, folder}]; on_converted(cd_id, old rel path, new rel path) after each good file."""
     if active_job():
         raise ConvertError("A conversion is already running — wait for it or stop it first.")
-    if originals not in ("move", "keep"):
-        raise ConvertError("Choose what happens to the originals.")
+    _check_originals(originals, "flac")
     if not cds:
         raise ConvertError("Choose at least one CD.")
     ffmpeg, ffprobe = _ffmpeg()

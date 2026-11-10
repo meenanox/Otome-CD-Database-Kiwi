@@ -6,18 +6,26 @@
 const { $, esc, api, toast, store, pre, plural, fmtSize, coverSrc, NOTE_SVG } = window.OtomeApp;
 
 const KEY = "otome.convert";
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd" : "Ctrl";
 const C = { opts: null, plan: null, timer: 0, lib: null, libOpen: null, rescan: false,
+  sel: new Set(), anchor: null,      // cards picked with Ctrl+click, and where a Shift+click range starts
   s: Object.assign({ src: "library", root: "", mode: "flac", preset: "opus96", target: "export", out_dir: "", originals: "move" }, store.get(KEY, {})) };
 const size = b => b < 1e6 ? Math.max(0, Math.round(b / 1e3)) + " KB" : fmtSize(b);
 const pct = (a, b) => b ? Math.round(100 - a / b * 100) : 0;
 const radio = (name, value, label, on, hint = "") =>
   `<label class="m-check"><input type="radio" name="${name}" value="${value}"${on ? " checked" : ""}> <span>${label}${hint ? `<br><span class="conv-sub">${hint}</span>` : ""}</span></label>`;
 
+// what happens to the originals; deleting is only offered where the new file is proven identical (FLAC)
+const originals = lossy => lossy && C.s.originals === "delete" ? "move" : C.s.originals;
+const FATE = { move: "moved to “(converted originals)” beside the CD folder", keep: "left beside it",
+  zip: "moved aside. When the conversion is done, the WAVs are zipped beside each CD folder",
+  delete: "deleted. Deleted WAVs can't be brought back" };
+
 function body() {
   const s = C.s, lossy = s.mode === "lossy", replace = !lossy || s.target === "replace";
   return {
     root: s.root, mode: s.mode, preset: lossy ? s.preset : "flac", target: lossy ? s.target : "replace",
-    out_dir: lossy && s.target === "export" ? s.out_dir : null, originals: replace ? s.originals : "keep",
+    out_dir: lossy && s.target === "export" ? s.out_dir : null, originals: replace ? originals(lossy) : "keep",
   };
 }
 
@@ -28,7 +36,7 @@ async function render() {
   const lib = s.src === "library";
   $("#maintOut").innerHTML = `
     <div class="m-box" id="convForm"><h3>Convert audio</h3>
-      <p class="hint">Makes audio files smaller. Each new file is checked against the original before it's kept, and originals are never deleted.</p>
+      <p class="hint">Makes audio files smaller. Each new file is checked against the original before it's kept, and originals are only deleted if you choose that.</p>
       ${o.ready ? "" : `<div class="err">${esc(o.why)}</div>`}
       <div class="conv-row"><b>What to convert</b>
         ${radio("src", "library", "Imported CDs that still have WAVs", lib, "Scans the folders of the CDs in your library; pick a CD's card to convert its WAVs to FLAC, check them and replace them.")}
@@ -36,6 +44,7 @@ async function render() {
       ${lib ? libForm(o) : folderForm(o, s, lossy, replace)}
     </div>
     <div id="convOut"></div>`;
+  if (lib) syncSel();
   if (o.job && o.job.state === "running") showJob(o.job);     // a run in progress comes first
   else if (!lib && C.plan) showPlan(C.plan);
   else if (o.job) showJob(o.job);
@@ -45,18 +54,25 @@ function libForm(o) {
   const s = C.s, L = C.lib, busy = o.job && o.job.state === "running" && o.job.library ? new Set(o.job.cds) : new Set();
   const todo = L ? L.filter(c => c.files) : [];
   const total = todo.reduce((n, c) => n + c.bytes, 0), est = todo.reduce((n, c) => n + c.est, 0);
+  const left = new Set(todo.map(c => c.cd_id));       // converted CDs drop out of the selection
+  C.sel = new Set([...C.sel].filter(id => left.has(id)));
+  if (!left.has(C.anchor)) C.anchor = null;
   return `
       <div class="conv-row"><b>Originals</b>
         ${radio("originals", "move", "Move the WAVs to a folder beside each CD", s.originals === "move", "Into “&lt;CD folder&gt; (converted originals)”, same layout, so they're easy to put back.")}
+        ${radio("originals", "zip", "Zip the WAVs beside each CD", s.originals === "zip", "Into “&lt;CD folder&gt; (converted originals).zip”, checked before the loose WAVs go. Tidier, but WAVs barely shrink in a zip, so it saves little space until you delete the zips.")}
+        ${radio("originals", "delete", "Delete each WAV once its FLAC is checked", s.originals === "delete", "A WAV is only deleted after its FLAC matched it bit for bit. Saves the most space, and there's no way back.")}
         ${radio("originals", "keep", "Leave them where they are", s.originals === "keep", "Saves no space until you delete them yourself.")}</div>
       <div class="m-btns" style="margin-top:12px"><button class="btn${L ? "" : " primary"}" data-conv="scan"${o.ready ? "" : " disabled"}>${L ? "Scan again" : "Scan imported CDs"}</button>
-        ${todo.length > 1 ? `<button class="btn primary" data-conv="liball">Convert all ${todo.length} CDs</button>` : ""}</div>
+        ${todo.length > 1 ? `<button class="btn primary" data-conv="liball">Convert all ${todo.length} CDs</button>` : ""}
+        <button class="btn primary" data-conv="libsel" id="convSelGo" hidden></button>
+        <button class="btn" data-conv="libclear" id="convSelClear" hidden>Clear selection</button></div>
       ${!L ? "" : !L.length ? `<p class="hint" style="margin-top:12px">No imported CD has WAVs left.</p>` : `
       <p class="hint" style="margin-top:12px">${plural(todo.length, "CD")} with WAVs: ${size(total)} → about ${size(est)} as FLAC (${pct(est, total)}% smaller).
-        Pick a card for its options.</p>
+        <span id="convSelHint"></span></p>
       <div class="pre-grid conv-grid">${L.map(c => {
         const src = coverSrc(c), run = busy.has(c.cd_id);
-        return `<button class="pre-tile conv-tile${C.libOpen === c.cd_id ? " on" : ""}" data-conv="card" data-cd="${c.cd_id}" title="${esc(c.folder)}">
+        return `<button class="pre-tile conv-tile${C.libOpen === c.cd_id ? " on" : ""}${C.sel.has(c.cd_id) ? " sel" : ""}" data-conv="card" data-cd="${c.cd_id}" aria-pressed="${C.sel.has(c.cd_id)}" title="${esc(c.folder)}">
           <span class="pre-tile-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
             <span class="conv-badge${run ? " run" : ""}">${run ? "Converting…" : c.files ? plural(c.files, "WAV") : "Has FLACs"}</span></span>
           <span class="pre-tile-t">${esc(c.title)}</span>
@@ -82,7 +98,9 @@ function folderForm(o, s, lossy, replace) {
           <button class="btn" data-conv="pick" data-for="out_dir">Choose…</button></div>` : ""}
         ${radio("target", "replace", "Replace the originals", s.target === "replace", "The lossless files can't be made again from the copies.")}</div>` : ""}
       ${replace ? `<div class="conv-row"><b>Originals</b>
-        ${radio("originals", "move", "Move them to a folder beside it", s.originals === "move", "Into “&lt;folder&gt; (converted originals)”, same layout, so they're easy to put back.")}
+        ${radio("originals", "move", "Move them to a folder beside it", originals(lossy) === "move", "Into “&lt;folder&gt; (converted originals)”, same layout, so they're easy to put back.")}
+        ${radio("originals", "zip", "Zip them beside it", s.originals === "zip", "Into “&lt;folder&gt; (converted originals).zip”, checked before the loose files go." + (lossy ? "" : " WAVs barely shrink in a zip, so it saves little space until you delete the zip."))}
+        ${lossy ? "" : radio("originals", "delete", "Delete each WAV once its FLAC is checked", s.originals === "delete", "A WAV is only deleted after its FLAC matched it bit for bit. Saves the most space, and there's no way back.")}
         ${radio("originals", "keep", "Leave them where they are", s.originals === "keep", "Saves no space until you delete them yourself.")}</div>` : ""}
       <div class="m-btns" style="margin-top:12px"><button class="btn" data-conv="plan"${o.ready ? "" : " disabled"}>Preview</button>
         <button class="btn primary" data-conv="start"${o.ready && C.plan && C.plan.files ? "" : " disabled"}>Start converting</button></div>`;
@@ -98,7 +116,7 @@ function openMenu(tile) {
   const run = C.opts.job && C.opts.job.state === "running";
   m.innerHTML = `
     <button data-conv="libone" data-cd="${c.cd_id}"${c.files && !run && C.opts.ready ? "" : " disabled"}>Convert, check, then replace
-      <small>${c.files ? `${plural(c.files, "WAV")} → FLAC, each checked bit for bit before its WAV is ${C.s.originals === "move" ? "moved aside" : "replaced"}` : "Nothing left to convert"}${run ? " · wait for the running conversion" : ""}</small></button>
+      <small>${c.files ? `${plural(c.files, "WAV")} → FLAC, each checked bit for bit before its WAV is ${{ move: "moved aside", zip: "zipped", delete: "deleted" }[C.s.originals] || "replaced"}` : "Nothing left to convert"}${run ? " · wait for the running conversion" : ""}</small></button>
     <button data-conv="libfiles" data-cd="${c.cd_id}">Show the files<small>${esc(c.folder)}</small></button>
     <button data-conv="libopen" data-cd="${c.cd_id}">Open the folder</button>`;
   m.hidden = false;
@@ -115,6 +133,38 @@ function closeMenu() {
   document.querySelectorAll(".conv-tile.on").forEach(t => t.classList.remove("on"));
 }
 
+// Ctrl+click a card: in or out of the selection. Shift+click: everything from the last picked card to this one.
+function pick(tile, range) {
+  const id = +tile.dataset.cd, todo = (C.lib || []).filter(c => c.files);
+  if (!todo.some(c => c.cd_id === id)) return toast("Nothing left to convert in that CD");
+  closeMenu();
+  const a = todo.findIndex(c => c.cd_id === C.anchor), b = todo.findIndex(c => c.cd_id === id);
+  if (range && a >= 0) todo.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(c => C.sel.add(c.cd_id));
+  else {
+    if (C.sel.has(id)) C.sel.delete(id); else C.sel.add(id);
+    C.anchor = id;
+  }
+  syncSel();
+}
+
+// the cards' ticks, the "Convert selected" button and the hint follow C.sel, without redrawing the grid
+function syncSel() {
+  const cds = (C.lib || []).filter(c => C.sel.has(c.cd_id)), n = cds.length;
+  const bytes = cds.reduce((t, c) => t + c.bytes, 0), est = cds.reduce((t, c) => t + c.est, 0);
+  document.querySelectorAll(".conv-tile").forEach(t => {
+    const on = C.sel.has(+t.dataset.cd);
+    t.classList.toggle("sel", on);
+    t.setAttribute("aria-pressed", on);
+  });
+  const go = $("#convSelGo"), clear = $("#convSelClear"), all = $('[data-conv="liball"]'), hint = $("#convSelHint");
+  if (go) { go.hidden = !n; go.textContent = `Convert selected (${n})`; }
+  if (clear) clear.hidden = !n;
+  if (all) all.classList.toggle("primary", !n);
+  if (hint) hint.innerHTML = n
+    ? `<b>${plural(n, "CD")} selected</b>: ${size(bytes)} → about ${size(est)} as FLAC. ${MOD}+click adds or removes a card, Shift+click picks a row of them.`
+    : `Pick a card for its options, or ${MOD}+click cards (Shift+click for a row of them) to convert just those.`;
+}
+
 async function scanLibrary() {
   $("#convOut").innerHTML = `<p class="hint">Looking through the imported CDs' folders…</p>`;
   const r = await api("/api/convert/library/scan", { method: "POST", body: {}, timeout: 900000 });
@@ -126,7 +176,7 @@ async function startLibrary(ids) {
   const cds = C.lib.filter(c => ids.includes(c.cd_id) && c.files), n = cds.reduce((a, c) => a + c.files, 0);
   if (!cds.length) return;
   const what = cds.length === 1 ? `“${cds[0].title}”` : plural(cds.length, "CD");
-  if (!confirm(`Convert ${plural(n, "WAV")} in ${what} to FLAC?\n\nEach file is checked bit for bit against its WAV before the WAV is ${C.s.originals === "move" ? "moved to “(converted originals)” beside the CD folder" : "left beside it"}.`)) return;
+  if (!confirm(`Convert ${plural(n, "WAV")} in ${what} to FLAC?\n\nEach file is checked bit for bit against its WAV before the WAV is ${FATE[C.s.originals] || FATE.keep}.`)) return;
   closeMenu();
   const j = await api("/api/convert/library/start", { method: "POST", body: { cd_ids: cds.map(c => c.cd_id), originals: C.s.originals }, timeout: 600000 });
   C.rescan = true;
@@ -161,6 +211,8 @@ function showJob(j) {
       ${j.error ? `<br>${esc(j.error)}` : ""}</p>
     ${!run && j.originals_dir && j.converted ? `<p class="hint">Originals: ${esc(j.originals_dir)}. Delete them yourself once you've listened to a few of the new files.</p>` : ""}
     ${!run && j.originals_beside && j.converted ? `<p class="hint">Originals: in a “(converted originals)” folder beside each CD folder. Delete them yourself once you've listened to a few of the new files.</p>` : ""}
+    ${!run && j.zips && j.zips.length ? `<p class="hint">Originals: zipped into ${j.zips.length === 1 ? esc(j.zips[0]) : `a “(converted originals).zip” beside each CD folder (${j.zips.length} zips)`}. Delete ${j.zips.length === 1 ? "it" : "them"} yourself once you've listened to a few of the new files.</p>` : ""}
+    ${!run && j.originals === "delete" && j.target === "replace" && j.converted ? `<p class="hint">Originals: ${plural(j.converted, "WAV")} deleted, each after its FLAC matched it bit for bit.</p>` : ""}
     ${!run ? `<p class="hint">Log of every file: ${esc(j.log)}</p>` : ""}
     ${run ? `<div class="m-btns"><button class="btn" data-conv="stop">Stop after the files in progress</button></div>` : ""}
     ${probs.length ? pre(probs) : ""}</div>`;
@@ -174,7 +226,7 @@ function showJob(j) {
   }
 }
 
-async function act(b) {
+async function act(b, e) {
   const k = b.dataset.conv;
   if (k === "pick") {
     const f = b.dataset.for, label = b.textContent;
@@ -192,7 +244,7 @@ async function act(b) {
     const s = body();
     const warn = s.mode === "lossy" && s.target === "replace"
       ? "Replace the lossless files with lossy copies? The originals are moved aside, not deleted, but the copies can't be turned back into lossless files."
-      : `Convert ${plural(C.plan.files, "file")}?`;
+      : `Convert ${plural(C.plan.files, "file")}?` + (s.originals === "delete" ? "\n\nEach WAV is deleted once its FLAC has matched it bit for bit. Deleted WAVs can't be brought back." : "");
     if (!confirm(warn)) return;
     const j = await api("/api/convert/start", { method: "POST", body: s, timeout: 600000 });
     C.plan = null;
@@ -201,7 +253,12 @@ async function act(b) {
   } else if (k === "scan") {
     closeMenu(); await scanLibrary();
   } else if (k === "card") {
-    if (C.libOpen === +b.dataset.cd) closeMenu(); else openMenu(b);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) pick(b, e.shiftKey && !e.ctrlKey && !e.metaKey);
+    else if (C.libOpen === +b.dataset.cd) closeMenu(); else openMenu(b);
+  } else if (k === "libsel") {
+    await startLibrary([...C.sel]);
+  } else if (k === "libclear") {
+    C.sel.clear(); C.anchor = null; syncSel();
   } else if (k === "libone") {
     await startLibrary([+b.dataset.cd]);
   } else if (k === "liball") {
@@ -231,7 +288,7 @@ view.addEventListener("click", async e => {
   const b = e.target.closest("[data-conv]");
   if (!b || b.disabled) return;
   b.disabled = true;
-  try { await act(b); } catch (err) { toast(err.message, true); }
+  try { await act(b, e); } catch (err) { toast(err.message, true); }
   finally { b.disabled = false; }
 });
 view.addEventListener("change", e => {

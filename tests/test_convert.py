@@ -146,6 +146,79 @@ def test_flac_keep_originals_and_rerun_does_nothing(tmp_path):
     assert again["converted"] == 0 and again["skipped"] == 1
 
 
+def test_zip_originals_packs_checks_then_removes_the_folder(tmp_path):
+    root = tmp_path / "CD"
+    kept = tmp_path / "CD (converted originals)"
+    (kept / "Disc 2").mkdir(parents=True)
+    (kept / "01.wav").write_bytes(b"a" * 5000)
+    (kept / "Disc 2" / "01.wav").write_bytes(b"b" * 3000)
+    z = convert.zip_originals(str(root))
+    assert z == str(tmp_path / "CD (converted originals).zip") and not kept.exists()
+    import zipfile
+    with zipfile.ZipFile(z) as f:
+        assert {i.filename: i.file_size for i in f.infolist()} == {"01.wav": 5000, "Disc 2/01.wav": 3000}
+        assert f.read("Disc 2/01.wav") == b"b" * 3000
+    assert not list(tmp_path.glob("*.part"))
+    assert convert.zip_originals(str(root)) is None            # nothing left to pack
+
+
+def test_zip_originals_never_overwrites_an_older_zip(tmp_path):
+    (tmp_path / "CD (converted originals)").mkdir()
+    (tmp_path / "CD (converted originals)" / "02.wav").write_bytes(b"x")
+    (tmp_path / "CD (converted originals).zip").write_bytes(b"older")
+    assert convert.zip_originals(str(tmp_path / "CD")) == str(tmp_path / "CD (converted originals) (2).zip")
+    assert (tmp_path / "CD (converted originals).zip").read_bytes() == b"older"
+
+
+def test_delete_originals_is_refused_for_lossy_and_unknown_choices(tmp_path):
+    (tmp_path / "01.wav").write_bytes(b"x")
+    with pytest.raises(convert.ConvertError, match="lossless"):
+        convert._check_originals("delete", "opus96", "replace")
+    with pytest.raises(convert.ConvertError):
+        convert._check_originals("shred", "flac")
+    convert._check_originals("delete", "opus96", "export")      # export never touches originals
+    for o in convert.ORIGINALS:
+        convert._check_originals(o, "flac")
+    if FFMPEG:
+        with pytest.raises(convert.ConvertError, match="lossless"):
+            convert.start(str(tmp_path), "lossy", "opus96", "replace", originals="delete")
+        assert (tmp_path / "01.wav").exists()
+
+
+@needs_ffmpeg
+def test_flac_zip_originals(tmp_path):
+    root = tmp_path / "lib"
+    make(root / "CD1" / "01.wav", speechy())
+    make(root / "02.wav")
+    (root / "CD1" / "CD1.cue").write_bytes(b'FILE "01.wav" WAVE\r\n')
+    job = run_job(root=str(root), mode="flac", originals="zip")
+    assert job["state"] == "done" and job["converted"] == 2 and not job["failed"], job["problems"]
+    assert job["zips"] == [str(tmp_path / "lib (converted originals).zip")]
+    assert not (tmp_path / "lib (converted originals)").exists() and not list(root.rglob("*.wav"))
+    import zipfile
+    with zipfile.ZipFile(job["zips"][0]) as z:
+        assert sorted(z.namelist()) == ["02.wav", "CD1/01.wav", "CD1/CD1.cue"]   # the old CUE sheet too
+        out = tmp_path / "unzipped"
+        z.extract("CD1/01.wav", out)
+    assert convert.pcm_md5(str(out / "CD1" / "01.wav"), FFMPEG) == convert.pcm_md5(str(root / "CD1" / "01.flac"), FFMPEG)
+
+
+@needs_ffmpeg
+def test_flac_delete_originals_only_after_the_bit_exact_check(tmp_path, monkeypatch):
+    make(tmp_path / "01.wav", speechy())
+    make(tmp_path / "02.wav")
+    real = convert.pcm_md5
+    # 02's FLAC "doesn't match": its WAV must survive
+    monkeypatch.setattr(convert, "pcm_md5", lambda p, ff: "bad" if p.endswith("02.flac.part") else real(p, ff))
+    job = run_job(root=str(tmp_path), mode="flac", originals="delete")
+    assert job["converted"] == 1 and job["failed"] == 1
+    assert (tmp_path / "01.flac").exists() and not (tmp_path / "01.wav").exists()
+    assert (tmp_path / "02.wav").exists() and not (tmp_path / "02.flac").exists()
+    assert not (tmp_path.parent / (tmp_path.name + " (converted originals)")).exists()
+    log = {os.path.basename(r["src"]): r for r in map(json.loads, open(job["log"], encoding="utf-8"))}
+    assert log["01.wav"]["original"] == "deleted" and log["01.wav"]["checks"]["bit_exact"]
+
+
 @needs_ffmpeg
 def test_float_wav_is_skipped_not_converted(tmp_path):
     make(tmp_path / "float.wav", codec="pcm_f32le")

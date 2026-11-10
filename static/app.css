@@ -1211,6 +1211,10 @@ body.mini-pip { margin: 0; background: var(--card); }
 .conv-badge { position: absolute; left: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
   background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); }
 .conv-badge.run { background: var(--rose); color: #fff; border-color: transparent; }
+.conv-tile.sel .pre-tile-cover { border-color: var(--rose); outline: 3px solid var(--rose); outline-offset: 1px; }
+.conv-tile.sel .pre-tile-cover::after { content: "✓"; position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--rose); color: #fff; font-size: 15px; font-weight: 700; box-shadow: 0 0 0 2px var(--card); }
+.conv-tile.sel .pre-tile-t { color: var(--rose-ink); }
 #zipOv .modal { width: min(640px, 100%); }
 #zipOv .mbody { padding: 16px 22px 20px; }
 .zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }

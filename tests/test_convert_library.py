@@ -35,6 +35,52 @@ def test_scan_lists_cds_with_wavs_once(tmp_path):
     assert out[0]["files"] == 2 and out[0]["bytes"] > 0
 
 
+def test_library_targets_only_the_chosen_cds(tmp_path):
+    for n in "ABC":
+        (tmp_path / n).mkdir()
+    cds = [{"id": 1, "title": "A", "audio_dir": str(tmp_path / "A")},
+           {"id": 2, "title": "B", "audio_dir": str(tmp_path / "B")},
+           {"id": 3, "title": "C", "local_path": str(tmp_path / "C")},
+           {"id": 4, "title": "Gone", "audio_dir": str(tmp_path / "gone")}]
+    out = convert.library_targets(cds, [3, "1", 4, 99])
+    assert [(c["id"], c["title"]) for c in out] == [(1, "A"), (3, "C")]
+    assert out[1]["folder"] == os.path.abspath(str(tmp_path / "C"))
+    assert convert.library_targets(cds, None) == [] and convert.library_targets(cds, []) == []
+
+
+@pytest.mark.skipif(not optional_tools.find("ffmpeg"), reason="needs FFmpeg")
+def test_start_library_only_touches_the_selected_cds(tmp_path):
+    for n in "ABC":
+        _wav(str(tmp_path / n / "01.wav"))
+    cds = [{"id": i, "title": n, "audio_dir": str(tmp_path / n)} for i, n in enumerate("ABC", 1)]
+    job = convert.start_library(convert.library_targets(cds, [1, 3]), originals="keep")
+    for _ in range(300):
+        if job["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert job["state"] == "done" and job["converted"] == 2 and job["cds"] == [1, 3]
+    assert (tmp_path / "A" / "01.flac").exists() and (tmp_path / "C" / "01.flac").exists()
+    assert sorted(os.listdir(tmp_path / "B")) == ["01.wav"]            # not chosen: untouched
+    assert (tmp_path / "A" / "01.wav").exists()                         # originals="keep"
+    assert not (tmp_path / "B (converted originals)").exists()
+
+
+@pytest.mark.skipif(not optional_tools.find("ffmpeg"), reason="needs FFmpeg")
+def test_start_library_zips_each_cds_originals_beside_it(tmp_path):
+    for n in "AB":
+        _wav(str(tmp_path / n / "01.wav"))
+    job = convert.start_library([{"id": 1, "title": "A", "folder": str(tmp_path / "A")},
+                                 {"id": 2, "title": "B", "folder": str(tmp_path / "B")}], originals="zip")
+    for _ in range(300):
+        if job["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert job["state"] == "done" and job["converted"] == 2, job["problems"]
+    assert sorted(job["zips"]) == [str(tmp_path / "A (converted originals).zip"), str(tmp_path / "B (converted originals).zip")]
+    assert sorted(os.listdir(tmp_path)) == ["A", "A (converted originals).zip", "B", "B (converted originals).zip"]
+    assert sorted(os.listdir(tmp_path / "A")) == ["01.flac"]
+
+
 @pytest.mark.skipif(not optional_tools.find("ffmpeg"), reason="needs FFmpeg")
 def test_start_library_converts_checks_and_replaces(tmp_path):
     a, b = tmp_path / "A", tmp_path / "B"

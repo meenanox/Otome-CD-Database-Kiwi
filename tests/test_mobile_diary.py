@@ -52,3 +52,26 @@ def test_phone_diary_round_trip():
     assert store.pending()["diary"][0]["deleted"]
     assert not call("diary_month", start="2026-11-08", end="2026-11-08")["days"]["2026-11-08"]["sessions"]
     assert call("diary_cd", id=tea)["entries"] == []
+
+
+def test_phone_entries_span_and_learning_notes_sync():
+    store.load_index([{"pc_id": 21, "title": "Long Night", "source": "rukoji", "source_id": "21"}])
+    cd = next(c["id"] for c in call("library") if c["title"] == "Long Night")
+    s = call("diary_save", session={"day": "2026-03-01", "end_day": "2026-03-03",
+                                    "items": [{"kind": "cd", "cd_id": cd, "data": {"scales": {"fluff": 5}}}]})["session"]
+    days = call("diary_month", start="2026-03-01", end="2026-03-05")["days"]
+    assert sorted(d for d, x in days.items() if any(y["uid"] == s["uid"] for y in x["sessions"])) == \
+        ["2026-03-01", "2026-03-02", "2026-03-03"]
+    p = store.pending()
+    sent = next(x for x in p["diary"] if x["uid"] == s["uid"])
+    assert sent["end_day"] == "2026-03-03" and sent["items"][0]["data"]["scales"] == {"fluff": 5}
+
+    call("diary_notes", id=cd, notes="〜てみろ")
+    notes = store.pending()["cd_notes"]
+    assert notes == [{"pc_id": 21, "notes": "〜てみろ", "updated_at": notes[0]["updated_at"]}]
+    diary.notes_sent(notes)
+    assert store.pending()["cd_notes"] == []
+    diary.load_notes([{"cd_id": 21, "notes": "older", "updated_at": "2000-01-01T00:00:00+00:00"}])
+    assert call("diary_cd", id=cd)["learning_notes"] == "〜てみろ"
+    diary.load_notes([{"cd_id": 21, "notes": "from the PC", "updated_at": "2999-01-01T00:00:00+00:00"}])
+    assert call("diary_cd", id=cd)["learning_notes"] == "from the PC"

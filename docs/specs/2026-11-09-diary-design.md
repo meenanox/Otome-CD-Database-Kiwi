@@ -198,8 +198,8 @@ per-CD diary page. Decided with the user:
   - *Parts*: the tracklist, from the audio folder with ✓ for played tracks, else the catalogue tracklist.
 - Claude's calls: clicking a cover that only has a play (no entry yet) starts an entry for it; moving From keeps
   the entry's length; the scales' icons are 🌶️ 🩷 💧 😆.
-- The phone keeps its session screens for now: it stores and syncs `end_day` and the scales, shows an entry on
-  each day of its range, but doesn't edit the scales yet.
+- The phone (Otome Lite 0.1.14) has the same model: entries per CD with From–To, a search for series and CDs (tap a
+  card to add it to the chosen day), and the same page (My diary, Learning, Parts at home). Learning notes sync both ways.
 
 ## Where it shows (as in the approved draft)
 

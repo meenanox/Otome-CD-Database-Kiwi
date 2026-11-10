@@ -331,6 +331,25 @@ def set_learning_notes(cd_id, notes):
         con.commit()
 
 
+def learning_notes_synced(cd_id, notes, updated_at):
+    """A phone's copy of a CD's learning notes: kept if it's newer than the one here."""
+    with db._lock:
+        con = _con()
+        if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
+            return False
+        n = con.execute("""INSERT INTO diary_cd_notes(cd_id, notes, updated_at) VALUES (?,?,?) ON CONFLICT(cd_id)
+                           DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at
+                           WHERE excluded.updated_at > diary_cd_notes.updated_at""",
+                        (int(cd_id), str(notes or ""), updated_at)).rowcount
+        con.commit()
+        return n > 0
+
+
+def all_learning_notes():
+    with db._lock:
+        return [dict(r) for r in _con().execute("SELECT cd_id, notes, updated_at FROM diary_cd_notes")]
+
+
 def changed_since(since=""):
     """Every session (tombstones included) edited after ``since``: what a phone sync takes back."""
     with db._lock:

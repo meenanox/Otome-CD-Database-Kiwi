@@ -572,7 +572,19 @@ def diary_delete(uid):
 
 def diary_cd(id):
     from phone import diary
-    return {"entries": diary.for_cd(int(id))}
+    return diary.cd_page(int(id))
+
+
+def diary_notes(id, notes):
+    from phone import diary
+    diary.set_notes(int(id), notes)
+    return {"ok": True}
+
+
+def diary_session(uid):
+    from phone import diary
+    s = diary.get(uid)
+    return {"session": s, "cds": _diary_cds([it.get("cd_id") for it in (s or {}).get("items") or []])}
 
 
 METHODS = {f.__name__: f for f in (alerts_status, alerts_set, alerts_seen, alerts_run,
@@ -583,4 +595,5 @@ status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
                                     anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove,
-                                    listen, diary_month, diary_save, diary_delete, diary_cd)}
+                                    listen, diary_month, diary_save, diary_delete, diary_cd,
+                                    diary_notes, diary_session)}

@@ -1011,10 +1011,11 @@ async function renderDetail() {
   if (!sel) { detail.innerHTML = wide() ? `<div class="empty">${placeholder()}</div>` : ""; return; }
   try {
     const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
-                         play: playDetail, review: reviewDetail, dl: dlDetail, sess: sessDetail}[sel.kind])(sel.id);
+                         play: playDetail, review: reviewDetail, dl: dlDetail, entry: entryDetail}[sel.kind])(sel.id);
     if (token === detailToken) {
       detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
       if (sel.kind === "play") { showTime(); learnObserve(); }
+      if (sel.kind === "entry") dyParts();
     }
   } catch (e) {
     if (token === detailToken) detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button><div class="empty"><b>Couldn't open this</b>${esc(e.message)}</div></div>`;
@@ -1022,7 +1023,7 @@ async function renderDetail() {
 }
 function placeholder() {
   return {library: "Pick a CD to see it here", shop: "Pick an item to see its prices", add: "Search a source, then add what you find",
-          player: state.pc.online ? "Pick a CD to play" : "", diary: "Pick a day, then log a session"}[state.tab] || "";
+          player: state.pc.online ? "Pick a CD to play" : "", diary: "Tap a cover or an entry to open its diary page"}[state.tab] || "";
 }
 
 /* CDs added on the phone, waiting for a yes (the PC imports them) or a no (they leave the phone) */
@@ -1290,8 +1291,9 @@ async function act(el, ev) {
 }
 
 
-/* ---------------- Diary: the calendar of what you played and learned, and log sessions (phone/diary.py).
-   The list pane holds the calendar and the chosen day; a session opens in the detail pane. */
+/* ---------------- Diary: a calendar of what you played and learned, one entry per CD over From–To with its own
+   page (phone/diary.py). The list pane holds the calendar, the search for CDs to add and the chosen day;
+   an entry opens in the detail pane. */
 let dySaved = {};
 try { dySaved = JSON.parse(localStorage.getItem("lite.diary") || "{}"); } catch (e) { dySaved = {}; }
 const dyIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1301,9 +1303,12 @@ const dyMon = s => dyAdd(s, -((dyParse(s).getDay() + 6) % 7));
 const dyToday = () => dyIso(new Date());
 const dyFile = p => (p || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 const dyUid = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("");
+const dyShort = s => dyParse(s).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+const dyRangeTxt = s => s.end_day && s.end_day !== s.day ? `${dyShort(s.day)} – ${dyShort(s.end_day)}` : dyShort(s.day);
 const DY_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const dy = {day: dyToday(), mode: dySaved.mode === "week" ? "week" : "month", blur: !!dySaved.blur, data: {days: {}, cds: {}}, cur: null,
-            shown: new Set()};
+const DY_SCALES = [["spice", "Spice", "🌶️"], ["fluff", "Fluff", "🩷"], ["angst", "Angst", "💧"], ["comedy", "Comedy", "😆"]];
+const dy = {day: dyToday(), mode: dySaved.mode === "week" ? "week" : "month", blur: !!dySaved.blur, data: {days: {}, cds: {}},
+            cur: null, shown: new Set(), q: "", series: null, lib: null};
 function dyPersist() { try { localStorage.setItem("lite.diary", JSON.stringify({mode: dy.mode, blur: dy.blur})); } catch (e) { /* off */ } }
 function dyRange() {
   if (dy.mode === "week") { const s = dyMon(dy.day); return [s, dyAdd(s, 6)]; }
@@ -1318,7 +1323,14 @@ function dyCover(c, key, cls = "dy-cv") {
 }
 const dyTitle = (c, key, fallback) => !c ? esc(fallback || "Removed CD")
   : dyHidden(c, key) ? `<i class="s" data-act="dyShow" data-k="${esc(key)}">R18 CD${c.label ? " · " + esc(c.label) : ""}</i>` : esc(c.title);
-function dySessions() { return (dy.data.days[dy.day] || {}).sessions || []; }
+const dyCdItem = s => s.items.findIndex(it => it.kind === "cd" || it.kind === "track");
+// what a day shows: entries first, then CDs only played that day
+function dyDayCds(d) {
+  const x = dy.data.days[d] || {}, out = new Map();
+  for (const s of x.sessions || []) for (const it of s.items) if (it.cd_id && !out.has(it.cd_id)) out.set(it.cd_id, {cd_id: it.cd_id, entry: s.uid});
+  for (const c of x.cds || []) if (!out.has(c.cd_id)) out.set(c.cd_id, {cd_id: c.cd_id, entry: null});
+  return [...out.values()];
+}
 
 async function diaryList() {
   const [from, to] = dyRange();
@@ -1329,104 +1341,141 @@ async function diaryList() {
     : `${dyParse(from).getDate()} ${DY_MONTHS[dyParse(from).getMonth()].slice(0, 3)} – ${dyParse(to).getDate()} ${DY_MONTHS[dyParse(to).getMonth()].slice(0, 3)}`;
   const cells = [];
   for (let x = from; x <= to; x = dyAdd(x, 1)) {
-    const day = r.days[x] || {}, cds = day.cds || [], fin = new Set(day.finished || []), max = dy.mode === "week" ? 6 : 2;
-    cells.push(`<button class="dy-cell${dy.mode === "month" && dyParse(x).getMonth() !== month ? " out" : ""}${x === dy.day ? " sel" : ""}${x === dyToday() ? " now" : ""}" data-act="dyDay" data-v="${x}">
-      <span class="dy-n">${dyParse(x).getDate()}<i>${(day.sessions || []).length ? "✎" : ""}${(day.learning || []).length ? "📖" : ""}</i></span>
-      <span class="dy-cvs">${cds.slice(0, max).map(c => `<span class="dy-cw">${dyCover(dyCd(c.cd_id), "c" + c.cd_id, "dy-cv")}${fin.has(c.cd_id) ? `<b>✓</b>` : ""}</span>`).join("")}${cds.length > max ? `<span class="s">+${cds.length - max}</span>` : ""}</span></button>`);
+    const day = r.days[x] || {}, cds = dyDayCds(x), fin = new Set(day.finished || []), max = dy.mode === "week" ? 6 : 2;
+    cells.push(`<div class="dy-cell${dy.mode === "month" && dyParse(x).getMonth() !== month ? " out" : ""}${x === dy.day ? " sel" : ""}${x === dyToday() ? " now" : ""}" data-act="dyDay" data-v="${x}">
+      <span class="dy-n">${dyParse(x).getDate()}<i>${(day.learning || []).length ? "📖" : ""}</i></span>
+      <span class="dy-cvs">${cds.slice(0, max).map(c => `<span class="dy-cw${c.entry ? " has" : ""}" data-act="dyCover" data-cd="${c.cd_id}" data-entry="${c.entry || ""}" data-d="${x}">${dyCover(dyCd(c.cd_id), "c" + c.cd_id, "dy-cv")}${fin.has(c.cd_id) ? `<b>✓</b>` : ""}</span>`).join("")}${cds.length > max ? `<span class="s">+${cds.length - max}</span>` : ""}</span></div>`);
   }
   const day = r.days[dy.day] || {}, fin = new Set(day.finished || []);
-  const chip = (drag, inner) => `<div class="dy-chip">${inner}<button class="btn sm" data-act="dyAdd" data-drag='${esc(JSON.stringify(drag))}' aria-label="Add to a session">+</button></div>`;
-  const played = (day.cds || []).map(c => {
-    const cd = dyCd(c.cd_id), key = "c" + c.cd_id;
-    return chip({kind: "cd", cd_id: c.cd_id, title: cd ? cd.title : "", heard: true},
-        `${dyCover(cd, key)}<div class="grow"><div class="t">${dyTitle(cd, key)}</div><div class="s">${fin.has(c.cd_id) ? "✓ finished" : c.logged ? "logged" : ""}</div></div>`)
-      + c.tracks.filter(t => t.played || t.heard_s > 5).map(t => chip({kind: "track", cd_id: c.cd_id, track: t.track, title: dyFile(t.track), heard: true},
-        `<div class="grow dy-tr"><div class="t">${esc(dyFile(t.track))}</div><div class="s">${t.played ? "✓" : Math.round(t.heard_s / 60) + " min"}</div></div>`)).join("");
-  }).join("") + (day.learning || []).map(l => {
-    const cd = dyCd(l.cd_id), key = "l" + l.cd_id;
-    const drag = l.kind === "words" ? {kind: "words", cd_id: l.cd_id, title: cd ? cd.title : "", data: {words: l.words}}
-      : {kind: "prestudy", cd_id: l.cd_id, title: cd ? cd.title : "", data: {deck: l.deck, cards: l.cards}};
-    return chip(drag, `<div class="dy-cv">📖</div><div class="grow"><div class="t">${l.kind === "words" ? `${l.words.length} word${l.words.length === 1 ? "" : "s"} mined` : `Pre-study deck · ${l.cards} cards`}</div><div class="s">${cd ? dyTitle(cd, key) : ""}</div></div>`);
-  }).join("");
-  const sessions = (day.sessions || []).map(s => `<div class="row" data-kind="sess" data-id="${s.uid}"><div class="dy-cv">✎</div><div class="grow">
-      <div class="t">${esc(s.time || "Session")} · ${s.items.length} item${s.items.length === 1 ? "" : "s"}</div>
-      <div class="s">${esc(s.items.map(it => { const c = dyCd(it.cd_id); return dyHidden(c, "c" + it.cd_id) ? "R18 CD" : it.kind === "track" ? (it.title || dyFile(it.track)) : (c ? c.title : it.title || ""); }).filter(Boolean).join(" · "))}</div>
-      ${s.notes ? `<div class="s">${esc(s.notes.split("\n")[0].slice(0, 90))}</div>` : ""}</div></div>`).join("");
+  const entries = (day.sessions || []).map(s => { const it = s.items[Math.max(0, dyCdItem(s))] || {}, c = dyCd(it.cd_id), key = "c" + it.cd_id;
+    return `<div class="row" data-kind="entry" data-id="${s.uid}">${dyCover(c, key)}<div class="grow">
+      <div class="t">${it.kind === "track" ? esc(it.title || dyFile(it.track)) : dyTitle(c, key, it.title)}</div>
+      <div class="s">${esc(dyRangeTxt(s))}${it.stars ? ` · <span class="dy-st">${"★".repeat(it.stars)}</span>` : ""}</div></div><span class="s">›</span></div>`; }).join("");
+  const inEntry = new Set((day.sessions || []).flatMap(s => s.items.map(it => it.cd_id)));
+  const played = (day.cds || []).filter(c => !inEntry.has(c.cd_id)).map(c => { const cd = dyCd(c.cd_id), key = "c" + c.cd_id;
+    return `<div class="dy-chip">${dyCover(cd, key)}<div class="grow"><div class="t">${dyTitle(cd, key)}</div><div class="s">${fin.has(c.cd_id) ? "✓ finished" : ""}</div></div>
+      <button class="btn sm" data-act="dyStart" data-cd="${c.cd_id}" data-heard="1">+ Entry</button></div>`; }).join("");
+  const learn = (day.learning || []).map(l => { const cd = dyCd(l.cd_id);
+    return `<div class="dy-chip"><div class="dy-cv">📖</div><div class="grow"><div class="t">${l.kind === "words" ? `${l.words.length} word${l.words.length === 1 ? "" : "s"} mined` : `Pre-study deck · ${l.cards} cards`}</div>
+      <div class="s">${cd ? dyTitle(cd, "l" + l.cd_id) : ""}</div></div></div>`; }).join("");
   return `<div class="bar dy-head"><button class="btn sm" data-act="dyStep" data-v="-1" aria-label="Previous">‹</button><b class="grow dy-title">${esc(title)}</b>
       <button class="btn sm" data-act="dyStep" data-v="1" aria-label="Next">›</button></div>
-    <div class="bar">${[["month", "Month"], ["week", "Week"]].map(([v, l]) => `<button class="chip ${dy.mode === v ? "on" : ""}" data-act="dyMode" data-v="${v}">${l}</button>`).join("")}<button class="chip" data-act="dyToday">Today</button>
-      <button class="chip ${dy.blur ? "on" : ""}" data-act="dyBlurTgl">Blur R18</button></div>
+    <div class="bar">${[["month", "Month"], ["week", "Week"]].map(([v, l]) => `<button class="chip ${dy.mode === v ? "on" : ""}" data-act="dyMode" data-v="${v}">${l}</button>`).join("")}
+      <button class="chip" data-act="dyToday">Today</button><button class="chip ${dy.blur ? "on" : ""}" data-act="dyBlurTgl">Blur R18</button></div>
     <div class="dy-grid ${dy.mode}">${["M", "T", "W", "T", "F", "S", "S"].map(w => `<span class="s">${w}</span>`).join("")}${cells.join("")}</div>
-    <div class="bar"><b class="grow">${dyParse(dy.day).toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "long"})}</b>
-      <button class="btn main sm" data-act="dyNew">+ Log session</button></div>
-    ${played ? `<div class="sect dy-pad">Listened this day</div><div class="dy-pad">${played}</div>` : `<div class="s dy-pad">Nothing played this day. You can still log a session and add any CD.</div>`}
-    ${sessions ? `<div class="sect dy-pad">Sessions</div>${sessions}` : ""}`;
+    <div class="bar"><b class="grow">${dyParse(dy.day).toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "long"})}</b></div>
+    <div class="dy-pad"><input class="field" type="search" data-dy="find" placeholder="Add a CD: search a series or title" value="${esc(dy.q)}" autocomplete="off">
+      <div id="dyFound">${dyFoundHtml()}</div></div>
+    ${entries ? `<div class="sect dy-pad">Diary entries</div>${entries}` : ""}
+    ${played ? `<div class="sect dy-pad">Played this day</div><div class="dy-pad">${played}</div>` : ""}
+    ${learn ? `<div class="sect dy-pad">Learning</div><div class="dy-pad">${learn}</div>` : ""}
+    ${!entries && !played && !learn ? `<div class="s dy-pad">Nothing on this day yet. Search above to add a CD.</div>` : ""}`;
 }
 
+/* finding CDs to add: series first (tap one for its CDs as mini cards), then CDs; a card adds it to the chosen day */
+function dyFoundHtml() {
+  const q = dy.q.trim().toLowerCase();
+  if (!dy.lib || (q.length < 2 && dy.series == null)) return "";
+  const card = c => `<button class="dy-mini" data-act="dyStart" data-cd="${c.id}">${cover(c, "dy-mcv")}<span>${esc(c.title)}</span></button>`;
+  if (dy.series != null) {
+    const list = dy.lib.filter(c => (c.series || "") === dy.series);
+    return `<div class="bar dy-fh"><button class="chip" data-act="dySerBack">‹ All results</button><b class="grow">${esc(dy.series)}</b></div>
+      <div class="dy-minis">${list.map(card).join("")}</div>`;
+  }
+  const series = new Map();
+  for (const c of dy.lib) if (c.series && c.series.toLowerCase().includes(q)) series.set(c.series, (series.get(c.series) || 0) + 1);
+  const cds = dy.lib.filter(c => [c.title, c.title_jp, c.series, c.catalog_no].some(v => v && v.toLowerCase().includes(q))).slice(0, 12);
+  if (!series.size && !cds.length) return `<div class="s">Nothing in your library matches.</div>`;
+  return `${[...series].slice(0, 10).map(([s, n]) => `<div class="row" data-act="dySer" data-s="${esc(s)}"><div class="dy-cv">▤</div><div class="grow"><div class="t">${esc(s)}</div><div class="s">${n} CD${n === 1 ? "" : "s"}</div></div><span class="s">›</span></div>`).join("")}
+    ${cds.length ? `<div class="dy-minis">${cds.map(card).join("")}</div>` : ""}`;
+}
+let dyFindTimer;
+document.addEventListener("input", ev => {
+  if (!ev.target.dataset || ev.target.dataset.dy !== "find") return;
+  clearTimeout(dyFindTimer);
+  dyFindTimer = setTimeout(async () => {
+    dy.q = ev.target.value; dy.series = null;
+    if (!dy.lib) dy.lib = await call("library", {});
+    const box = $("#dyFound");
+    if (box) box.innerHTML = dyFoundHtml();
+  }, 200);
+});
+
+/* an entry's page */
 function dyFind(uid) {
   if (dy.cur && dy.cur.uid === uid) return dy.cur;
   for (const d of Object.values(dy.data.days)) { const s = (d.sessions || []).find(x => x.uid === uid); if (s) return s; }
   return null;
 }
-async function sessDetail(uid) {
-  const s = dyFind(uid);
-  if (!s) throw new Error("That session isn't here any more");
+async function entryDetail(uid) {
+  let s = dyFind(uid);
+  if (!s) { const r = await call("diary_session", {uid}); s = r.session; Object.assign(dy.data.cds, r.cds); }
+  if (!s || s.deleted) throw new Error("That entry isn't here any more");
   dy.cur = s;
-  const items = s.items.map((it, i) => {
-    const c = dyCd(it.cd_id), key = "c" + it.cd_id, audio = it.kind === "cd" || it.kind === "track";
-    const head = it.kind === "track" ? `${esc(it.title || dyFile(it.track))} <span class="s">· ${dyTitle(c, key, "")}</span>`
-      : it.kind === "words" ? `📖 ${(it.data.words || []).length} words mined`
-      : it.kind === "prestudy" ? `📖 Pre-study deck` : dyTitle(c, key, it.title);
-    const heard = it.data && it.data.heard_day === s.day;
-    return `<div class="dy-item" data-i="${i}">${audio ? dyCover(c, key) : `<div class="dy-cv">📖</div>`}<div class="grow">
-        <div class="t">${head}</div>
-        ${it.kind === "words" ? `<div class="s">${esc((it.data.words || []).join("、"))}</div>` : ""}
-        ${audio ? `<div class="stars">${[1, 2, 3, 4, 5].map(n => `<button class="${n <= (it.stars || 0) ? "on" : ""}" data-act="dyStar" data-i="${i}" data-v="${n}" aria-label="${n} stars">★</button>`).join("")}</div>` : ""}
-        ${audio && c ? (heard ? `<div class="s">✓ played this day</div>` : `<label class="s dy-tick"><input type="checkbox" data-dy="tick" data-i="${i}" ${it.listened ? "checked" : ""}> Count as listened</label>`) : ""}
-        <textarea class="field dy-notes${dyHidden(c, key) ? " dy-blurtext" : ""}" data-dy="inotes" data-i="${i}" placeholder="${it.kind === "cd" ? "Your review…" : "Notes…"}">${esc(it.notes || "")}</textarea>
-      </div><button class="btn sm" data-act="dyRm" data-i="${i}" aria-label="Remove">×</button></div>`;
-  }).join("");
-  const today = ((dy.data.days[s.day] || {}).cds || []).filter(c => !s.items.some(it => it.kind === "cd" && it.cd_id === c.cd_id));
-  return `<div class="dy-when"><input class="field" type="date" value="${s.day}" data-dy="day" aria-label="Date">
-      <input class="field" type="time" value="${esc(s.time || "")}" data-dy="time" aria-label="Time"></div>
-    ${items || `<div class="s">Add a CD you played this day, or search your library.</div>`}
-    ${today.length ? `<div class="sect">Played this day</div><div class="dy-quick">${today.map(c => {
-      const cd = dyCd(c.cd_id); return `<button class="chip" data-act="dyPick" data-id="${c.cd_id}" data-heard="1">+ ${dyHidden(cd, "c" + c.cd_id) ? "R18 CD" : esc(cd ? cd.title : "CD")}</button>`; }).join("")}</div>` : ""}
-    <div class="sect">Add from your library</div>
-    <input class="field" type="search" data-dy="search" placeholder="Search your CDs" autocomplete="off">
-    <div id="dyHits"></div>
-    <div class="sect">Notes for this session <span class="saved" id="dySavedNote"></span></div>
-    <textarea class="field" data-dy="notes" placeholder="How was it?">${esc(s.notes || "")}</textarea>
-    <div class="actions"><button class="btn" data-act="dyDel">Delete session</button></div>`;
+  const i = Math.max(0, dyCdItem(s)), it = s.items[i] || {}, key = "c" + it.cd_id;
+  const c = it.cd_id ? await call("cd", {id: it.cd_id}) : null;
+  if (c) dy.data.cds[String(c.id)] = Object.assign(dy.data.cds[String(c.id)] || {}, {id: c.id, title: c.title, cover_url: c.cover_url, pc_id: c.pc_id});
+  const meta = dyCd(it.cd_id) || c;
+  const page = c ? await call("diary_cd", {id: c.id}) : {entries: [], words: [], learning_notes: ""};
+  const listen = (c && c.listen) || {status: "unheard"};
+  const status = {finished: "Finished", progress: "In progress"}[listen.status] || "Not heard yet";
+  const scales = (it.data && it.data.scales) || {};
+  const heard = it.data && it.data.heard_day === s.day;
+  const crumbs = c && c.series ? c.series.split("›").map(x => esc(x.trim())).join(" › ") : "";
+  const others = page.entries.filter(x => x.session !== s.uid && x.kind === "cd");
+  return `<div class="dhead">${dyCover(meta, key)}<div class="grow">
+      ${crumbs ? `<div class="s dy-crumbs">${crumbs}</div>` : ""}
+      <div class="dtitle">${it.kind === "track" ? esc(it.title || dyFile(it.track)) : dyTitle(meta, key, it.title)}</div>
+      <div class="s">${esc([c && c.catalog_no, c && c.release_date].filter(Boolean).join(" · "))}</div></div></div>
+    <div class="sect">My diary</div>
+    <div class="dy-status"><b class="${listen.status}">${status}</b>${c ? `<button class="btn sm ${c.favorite ? "main" : ""}" data-act="dyFav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>` : ""}</div>
+    <div class="dy-when"><label class="s">From<input class="field" type="date" value="${s.day}" data-dy="from"></label>
+      <label class="s">To<input class="field" type="date" value="${s.end_day || s.day}" min="${s.day}" data-dy="to"></label></div>
+    <div class="stars">${[1, 2, 3, 4, 5].map(n => `<button class="${n <= (it.stars || 0) ? "on" : ""}" data-act="dyStar" data-v="${n}" aria-label="${n} stars">★</button>`).join("")}</div>
+    <div class="dy-scales">${DY_SCALES.map(([k, label, ico]) => `<div class="dy-scale"><span>${label}</span><span class="dy-ico">${[1, 2, 3, 4, 5].map(n =>
+      `<button class="${n <= (scales[k] || 0) ? "on" : ""}" data-act="dyScale" data-k="${k}" data-v="${n}" aria-label="${label} ${n} of 5">${ico}</button>`).join("")}</span></div>`).join("")}</div>
+    ${c ? (heard ? `<div class="s">✓ played on ${esc(dyShort(s.day))}</div>`
+      : `<label class="s dy-tick"><input type="checkbox" data-dy="tick" ${it.listened ? "checked" : ""}> Count as listened (dated ${esc(dyShort(s.end_day || s.day))})</label>`) : ""}
+    <textarea class="field dy-notes${dyHidden(meta, key) ? " dy-blurtext" : ""}" data-dy="inotes" placeholder="My thoughts…">${esc(it.notes || "")}</textarea>
+    <span class="saved" id="dySavedNote"></span>
+    ${others.length ? `<div class="s">Other entries: ${others.map(x => `<a data-act="dyOpen" data-v="${x.session}">${esc(dyRangeTxt({day: x.day, end_day: x.end_day}))}</a>`).join(" · ")}</div>` : ""}
+    <div class="sect">📖 Learning</div>
+    ${page.words.length ? `<div class="dy-words">${page.words.slice(0, 80).map(w => `<span>${esc(w.word)}</span>`).join("")}</div>`
+      : `<div class="s">No words mined from this CD in the last year.</div>`}
+    <textarea class="field dy-notes" data-dy="lnotes" placeholder="Learning notes: grammar, phrases…">${esc(page.learning_notes || "")}</textarea>
+    <div class="sect">Parts</div><div id="dyParts" class="s">${state.pc.online && c && c.pc_id != null ? "Loading…" : "The tracklist shows when the phone is home with the PC."}</div>
+    <div class="actions"><button class="btn" data-act="dyRelisten">+ New entry (relisten)</button><button class="btn" data-act="dyDel">Delete entry</button></div>`;
+}
+async function dyParts() {
+  const s = dy.cur, it = s && s.items[Math.max(0, dyCdItem(s))], box = $("#dyParts");
+  if (!box || !it || !it.cd_id || !state.pc.online) return;
+  try {
+    const t = await call("pc_tracks", {id: it.cd_id});
+    box.innerHTML = t.tracks.length ? t.tracks.map(x => `<div class="track"><span>${esc(dyFile(x.name || x.path))}</span><span class="s">${x.listen && x.listen.played ? "✓" : ""}</span></div>`).join("")
+      : esc(t.error || "No tracklist yet.");
+  } catch (e) { box.textContent = "No tracklist yet."; }
 }
 
 async function dySave(s, redraw = true) {
   const r = await call("diary_save", {session: s});
   Object.assign(dy.data.cds, r.cds);
   dy.cur = r.session;
-  const day = dy.data.days[r.session.day] || (dy.data.days[r.session.day] = {cds: [], finished: [], learning: [], sessions: []});
   for (const d of Object.values(dy.data.days)) d.sessions = (d.sessions || []).filter(x => x.uid !== r.session.uid);
-  if (!r.session.deleted) day.sessions.push(r.session);
   renderList(true);
   if (redraw) renderDetail();
   return r.session;
 }
-async function dyNew(items = []) {
-  const now = new Date();
-  const s = {uid: dyUid(), day: dy.day, notes: "", items,
-             time: dy.day === dyToday() ? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` : ""};
+async function dyStart(cdId, day, heard) {
+  const c = await call("cd", {id: cdId});
+  const it = {uid: dyUid(), kind: "cd", cd_id: cdId, title: c.title, stars: c.rating || null, notes: "", listened: false,
+              data: heard ? {heard_day: day} : {}};
+  const s = {uid: dyUid(), day, end_day: null, time: "", notes: "", items: [it]};
   dy.cur = s;
   await dySave(s, false);
-  openItem("sess", s.uid);
-}
-function dyItem(drag, day) {
-  const c = dyCd(drag.cd_id);
-  return {uid: dyUid(), kind: drag.kind, cd_id: drag.cd_id || null, track: drag.track || null, title: drag.title || "",
-          stars: drag.kind === "cd" && c && c.rating ? c.rating : null, notes: "", listened: false,
-          data: Object.assign({}, drag.data || {}, drag.heard ? {heard_day: day} : {})};
+  openItem("entry", s.uid);
 }
 async function dyAct(el, a) {
-  const s = dy.cur;
+  const s = dy.cur, it = s && s.items[Math.max(0, dyCdItem(s))];
   switch (a) {
     case "dyStep": {
       const k = +el.dataset.v, d = dyParse(dy.day);
@@ -1438,87 +1487,75 @@ async function dyAct(el, a) {
     case "dyDay": dy.day = el.dataset.v; return renderList(true);
     case "dyBlurTgl": dy.blur = !dy.blur; dy.shown.clear(); dyPersist(); renderList(true); return renderDetail();
     case "dyShow": dy.shown.add(el.dataset.k); renderList(true); return renderDetail();
-    case "dyNew": return dyNew();
-    case "dyAdd": {
-      const drag = JSON.parse(el.dataset.drag), open = dySessions();
-      if (!open.length) return dyNew([dyItem(drag, dy.day)]);
-      const t = open[open.length - 1];
-      if (t.items.some(x => x.kind === drag.kind && x.cd_id === drag.cd_id && (x.track || "") === (drag.track || "") && drag.kind !== "words"))
-        return toast("That's already in this session");
-      t.items.push(dyItem(drag, t.day));
-      dy.cur = t;
-      await dySave(t, false);
-      toast("Added to the session");
-      return openItem("sess", t.uid);
+    case "dyCover":
+      dy.day = el.dataset.d;
+      if (el.dataset.entry) return openItem("entry", el.dataset.entry);
+      return dyStart(+el.dataset.cd, el.dataset.d, true);
+    case "dySer": dy.series = el.dataset.s; $("#dyFound").innerHTML = dyFoundHtml(); return;
+    case "dySerBack": dy.series = null; $("#dyFound").innerHTML = dyFoundHtml(); return;
+    case "dyStart": {
+      const id = +el.dataset.cd, have = ((dy.data.days[dy.day] || {}).sessions || []).find(x => x.items.some(y => y.cd_id === id));
+      if (have) return openItem("entry", have.uid);
+      return dyStart(id, dy.day, el.dataset.heard === "1");
     }
-    case "dyPick": {
-      if (!s) return;
-      const id = +el.dataset.id;
-      if (!dyCd(id)) { const c = await call("cd", {id}); dy.data.cds[String(id)] = {id, title: c.title, cover_url: c.cover_url, pc_id: c.pc_id, rating: c.rating, adult: false}; }
-      s.items.push(dyItem({kind: "cd", cd_id: id, title: dyCd(id).title, heard: el.dataset.heard === "1"}, s.day));
+    case "dyOpen": return openItem("entry", el.dataset.v);
+    case "dyStar": { const v = +el.dataset.v; it.stars = it.stars === v ? null : v; return dySave(s); }
+    case "dyScale": {
+      const k = el.dataset.k, v = +el.dataset.v, sc = Object.assign({}, (it.data && it.data.scales) || {});
+      sc[k] = sc[k] === v ? 0 : v;
+      it.data = Object.assign({}, it.data || {}, {scales: sc});
       return dySave(s);
     }
-    case "dyStar": {
-      const it = s.items[+el.dataset.i], v = +el.dataset.v;
-      it.stars = it.stars === v ? null : v;
-      return dySave(s);
-    }
-    case "dyRm": s.items.splice(+el.dataset.i, 1); return dySave(s);
+    case "dyFav": { const c = await call("cd", {id: it.cd_id}); await call("edit", {id: it.cd_id, fields: {favorite: !c.favorite}}); return renderDetail(); }
+    case "dyRelisten": return dyStart(it.cd_id, dyToday(), false);
     case "dyDel":
-      if (!confirm("Delete this session and what you wrote in it?")) return;
+      if (!confirm("Delete this diary entry and what you wrote in it?")) return;
       await call("diary_delete", {uid: s.uid});
-      toast("Session deleted");
+      toast("Entry deleted");
       dy.cur = null;
       closeItem();
       return renderList(true);
   }
 }
-// typing: notes save when you leave the box; date, time, the tick and the search act straight away
 document.addEventListener("change", ev => {
   const f = ev.target.dataset && ev.target.dataset.dy, s = dy.cur;
   if (!f || !s) return;
-  if (f === "tick") { s.items[+ev.target.dataset.i].listened = ev.target.checked; dySave(s).catch(fail); }
-  if (f === "time") { s.time = ev.target.value; dySave(s, false).catch(fail); }
-  if (f === "day" && ev.target.value) { s.day = ev.target.value; dy.day = s.day; for (const it of s.items) if (it.data && it.data.heard_day) it.listened = false; dySave(s).catch(fail); }
+  const it = s.items[Math.max(0, dyCdItem(s))];
+  if (f === "tick") { it.listened = ev.target.checked; dySave(s).catch(fail); }
+  if (f === "from" && ev.target.value) {
+    const len = s.end_day ? Math.round((dyParse(s.end_day) - dyParse(s.day)) / 864e5) : 0;
+    s.day = ev.target.value; s.end_day = len ? dyAdd(s.day, len) : null; dy.day = s.day;
+    for (const x of s.items) if (x.data && x.data.heard_day) x.listened = false;
+    dySave(s).catch(fail);
+  }
+  if (f === "to" && ev.target.value) { s.end_day = ev.target.value > s.day ? ev.target.value : null; dySave(s).catch(fail); }
 });
 document.addEventListener("focusout", ev => {
   const f = ev.target.dataset && ev.target.dataset.dy, s = dy.cur;
-  if (!s || (f !== "notes" && f !== "inotes")) return;
-  if (f === "notes") s.notes = ev.target.value; else s.items[+ev.target.dataset.i].notes = ev.target.value;
-  dySave(s, false).then(() => { const n = $("#dySavedNote"); if (n) n.textContent = "Saved"; }).catch(fail);
-});
-let dySearchTimer;
-document.addEventListener("input", ev => {
-  if (!ev.target.dataset || ev.target.dataset.dy !== "search") return;
-  clearTimeout(dySearchTimer);
-  dySearchTimer = setTimeout(async () => {
-    const q = ev.target.value.trim(), box = $("#dyHits");
-    if (!box) return;
-    if (q.length < 2) { box.innerHTML = ""; return; }
-    const rows = (await call("library", {query: q})).slice(0, 8);
-    box.innerHTML = rows.map(c => `<div class="row" data-act="dyPick" data-id="${c.id}">${cover(c)}<div class="grow"><div class="t">${esc(c.title)}</div></div></div>`).join("")
-      || `<div class="s">No CD matches.</div>`;
-  }, 250);
+  if (!s || (f !== "inotes" && f !== "lnotes")) return;
+  const it = s.items[Math.max(0, dyCdItem(s))];
+  const done = () => { const n = $("#dySavedNote"); if (n) n.textContent = "Saved"; };
+  if (f === "inotes") { it.notes = ev.target.value; dySave(s, false).then(done).catch(fail); }
+  else call("diary_notes", {id: it.cd_id, notes: ev.target.value}).then(done).catch(fail);
 });
 
 /* the CD page's Diary section */
 async function cdDiaryHtml(id) {
   let r;
   try { r = await call("diary_cd", {id}); } catch (e) { return ""; }
-  const rated = r.entries.filter(e => e.kind === "cd" && e.stars).slice().reverse();
-  return `<div class="sect">Diary <button class="chip" data-act="dyLogCd" data-id="${id}">+ Log</button></div>
-    ${r.entries.length ? r.entries.map(e => `<div class="dy-entry" data-act="dyGo" data-v="${e.day}"><b>${esc(e.day)}</b>
-      ${e.stars ? `<span class="dy-st">${"★".repeat(e.stars)}</span>` : ""}<span class="s">${e.kind === "track" ? esc(dyFile(e.track)) + " · " : ""}${esc((e.notes || "").split("\n")[0].slice(0, 80))}</span></div>`).join("")
+  const entries = r.entries.filter(e => e.kind === "cd");
+  const rated = entries.filter(e => e.stars).slice().reverse();
+  return `<div class="sect">Diary <button class="chip" data-act="dyLogCd" data-id="${id}">+ New entry</button></div>
+    ${entries.length ? entries.map(e => `<div class="dy-entry" data-act="dyGo" data-v="${e.session}"><b>${esc(dyRangeTxt({day: e.day, end_day: e.end_day}))}</b>
+      ${e.stars ? `<span class="dy-st">${"★".repeat(e.stars)}</span>` : ""}<span class="s">${esc((e.notes || "").split("\n")[0].slice(0, 80))}</span></div>`).join("")
       + (rated.length ? `<div class="s">${rated.map(e => `★${e.stars} ${esc(e.day)}`).join(" → ")}</div>` : "")
     : `<div class="s">No diary entries yet.</div>`}`;
 }
 async function dyFromCd(el, a) {
-  state.tab = "diary"; persist();
-  if (a === "dyGo") { dy.day = el.dataset.v; state.sel = null; return render(); }
-  dy.day = dyToday(); state.sel = null; render();
-  const id = +el.dataset.id, c = await call("cd", {id});
-  dy.data.cds[String(id)] = {id, title: c.title, cover_url: c.cover_url, pc_id: c.pc_id, rating: c.rating, adult: false};
-  return dyNew([dyItem({kind: "cd", cd_id: id, title: c.title}, dy.day)]);
+  state.tab = "diary"; persist(); state.sel = null; render();
+  if (a === "dyGo") return openItem("entry", el.dataset.v);
+  dy.day = dyToday();
+  return dyStart(+el.dataset.id, dy.day, false);
 }
 
 document.addEventListener("click", ev => {

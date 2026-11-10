@@ -154,6 +154,9 @@ def sync():
     if "diary" in out:                                  # an older PC app has no Diary
         from phone import diary
         diary.load(out["diary"], out.get("diary_days"))
+        if "cd_notes" in out:
+            diary.notes_sent(payload.get("cd_notes"))
+            diary.load_notes(out["cd_notes"])
     lists = None
     if "lists" in out:                                  # an older PC app doesn't send them: the lists stay as they are
         lists = store.load_lists(out["lists"], sent_at)

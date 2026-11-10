@@ -162,3 +162,10 @@ def test_cd_page_words_and_learning_notes():
     diary.set_learning_notes(cd, "〜てみろ")
     p = diary.cd_page(cd)
     assert [w["word"] for w in p["words"]] == ["囁く"] and p["learning_notes"] == "〜てみろ"
+
+
+def test_phone_learning_notes_newer_wins():
+    cd = add_cd("Notes sync")
+    assert diary.learning_notes_synced(cd, "phone", "2026-01-02T00:00:00+00:00")
+    assert not diary.learning_notes_synced(cd, "older", "2026-01-01T00:00:00+00:00")
+    assert diary.cd_page(cd)["learning_notes"] == "phone"

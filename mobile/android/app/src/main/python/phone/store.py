@@ -433,6 +433,7 @@ def pending():
         from phone import diary
         diary._con()
         out["diary"] = diary.pending(con)
+        out["cd_notes"] = diary.pending_notes(con)
         out["shop_items"] = [dict(r) for r in con.execute(
             "SELECT store, url, title, cover_url, maker, note, max_price, added_at FROM shop_items").fetchall()]
         out["shop_log"] = [dict(r) for r in con.execute(

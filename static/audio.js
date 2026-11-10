@@ -1003,9 +1003,23 @@ function renderVoc() {
   const box = $("#txVoc", T.root);
   if (!box) return;
   box.hidden = !T.tr.open || trCfg.kind !== "llm";
-  if (box.hidden || box.contains(document.activeElement)) return;     // never rebuild under someone who is typing
+  if (box.hidden) return;
   const cd = cdById(T.enCd) || {}, running = live(V.job);
   if (V.global === null) loadGlobalGlossary();
+  // someone typing in one of the boxes: never rebuild under them, but still fill in the other boxes and the
+  // status as mining / name-learning adds to them (a focused button or checkbox doesn't count as typing)
+  const typing = document.activeElement;
+  if (box.contains(typing) && typing.matches("textarea, input:not([type=checkbox])")) {
+    const vals = { glossary: cd.glossary || "", tone_notes: cd.tone_notes || "", global: V.global || "" };
+    for (const t of box.querySelectorAll("textarea[data-voc]")) if (t !== typing && t.value !== vals[t.dataset.voc]) t.value = vals[t.dataset.voc];
+    const st = $("#txVocStatus", box);
+    if (st) st.innerHTML = vocStatus(V.job);
+    const btn = box.querySelector('[data-act="voc-mine"], [data-act="voc-stop"]');
+    if (btn && (btn.dataset.act === "voc-stop") !== running) btn.outerHTML = running
+      ? `<button class="btn ghost" data-act="voc-stop">Stop</button>`
+      : `<button class="btn" data-act="voc-mine" title="Reads this CD's catalogue details and its transcripts with the model chosen above">✦ Mine details + script</button>`;
+    return;
+  }
   box.innerHTML = `
     <div class="pl-voc-grid">
       <label>Glossary <small>日本語=English, one per line. Names and terms the translator must keep; mined for you, yours to edit.</small>
@@ -1063,7 +1077,7 @@ async function refreshVocCd() {
     const fresh = await api(`/api/cds/${cdId}`);
     Object.assign(cdById(cdId) || {}, { glossary: fresh.glossary, tone_notes: fresh.tone_notes });
   } catch { /* keep what we have */ }
-  if (T.enCd === cdId && !$("#txVoc textarea:focus", T.root)) renderVoc();
+  if (T.enCd === cdId) renderVoc();
 }
 function pollVoc() {
   const before = V.job, cdId = T.enCd;
@@ -1220,8 +1234,10 @@ function pollTr() {
     s.job = j;
     const seen = new Set(before.results.filter(r => r.ok).map(r => r.path));
     const mine = P.cdId === cdId && j.results.some(r => r.ok && r.path === P.path && !seen.has(r.path));
-    if (j.results.length !== before.results.length || !live(j)) {
-      refreshVocCd();      // names learned from the track just translated
+    // the glossary / tone mining that runs before translating fills the boxes step by step
+    const newTrack = j.results.length !== before.results.length || !live(j);
+    if (newTrack || j.phase !== before.phase || j.done !== before.done) refreshVocCd();      // also names learned from the track just translated
+    if (newTrack) {
       await loadTxData();
       if (P.built && P.cdId === cdId) {
         renderPlayerTracks();

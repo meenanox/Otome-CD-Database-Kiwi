@@ -3,7 +3,7 @@
 (() => {
 "use strict";
 const { $, $$, esc, api, toast, state, store, showView, views, coverSrc, NOTE_SVG, renderDicts, loadJiten,
-  diffPill, diffStats, DIFF, cmpStr, cdMatches } = window.OtomeApp;
+  diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity } = window.OtomeApp;
 const root = $("#viewLearning");
 const TABS = [["learn", "Learn", "The whole transcript with every word clickable: click one to look it up and mine it"],
   ["difficulty", "Difficulty", "How hard each CD is for you, from your Jiten known words"],
@@ -114,7 +114,9 @@ const needKey = () => `<div class="lrn-card"><h3>Connect Jiten first</h3>
 function jobLine(j) {
   if (!j || j.state === "idle") return "";
   if (j.state === "running") return `<div class="lrn-job"><span class="spin"></span> ${esc(j.step || "Working…")}
-    ${j.total ? `<span class="muted">${j.done} of ${j.total}</span><div class="tx-prog"><div style="width:${pct(j.done, j.total)}%"></div></div>` : ""}</div>`;
+    ${j.total ? `<span class="muted">${j.done} of ${j.total}</span>` : ""}
+    <span class="muted lrn-job-bg">Runs in the background: you can leave this page and follow it in Activity.</span>
+    ${j.total ? `<div class="tx-prog"><div style="width:${pct(j.done, j.total)}%"></div></div>` : ""}</div>`;
   if (j.state === "error") return `<div class="lrn-job bad">${esc(j.error || "Something went wrong")}</div>`;
   return "";
 }
@@ -278,7 +280,8 @@ async function makeDeck() {
   if (!words.length) return;
   try {
     await api("/api/jiten/prestudy/make", { method: "POST", body: { cd_id: d.cd.id, words } });
-    toast(`Making ${words.length} cards…`);
+    toast(`Making ${words.length} cards… (follow it in Activity)`);
+    pollActivity();
     pollDeck();
   } catch (e) { toast(e.message, true); }
 }
@@ -404,6 +407,7 @@ async function onClick(e) {
     if (act === "rate" || act === "refresh") {
       await api(`/api/jiten/${act}`, { method: "POST", body: {} });
       L.wasRunning = true;
+      pollActivity();
       return renderDifficulty();
     }
     if (act === "known") return loadKnown(true);

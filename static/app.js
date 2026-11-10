@@ -2640,7 +2640,8 @@ document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has 
 // Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
 // since the panel was last opened (or what's running right now).
 const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
-  metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖" };
+  metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
+  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂" };
 const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
 const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
 function actAgo(t) {
@@ -3139,7 +3140,7 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFace
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

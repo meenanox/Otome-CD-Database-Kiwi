@@ -451,8 +451,8 @@ def start(kind="rate", cd_ids=None):
                 return job()
             raise RuntimeError("Jiten is already busy with the library.")
         _job.clear()
-        _job.update(state="running", kind=kind, done=0, total=0, step="Starting…", error=None, started=time.time(),
-                    queued=set())
+        _job.update(id=f"jiten{time.time_ns():x}", state="running", kind=kind, done=0, total=0, step="Starting…",
+                    error=None, started=time.time(), queued=set(), words=0, title="")
     threading.Thread(target=_run, args=(kind, cd_ids), daemon=True).start()
     return job()
 
@@ -468,6 +468,7 @@ def _run(kind, cd_ids):
                 for cd_id in ids:
                     cd = db.get_cd(cd_id)
                     _job["step"] = (cd or {}).get("title") or ""
+                    _job["title"] = _job["title"] or _job["step"]
                     try:
                         rate_cd(cd, parser)
                     except FileNotFoundError:
@@ -481,14 +482,14 @@ def _run(kind, cd_ids):
             rescore_all()
         else:
             _job["step"] = "Checking which words you know…"
-            refresh_states(progress=lambda d, t: _job.update(done=d, total=t))
+            refresh_states(progress=lambda d, t: _job.update(done=d, total=t, words=t))
             _job["step"] = "Working out the ratings…"
             rescore_all()
         s = get_settings()
         s["last_refresh"] = time.time()
         _write(s)
         _known["at"] = 0
-        _job.update(state="done", step=None, finished=time.time())
+        _job.update(state="done", step=None, finished=time.time(), rated=len(ratings()))
     except Exception as e:
         _job.update(state="error", error=str(e) if isinstance(e, JitenError) else f"{type(e).__name__}: {e}",
                     finished=time.time())
@@ -672,8 +673,8 @@ def make_deck(cd_id, words):
         raise JitenError("Pick at least one word.")
     anki.status_or_raise()
     _deck.clear()
-    _deck.update(state="running", cd_id=cd["id"], title=cd["title"], total=len(words), done=0, made=[], skipped=[],
-                 error=None)
+    _deck.update(id=f"prestudy{time.time_ns():x}", state="running", cd_id=cd["id"], title=cd["title"], total=len(words),
+                 done=0, made=[], skipped=[], error=None, started=time.time())
     threading.Thread(target=_make, args=(cd, words), daemon=True).start()
     return deck_job()
 
@@ -712,9 +713,26 @@ def _make(cd, words):
                 why = "already in Anki" if "duplicate" in str(e).lower() else str(e)
                 _deck["skipped"].append({"word": w["spelling"], "why": why})
             _deck["done"] += 1
-        _deck.update(state="done", deck=deck)
+        _deck.update(state="done", deck=deck, finished=time.time())
     except Exception as e:
-        _deck.update(state="error", error=str(e))
+        _deck.update(state="error", error=str(e), finished=time.time())
+
+
+def activity_jobs():
+    """The library job and the pre-study deck job, shaped for the Activity panel (core/activity.py)."""
+    out = []
+    j = dict(_job)
+    if j.get("id"):
+        j.pop("queued", None)
+        j["kind"] = "jiten-" + (j.get("kind") or "rate")
+        j["phase"] = j.get("step") or ""
+        out.append(j)
+    d = dict(_deck)
+    if d.get("id"):
+        d["kind"] = "prestudy"
+        d["phase"] = f"{d.get('title', '')}" if d.get("state") == "running" else ""
+        out.append(d)
+    return out
 
 
 # ---------------------------------------------------------------- Anki → Jiten

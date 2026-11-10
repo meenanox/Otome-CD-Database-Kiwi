@@ -15,6 +15,7 @@ from core import library
 from audio import subtrans
 from audio import transcribe
 from audio import vocab
+from audio import jiten
 
 PATH = os.path.join(db.DATA_DIR, "activity.json")
 KEEP = 300                  # entries kept on disk
@@ -61,6 +62,10 @@ def _jobs():
             if j["id"] not in seen:
                 seen.add(j["id"])
                 yield j
+    for j in jiten.activity_jobs():     # difficulty ratings and pre-study decks: one job each
+        if j["id"] not in seen:
+            seen.add(j["id"])
+            yield j
     j = bulkmeta.job_view()         # the folder-metadata job isn't in any registry
     if j and j["id"] not in seen:
         yield j
@@ -114,6 +119,20 @@ def describe(job):
     if kind == "vocab":
         return kind, f"Built vocabulary: {job.get('title', '')}", \
             f"{plural(job.get('glossary_added', 0), 'name')} · {plural(job.get('tone_added', 0), 'tone note')}"
+    if kind == "jiten-rate":
+        done = job.get("done", 0)
+        if n == 1 and job.get("title"):
+            return kind, f"Rated difficulty: {job['title']}", "known words checked on Jiten"
+        return kind, f"Rated difficulty for {plural(done, 'CD')}", \
+            (f"{plural(job['rated'], 'CD')} rated in all" if job.get("rated") else "known words checked on Jiten")
+    if kind == "jiten-refresh":
+        return kind, "Refreshed known words from Jiten", \
+            (f"{job.get('words', 0):,} words checked · ratings updated" if job.get("words") else "ratings updated")
+    if kind == "prestudy":
+        sk = len(job.get("skipped") or [])
+        return kind, f"Made a pre-study deck: {job.get('title', '')}", \
+            plural(len(job.get("made") or []), "card") + (f" · {sk} skipped" if sk else "") + \
+            (f" · {job['deck']}" if job.get("deck") else "")
     return kind, kind.replace("-", " ").capitalize(), ""
 
 

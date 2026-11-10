@@ -1613,6 +1613,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .lrn-card h3 { margin-top: 0; }
 .lrn-job { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px auto; padding: 10px 14px; border-radius: 12px; background: var(--panel); }
 .lrn-job .tx-prog { flex-basis: 100%; }
+.lrn-job-bg { margin-left: auto; font-size: 12.5px; }
 .lrn-job.bad { background: var(--bad-bg); color: var(--bad); }
 .lrn-job.ok { background: var(--green-soft); color: var(--green); display: block; }
 .lrn-job .spin { width: 16px; height: 16px; border-color: var(--line-strong); border-top-color: var(--rose); }

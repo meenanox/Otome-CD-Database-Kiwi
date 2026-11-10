@@ -1207,6 +1207,10 @@ body.mini-pip { margin: 0; background: var(--card); }
 .conv-sub { color: var(--muted); font-size: 13px; }
 .conv-row > .conv-sub { display: block; margin-top: 4px; }
 .conv-indent { margin: 6px 0 4px 26px; }
+.conv-grid { margin-top: 12px; }
+.conv-badge { position: absolute; left: 8px; bottom: 8px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); }
+.conv-badge.run { background: var(--rose); color: #fff; border-color: transparent; }
 #zipOv .modal { width: min(640px, 100%); }
 #zipOv .mbody { padding: 16px 22px 20px; }
 .zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }

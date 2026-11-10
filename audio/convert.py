@@ -477,25 +477,38 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
     pl = plan(root, mode, preset, target, out_dir)
     if originals not in ("move", "keep"):
         raise ConvertError("Choose what happens to the originals.")
-    todo = [i for i in pl["items"] if not i["skip"]]
+    todo = [i | {"root": pl["root"]} for i in pl["items"] if not i["skip"]]
+    job = _new_job(pl, originals, todo, [i for i in pl["items"] if i["skip"]])
+    _launch(job, todo, originals, ffmpeg, ffprobe)
+    return job
+
+
+def _new_job(pl, originals, todo, skipped, **extra):
     os.makedirs(LOG_DIR, exist_ok=True)
     job = {"id": uuid.uuid4().hex[:12], "kind": "convert", "state": "running", "root": pl["root"],
            "mode": pl["mode"], "preset": pl["preset"], "target": pl["target"], "out_dir": pl["out_dir"],
            "originals": originals, "originals_dir": pl["originals_dir"] if originals == "move" else None,
-           "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": pl["skipped"],
+           "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": len(skipped),
            "bytes_in": 0, "bytes_out": 0, "current": "", "cancel": False, "started": time.time(),
-           "problems": [i | {"status": "skipped", "reason": i["skip"]} for i in pl["items"] if i["skip"]][:200],
+           "problems": [{k: i.get(k) for k in ("src", "rel")} | {"status": "skipped", "reason": i["skip"]}
+                        for i in skipped][:200],
            "recent": [], "cues": 0, "images": 0,
-           "log": os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}.jsonl")}
+           "log": os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}.jsonl")} | extra
     _jobs[job["id"]] = job
+    return job
+
+
+def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
+    """Run todo (plan items, each with its "root") in the background. on_converted(item, res) is
+    called for each file that was converted and checked, e.g. to update the library."""
     lock = threading.Lock()
-    renamed = {}                    # folder -> {old name lower: new name}, for CUE sheets
+    renamed = {}                    # folder -> (root, {old name lower: new name}), for CUE sheets
 
     def one(item):
         if job["cancel"]:
             return
         job["current"] = item["rel"]
-        res = convert_file(item, job["preset"], job["target"], originals, job["root"], ffmpeg, ffprobe)
+        res = convert_file(item, job["preset"], job["target"], originals, item["root"], ffmpeg, ffprobe)
         with lock:
             job["done"] += 1
             if res["status"] == "converted":
@@ -503,8 +516,13 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
                 job["bytes_in"] += res["bytes_in"]
                 job["bytes_out"] += res["bytes_out"]
                 if job["target"] == "replace":
-                    renamed.setdefault(os.path.dirname(item["src"]), {})[
+                    renamed.setdefault(os.path.dirname(item["src"]), (item["root"], {}))[1][
                         os.path.basename(item["src"]).lower()] = os.path.basename(res["dst"])
+                if on_converted:
+                    try:
+                        on_converted(item, res)
+                    except Exception as e:      # the file itself is fine; note it and carry on
+                        res["warnings"].append(f"library not updated: {e}")
             else:
                 job["failed" if res["status"] == "failed" else "skipped"] += 1
             if res["status"] != "converted" or res["warnings"]:
@@ -518,8 +536,8 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
         try:
             with ThreadPoolExecutor(max_workers=workers()) as pool:
                 list(pool.map(one, todo))
-            for folder, names in renamed.items():
-                job["cues"] += len(rewrite_cues(folder, names, job["root"], originals))
+            for folder, (root, names) in renamed.items():
+                job["cues"] += len(rewrite_cues(folder, names, root, originals))
             if job["target"] == "export":
                 for folder in sorted({os.path.dirname(i["src"]) for i in todo}):
                     rel = os.path.relpath(folder, job["root"])
@@ -532,6 +550,77 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
         job["finished"] = time.time()
 
     threading.Thread(target=run, daemon=True).start()
+
+
+# ---------------------------------------------------------------- the imported library
+
+def library_folder(cd):
+    """The CD's audio folder on this PC, or None (not linked, gone, or still an archive)."""
+    for k in ("audio_dir", "local_path"):
+        f = cd.get(k)
+        if f and os.path.isdir(f):
+            return os.path.abspath(f)
+    return None
+
+
+def scan_library(cds):
+    """Imported CDs whose folders still hold WAVs, biggest first: [{cd_id, title, cover_path, folder,
+    files, bytes, est, blocked}]. blocked: WAVs that already have a .flac of the same name. A folder
+    linked to several CDs is listed once; one inside another listed folder is left to the outer one."""
+    out, seen = [], set()
+    for cd in cds:
+        folder = library_folder(cd)
+        if not folder or os.path.normcase(folder) in seen:
+            continue
+        seen.add(os.path.normcase(folder))
+        try:
+            pl = plan(folder, "flac")
+        except (ConvertError, OSError):
+            continue
+        if not pl["items"]:
+            continue
+        out.append({"cd_id": cd["id"], "title": cd.get("title") or os.path.basename(folder),
+                    "cover_path": cd.get("cover_path"), "folder": folder, "files": pl["files"],
+                    "bytes": pl["bytes_in"], "est": pl["bytes_est"], "blocked": pl["skipped"],
+                    "sample": [i["rel"] for i in pl["items"][:12]], "originals_dir": pl["originals_dir"]})
+    roots = [os.path.normcase(r["folder"]) for r in out]
+    nested = {r for r in roots if any(r != o and _inside(r, o) for o in roots)}
+    out = [r for r in out if os.path.normcase(r["folder"]) not in nested]
+    out.sort(key=lambda r: -r["bytes"])
+    return out
+
+
+def start_library(cds, originals="move", on_converted=None):
+    """WAV -> FLAC for several imported CDs in one job. Each file is converted, checked bit for bit,
+    then replaces its WAV (moved to "<CD folder> (converted originals)", or left in place).
+    cds: [{id, title, folder}]; on_converted(cd_id, old rel path, new rel path) after each good file."""
+    if active_job():
+        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    if originals not in ("move", "keep"):
+        raise ConvertError("Choose what happens to the originals.")
+    if not cds:
+        raise ConvertError("Choose at least one CD.")
+    ffmpeg, ffprobe = _ffmpeg()
+    todo, skipped = [], []
+    for cd in cds:
+        pl = plan(cd["folder"], "flac")
+        for i in pl["items"]:
+            i = i | {"root": pl["root"], "cd_id": cd.get("id"),
+                     "rel": os.path.join(os.path.basename(pl["root"]), i["rel"])}
+            (skipped if i["skip"] else todo).append(i)
+    if not todo:
+        raise ConvertError("No WAVs left to convert in " + ("that CD." if len(cds) == 1 else "those CDs."))
+    one_cd = len(cds) == 1
+    pl = {"root": cds[0]["folder"] if one_cd else "", "mode": "flac", "preset": "flac", "target": "replace",
+          "out_dir": None, "originals_dir": originals_dir(cds[0]["folder"]) if one_cd else None}
+    job = _new_job(pl, originals, todo, skipped, cds=[c.get("id") for c in cds], library=True,
+                   originals_beside=originals == "move" and not one_cd)
+
+    def converted(item, res):
+        if on_converted and item.get("cd_id") is not None:
+            on_converted(item["cd_id"], os.path.relpath(item["src"], item["root"]),
+                         os.path.relpath(res["dst"], item["root"]))
+    _launch(job, todo, originals, ffmpeg, ffprobe, converted)
     return job
 
 

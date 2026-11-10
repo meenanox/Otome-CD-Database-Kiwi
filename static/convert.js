@@ -3,11 +3,11 @@
    Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, pre, plural, fmtSize } = window.OtomeApp;
+const { $, esc, api, toast, store, pre, plural, fmtSize, coverSrc, NOTE_SVG } = window.OtomeApp;
 
 const KEY = "otome.convert";
-const C = { opts: null, plan: null, timer: 0,
-  s: Object.assign({ root: "", mode: "flac", preset: "opus96", target: "export", out_dir: "", originals: "move" }, store.get(KEY, {})) };
+const C = { opts: null, plan: null, timer: 0, lib: null, libOpen: null, rescan: false,
+  s: Object.assign({ src: "library", root: "", mode: "flac", preset: "opus96", target: "export", out_dir: "", originals: "move" }, store.get(KEY, {})) };
 const size = b => b < 1e6 ? Math.max(0, Math.round(b / 1e3)) + " KB" : fmtSize(b);
 const pct = (a, b) => b ? Math.round(100 - a / b * 100) : 0;
 const radio = (name, value, label, on, hint = "") =>
@@ -25,10 +25,48 @@ async function render() {
   clearTimeout(C.timer);
   C.opts = await api("/api/convert");
   const s = C.s, o = C.opts, lossy = s.mode === "lossy", replace = !lossy || s.target === "replace";
+  const lib = s.src === "library";
   $("#maintOut").innerHTML = `
     <div class="m-box" id="convForm"><h3>Convert audio</h3>
       <p class="hint">Makes audio files smaller. Each new file is checked against the original before it's kept, and originals are never deleted.</p>
       ${o.ready ? "" : `<div class="err">${esc(o.why)}</div>`}
+      <div class="conv-row"><b>What to convert</b>
+        ${radio("src", "library", "Imported CDs that still have WAVs", lib, "Scans the folders of the CDs in your library; pick a CD's card to convert its WAVs to FLAC, check them and replace them.")}
+        ${radio("src", "folder", "A folder", !lib, "Any folder, with the lossy formats too.")}</div>
+      ${lib ? libForm(o) : folderForm(o, s, lossy, replace)}
+    </div>
+    <div id="convOut"></div>`;
+  if (o.job && o.job.state === "running") showJob(o.job);     // a run in progress comes first
+  else if (!lib && C.plan) showPlan(C.plan);
+  else if (o.job) showJob(o.job);
+}
+
+function libForm(o) {
+  const s = C.s, L = C.lib, busy = o.job && o.job.state === "running" && o.job.library ? new Set(o.job.cds) : new Set();
+  const todo = L ? L.filter(c => c.files) : [];
+  const total = todo.reduce((n, c) => n + c.bytes, 0), est = todo.reduce((n, c) => n + c.est, 0);
+  return `
+      <div class="conv-row"><b>Originals</b>
+        ${radio("originals", "move", "Move the WAVs to a folder beside each CD", s.originals === "move", "Into “&lt;CD folder&gt; (converted originals)”, same layout, so they're easy to put back.")}
+        ${radio("originals", "keep", "Leave them where they are", s.originals === "keep", "Saves no space until you delete them yourself.")}</div>
+      <div class="m-btns" style="margin-top:12px"><button class="btn${L ? "" : " primary"}" data-conv="scan"${o.ready ? "" : " disabled"}>${L ? "Scan again" : "Scan imported CDs"}</button>
+        ${todo.length > 1 ? `<button class="btn primary" data-conv="liball">Convert all ${todo.length} CDs</button>` : ""}</div>
+      ${!L ? "" : !L.length ? `<p class="hint" style="margin-top:12px">No imported CD has WAVs left.</p>` : `
+      <p class="hint" style="margin-top:12px">${plural(todo.length, "CD")} with WAVs: ${size(total)} → about ${size(est)} as FLAC (${pct(est, total)}% smaller).
+        Pick a card for its options.</p>
+      <div class="pre-grid conv-grid">${L.map(c => {
+        const src = coverSrc(c), run = busy.has(c.cd_id);
+        return `<button class="pre-tile conv-tile${C.libOpen === c.cd_id ? " on" : ""}" data-conv="card" data-cd="${c.cd_id}" title="${esc(c.folder)}">
+          <span class="pre-tile-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
+            <span class="conv-badge${run ? " run" : ""}">${run ? "Converting…" : c.files ? plural(c.files, "WAV") : "Has FLACs"}</span></span>
+          <span class="pre-tile-t">${esc(c.title)}</span>
+          <small class="muted">${c.files ? `${size(c.bytes)} → ~${size(c.est)}` : ""}${c.blocked ? `${c.files ? " · " : ""}${c.blocked} with a FLAC already` : ""}</small></button>`;
+      }).join("")}</div>`}
+      <div class="trk-menu" id="convMenu" hidden></div>`;
+}
+
+function folderForm(o, s, lossy, replace) {
+  return `
       <div class="conv-row"><b>Folder</b>
         <div class="m-form"><input id="convRoot" data-k="root" value="${esc(s.root)}" placeholder="D:\\Drama CDs\\…">
           <button class="btn" data-conv="pick" data-for="root">Choose…</button></div></div>
@@ -47,12 +85,53 @@ async function render() {
         ${radio("originals", "move", "Move them to a folder beside it", s.originals === "move", "Into “&lt;folder&gt; (converted originals)”, same layout, so they're easy to put back.")}
         ${radio("originals", "keep", "Leave them where they are", s.originals === "keep", "Saves no space until you delete them yourself.")}</div>` : ""}
       <div class="m-btns" style="margin-top:12px"><button class="btn" data-conv="plan"${o.ready ? "" : " disabled"}>Preview</button>
-        <button class="btn primary" data-conv="start"${o.ready && C.plan && C.plan.files ? "" : " disabled"}>Start converting</button></div>
-    </div>
-    <div id="convOut"></div>`;
-  if (o.job && o.job.state === "running") showJob(o.job);     // a run in progress comes first
-  else if (C.plan) showPlan(C.plan);
-  else if (o.job) showJob(o.job);
+        <button class="btn primary" data-conv="start"${o.ready && C.plan && C.plan.files ? "" : " disabled"}>Start converting</button></div>`;
+}
+
+// the card menu: what can be done with one CD's WAVs
+function openMenu(tile) {
+  const c = (C.lib || []).find(x => x.cd_id === +tile.dataset.cd), m = $("#convMenu");
+  if (!c || !m) return;
+  closeMenu();
+  C.libOpen = c.cd_id;
+  tile.classList.add("on");
+  const run = C.opts.job && C.opts.job.state === "running";
+  m.innerHTML = `
+    <button data-conv="libone" data-cd="${c.cd_id}"${c.files && !run && C.opts.ready ? "" : " disabled"}>Convert, check, then replace
+      <small>${c.files ? `${plural(c.files, "WAV")} → FLAC, each checked bit for bit before its WAV is ${C.s.originals === "move" ? "moved aside" : "replaced"}` : "Nothing left to convert"}${run ? " · wait for the running conversion" : ""}</small></button>
+    <button data-conv="libfiles" data-cd="${c.cd_id}">Show the files<small>${esc(c.folder)}</small></button>
+    <button data-conv="libopen" data-cd="${c.cd_id}">Open the folder</button>`;
+  m.hidden = false;
+  // the page is zoomed (Settings > Size): rects are in screen pixels, the menu's left/top in zoomed ones
+  const z = window.uiZoom ? uiZoom() : 1, r = tile.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  const vw = innerWidth / z, vh = innerHeight / z, top = r.top / z, bottom = r.bottom / z;
+  m.style.left = Math.max(8, Math.min(r.left / z, vw - w - 8)) + "px";
+  m.style.top = (bottom + h + 8 > vh ? Math.max(8, top - h - 6) : bottom + 6) + "px";
+}
+function closeMenu() {
+  const m = $("#convMenu");
+  if (m) m.hidden = true;
+  C.libOpen = null;
+  document.querySelectorAll(".conv-tile.on").forEach(t => t.classList.remove("on"));
+}
+
+async function scanLibrary() {
+  $("#convOut").innerHTML = `<p class="hint">Looking through the imported CDs' folders…</p>`;
+  const r = await api("/api/convert/library/scan", { method: "POST", body: {}, timeout: 900000 });
+  C.lib = r.cds;
+  await render();
+}
+
+async function startLibrary(ids) {
+  const cds = C.lib.filter(c => ids.includes(c.cd_id) && c.files), n = cds.reduce((a, c) => a + c.files, 0);
+  if (!cds.length) return;
+  const what = cds.length === 1 ? `“${cds[0].title}”` : plural(cds.length, "CD");
+  if (!confirm(`Convert ${plural(n, "WAV")} in ${what} to FLAC?\n\nEach file is checked bit for bit against its WAV before the WAV is ${C.s.originals === "move" ? "moved to “(converted originals)” beside the CD folder" : "left beside it"}.`)) return;
+  closeMenu();
+  const j = await api("/api/convert/library/start", { method: "POST", body: { cd_ids: cds.map(c => c.cd_id), originals: C.s.originals }, timeout: 600000 });
+  C.rescan = true;
+  await render();
+  showJob(j);
 }
 
 function showPlan(p) {
@@ -81,12 +160,18 @@ function showJob(j) {
       ${j.cues ? ` ${plural(j.cues, "CUE sheet")} updated.` : ""}${j.images ? ` ${plural(j.images, "cover image")} copied.` : ""}
       ${j.error ? `<br>${esc(j.error)}` : ""}</p>
     ${!run && j.originals_dir && j.converted ? `<p class="hint">Originals: ${esc(j.originals_dir)}. Delete them yourself once you've listened to a few of the new files.</p>` : ""}
+    ${!run && j.originals_beside && j.converted ? `<p class="hint">Originals: in a “(converted originals)” folder beside each CD folder. Delete them yourself once you've listened to a few of the new files.</p>` : ""}
     ${!run ? `<p class="hint">Log of every file: ${esc(j.log)}</p>` : ""}
     ${run ? `<div class="m-btns"><button class="btn" data-conv="stop">Stop after the files in progress</button></div>` : ""}
     ${probs.length ? pre(probs) : ""}</div>`;
   if (run) C.timer = setTimeout(async () => {
     try { showJob(await api(`/api/jobs/${j.id}`)); } catch (e) { toast(e.message, true); }
   }, 1000);
+  else if (j.library && C.rescan && C.s.src === "library") {     // finished: the cards show what's left
+    C.rescan = false;
+    api("/api/convert/library/scan", { method: "POST", body: {}, timeout: 900000 })
+      .then(async r => { C.lib = r.cds; await render(); }).catch(e => toast(e.message, true));
+  }
 }
 
 async function act(b) {
@@ -113,6 +198,22 @@ async function act(b) {
     C.plan = null;
     await render();
     showJob(j);
+  } else if (k === "scan") {
+    closeMenu(); await scanLibrary();
+  } else if (k === "card") {
+    if (C.libOpen === +b.dataset.cd) closeMenu(); else openMenu(b);
+  } else if (k === "libone") {
+    await startLibrary([+b.dataset.cd]);
+  } else if (k === "liball") {
+    await startLibrary(C.lib.map(c => c.cd_id));
+  } else if (k === "libfiles") {
+    const c = C.lib.find(x => x.cd_id === +b.dataset.cd), more = c.files + c.blocked - c.sample.length;
+    closeMenu();
+    $("#convOut").innerHTML = `<div class="m-box"><h3>${esc(c.title)}</h3><p class="hint">${esc(c.folder)}</p>
+      ${pre(c.sample.concat(more > 0 ? [`… and ${more} more`] : []))}</div>`;
+  } else if (k === "libopen") {
+    closeMenu();
+    await api(`/api/cds/${b.dataset.cd}/open-folder`, { method: "POST", body: {} });
   } else if (k === "stop") {
     await api("/api/convert/cancel", { method: "POST", body: {} });
     toast("Stopping after the files being converted now");
@@ -122,6 +223,10 @@ async function act(b) {
 function save() { store.set(KEY, C.s); }
 
 const view = $("#viewMaintenance");
+view.addEventListener("click", e => {
+  if (C.libOpen != null && !e.target.closest("#convMenu, .conv-tile")) closeMenu();
+}, true);
+document.addEventListener("scroll", e => { if (C.libOpen != null && !e.target.closest?.("#convMenu")) closeMenu(); }, true);
 view.addEventListener("click", async e => {
   const b = e.target.closest("[data-conv]");
   if (!b || b.disabled) return;
@@ -134,7 +239,7 @@ view.addEventListener("change", e => {
   const k = e.target.dataset.k || e.target.name;
   if (!k) return;
   C.s[k] = e.target.value.trim(); save();
-  C.plan = null;
+  if (k !== "originals") C.plan = null;
   if (e.target.type === "radio") render().catch(err => toast(err.message, true));
   else { const st = $('[data-conv="start"]'); if (st) st.disabled = true; $("#convOut").innerHTML = ""; }
 });

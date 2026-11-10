@@ -165,6 +165,18 @@ def set_resume(cd_id, track, t, at=None):
             con.commit()
 
 
+def renamed_track(cd_id, old, new):
+    """A track file got a new name (WAV -> FLAC): the resume spot follows it. Listens need nothing,
+    they match tracks by name without the extension."""
+    with db._lock:
+        con = _con()
+        for sep in ("\\", "/"):       # keep whichever separators the stored spot used
+            o, n = old.replace("\\", "/").replace("/", sep), new.replace("\\", "/").replace("/", sep)
+            con.execute("UPDATE listen_state SET resume_track = ? WHERE cd_id = ? AND resume_track = ?",
+                        (n, int(cd_id), o))
+        con.commit()
+
+
 def set_override(cd_ids, value):
     """Mark finished / Mark unheard / back to Auto for one or more CDs. Mark finished also logs a listen
     dated now, so it counts as a pass and as "last listened"."""

@@ -863,6 +863,21 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             return {"ok": True}
+        if path == "/api/convert/library/scan":
+            # Maintenance > Convert audio > Scan imported: CDs whose folders still hold WAVs
+            return {"cds": convert.scan_library(db.list_cds()), "ready": convert.options()["ready"]}
+        if path == "/api/convert/library/start":
+            ids = {int(i) for i in data.get("cd_ids") or []}
+            cds = []
+            for cd in db.list_cds():
+                folder = convert.library_folder(cd) if cd["id"] in ids else None
+                if folder:
+                    cds.append({"id": cd["id"], "title": cd["title"], "folder": folder})
+            try:
+                return convert.start_library(cds, originals=data.get("originals") or "move",
+                                             on_converted=listening.renamed_track)
+            except convert.ConvertError as e:
+                raise ApiError(str(e))
         if path == "/api/convert/cancel":
             job = convert.active_job()
             if job:

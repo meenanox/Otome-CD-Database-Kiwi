@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 import socketserver
 
 
@@ -181,8 +181,15 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass        # the player seeked or skipped and dropped this request
 
+    MAX_BODY = 64 * 1024 * 1024
+
     def body(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError("Bad Content-Length")
+        if n < 0 or n > self.MAX_BODY:
+            raise ApiError("Request too large", 413)
         if not n:
             return {}
         try:
@@ -195,6 +202,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path.rstrip("/") or "/"
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         try:
+            if self.from_this_pc() and not self.local_origin_ok(method):
+                raise ApiError("Blocked: this request didn't come from the app's own page", 403)
             outside = not self.from_this_pc() and (MOBILE["on"] or getattr(self.server, "mobile_only", False))
             if path.startswith("/mobile/") or path == "/mobile" or outside:
                 result = self.mobile(method, path)
@@ -221,6 +230,26 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ Mobile Lite (once Pair mobile is on)
     def from_this_pc(self):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    LOCAL_NAMES = ("127.0.0.1", "localhost", "::1")
+
+    @classmethod
+    def _hostname(cls, value):
+        """Hostname part of a Host header or Origin/Referer URL ('' if unreadable)."""
+        value = (value or "").strip()
+        if "://" in value:
+            return (urlparse(value).hostname or "").lower()
+        return (urlparse("//" + value).hostname or "").lower()
+
+    def local_origin_ok(self, method):
+        """Requests from this PC must be addressed to the loopback name (blocks DNS rebinding), and
+        state-changing ones must come from the app's own page, not another website (blocks CSRF)."""
+        if self._hostname(self.headers.get("Host")) not in self.LOCAL_NAMES:
+            return False
+        origin = self.headers.get("Origin")
+        if method != "GET" and origin is not None:
+            return self._hostname(origin) in self.LOCAL_NAMES
+        return True
 
     def mobile(self, method, path):
         """The phone app's calls, and the PC's own Phone page (pairing code, phones, reviews)."""
@@ -387,10 +416,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_range(full, ctype)
             return self.send_range(full, player.mime(full))     # fixed table: Windows' registry types vary
         if path.startswith("/static/"):
-            rel = os.path.normpath(path[len("/static/"):])
-            if rel.startswith(".."):
+            root = os.path.abspath(STATIC)
+            full = os.path.abspath(os.path.join(root, unquote(path[len("/static/"):]).lstrip("/\\")))
+            try:
+                inside = os.path.commonpath([full, root]) == root
+            except ValueError:      # another drive (C:/...)
+                inside = False
+            if not inside:
                 return self.send_error(HTTPStatus.FORBIDDEN)
-            return self.send_file(os.path.join(STATIC, rel))
+            return self.send_file(full)
         self.send_error(HTTPStatus.NOT_FOUND)
 
     # ------------------------------------------------------------ API

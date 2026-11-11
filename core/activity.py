@@ -16,6 +16,7 @@ from audio import subtrans
 from audio import transcribe
 from audio import vocab
 from audio import jiten
+from audio import convert
 
 PATH = os.path.join(db.DATA_DIR, "activity.json")
 KEEP = 300                  # entries kept on disk
@@ -57,7 +58,7 @@ def record(kind, title, detail="", state="done", cd_id=None, started=None, finis
 
 def _jobs():
     seen = set()
-    for reg in (library._jobs, transcribe._jobs, subtrans._jobs, vocab._jobs):
+    for reg in (library._jobs, transcribe._jobs, subtrans._jobs, vocab._jobs, convert._jobs):
         for j in list(reg.values()):
             if j["id"] not in seen:
                 seen.add(j["id"])
@@ -85,6 +86,17 @@ def describe(job):
     res = job.get("results") or []
     n = job.get("total") or 0
     plural = lambda k, word: f"{k} {word}{'' if k == 1 else 's'}"
+    if kind == "convert":
+        what = plural(len(job["cds"]), "CD") if job.get("cds") else (job.get("root") or "a folder")
+        fmt = "FLAC" if job.get("mode", "flac") == "flac" else (job.get("preset") or "Opus/MP3")
+        saved = (job.get("bytes_in") or 0) - (job.get("bytes_out") or 0)
+        mb = lambda b: f"{b / 1048576:,.0f} MB" if b < 1 << 30 else f"{b / (1 << 30):,.1f} GB"
+        bits = [f"{job.get('converted', 0)}/{plural(n, 'file')} converted"]
+        if job.get("converted"):
+            bits.append(f"{mb(saved)} saved")
+        if job.get("failed"):
+            bits.append(f"{job['failed']} failed")
+        return kind, f"Converting audio to {fmt}: {what}" if job.get("state") in LIVE else f"Converted audio to {fmt}: {what}", " · ".join(bits)
     if kind == "catalog":
         srcs = ", ".join(job.get("queue") or [job.get("source", "")])
         parts = [f"{k} {v}" for k, v in (job.get("results") or {}).items() if v != "done"]
@@ -110,14 +122,15 @@ def describe(job):
         return kind, f"Searched metadata for {plural(n, 'CD')}", f"{found} with matches"
     if kind == "metadata-apply":
         return kind, f"Filled in metadata for {plural(n, 'CD')}", _counts(res, ("updated", "skipped", "error"))
+    live = job.get("state") in LIVE
     if kind == "transcribe":
         ok = sum(1 for r in res if r.get("ok"))
-        return kind, f"Transcribed {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('model', '')}"
+        return kind, f"{'Transcribing' if live else 'Transcribed'} {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('model', '')}"
     if kind == "subtrans":
         ok = sum(1 for r in res if r.get("ok"))
-        return kind, f"Translated subtitles: {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('engine', '')}"
+        return kind, f"{'Translating' if live else 'Translated'} subtitles: {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('engine', '')}"
     if kind == "vocab":
-        return kind, f"Built vocabulary: {job.get('title', '')}", \
+        return kind, f"{'Building' if live else 'Built'} vocabulary: {job.get('title', '')}", \
             f"{plural(job.get('glossary_added', 0), 'name')} · {plural(job.get('tone_added', 0), 'tone note')}"
     if kind == "jiten-rate":
         done = job.get("done", 0)
@@ -150,6 +163,45 @@ def _sweep():
                started=job.get("started") or first, finished=job.get("finished") or now, job_id=job["id"])
 
 
+_said = {}                  # job id -> (what was last printed, when), so a line only appears when something moved
+HEARTBEAT = 60              # seconds between repeats of an unchanged long step
+
+
+def _line(job):
+    """One console line for a running job: what it is, which item of how many, and what it's on right now."""
+    kind, title, _ = describe(job)
+    done, total = job.get("done", 0), job.get("total", 0)
+    now = job.get("phase") or job.get("current") or job.get("track") or job.get("step") or ""
+    unit = {"transcribe": "track", "subtrans": "track", "convert": "file"}.get(kind)
+    item = f"{min(done + 1, total)}/{total}" if total and unit else (f"{done}/{total}" if total else "")
+    bits = [title]
+    if item:
+        bits.append(f"{unit} {item}" if unit else item)
+    if kind == "transcribe" and job.get("model"):
+        bits.append(job["model"])
+    out = " · ".join(bits)
+    return out + (f" — {now}" if now else "")
+
+
+def _announce():
+    """Print progress of background work to the console window (the page's polling stays out of it)."""
+    t = time.time()
+    live = [j for j in _jobs() if j.get("state") in LIVE]
+    for job in live:
+        line = _line(job)
+        prev = _said.get(job["id"])
+        if prev is None or (prev[0] != line and t - prev[1] >= 2) or t - prev[1] >= HEARTBEAT:
+            others = len(live) - 1
+            library.console("▶ " + line + (f"  (+{others} more running)" if others else ""))
+            _said[job["id"]] = (line, t)
+    ids = {j["id"] for j in live}
+    for jid in [k for k in _said if k not in ids]:      # finished: the sweep records it; just say so here
+        del _said[jid]
+        e = next((x for x in reversed(_log) if x["id"] == jid), None)
+        if e:
+            library.console(f"{'✔' if e['state'] == 'done' else '✖'} {e['title']}" + (f" · {e['detail']}" if e.get("detail") else ""))
+
+
 def start():
     global _watcher
     if _watcher:
@@ -161,6 +213,7 @@ def start():
         while True:
             try:
                 _sweep()
+                _announce()
             except Exception as e:      # never let one odd job stop the log
                 library.console(f"[activity] {type(e).__name__}: {e}")
             time.sleep(2)

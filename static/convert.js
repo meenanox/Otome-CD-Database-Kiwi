@@ -43,7 +43,7 @@ async function render() {
         ${radio("src", "folder", "A folder", !lib, "Any folder, with the lossy formats too.")}</div>
       ${lib ? libForm(o) : folderForm(o, s, lossy, replace)}
     </div>
-    <div id="convOut"></div>`;
+    ${lib ? "" : `<div id="convOut"></div>`}`;       // library mode keeps it under the buttons, so it's seen without scrolling
   if (lib) syncSel();
   if (o.job && o.job.state === "running") showJob(o.job);     // a run in progress comes first
   else if (!lib && C.plan) showPlan(C.plan);
@@ -67,6 +67,7 @@ function libForm(o) {
         ${todo.length > 1 ? `<button class="btn primary" data-conv="liball">Convert all ${todo.length} CDs</button>` : ""}
         <button class="btn primary" data-conv="libsel" id="convSelGo" hidden></button>
         <button class="btn" data-conv="libclear" id="convSelClear" hidden>Clear selection</button></div>
+      <div id="convOut"></div>
       ${!L ? "" : !L.length ? `<p class="hint" style="margin-top:12px">No imported CD has WAVs left.</p>` : `
       <p class="hint" style="margin-top:12px">${plural(todo.length, "CD")} with WAVs: ${size(total)} → about ${size(est)} as FLAC (${pct(est, total)}% smaller).
         <span id="convSelHint"></span></p>

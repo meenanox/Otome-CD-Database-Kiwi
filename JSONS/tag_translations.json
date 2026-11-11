@@ -1,0 +1,629 @@
+{
+"_note": "[English, Japanese] pairs so a tag can show either language; matched loosely (case, spaces, punctuation ignored). Add rows freely.",
+"pairs": [
+[
+"Adult",
+"大人"
+],
+[
+"All-Ages",
+"全年齢"
+],
+[
+"Otome",
+"乙女向け"
+],
+[
+"Folder import",
+"フォルダ取り込み"
+],
+[
+"Wanted",
+"欲しい物"
+],
+[
+"Women's",
+"女性向け"
+],
+[
+"Series",
+"シリーズ"
+],
+[
+"Genre",
+"ジャンル"
+],
+[
+"Prison",
+"監獄"
+],
+[
+"Confinement",
+"監禁"
+],
+[
+"Dream",
+"夢"
+],
+[
+"Miserable",
+"悲惨"
+],
+[
+"Young",
+"若い"
+],
+[
+"Virgin",
+"童貞"
+],
+[
+"Virgin(Female)",
+"処女"
+],
+[
+"Huge Cock",
+"巨根"
+],
+[
+"Married Life",
+"結婚生活"
+],
+[
+"Meiji Era",
+"明治時代"
+],
+[
+"Taisho Era",
+"大正時代"
+],
+[
+"Showa Era",
+"昭和時代"
+],
+[
+"Non-human(Vampire)",
+"人外(吸血鬼)"
+],
+[
+"Non-human(Kitsune)",
+"人外(狐)"
+],
+[
+"King",
+"王"
+],
+[
+"Married Couple",
+"夫婦"
+],
+[
+"3P",
+"3P"
+],
+[
+"Inn/Hotel",
+"旅館/ホテル"
+],
+[
+"Adult Toys",
+"大人のおもちゃ"
+],
+[
+"Adult Toy",
+"大人のおもちゃ"
+],
+[
+"School",
+"学校"
+],
+[
+"Same Year",
+"同い年"
+],
+[
+"Same age",
+"同い年"
+],
+[
+"Classmate",
+"クラスメイト"
+],
+[
+"Classmates",
+"クラスメイト"
+],
+[
+"College Student",
+"大学生"
+],
+[
+"College students",
+"大学生"
+],
+[
+"Handjob",
+"手コキ"
+],
+[
+"Handjob (Stella)",
+"手コキ"
+],
+[
+"Club",
+"部活"
+],
+[
+"Healthroom",
+"保健室"
+],
+[
+"Mafia",
+"マフィア"
+],
+[
+"Prince",
+"王子"
+],
+[
+"Older",
+"年上"
+],
+[
+"Younger",
+"年下"
+],
+[
+"Drunken",
+"酔っ払い"
+],
+[
+"Lover",
+"恋人"
+],
+[
+"Masssage",
+"マッサージ"
+],
+[
+"Couple",
+"カップル"
+],
+[
+"Screaming",
+"絶叫"
+],
+[
+"Scream",
+"悲鳴"
+],
+[
+"Extortion",
+"脅迫"
+],
+[
+"Scolding",
+"叱責"
+],
+[
+"Shaving",
+"剃毛"
+],
+[
+"Creampie",
+"中出し"
+],
+[
+"Piercing",
+"ピアス"
+],
+[
+"Elders",
+"年長者"
+],
+[
+"Blindfold",
+"目隠し"
+],
+[
+"Compulsion",
+"強制"
+],
+[
+"Aphrodisiac",
+"媚薬"
+],
+[
+"Anal (Finger)",
+"アナル(指)"
+],
+[
+"Masochistic (Princess)",
+"ドM(姫)"
+],
+[
+"Kicking",
+"蹴り"
+],
+[
+"Cock Ring",
+"コックリング"
+],
+[
+"Foot licking",
+"足舐め"
+],
+[
+"Honorific",
+"敬語"
+],
+[
+"Sadist",
+"ドS"
+],
+[
+"Whipping/Spanking",
+"鞭打ち/スパンキング"
+],
+[
+"Undressing",
+"脱衣"
+],
+[
+"Soft S&M",
+"ソフトSM"
+],
+[
+"Tongue Piercing",
+"舌ピアス"
+],
+[
+"Obsession",
+"執着"
+],
+[
+"Choking",
+"首絞め"
+],
+[
+"Bath",
+"お風呂"
+],
+[
+"Bath (Animate)",
+"お風呂"
+],
+[
+"Actor",
+"俳優"
+],
+[
+"BJ",
+"フェラ"
+],
+[
+"Doggystyle",
+"バック"
+],
+[
+"69",
+"69"
+],
+[
+"69 (Animate)",
+"69"
+],
+[
+"Corgirl Position (Stellaworth)",
+"騎乗位"
+],
+[
+"Cowgirl Position",
+"騎乗位"
+],
+[
+"Junior",
+"後輩"
+],
+[
+"Soldier",
+"軍人"
+],
+[
+"Medical Office",
+"診察室"
+],
+[
+"Licking",
+"舐め"
+],
+[
+"Prison Guard",
+"看守"
+],
+[
+"Rape",
+"レイプ"
+],
+[
+"Reunion",
+"再会"
+],
+[
+"White Snake",
+"白蛇"
+],
+[
+"Jewelry Designer",
+"ジュエリーデザイナー"
+],
+[
+"Supernatural",
+"超常現象"
+],
+[
+"Love Hotel",
+"ラブホテル"
+],
+[
+"Fellatio. 3P",
+"フェラ・3P"
+],
+[
+"Brother-in-Law",
+"義理の兄弟"
+],
+[
+"3P (Stellaworth)",
+"3P"
+],
+[
+"3P (Stella)",
+"3P"
+],
+[
+"Yandare",
+"ヤンデレ"
+],
+[
+"Horseman",
+"騎手"
+],
+[
+"Entertainer",
+"芸能人"
+],
+[
+"Slice of Life",
+"日常"
+],
+[
+"Tsundere",
+"ツンデレ"
+],
+[
+"Vampire",
+"吸血鬼"
+],
+[
+"Fantasy",
+"ファンタジー"
+],
+[
+"Senior/Junior",
+"先輩後輩"
+],
+[
+"Cumshot",
+"射精"
+],
+[
+"Message",
+"メッセージ"
+],
+[
+"Mid-career",
+"中途採用"
+],
+[
+"Onee",
+"お姉さん"
+],
+[
+"Novelist",
+"小説家"
+],
+[
+"Proposal",
+"プロポーズ"
+],
+[
+"Clothes Bathing",
+"着衣入浴"
+],
+[
+"First Night",
+"初夜"
+],
+[
+"Colleague",
+"同僚"
+],
+[
+"MAsturbation (Stella)",
+"オナニー"
+],
+[
+"Doggystyle. 3P (Stella)",
+"バック・3P"
+],
+[
+"Angel",
+"天使"
+],
+[
+"Demon",
+"悪魔"
+],
+[
+"Mature Charm ♥ Ojisama Special",
+"大人の色気♥おじさま特集"
+],
+[
+"Trance / Hypnosis Voice",
+"トランス/暗示ボイス"
+],
+[
+"Lovey-Dovey",
+"ラブラブ"
+],
+[
+"Sweet",
+"あまあま"
+],
+[
+"Husband",
+"夫/旦那"
+],
+[
+"Living Together",
+"同棲/同居"
+],
+[
+"Jealousy",
+"嫉妬"
+],
+[
+"Jealousy (Yakimochi)",
+"ヤキモチ"
+],
+[
+"Domination Training",
+"調教"
+],
+[
+"Playboy",
+"プレイボーイ"
+],
+[
+"Kuudere",
+"クーデレ"
+],
+[
+"Vampirism",
+"吸血"
+],
+[
+"Love Triangle",
+"三角関係"
+],
+[
+"Age Gap",
+"年の差"
+],
+[
+"Super Darling",
+"スパダリ"
+],
+[
+"Male Friend",
+"男友達"
+],
+[
+"Idol / Singer",
+"アイドル/歌手"
+],
+[
+"Entertainer / Actor / Model",
+"芸能人/役者/モデル"
+],
+[
+"Common Route",
+"主人公共通"
+],
+[
+"Bad End",
+"バッドエンド"
+],
+[
+"Movie Theater",
+"映画館"
+],
+[
+"Filming",
+"撮影"
+],
+[
+"Red-light District",
+"遊郭"
+],
+[
+"Shower",
+"シャワー"
+],
+[
+"Nipple Licking",
+"乳首舐め"
+],
+[
+"Female Dominant",
+"女攻め"
+],
+[
+"Fingering",
+"手マン"
+],
+[
+"Rear Entry",
+"後背位"
+],
+[
+"Idol",
+"アイドル"
+],
+[
+"Hotel",
+"ホテル"
+],
+[
+"Mirror",
+"鏡"
+],
+[
+"Multiple Rounds",
+"連続プレイ"
+],
+[
+"Instructor",
+"インストラクター"
+],
+[
+"Insatiable Stamina",
+"絶倫"
+],
+[
+"Ex-Boyfriend",
+"元カレ"
+],
+[
+"Musician",
+"音楽家"
+],
+[
+"Childhood Friend",
+"幼馴染"
+],
+[
+"Younger Brother-in-Law",
+"義弟"
+],
+[
+"Bickering Couple",
+"ケンカップル"
+],
+[
+"Classmate (same year)",
+"同級生"
+]
+]
+}

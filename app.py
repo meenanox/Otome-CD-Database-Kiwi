@@ -110,6 +110,8 @@ class Handler(BaseHTTPRequestHandler):
             or request.startswith("GET /api/activity ") or request.startswith("GET /media/") \
             or request.startswith("GET /mobile/m/")     # the player streams in pieces; the phone's media keys stay out of the console
         ok = status.startswith(("2", "3"))
+        if request.startswith("GET /covers/") and ok:      # cover thumbnails: dozens per page load, nothing to read in them
+            return
         if not ((polling or request.startswith("GET /api/")) and ok):     # the work itself is logged by the jobs
             sys.stderr.write("  %s\n" % (fmt % args))
 

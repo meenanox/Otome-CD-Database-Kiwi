@@ -61,3 +61,15 @@ def test_list_tags_counts():
     test_import_makes_tags_in_both_languages()
     by_key = {t["key"]: t for t in db.list_tags() if t["key"]}
     assert by_key["dlsite:070"]["count"] >= 1
+
+
+def test_tags_get_their_other_language_name():
+    """Adult <-> 大人, an English-only genre gets Japanese, a Japanese-only one gets English; set names are kept."""
+    con = db.db()
+    con.executemany("INSERT INTO tags(name, name_jp, name_en, kind) VALUES (?,?,?, 'genre')",
+                    [("College Student", None, "College Student"), ("天使", "天使", None), ("Rape", "強姦", "Rape")])
+    db._fill_tag_counterparts(con)
+    rows = {r[0]: r[1:] for r in con.execute("SELECT name, name_jp, name_en FROM tags")}
+    assert rows["College Student"] == ("大学生", "College Student")
+    assert rows["天使"] == ("天使", "Angel")
+    assert rows["Rape"] == ("強姦", "Rape")              # an existing Japanese name is never overwritten

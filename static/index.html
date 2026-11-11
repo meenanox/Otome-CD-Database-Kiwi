@@ -63,6 +63,12 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <button class="theme-opt" role="menuitemradio" data-theme-opt="plum"><i style="background: linear-gradient(135deg, #2f1b40 50%, #c77dff 50%)"></i>Plum</button>
       <button class="theme-opt" role="menuitemradio" data-theme-opt="sepia"><i style="background: linear-gradient(135deg, #f5ecdb 50%, #9a5b2c 50%)"></i>Sepia</button>
       <button class="theme-opt" role="menuitemradio" data-theme-opt="christmas"><i style="background: linear-gradient(135deg, #1b3b1b 50%, #b91f1c 50%)"></i>🎄 Christmas</button>
+      <div class="menu-size" role="group" aria-label="Interface size">
+        <span class="size-label">Size</span>
+        <button class="theme-opt" data-ui-scale="0.75" title="Everything at 75%">75%</button>
+        <button class="theme-opt" data-ui-scale="0.85" title="Everything at 85%">85%</button>
+        <button class="theme-opt" data-ui-scale="1" title="Full size">100%</button>
+      </div>
     </div>
   </div>
   <nav class="nav" id="mainNav" aria-label="Sections">
@@ -88,20 +94,12 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <span class="act-label">Activity</span><span class="act-badge" id="activityBadge" hidden></span>
     </button>
     <button class="crawl-pill" id="collectionPill" hidden></button>
-    <button class="btn big" id="collectionBtn">📁 Main Collection</button>
-    <button class="btn" id="dupBtn" title="Find the same CD added twice (e.g. from different sites) and merge them into one">⧉ Scan for duplicates</button>
     <button class="btn primary big" id="addBtn">+ Add CD</button>
   </div>
 </header>
 
 <div id="viewLibrary" data-view-pane="library">
 <section class="filters">
-  <div class="theme-row" role="group" aria-label="Colour theme">
-    <span class="size-label">Size</span>
-    <button class="theme-opt" data-ui-scale="0.75" title="Everything at 75%">75%</button>
-    <button class="theme-opt" data-ui-scale="0.85" title="Everything at 85%">85%</button>
-    <button class="theme-opt" data-ui-scale="1" title="Full size">100%</button>
-  </div>
   <div class="frow">
     <input id="q" class="search" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
     <label class="field"><span>Sort</span>
@@ -129,10 +127,25 @@ setUiZoom(uiSize() * UI_BASE);</script>
       </select></label>
   </div>
   <div class="frow wrap">
-    <label class="field"><span>Label</span><select id="fLabel"></select></label>
     <label class="field"><span>Series</span><select id="fSeries"></select></label>
     <label class="field"><span>Voice actor</span><select id="fVa"></select></label>
     <label class="field"><span>Type</span><select id="fType"></select></label>
+    <button type="button" class="btn more-btn" id="moreBtn" aria-expanded="false" aria-controls="moreFilters">Filters <span class="more-n" id="moreN" hidden></span><span class="more-chev" aria-hidden="true">▾</span></button>
+    <div class="spacer"></div>
+    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
+      <span class="knob"></span><span>Hide tokuten</span></button>
+    <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
+      <span class="knob"></span><span>Hide labels</span></button>
+    <div class="seg" id="viewSeg" role="group" aria-label="View">
+      <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
+        <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
+      <button data-view="list" title="List view" aria-label="List view">
+        <svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    </div>
+    <button class="link-btn" id="resetBtn">Reset</button>
+  </div>
+  <div class="frow wrap more-filters" id="moreFilters" hidden>
+    <label class="field"><span>Label</span><select id="fLabel"></select></label>
     <div class="field tagfield"><span>Tag</span>
       <button type="button" id="fTag" class="tag-btn" aria-haspopup="listbox" aria-expanded="false">All tags</button>
       <div id="tagPop" class="tag-pop" hidden>
@@ -152,18 +165,6 @@ setUiZoom(uiSize() * UI_BASE);</script>
     <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, or an import-file row or folder import with no entry found yet">
       <span>Data</span>
       <select id="fData"><option value="">All</option><option value="1">Matched</option><option value="0">Data unmatched</option></select></label>
-    <div class="spacer"></div>
-    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
-      <span class="knob"></span><span>Hide tokuten</span></button>
-    <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
-      <span class="knob"></span><span>Hide labels</span></button>
-    <div class="seg" id="viewSeg" role="group" aria-label="View">
-      <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
-        <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
-      <button data-view="list" title="List view" aria-label="List view">
-        <svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-    </div>
-    <button class="link-btn" id="resetBtn">Reset</button>
   </div>
 </section>
 
@@ -227,6 +228,13 @@ setUiZoom(uiSize() * UI_BASE);</script>
   <section class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
     <header class="mhead">
       <h2 id="addTitle">Add CDs</h2>
+      <div class="mhead-tools" id="editTools" hidden>
+        <button class="btn" id="metaSearchBtn" title="Look this CD up in the local catalogs and online sources and fill in what's missing (closes this form; unsaved edits are not kept)">🔎 Search for metadata</button>
+      </div>
+      <div class="mhead-tools" id="addTools">
+        <button class="icon-btn" id="dupBtn" title="Scan for duplicates: finds the same CD added twice (e.g. from different sites) so you can merge them into one" aria-label="Scan for duplicates">⧉</button>
+        <button class="btn" id="collectionBtn">📁 Main Collection</button>
+      </div>
       <button class="x" data-close aria-label="Close">×</button>
     </header>
     <nav class="tabs">

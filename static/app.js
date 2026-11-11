@@ -12,7 +12,7 @@ const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
   jiten: { enabled: false, ratings: {} },
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
-  tagList: [], tagLang: "en", tagPlace: "both", tagAdding: false, metaLang: "en",
+  tagList: [], tagLang: "en", tagPlace: "notes", tagAdding: false, metaLang: "en",
 };
 
 // ------------------------------------------------------------ utils
@@ -109,8 +109,8 @@ const store = {
 // ------------------------------------------------------------ tags
 // A tag is shown in the chosen language (EN/JP), falling back to whichever name it has.
 const tagLabel = t => (state.tagLang === "jp" ? t.name_jp || t.name || t.name_en : t.name_en || t.name || t.name_jp) || "";
-const TAG_PLACES = ["both", "rating", "notes"];
-const TAG_PLACE_LABEL = { both: "under Rating and Notes", rating: "under Rating", notes: "under Notes" };
+const TAG_PLACES = ["rating", "notes"];     // one click flips between them
+const TAG_PLACE_LABEL = { rating: "under Rating", notes: "under Notes" };
 function tagIndex() {
   const m = new Map();
   for (const cd of state.cds) for (const t of cd.tag_items || []) {
@@ -120,7 +120,7 @@ function tagIndex() {
   return [...m.values()];
 }
 function tagsHTML(cd, where) {
-  if (state.tagPlace !== "both" && state.tagPlace !== where) return "";
+  if (state.tagPlace !== where) return "";
   const jp = state.tagLang === "jp";
   const chips = (cd.tag_items || []).map(t => {
     const mine = t.kind === "custom" || (t.origin === "user" && t.kind !== "system");
@@ -276,7 +276,19 @@ function renderFacets() {
   $("#fTag").textContent = picked ? tagLabel(picked) : "All tags";
   $("#fTag").classList.toggle("active", !!picked);
   if (!$("#tagPop").hidden) renderTagPop();
+  // "Filters" button: how many of the tucked-away filters are on
+  const n = [f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data].filter(Boolean).length;
+  $("#moreN").textContent = n; $("#moreN").hidden = !n;
+  $("#moreBtn").classList.toggle("active", n > 0);
 }
+function setMoreFilters(open) {
+  $("#moreFilters").hidden = !open;
+  $("#moreBtn").setAttribute("aria-expanded", String(open));
+  $("#moreBtn").classList.toggle("open", open);
+  store.set("otome.moreFilters", open);
+}
+$("#moreBtn").addEventListener("click", () => setMoreFilters($("#moreFilters").hidden));
+setMoreFilters(!!store.get("otome.moreFilters", false));
 function renderTagPop() {
   const q = $("#tagPopQ").value.trim().toLowerCase();
   const list = state.tagList
@@ -608,7 +620,6 @@ function renderDetailBody() {
   </aside>
   <section class="d-right">
     <div class="d-tools">
-      <button class="btn ghost" data-act="meta-search" title="Look this CD up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
       <button class="btn ghost" data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
       <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="xmas-ico">🎁</span> Edit details</button>
       <button class="d-close" data-act="close" aria-label="Close">×</button>
@@ -941,7 +952,6 @@ $("#detail").addEventListener("click", async e => {
     case "delete":
       return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
     case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
-    case "meta-search": { const id = current.id; closeDetail(); return openMeta([id]); }
     case "suggest": return openSuggest(current);
     case "cover-find": return openCoverFind(current);
     case "zip-export": return window.OtomeZip.open(current);
@@ -1108,8 +1118,15 @@ function closeAdd() { $("#addOv").hidden = true; document.body.style.overflow = 
 function switchTab(tab) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   $$("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== tab);
-  $("#addTitle").textContent = tab === "manual" && $("#manualForm").dataset.edit ? "Edit CD" : "Add CDs";
+  const editing = tab === "manual" && !!$("#manualForm").dataset.edit;
+  $("#addTitle").textContent = editing ? "Edit CD" : "Add CDs";
+  // Main Collection and the duplicate scan belong to adding; Search for metadata only makes sense for one CD being edited
+  $("#addTools").hidden = editing; $("#editTools").hidden = !editing;
 }
+$("#metaSearchBtn").addEventListener("click", () => {
+  const id = +$("#manualForm").dataset.edit;
+  if (id) { closeAdd(); openMeta([id]); }
+});
 $(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) switchTab(b.dataset.tab); });
 $("#addOv").addEventListener("mousedown", e => { if (e.target.id === "addOv") closeAdd(); });
 $("#addOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeAdd(); });
@@ -2650,7 +2667,7 @@ document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has 
 // since the panel was last opened (or what's running right now).
 const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
   metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
-  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂" };
+  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫" };
 const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
 const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
 function actAgo(t) {
@@ -3154,7 +3171,7 @@ window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fm
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
 state.tagLang = store.get("otome.tagLang", "en") === "jp" ? "jp" : "en";
-state.tagPlace = TAG_PLACES.includes(store.get("otome.tagPlace", "both")) ? store.get("otome.tagPlace", "both") : "both";
+state.tagPlace = TAG_PLACES.includes(store.get("otome.tagPlace", "notes")) ? store.get("otome.tagPlace", "notes") : "notes";   // an old "both" setting becomes Notes
 state.view = store.get("otome.view", "grid");
 state.metaLang = store.get("otome.metaLang", "en") === "jp" ? "jp" : "en";
 syncControls();

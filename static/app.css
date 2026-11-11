@@ -393,6 +393,7 @@ button.chip:hover, button.chip:focus-visible { filter: brightness(.94); text-dec
 .modal { width: min(980px, 100%); max-height: calc(calc(100vh / var(--z, 1)) - 48px); background: var(--surface); border-radius: 18px; display: flex; flex-direction: column; box-shadow: 0 30px 80px rgba(40,20,30,.28); animation: rise .2s ease; overflow: hidden; }
 .mhead { display: flex; align-items: center; justify-content: space-between; padding: 20px 26px 6px; }
 .mhead h2 { margin: 0; font: 700 24px var(--serif); }
+.mhead-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; margin-right: 12px; }
 .x { background: none; border: 0; font-size: 30px; color: var(--muted); line-height: 1; }
 .x:hover { color: var(--rose); }
 .tabs { display: flex; gap: 4px; padding: 8px 22px 0; border-bottom: 1px solid var(--line); }
@@ -652,7 +653,7 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 .act-row.link:hover { background: var(--hover); border-color: var(--line); }
 .act-ico { grid-row: span 3; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 16px;
   background: var(--rose-soft); color: var(--rose-ink); }
-.act-row.k-transcribe .act-ico, .act-row.k-subtrans .act-ico, .act-row.k-vocab .act-ico { background: var(--lav); color: var(--lav-ink); }
+.act-row.k-transcribe .act-ico, .act-row.k-subtrans .act-ico, .act-row.k-vocab .act-ico, .act-row.k-convert .act-ico { background: var(--lav); color: var(--lav-ink); }
 .act-row.k-catalog .act-ico, .act-row.k-collection .act-ico, .act-row.k-scan .act-ico { background: var(--cream); color: var(--cream-ink); }
 .act-title { font-weight: 600; color: var(--ink); line-height: 1.35; overflow-wrap: anywhere; }
 .act-time { font-size: 12.5px; color: var(--muted); white-space: nowrap; padding-top: 2px; }
@@ -1907,3 +1908,45 @@ body.mini-pip { margin: 0; background: var(--card); }
   .dy-cols { grid-template-columns: 1fr; }
   .dy-hero { flex-direction: column; }
 }
+
+/* ---------- uniform control sizes ----------
+   Every button, select, search box and toggle takes its height from these tokens, so controls that sit in
+   the same row line up. Field row = 46px (selects, search, tag picker, toggles, view switch); buttons = 42px
+   (34px small, 52px big). Tab strips use fixed heights so every tab's bottom edge lands on the same line. */
+:root { --ctl-h: 46px; --btn-h: 42px; --btn-h-sm: 34px; --btn-h-lg: 52px; }
+.btn, .icon-btn, .crawl-pill { display: inline-flex; align-items: center; justify-content: center; gap: 8px; line-height: 1.2; }
+.btn { min-height: var(--btn-h); padding: 0 16px; }
+.btn.big { min-height: var(--btn-h-lg); padding: 0 24px; }
+.btn.sm { min-height: var(--btn-h-sm); padding: 0 12px; }
+.icon-btn { min-width: var(--btn-h); min-height: var(--btn-h); padding: 0; }
+.icon-btn.sm { min-width: var(--btn-h-sm); min-height: var(--btn-h-sm); font-size: 16px; padding: 0; }
+.crawl-pill { min-height: var(--btn-h-sm); padding: 0 14px; }
+.frow .link-btn { min-height: var(--ctl-h); }
+.search, select, .knob-btn, .seg { height: var(--ctl-h); }
+.tag-btn { display: block; height: var(--ctl-h); line-height: calc(var(--ctl-h) - 2px); padding: 0 14px; }
+.lang-seg { height: var(--btn-h-sm); }
+/* main tab strip: big tabs 42px (active 50), tool tabs 36px (active 42); every tab ends on the same baseline */
+.nav button { display: inline-flex; align-items: center; justify-content: center; height: 42px; padding: 0 18px; line-height: 1.2; }
+.nav button.on { height: 50px; margin-top: 0; padding: 0 18px; }
+.nav button.minor { height: 36px; margin-top: 14px; padding: 0 22px; }
+.nav button.minor.on { height: 42px; margin-top: 8px; padding: 0 22px; }
+.nav button.gear, .nav button.icon-tab { padding: 0 18px; }
+.nav button.minor.gear, .nav button.minor.icon-tab { padding: 0 18px; }
+.nav-ic { margin-right: 8px; }
+/* in-dialog tab strips */
+.tabs button, .mtabs button { min-height: var(--btn-h); padding: 0 14px; }
+
+/* "Filters" button: opens the less-used filters; the badge counts how many are on */
+.more-btn { height: var(--ctl-h); border-radius: 10px; font-weight: 500; color: var(--ink-2); }
+.more-btn.active { border-color: var(--rose); color: var(--rose-ink); }
+.more-btn.open { background: var(--rose-soft); }
+.more-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--rose); color: var(--on-primary);
+  font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
+.more-chev { font-size: 12px; transition: transform .15s; }
+.more-btn.open .more-chev { transform: rotate(180deg); }
+.more-filters { padding-top: 2px; }
+
+/* interface size lives at the bottom of the theme menu */
+.menu-size { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.menu-size .size-label { font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; margin-right: 4px; }
+.menu-size .theme-opt { width: auto; padding: 5px 10px; }

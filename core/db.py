@@ -178,6 +178,7 @@ def db():
             _con.executemany("UPDATE tags SET kind = 'system' WHERE name = ? AND kind IS NOT 'genre'",
                              [(t,) for t in SYSTEM_TAGS])
             _backfill_genre_tags(_con)
+            _fill_tag_counterparts(_con)
             cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
             if "audio_dir" not in cols:      # libraries made before transcription
                 _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
@@ -406,6 +407,8 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
                         (cd_id, tag_id, kept.get(t.casefold(), "user")))
     if genre_tags is not None:
         _set_genre_tags(con, cd_id, genre_tags)
+    if tags is not None or genre_tags is not None:
+        _fill_tag_counterparts(con)
 
 
 def _genre_items(data):
@@ -453,6 +456,39 @@ def _backfill_genre_tags(con):
             continue
         _set_genre_tags(con, cd_id, [genre_tags.from_name(g) for g in names])
     if todo:
+        con.commit()
+
+
+_tag_pairs = None
+
+
+def _tag_pair_lookup():
+    """{loose key: (english, japanese)} from JSONS/tag_translations.json, both spellings pointing at the pair."""
+    global _tag_pairs
+    if _tag_pairs is None:
+        _tag_pairs = {}
+        try:
+            with open(os.path.join(JSON_DIR, "tag_translations.json"), encoding="utf-8") as f:
+                for en, jp in json.load(f).get("pairs", []):
+                    _tag_pairs.setdefault(norm(en), (en, jp))
+                    _tag_pairs.setdefault(norm(jp), (en, jp))
+        except (OSError, ValueError):
+            pass
+    return _tag_pairs
+
+
+def _fill_tag_counterparts(con):
+    """Give each tag the other language's name when the shipped list knows it (Adult <-> 大人), so the EN/JP
+    switch swaps it. Only empty names are filled; names a source or you set are never changed."""
+    lookup = _tag_pair_lookup()
+    changed = False
+    for tid, name, jp, en in con.execute("SELECT id, name, name_jp, name_en FROM tags WHERE name_jp IS NULL OR name_en IS NULL").fetchall():
+        pair = next((lookup[k] for k in (norm(en), norm(jp), norm(name)) if k and k in lookup), None)
+        if not pair:
+            continue
+        con.execute("UPDATE tags SET name_en = COALESCE(name_en, ?), name_jp = COALESCE(name_jp, ?) WHERE id = ?", (pair[0], pair[1], tid))
+        changed = True
+    if changed:
         con.commit()
 
 
@@ -713,6 +749,7 @@ def add_suggested_tags(cd_id, items):
                     (name, item.get("name_jp") or None, item.get("name_en") or None)).lastrowid
             con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'suggested')", (cd_id, tag_id))
         con.execute("UPDATE cds SET updated_at = ? WHERE id = ?", (now(), cd_id))
+        _fill_tag_counterparts(con)
         con.commit()
 
 

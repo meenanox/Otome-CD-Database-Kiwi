@@ -138,7 +138,7 @@ def dlsite_record(code):
                 if db.norm_catalog(r.get("catalog_no")) == code:
                     return r, None
         except Exception as e:
-            err = f"{src.name}: {e}"
+            err = err or f"{src.name}: {e}"     # the code's own floor is asked first: its answer is the telling one
     return None, err
 
 

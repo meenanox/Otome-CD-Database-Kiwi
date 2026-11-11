@@ -1340,7 +1340,7 @@ function buildTranscribe() {
           <span class="knob"></span><span>SRT-T</span></button></div>
       <input id="txQ" class="tx-q" type="search" placeholder="Filter your CDs…" autocomplete="off">
       <div class="seg2" id="txFilter" role="group" aria-label="Filter">
-        <button data-f="owned" class="on" title="CDs you own or have an audio folder for">Owned</button><button data-f="linked">With audio</button><button data-f="todo">Needs SRT</button><button data-f="">All</button>
+        <button data-f="todo" class="on" title="CDs with an audio folder that still have tracks without subtitles">Needs SRT</button><button data-f="done" title="CDs where every track already has an SRT">Has SRT</button><button data-f="">All</button>
       </div>
       <div class="tx-list" id="txList"></div>
       <div class="tx-batch">
@@ -1446,7 +1446,7 @@ function buildTranscribe() {
     const sel = e.target.closest("[data-cd]");
     if (sel) selectTxCd(+sel.dataset.cd);
   });
-  T.filter = store.get("otome.txFilter2", "owned");
+  T.filter = store.get("otome.txFilter2", "todo");
   T.showT = store.get("otome.txShowT", true);
 }
 
@@ -1475,12 +1475,11 @@ function txStatus(cd) {
 function renderTxList() {
   const box = $("#txList", T.root);
   if (!box) return;
-  if (T.filter == null) T.filter = "owned";
+  if (T.filter == null || T.filter === "owned" || T.filter === "linked") T.filter = "todo";      // old saved filters: you can only transcribe what has audio
   $$("#txFilter button", T.root).forEach(b => b.classList.toggle("on", b.dataset.f === (T.filter || "")));
   $("#txShowT", T.root).setAttribute("aria-pressed", String(!!T.showT));
   let cds = state.cds;
-  if (T.filter === "owned") cds = cds.filter(c => c.owned || c.audio_dir);
-  if (T.filter === "linked") cds = cds.filter(c => c.audio_dir);
+  if (T.filter === "done") cds = cds.filter(c => c.audio_dir && state.overview[c.id] && state.overview[c.id].tracks && !state.overview[c.id].missing);
   if (T.filter === "todo") cds = cds.filter(c => c.audio_dir && (!state.overview[c.id] || state.overview[c.id].missing));
   if (T.q) cds = cds.filter(c => [c.title, c.title_jp, c.series, c.label, c.catalog_no].join(" ").toLowerCase().includes(T.q));
   cds = [...cds].sort((a, b) => (!!b.audio_dir - !!a.audio_dir) || a.title.localeCompare(b.title, "en", { numeric: true, sensitivity: "base" }));

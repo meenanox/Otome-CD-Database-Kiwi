@@ -54,6 +54,19 @@ def test_no_tracklist():
     assert r["tracks"] == [] and "illustrator" not in r and r["genres"] == ["ヤクザ/裏社会"]
     assert r["synopsis"].startswith("シチュエーションドラマCD「Rouge et Noir」より")
 
+def test_2026_layout():
+    # DLsite's redesigned work page (<dl> rows, section.c-productContent): the same four works read the same
+    global read
+    old = read
+    read = lambda name: old(name.replace(".html", "_2026.html"))
+    try:
+        test_garumani_drama()
+        test_girls_doujin()
+        test_tracklist_block()
+        test_no_tracklist()
+    finally:
+        read = old
+
 def test_tracks_and_helpers():
     t = parse_tracks(["01. 出会い (12:34)", "02．告白", "1.58GB"], numbered=True)
     assert t == [{"no": 1, "title": "出会い", "duration": "12:34"}, {"no": 2, "title": "告白", "duration": None}]

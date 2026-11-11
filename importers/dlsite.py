@@ -19,6 +19,7 @@ DLsite has no public catalogue API, but its own pages call these:
 Only audio works (ボイス・ASMR, 音楽) are searched, so manga and games on the
 same floor never show up.
 """
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlparse
@@ -125,18 +126,35 @@ def parse_tracks(lines, numbered=False):
 
 def description(soup):
     """A work page's description as ([(heading, lines)], all lines). Blocks split at
-    DLsite's own .work_parts headings, then at ◆／【】 headings written in the text."""
-    parts = soup.select(".work_parts_container .work_parts") or soup.select("[itemprop=description]")
+    DLsite's own headings (.work_parts, or section.c-productContent since the 2026 redesign), then at
+    ◆／【】 headings written in the text."""
+    parts = soup.select(".work_parts_container .work_parts") or soup.select("[itemprop=description]") \
+        or soup.select("section.c-productContent")
     secs, raw = [], []
     for part in parts:
-        h = part.select_one(".work_parts_heading")
+        h = part.select_one(".work_parts_heading, .headline")
         head = clean(h.get_text()) if h else ""
         if h:
             h.extract()
+        for tl in part.select(".c-productContent__trackList"):
+            tl.extract()        # read as tracks by parse_work, not as description text
         lines = _lines(part)
         raw += lines
         secs += _sections(lines, head)
     return secs, raw
+
+
+def author_roles(soup):
+    """{author name: role} from the page's embedded data (a flat list whose dicts hold indexes into it):
+    "画" marks the artist of a がるまに work, "" its writer."""
+    tag = soup.select_one("script#__NUXT_DATA__")
+    try:
+        data = json.loads(tag.string or "") if tag else []
+    except ValueError:
+        return {}
+    at = lambda i: data[i] if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(data) else None
+    return {at(d.get("author_name")): at(d.get("author_role_omission_name")) or ""
+            for d in data if isinstance(d, dict) and "author_role_omission_name" in d and isinstance(at(d.get("author_name")), str)}
 
 
 def parse_work(html_text, url, info=None):
@@ -156,9 +174,13 @@ def parse_work(html_text, url, info=None):
     for tr in soup.select("#work_maker tr, #work_outline tr"):
         if tr.th and tr.td:
             rows[clean(tr.th.get_text())] = tr.td
+    for item in soup.select(".c-productInfo__item"):       # the 2026 redesign: <dl> rows instead of tables
+        k, v = item.select_one(".c-productInfo__key"), item.select_one(".c-productInfo__value")
+        if k and v:
+            rows.setdefault(clean(k.get_text()), v)
     maker = rows.get("サークル名") or rows.get("ブランド名")
     if maker:
-        rec["label"] = clean((maker.select_one(".maker_name a") or maker).get_text())
+        rec["label"] = clean((maker.select_one(".maker_name a, .c-productInfo__makerName") or maker).get_text())
     rec["release_date"] = _date(rows["販売日"].get_text()) if "販売日" in rows else None
     if "シリーズ名" in rows:
         rec["series"] = clean(rows["シリーズ名"].get_text())
@@ -170,6 +192,13 @@ def parse_work(html_text, url, info=None):
                 names = names[:1]
                 rec.setdefault("illustrator", clean(rows[key].find_all("a")[-1].get_text())
                                if len(rows[key].find_all("a")) > 1 else None)
+            elif key == "シナリオ" and len(names) > 1:
+                # the redesigned page lists author and artist alike; only its embedded data says who draws
+                roles = author_roles(soup)
+                artists = [n for n in names if roles.get(n) == "画"]
+                if artists:
+                    names = [n for n in names if n not in artists]
+                    rec.setdefault("illustrator", "、".join(artists))
             rec[field] = "、".join(n for n in names if n)
     if "音楽" in rows:
         rec["credits"] = [{"role": "音楽", "name": clean(a.get_text())} for a in rows["音楽"].find_all("a")
@@ -189,9 +218,9 @@ def parse_work(html_text, url, info=None):
     rec["cd_type"] = "Music" if "音楽" in kind else "Situation CD"
 
     age = rows.get("年齢指定")
-    adult = bool(age and age.select_one(".icon_ADL"))
+    adult = bool(age and age.select_one(".icon_ADL, .label_r18"))
     other = rows.get("その他")
-    bl = bool(other and other.select_one(".icon_BL"))
+    bl = bool(other and (other.select_one(".icon_BL") or other.select_one('a[href*="coupling_option/BL"]')))
     if info:
         adult = adult or info.get("age_category") == 3
         bl = bl or "BL" in (info.get("options") or "").split("#")
@@ -208,6 +237,8 @@ def parse_work(html_text, url, info=None):
     elif og and og.get("content"):
         rec["cover_url"] = og["content"]
 
+    new_tracks = [(it.select_one(".c-productContent__trackItemTitle"), it.select_one(".c-productContent__trackItemTime"))
+                  for it in soup.select(".c-productContent__trackListItem")]
     secs, lines = description(soup)
     if secs:
         whole = "\n".join(lines)
@@ -225,6 +256,9 @@ def parse_work(html_text, url, info=None):
                               "duration": _dur(clean(it.select_one(".time").get_text()) or None)
                               if it.select_one(".time") else None}
                              for n, it in enumerate(items, 1) if it.select_one(".title")]
+        elif any(t for t, _ in new_tracks):
+            rec["tracks"] = [{"no": n, "title": clean(t.get_text()), "duration": _dur(clean(d.get_text()) or None) if d else None}
+                             for n, (t, d) in enumerate(new_tracks, 1) if t]
         else:
             listed = section(r"トラック|track|収録内容|収録|チャプター|内容")
             rec["tracks"] = (parse_tracks(listed, numbered=True) if listed else []) or parse_tracks(lines)
@@ -303,6 +337,13 @@ class DLsiteSource(Source):
         if info is None:
             info = self.product_info([pid]).get(pid)
         rec = parse_work(r.text, url, info)
+        if not rec.get("label") and not rec.get("release_date"):
+            # every work page names its circle and sale date; filling a CD from one that doesn't would give it
+            # a title and nothing else
+            if "お住いの国・地域からは" in r.text:
+                raise SourceError(f"{self.name} hides {pid} outside Japan (only its title is shown). "
+                                  f"Try again over a Japanese connection.")
+            raise SourceError(f"{self.name}'s page for {pid} couldn't be read (its layout may have changed).")
         rec["source"] = self.key
         self.add_english_genres(rec, url)
         return rec
@@ -317,7 +358,7 @@ class DLsiteSource(Source):
         except SourceError:
             return                      # English is optional; the Japanese tags are already saved
         soup = BeautifulSoup(r.text, "html.parser")
-        en = {m.group(1): clean(a.get_text()) for a in soup.select("#work_outline .main_genre a")
+        en = {m.group(1): clean(a.get_text()) for a in soup.select("#work_outline .main_genre a, .c-productInfo__value a")
               if (m := GENRE_ID.search(a.get("href") or ""))}
         for t in missing:
             gid = t["key"].split(":", 1)[1]

@@ -1693,7 +1693,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 #viewPlayer .pl-back-btn { display: none; }
 #viewPlayer.in-learning .pl-back-btn { display: inline-block; }
 #viewPlayer:not(.in-learning) .pl-mine, #viewPlayer:not(.in-learning) #plAnkiBtn, #viewPlayer:not(.in-learning) .pl-pick { display: none; }
-#viewPlayer.in-learning .pl-learn-btn, #viewPlayer.in-learning .pl-seg[aria-label="View"] { display: none; }
+#viewPlayer.in-learning .pl-learn-btn, #viewPlayer.in-learning .pl-seg[aria-label="View"], #viewPlayer.in-learning #plLang { display: none; }
 /* JP / EN switch in the header, left of the theme button */
 .lang-seg { align-self: flex-end; height: 38px; margin: 0 0 9px auto; }
 .lang-seg + .theme-pick { margin-left: 8px; }

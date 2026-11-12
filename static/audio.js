@@ -247,7 +247,7 @@ async function mineLine(auto = false) {
     const r = await api("/api/anki/mine", { method: "POST", body, timeout: 60000 });
     if (r.matched) {
       toast(`⛏ ${r.expression || "Card"} → Anki${r.deck ? ` (${r.deck.split("::").pop()})` : ""}: ${r.line}`);
-      if (P.lang !== "en" && body.path === P.path) {
+      if (lang() !== "en" && body.path === P.path) {
         const el = $(`.pl-line[data-i="${r.line_index}"]`, P.root);
         if (el) { el.classList.add("mined"); setTimeout(() => el.classList.remove("mined"), 2500); }
       }
@@ -280,11 +280,10 @@ const K = { line: -1, data: null, sel: null, resume: false, busy: false };
 const inLearn = () => P.root.classList.contains("in-learning");
 function lineAtEl(el) {
   const ln = el && el.closest(".pl-line[data-i], .pl-cur");
-  if (!ln || P.lang === "en" || !P.ja.length) return null;
+  if (!ln || lang() === "en" || !P.ja.length) return null;
   const i = ln.classList.contains("pl-cur") ? P.idx : +ln.dataset.i;
   return i >= 0 && P.ja[i] ? { i, el: ln } : null;
 }
-const enLineFor = i => P.en.length === P.ja.length ? (P.en[i] || {}).text || "" : "";
 // tok: the word clicked in Learning mode (its line is already split); else the first word with a dictionary entry.
 // follow: the audio moved on to this line (Learning), so it keeps playing
 async function openPicker(i, tok = -1, follow = false) {
@@ -330,7 +329,7 @@ function markLearnSel() {
 function learnObserve() {
   if (LW.obs) { LW.obs.disconnect(); LW.obs = null; }
   LW.want.clear();
-  if (P.mode !== "learn" || P.lang === "en" || !P.ja.length || P.lines !== P.ja) return;
+  if (P.mode !== "learn" || !P.ja.length || P.lines !== P.ja) return;
   LW.obs = new IntersectionObserver(ents => {
     for (const en of ents) if (en.isIntersecting) { LW.want.add(+en.target.dataset.i); LW.obs.unobserve(en.target); }
     clearTimeout(LW.timer); LW.timer = setTimeout(learnFlush, 60);
@@ -376,7 +375,7 @@ function pickToken(n, render = true) {
 function renderPicker(msg) {
   const box = $("#plPick", P.root), seg = P.ja[K.line];
   if (!box || !seg) return;
-  const d = K.data, sel = K.sel, en = enLineFor(K.line);
+  const d = K.data, sel = K.sel;
   const head = `<div class="pk-h"><b>⛏ Pick a word</b><small>${seg.start != null ? fmtClock(seg.start) : ""}</small>
     <button class="link-btn" data-pk="close" aria-label="Close">✕</button></div>`;
   if (!d) { box.innerHTML = head + `<p class="muted">${esc(msg || "")}</p>`; return; }
@@ -394,7 +393,7 @@ function renderPicker(msg) {
         <ol>${m.gloss.map(g => `<li>${esc(g)}</li>`).join("")}</ol></div>`
     : `<p class="muted">${!d.dictionary ? (yt ? "Yomitan will look this up." : "No dictionary yet: install Jitendex in Maintenance → Tools &amp; catalogs → Dictionaries &amp; mining (or turn on the Yomitan API).")
         : "Not in the dictionary." }</p>`;
-  box.innerHTML = head + `<div class="pk-line" lang="ja">${chips}</div>${en ? `<p class="pk-en">${esc(en)}</p>` : ""}
+  box.innerHTML = head + `<div class="pk-line" lang="ja">${chips}</div>
     ${!d.splitter ? `<p class="hint">Install the word splitter (Maintenance) to pick whole words instead of single characters.</p>` : ""}
     ${preview}
     <div class="pk-btns"><button class="btn primary" data-pk="mine" ${can && !K.busy ? "" : "disabled"}>${K.busy ? "Adding…" : `⛏ Mine ${sel ? "「" + esc(m ? m.expr : seg.text.slice(sel.start, sel.end)) + "」" : ""}`}</button>
@@ -521,7 +520,13 @@ function setMode(m) {
   for (const b of $$("[data-mode]", P.root)) b.classList.toggle("on", b.dataset.mode === P.mode);
   renderListen();
   // leaving Learning puts the plain lines back; entering it splits them as they come into view
-  if (was !== P.mode && (was === "learn" || P.mode === "learn") && P.lines.length) renderPlayerLines();
+  if (was !== P.mode && (was === "learn" || P.mode === "learn")) {
+    applyLang();
+    P.idx = -1;
+    const sum = $("#plSum", P.root);
+    if (sum) sum.open = P.mode !== "learn";
+    if (P.lines.length) renderPlayerLines();
+  }
   if (P.mode !== "listen") scrollToLine(P.idx, true);
   savePlayer();
 }
@@ -665,12 +670,14 @@ async function loadLines() {
   if (token === P.token) renderPlayerLines();
 }
 // Japanese, English, or both — whichever the toggle asks for and the track has
+// Learn shows the Japanese lines only; the Player keeps its own JP / EN choice
+const lang = () => P.mode === "learn" ? "ja" : P.lang;
 function applyLang() {
-  const has = P.en.length > 0, ja = P.lang !== "en" || !has;
+  const has = P.en.length > 0, ja = lang() !== "en" || !has;
   P.lines = ja ? P.ja : P.en;
   P.starts = P.lines.map(s => s.start == null ? Infinity : s.start);
   P.twins = [];
-  if (ja && has && P.lang === "both") {
+  if (ja && has && lang() === "both") {
     // the English cues come from the Japanese ones, so they pair up by position; hand-made files pair by time
     const starts = P.en.map(s => s.start == null ? Infinity : s.start);
     P.twins = P.lines.map((l, i) => {
@@ -2156,7 +2163,7 @@ function updateMini() {
   // the Player's own tick (and so P.idx) only runs while its page is showing, so find the line from the playhead here
   const cur = P.starts && P.starts.length ? lineAt(audio.currentTime) : P.idx;
   const first = Math.max(cur, 0), shown = (P.lines || []).slice(first, first + miniN);
-  const key = `${first}|${cur}|${miniN}|${shown.length}|${P.cdId}|${P.path}|${P.lang}|${P.twins.length}`;
+  const key = `${first}|${cur}|${miniN}|${shown.length}|${P.cdId}|${P.path}|${lang()}|${P.twins.length}`;
   if (key !== M.line) {
     M.line = key;
     mq(".mini-line").innerHTML = shown.map((l, i) =>

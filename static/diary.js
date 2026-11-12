@@ -176,27 +176,104 @@ function mini(cd) {
 }
 
 // ---------------------------------------------------------------- the selected day
+// "20 s", "12 min", "1 h 05 min": how long you listened
+function heardFor(s) {
+  s = Math.round(s || 0);
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+// "24:13", "1:02:05": a track's length
+function clock(s) {
+  s = Math.round(s || 0);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+// a track path → its number ("01") and a name without the number: "01_プロローグ.flac" → ["01", "プロローグ"]
+function trackLabel(path, i) {
+  const name = fileName(path), m = name.match(/^(?:track\s*|tr\.?\s*|disc\s*\d+[-_ ]+)?(\d{1,3})(?:[\s._\-–)]+|$)(.*)$/i);
+  return m ? [m[1].padStart(2, "0"), (m[2] || "").trim() || name] : [String(i + 1).padStart(2, "0"), name];
+}
+const byTrack = (a, b) => a.track.localeCompare(b.track, "ja", { numeric: true });
+// one line saying what this day's listening of a CD amounted to
+function heardLine(c, finished) {
+  const tr = (c.tracks || []).filter(t => t.heard_s > 0 || t.played).sort(byTrack);
+  if (!tr.length) return c.logged ? "Logged in the diary" : finished ? "Marked finished" : "";
+  const full = tr.filter(t => t.played), part = tr.filter(t => !t.played);
+  const all = (c.tracks || []).slice().sort(byTrack);
+  const nm = t => `Track ${+trackLabel(t.track, all.indexOf(t))[0]}`;
+  if (tr.length === 1) {
+    const t = tr[0];
+    if (t.played) return `Played ${nm(t)} all the way through`;
+    return t.length_s ? `Only ${heardFor(t.heard_s)} of ${nm(t)} (${Math.round(100 * t.heard_s / t.length_s)}%)` : `Only ${heardFor(t.heard_s)} of ${nm(t)}`;
+  }
+  if (!part.length) return `Played ${plural(full.length, "track")} in full`;
+  if (!full.length) return `Dipped into ${plural(part.length, "track")}`;
+  return `${plural(full.length, "track")} in full, ${part.length} started`;
+}
+function trackRows(c) {
+  const all = (c.tracks || []).slice().sort(byTrack);
+  const rows = all.filter(t => t.heard_s > 0 || t.played).map(t => {
+    const [n, name] = trackLabel(t.track, all.indexOf(t));
+    const pct = t.played ? 100 : t.length_s ? Math.min(100, Math.max(2, 100 * t.heard_s / t.length_s)) : null;
+    const amt = t.length_s ? `${t.played && t.heard_s >= t.length_s * 0.9 ? clock(t.length_s) : heardFor(t.heard_s)} <i>/ ${clock(t.length_s)}</i>` : heardFor(t.heard_s);
+    return `<li class="dy-lt${t.played ? " done" : ""}" title="${esc(fileName(t.track))}">
+      <span class="dy-lt-n">${esc(n)}</span>
+      <span class="dy-lt-mid"><span class="dy-lt-name">${esc(name)}${t.phone ? ` <span class="dy-lt-dev" title="Heard on the phone">📱</span>` : ""}</span>
+        <span class="dy-prog${pct == null ? " unk" : ""}"><span style="width:${pct == null ? 100 : pct.toFixed(1)}%"></span></span></span>
+      <span class="dy-lt-amt">${t.played ? `<b class="dy-ok">✓</b> ` : ""}${amt}</span></li>`;
+  });
+  if (!rows.length) return "";
+  if (rows.length <= 6) return `<ol class="dy-lts">${rows.join("")}</ol>`;
+  return `<ol class="dy-lts">${rows.slice(0, 5).join("")}</ol>
+    <details class="dy-more-t"><summary>${plural(rows.length - 5, "more track")}</summary><ol class="dy-lts">${rows.slice(5).join("")}</ol></details>`;
+}
 function dayPanel() {
   const x = D.days[D.day] || {}, fin = new Set(x.finished || []);
-  const entries = x.sessions || [];
-  const inEntry = new Set(entries.flatMap(s => cdItems(s).map(([it]) => it.cd_id)));
-  const played = (x.cds || []).filter(c => !inEntry.has(c.cd_id));
-  const entryRows = entries.flatMap(s => cdItems(s).map(([it, i]) => { const cd = cdById(it.cd_id);
-    return `<button class="dy-entry-row${isAdult(cd) ? " adult" : ""}" data-act="open-entry" data-uid="${s.uid}" data-i="${i}">${cover(cd)}
-      <span class="dy-er-t"><b>${it.kind === "track" ? esc(it.title || fileName(it.track)) : titleOf(cd, it.title)}</b>
-      <small>${esc(range(s))}${it.stars ? ` · <span class="dy-st">${"★".repeat(it.stars)}</span>` : ""}</small></span><span class="dy-chev">›</span></button>`; })).join("");
-  const playedRows = played.map(c => { const cd = cdById(c.cd_id);
-    return `<div class="dy-chip" draggable="true" data-drag='${esc(JSON.stringify({ cd_id: c.cd_id, heard: true }))}'>${cover(cd)}
-      <span class="dy-chip-t">${titleOf(cd)}</span><span class="muted sm">${fin.has(c.cd_id) ? `<span class="dy-ok">✓ finished</span>` : ""}</span>
-      <button class="btn ghost sm" data-act="start-entry" data-cd="${c.cd_id}" data-heard="1">+ Entry</button></div>`; }).join("");
+  const plays = new Map((x.cds || []).map(c => [c.cd_id, c]));
+  // one card per CD: its diary entry (if any) and what was played of it this day
+  const cards = new Map();
+  for (const s of x.sessions || []) for (const [it, i] of cdItems(s)) {
+    const k = it.cd_id || `gone-${s.uid}-${i}`;
+    if (!cards.has(k)) cards.set(k, { cd_id: it.cd_id, entry: { s, it, i } });
+  }
+  for (const c of x.cds || []) if (!cards.has(c.cd_id)) cards.set(c.cd_id, { cd_id: c.cd_id, entry: null });
+  for (const id of fin) if (!cards.has(id)) cards.set(id, { cd_id: id, entry: null });
+  const total = (x.cds || []).reduce((a, c) => a + (c.heard_s || 0), 0);
+  const words = (x.learning || []).filter(l => l.kind === "words").reduce((a, l) => a + l.words.length, 0);
+  const facts = [total ? `<b>${heardFor(total)}</b> listened` : "", cards.size ? plural(cards.size, "CD") : "",
+                 fin.size ? `<span class="dy-ok">${fin.size} finished</span>` : "", words ? plural(words, "word") + " mined" : ""].filter(Boolean);
+
+  const cardHTML = [...cards.values()].map(k => {
+    const cd = k.cd_id ? cdById(k.cd_id) : null, p = plays.get(k.cd_id) || {}, e = k.entry;
+    const done = fin.has(k.cd_id), L = (cd && cd.listen) || {};
+    const line = heardLine(p, done);
+    const when = p.from ? (p.to && p.to !== p.from ? `${p.from}–${p.to}` : p.from) : "";
+    const status = done ? `<span class="dy-pill ok">✓ Finished today</span>`
+      : L.status === "finished" ? `<span class="dy-pill">Finished before</span>`
+      : L.total ? `<span class="dy-pill prog">${L.heard}/${L.total} tracks overall</span>` : "";
+    const name = e && e.it.kind === "track" ? esc(e.it.title || fileName(e.it.track)) : titleOf(cd, e && e.it.title);
+    const meta = [when, p.heard_s ? heardFor(p.heard_s) : ""].filter(Boolean).join(" · ");
+    const foot = e
+      ? `<button class="dy-lc-entry" data-act="open-entry" data-uid="${e.s.uid}" data-i="${e.i}">✎ Diary entry${e.s.end_day && e.s.end_day !== e.s.day ? ` · ${esc(range(e.s))}` : ""}${e.it.stars ? ` <span class="dy-st">${"★".repeat(e.it.stars)}</span>` : ""}${(e.it.notes || "").trim() ? `<span class="dy-lc-note">“${esc(e.it.notes.trim().split("\n")[0].slice(0, 80))}”</span>` : ""}<span class="dy-chev">›</span></button>`
+      : k.cd_id ? `<button class="btn ghost sm" data-act="start-entry" data-cd="${k.cd_id}" data-heard="1">+ Write an entry</button>` : "";
+    return `<article class="dy-lc${isAdult(cd) ? " adult" : ""}" ${k.cd_id && !e ? `draggable="true" data-drag='${esc(JSON.stringify({ cd_id: k.cd_id, heard: true }))}'` : ""}>
+      <div class="dy-lc-head">${cover(cd, "dy-cv dy-lc-cv")}
+        <div class="dy-lc-t"><b>${name}</b>
+          ${meta || status ? `<div class="dy-lc-meta">${meta ? `<span>${esc(meta)}</span>` : ""}${status}</div>` : ""}
+          ${line ? `<div class="dy-lc-line">${esc(line)}</div>` : ""}</div></div>
+      ${trackRows(p)}
+      <div class="dy-lc-foot">${foot}</div></article>`;
+  }).join("");
   const learn = (x.learning || []).map(l => { const cd = cdById(l.cd_id);
     return `<div class="dy-chip dy-learn${isAdult(cd) ? " adult" : ""}" title="${esc((l.words || []).join("、"))}"><span class="dy-lic">📖</span>
       <span class="dy-chip-t">${l.kind === "words" ? plural(l.words.length, "word") + " mined" : "Pre-study deck · " + plural(l.cards, "card")}${cd ? ` · ${titleOf(cd)}` : ""}</span></div>`; }).join("");
-  return `<div class="dy-day-head"><h3>${esc(longDay(D.day))}</h3></div>
-    ${entryRows ? `<div class="sec sm">Diary entries</div><div class="dy-entries-list">${entryRows}</div>` : ""}
-    ${playedRows ? `<div class="sec sm">Played this day</div><div class="dy-tray">${playedRows}</div>` : ""}
+  return `<div class="dy-day-head"><div><div class="dy-eyebrow">${esc(parse(D.day).toLocaleDateString(undefined, { weekday: "long" }))}</div>
+      <h3>${esc(parse(D.day).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }))}</h3></div></div>
+    ${facts.length ? `<div class="dy-day-facts">${facts.join("<span>·</span>")}</div>` : ""}
+    ${cardHTML ? `<div class="dy-lcs">${cardHTML}</div>` : ""}
     ${learn ? `<div class="sec sm">Learning</div><div class="dy-tray">${learn}</div>` : ""}
-    ${!entryRows && !playedRows && !learn ? `<p class="hint">Nothing on this day yet. Drag a CD here from the search above.</p>` : ""}`;
+    ${!cardHTML && !learn ? `<p class="hint">Nothing on this day yet. Drag a CD here from the search above.</p>` : ""}`;
 }
 function rerenderDay() { const box = $("#dyDay", root); if (box) box.innerHTML = dayPanel(); }
 

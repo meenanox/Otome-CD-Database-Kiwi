@@ -1875,6 +1875,48 @@ body.mini-pip { margin: 0; background: var(--card); }
 .dy-er-t small { color: var(--muted); }
 .dy-st { color: var(--star); letter-spacing: 1px; }
 .dy-chev { color: var(--muted); font-size: 20px; }
+/* the selected day: a card per CD with what was heard of each track */
+.dy-day-head h3 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: 22px; margin: 1px 0 0; }
+.dy-day-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 8px 0 4px; font-size: 13.5px; color: var(--ink-2); }
+.dy-day-facts > span { color: var(--muted); }
+.dy-day-facts b { font-size: 17px; color: var(--ink); font-weight: 600; }
+.dy-lcs { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.dy-lc { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03); }
+.dy-lc[draggable=true] { cursor: grab; }
+.dy-lc-head { display: flex; gap: 11px; align-items: flex-start; }
+.dy-lc .dy-lc-cv { width: 52px; height: 52px; border-radius: 7px; }
+.dy-lc-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dy-lc-t > b { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dy-lc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.dy-lc-line { font-size: 13px; color: var(--ink-2); }
+.dy-pill { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--tag-bg); color: var(--muted); }
+.dy-pill.ok { background: var(--green-soft); color: var(--green); }
+.dy-pill.prog { background: var(--rose-soft); color: var(--rose-ink); }
+.dy-lts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dy-lt { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 13px; }
+.dy-lt-n { font-variant-numeric: tabular-nums; font-size: 11.5px; font-weight: 700; color: var(--muted); background: var(--panel); border-radius: 5px;
+  text-align: center; padding: 2px 0; }
+.dy-lt.done .dy-lt-n { background: var(--green-soft); color: var(--green); }
+.dy-lt-mid { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dy-lt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dy-lt-dev { font-size: 11px; }
+.dy-prog { display: block; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.dy-prog > span { display: block; height: 100%; border-radius: 99px; background: var(--rose); transition: width .3s; }
+.dy-lt.done .dy-prog > span { background: var(--green); }
+.dy-prog.unk > span { background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 8px); }
+.dy-lt-amt { font-variant-numeric: tabular-nums; font-size: 12.5px; white-space: nowrap; }
+.dy-lt-amt i { font-style: normal; color: var(--muted); }
+.dy-more-t summary { cursor: pointer; font-size: 12.5px; color: var(--link); margin: 2px 0 6px; }
+.dy-lc-foot:empty { display: none; }
+.dy-lc-foot { display: flex; }
+.dy-lc-entry { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; text-align: left; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 5px 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.dy-lc-entry:hover { border-color: var(--rose); }
+.dy-lc-entry .dy-chev { margin-left: auto; font-size: 17px; line-height: 1; }
+.dy-lc-note { color: var(--muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.r18 .dy-lc.adult .dy-lt-name, .r18 .dy-lc.adult .dy-lc-note { filter: blur(5px); }
+.r18 .dy-lc.adult.shown .dy-lt-name, .r18 .dy-lc.adult.shown .dy-lc-note { filter: none; }
 /* the diary page */
 .dy-page { margin-top: 14px; }
 .dy-back { font-size: 14px; }

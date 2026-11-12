@@ -99,6 +99,17 @@ def local_day(ts):
     return d.astimezone().date().isoformat()
 
 
+def _local_hhmm(ts):
+    """'HH:MM' local time of a stored UTC timestamp, or None."""
+    try:
+        d = datetime.fromisoformat(ts)
+    except (TypeError, ValueError):
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone().strftime("%H:%M")
+
+
 def _utc_for(day, hhmm=None):
     """A stored timestamp for a local day (and time, noon when none): what diary-made listens are dated."""
     h, m = 12, 0
@@ -369,20 +380,29 @@ def calendar(start, end):
 
     with db._lock:
         con = _con()
-        for r in con.execute("""SELECT cd_id, track, heard_s, played, started_at, device FROM listens
+        for r in con.execute("""SELECT cd_id, track, heard_s, length_s, played, started_at, ended_at, device FROM listens
                                 WHERE started_at >= ? AND started_at < ? ORDER BY started_at""", (lo, hi)):
             d = local_day(r["started_at"])
             if not (start <= d <= end):
                 continue
             c = day(d)["cds"].setdefault(r["cd_id"], {"cd_id": r["cd_id"], "tracks": {}, "heard_s": 0.0,
-                                                      "logged": False, "whole": False})
+                                                      "logged": False, "whole": False, "from": None, "to": None})
             c["heard_s"] += r["heard_s"] or 0
             if r["device"] == DIARY_DEVICE:
                 c["logged"] = True
+            elif r["heard_s"]:
+                # the local clock times of the day's first and last real play, for "14:05 – 15:20"
+                c["from"] = c["from"] or _local_hhmm(r["started_at"])
+                c["to"] = _local_hhmm(r["ended_at"] or r["started_at"])
             if r["track"]:
-                t = c["tracks"].setdefault(r["track"], {"track": r["track"], "played": False, "heard_s": 0.0})
+                t = c["tracks"].setdefault(r["track"], {"track": r["track"], "played": False, "heard_s": 0.0,
+                                                        "length_s": None, "phone": False})
                 t["played"] = t["played"] or bool(r["played"])
                 t["heard_s"] += r["heard_s"] or 0
+                if r["length_s"]:
+                    t["length_s"] = max(t["length_s"] or 0, r["length_s"])
+                if r["device"] not in ("pc", DIARY_DEVICE):
+                    t["phone"] = True
             elif r["played"]:
                 c["whole"] = True
                 day(d)["finished"].append(r["cd_id"])
@@ -431,7 +451,8 @@ def phone_days(days=PHONE_DAYS):
     for d, x in cal.items():
         if x["cds"] or x["learning"] or x["finished"]:
             out[d] = {"cds": [{"cd_id": c["cd_id"], "logged": c["logged"],
-                               "tracks": [{"track": t["track"], "played": t["played"], "heard_s": round(t["heard_s"])}
+                               "tracks": [{"track": t["track"], "played": t["played"], "heard_s": round(t["heard_s"]),
+                                           "length_s": round(t["length_s"]) if t["length_s"] else None}
                                           for t in c["tracks"]]} for c in x["cds"]],
                       "finished": x["finished"], "learning": x["learning"]}
     return out

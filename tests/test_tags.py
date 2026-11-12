@@ -73,3 +73,10 @@ def test_tags_get_their_other_language_name():
     assert rows["College Student"] == ("大学生", "College Student")
     assert rows["天使"] == ("天使", "Angel")
     assert rows["Rape"] == ("強姦", "Rape")              # an existing Japanese name is never overwritten
+
+
+def test_rukoji_monthly_release_lists_are_not_cds():
+    from importers.rukoji import is_release_list
+    assert is_release_list({"title": "Drama CDs – June 2025", "cd_type": "Drama CD"})
+    assert is_release_list({"title": "Something", "cd_type": None})
+    assert not is_release_list({"title": "Kiss of Roses Vol.1", "cd_type": "Drama CD"})

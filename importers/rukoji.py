@@ -315,6 +315,18 @@ def parse_post(post, tagmap=None, catmap=None):
 
 # ---------------------------------------------------------------- source
 
+_MONTHS = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_LIST_TITLE = re.compile(r"^\W*(?:[\w ]{0,25})?\b(?:cds?|releases?|drama)\b[^\r\n]{0,30}[–—-]\s*"
+                         + _MONTHS + r"\.?\s+\d{4}\W*$", re.I)
+
+
+def is_release_list(rec):
+    """A blog post that lists a month's releases ("Drama CDs – June 2025"), not one CD's page."""
+    title = (rec.get("title") or "").strip()
+    if _LIST_TITLE.match(title):
+        return True
+    return not (rec.get("cd_type") or rec.get("voice_actors") or rec.get("catalog_no"))
+
 class RukojiSource(Source):
     key = "rukoji"
     name = "rukoji.com"
@@ -377,7 +389,7 @@ class RukojiSource(Source):
         if not releases:
             return {"series": series, "releases": []}
         posts = self.api("posts", search=query, per_page=20, _fields=POST_FIELDS).json()
-        return {"series": series, "releases": self._records(posts)}
+        return {"series": series, "releases": [r for r in self._records(posts) if not is_release_list(r)]}
 
     def series_releases(self, series_id):
         tag = self.api(f"tags/{series_id}", _fields="id,name,slug,count,description,link").json()
@@ -388,7 +400,7 @@ class RukojiSource(Source):
             if page >= int(r.headers.get("X-WP-TotalPages", "1") or 1):
                 break
             page += 1
-        records = self._records(posts)
+        records = [r for r in self._records(posts) if not is_release_list(r)]
         records.sort(key=lambda r: (r.get("series_order") is None, r.get("series_order") or 0,
                                     r.get("release_date") or "", r["title"]))
         return self._series_info(tag), records
@@ -411,7 +423,7 @@ class RukojiSource(Source):
         newest = max((p.get("modified") or "" for p in posts), default="") or None
         records, posted = [], {}
         for p, rec in zip(posts, self._records(posts)):
-            if not (rec.get("cd_type") or rec.get("voice_actors") or rec.get("catalog_no")):
+            if is_release_list(rec):
                 continue
             records.append(rec)
             posted[rec["source_id"]] = (p.get("date") or "") > since
@@ -433,5 +445,8 @@ class RukojiSource(Source):
             posts = self.api("posts", slug=path[1], _fields=POST_FIELDS).json()
             if not posts:
                 raise SourceError("Couldn't find that release on rukoji.com.")
-            return {"kind": "release", "series": None, "releases": self._records(posts)}
+            records = [r for r in self._records(posts) if not is_release_list(r)]
+            if not records:
+                raise SourceError("That rukoji.com post is a list of releases, not a single CD page.")
+            return {"kind": "release", "series": None, "releases": records}
         raise SourceError("Paste a rukoji.com release link (/posts/...) or series link (/tag/...).")

@@ -671,7 +671,7 @@ async function loadLines() {
 }
 // Japanese, English, or both — whichever the toggle asks for and the track has
 // Learn shows the Japanese lines only; the Player keeps its own JP / EN choice
-const lang = () => P.mode === "learn" ? "ja" : P.lang;
+const lang = () => P.mode === "learn" || inLearn() ? "ja" : P.lang;
 function applyLang() {
   const has = P.en.length > 0, ja = lang() !== "en" || !has;
   P.lines = ja ? P.ja : P.en;
@@ -1334,6 +1334,7 @@ function leaveLearn() {
   if (K.line >= 0) closePicker(false);
   P.root.hidden = document.body.dataset.view !== "player";
   if (P.built && P.mode === "learn") setMode(home.mode || "read");
+  else if (P.built) { applyLang(); P.idx = -1; renderPlayerLines(); }   // back to the Player's own JP / EN choice
   savePlayer();
 }
 const playerShow = views.player.show;
@@ -1343,9 +1344,14 @@ views.player.show = function (opts = {}) {
 };
 window.OtomeAudio = { enterLearn, leaveLearn, mountAnki, audio, cdById };
 const currentTrack_exists = path => ((trackCache[P.cdId] || {}).tracks || []).some(t => t.path === path);
-// state.cds can arrive after the tab was opened straight from the URL
+// state.cds can arrive after the tab was opened straight from the URL; in 📖 Learning → Learn the page then
+// still has to switch into Learning mode (clickable words, the pick card), not stay a plain Player
 document.addEventListener("otome:cds", () => {
-  if (view() === "player" && !P.built) { const o = P.pending || {}; P.pending = null; views.player.show(o); }
+  if (view() !== "player" || P.built) return;
+  const o = P.pending || {};
+  P.pending = null;
+  if (P.root.classList.contains("in-learning")) enterLearn(P.root.parentNode, o);
+  else views.player.show(o);
 });
 
 // ================================================================== TRANSCRIPTION

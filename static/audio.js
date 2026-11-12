@@ -89,7 +89,6 @@ function buildPlayer() {
           </span>
           <button id="plMine" class="pl-mine" title="Put this line on the card you just added with Yomitan (M): its audio, the cover, the source and the English line">⛏ Mine</button>
           <button id="plAnkiBtn" title="Anki mining settings" aria-label="Anki mining settings">Anki</button>
-          <button id="plTrBtn" title="Translate this CD's subtitles into English (on the Transcription tab)">🌐 English subs</button>
           <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
           <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button>
           <button id="plFollow" title="Keep the current line centred" class="on">Follow</button>
@@ -149,7 +148,6 @@ function buildPlayer() {
   q("#plFollow").addEventListener("click", () => setFollow(!P.follow));
   for (const b of $$("[data-mode]", P.root)) b.addEventListener("click", () => setMode(b.dataset.mode));
   for (const b of $$("[data-lang]", P.root)) b.addEventListener("click", () => setLang(b.dataset.lang));
-  q("#plTrBtn").addEventListener("click", () => { T.tr.open = true; T.enScroll = true; showView("transcribe", { cd: P.cdId }); });
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   q("#plMine").addEventListener("click", () => mineLine());

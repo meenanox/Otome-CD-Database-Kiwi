@@ -1220,6 +1220,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 #zipOv .mbody { padding: 16px 22px 20px; }
 .zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }
 .m-check .zip-path { display: inline; }
+.zip-list { margin: 6px 0 0; padding-left: 4px; list-style: none; max-height: 180px; overflow-y: auto; }
+.zip-list li { margin: 3px 0; font-size: 13px; }
+.zip-list .zip-path { display: inline; }
 @media (max-width: 640px) { .maint { padding: 14px 16px 30px; } }
 
 /* ---------- Tokuten ---------- */

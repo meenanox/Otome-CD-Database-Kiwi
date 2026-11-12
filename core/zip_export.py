@@ -181,7 +181,11 @@ def _zip_7z(job, exe, folder, tmp, password, encryption):
     if password:
         cmd += ["-p" + password, "-mem=" + ENCRYPTIONS[encryption]]
     cmd += [tmp, "*"]
-    proc = subprocess.Popen(cmd, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+    _run_7z(job, cmd, folder)
+
+
+def _run_7z(job, cmd, cwd):
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     job["_proc"] = proc
     err = []
@@ -287,6 +291,202 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
                 _zip_7z(job, exe, folder, tmp, password, encryption)
             else:
                 _zip_stdlib(job, folder, files, tmp)
+            if not job["cancel"]:
+                job["phase"], job["current"] = "checking", ""
+                verify(tmp, files, password, exe)
+                os.replace(tmp, job["path"])
+                job["size"] = os.path.getsize(job["path"])
+                job["pct"] = 100
+            job["state"] = "cancelled" if job["cancel"] else "done"
+        except Exception as e:      # shown in the dialog
+            job["state"], job["error"] = "error", str(e)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)      # only ever our own half-written zip
+                except OSError:
+                    pass
+            job["current"] = ""
+            job["finished"] = time.time()
+
+    threading.Thread(target=run, daemon=True).start()
+    return get_job(job["id"])
+
+
+# ---------------------------------------------------------------- several CDs → one zip
+# Library > select CDs > 🗜 Zip selected: every CD's folder goes into one zip, each in its own top folder
+# (named after the folder itself, title + date, or catalogue number + title). Sources are only read, as above.
+# CDs with no folder linked (or the same folder as another selected CD) are left out and listed.
+
+INNER = ("folder", "title_date", "catalog")
+
+
+def cd_source(cd):
+    """The CD's folder or archive (audio folder first, then the local path), or None."""
+    for p in (cd.get("audio_dir"), cd.get("local_path")):
+        if p and (os.path.isdir(p) or archives.is_archive(p)):
+            return os.path.normpath(p)
+    return None
+
+
+def inner_name(cd, source, inner):
+    title = (cd.get("title") or cd.get("title_jp") or "").strip()
+    cat = (cd.get("catalog_no") or "").strip()
+    raw = ""
+    if inner == "catalog" and cat:
+        raw = f"{cat} {title}".strip()
+    elif inner in ("title_date", "catalog") and title:
+        date = (cd.get("release_date") or "").strip()
+        raw = f"{title} ({date})" if date else title
+    if not clean_name(raw):
+        base = os.path.basename(source)
+        raw = os.path.splitext(base)[0] if archives.is_archive(source) else base
+    return clean_name(raw) or f"CD {cd['id']}"
+
+
+def _label(cd):
+    return (cd.get("title") or cd.get("title_jp") or cd.get("catalog_no") or f"CD {cd['id']}").strip()
+
+
+def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None):
+    check_password(password)
+    if inner not in INNER:
+        raise ZipExportError("Choose how to name the folders inside the zip.")
+    zname = clean_name(name)
+    if not zname:
+        raise ZipExportError("Type a name for the zip.")
+    items, skipped, seen_src, used = [], [], {}, set()
+    for cid in dict.fromkeys(int(i) for i in (cd_ids or []) if str(i).strip().isdigit()):
+        cd = db.get_cd(cid)
+        if not cd:
+            continue
+        src = cd_source(cd)
+        if not src:
+            skipped.append({"cd_id": cid, "title": _label(cd), "why": "no folder linked (or its drive isn't connected)"})
+            continue
+        key = os.path.normcase(src)
+        if key in seen_src:
+            skipped.append({"cd_id": cid, "title": _label(cd), "why": f"same folder as {seen_src[key]}"})
+            continue
+        try:
+            folder = source_folder(src)
+        except ZipExportError as e:
+            if not archives.is_archive(src):
+                skipped.append({"cd_id": cid, "title": _label(cd), "why": str(e)})
+                continue
+            folder = None                 # unpacked when the zip is made
+        files = list_files(folder) if folder else []
+        if folder and not files:
+            skipped.append({"cd_id": cid, "title": _label(cd), "why": "its folder is empty"})
+            continue
+        seen_src[key] = _label(cd)
+        sub, n = inner_name(cd, src, inner), 2
+        base = sub
+        while sub.casefold() in used:
+            sub, n = f"{base} ({n})", n + 1
+        used.add(sub.casefold())
+        items.append({"cd_id": cid, "title": _label(cd), "inner": sub, "source": src, "folder": folder,
+                      "is_archive": archives.is_archive(src), "files": len(files), "bytes": sum(f[2] for f in files)})
+    if not items:
+        raise ZipExportError("None of the selected CDs has a folder to zip (link one on the CD first).")
+    if not out_dir:             # the folder all the CDs' folders share, else beside the first one
+        try:
+            out_dir = os.path.commonpath([default_out_dir(i["source"]) for i in items])
+        except ValueError:      # different drives
+            out_dir = default_out_dir(items[0]["source"])
+    out_dir = os.path.normpath(out_dir)
+    if not out_dir or not os.path.isdir(out_dir):
+        raise ZipExportError("The folder to save the zip in isn't there.")
+    for it in items:
+        if it["folder"] and _inside(out_dir, it["folder"]):
+            raise ZipExportError(f"Save the zip outside the folders being zipped (it's inside {it['title']}).")
+    path = free_path(out_dir, zname)
+    return {"name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != zname + ".zip",
+            "items": items, "skipped": skipped, "files": sum(i["files"] for i in items),
+            "bytes": sum(i["bytes"] for i in items), "pending": sum(1 for i in items if not i["folder"]),
+            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+
+
+def _link_dir(link, target):
+    """A directory junction (no admin rights needed) so 7-Zip sees target under another name."""
+    try:
+        import _winapi
+        _winapi.CreateJunction(target, link)
+    except ImportError:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError as e:
+        raise ZipExportError(f"Couldn't prepare {os.path.basename(link)} for 7-Zip ({e.strerror or e}). "
+                             "Zips with a password need every folder on a local drive.")
+
+
+def _zip_7z_many(job, exe, items, tmp, password, encryption):
+    """7-Zip names entries by their path on disk, so each CD's folder is linked into a scratch folder under its
+    name in the zip and 7-Zip is run there. Only the links are removed afterwards (os.rmdir never follows one)."""
+    import tempfile
+    stage = tempfile.mkdtemp(prefix="otome-zip-")
+    links = []
+    try:
+        for it in items:
+            link = os.path.join(stage, it["inner"])
+            _link_dir(link, it["folder"])
+            links.append(link)
+        cmd = [exe, "a", "-tzip", "-mcu=on", "-mx=5", "-y", "-bsp1", "-bso0", "-bse2"]
+        cmd += ["-x!" + it["inner"] + os.sep + archives.DONE for it in items]
+        if password:
+            cmd += ["-p" + password, "-mem=" + ENCRYPTIONS[encryption]]
+        cmd += [tmp] + [it["inner"] for it in items]
+        _run_7z(job, cmd, stage)
+    finally:
+        for link in links:
+            try:
+                os.rmdir(link)        # removes the junction itself, never what it points at
+            except OSError:
+                pass
+        try:
+            os.rmdir(stage)
+        except OSError:
+            pass
+
+
+def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryption="aes256"):
+    if active_job():
+        raise ZipExportError("A zip is already being made — wait for it or stop it first.")
+    password = password or None
+    if encryption not in ENCRYPTIONS:
+        raise ZipExportError("Choose the encryption.")
+    check_password(password)
+    exe = seven_zip()
+    if password and not exe:
+        raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
+    pl = plan_many(cd_ids, name, inner, out_dir, password)
+    items = pl["items"]
+    job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cds": len(items),
+           "skipped": pl["skipped"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
+           "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
+           "phase": "unpacking" if pl["pending"] else "zipping", "cancel": False, "started": time.time()}
+    _jobs[job["id"]] = job
+
+    def run():
+        tmp = job["path"] + ".tmp"
+        try:
+            files = []
+            for it in items:
+                if job["cancel"]:
+                    break
+                if not it["folder"]:
+                    job.update(phase="unpacking", current=it["title"])
+                it["folder"] = source_folder(it["source"], unpack=True)
+                if _inside(pl["out_dir"], it["folder"]):
+                    raise ZipExportError(f"Save the zip outside the folders being zipped (it's inside {it['title']}).")
+                files += [(full, it["inner"] + "/" + arc, size) for full, arc, size in list_files(it["folder"])]
+            if not job["cancel"]:
+                if not files:
+                    raise ZipExportError("The folders are empty.")
+                job.update(files=len(files), bytes=sum(f[2] for f in files), phase="zipping", current="")
+                if exe:
+                    _zip_7z_many(job, exe, items, tmp, password, encryption)
+                else:
+                    _zip_stdlib(job, None, files, tmp)
             if not job["cancel"]:
                 job["phase"], job["current"] = "checking", ""
                 verify(tmp, files, password, exe)

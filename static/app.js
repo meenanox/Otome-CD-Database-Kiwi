@@ -2074,6 +2074,7 @@ $("#selBar").addEventListener("click", e => {
   if (act === "meta") openMeta([...state.sel]);
   if (act === "transcribe") transcribeSelected(e.target.closest("[data-sel]"));
   if (act === "heard") markFinishedSelected();
+  if (act === "zip") window.OtomeZip.openMany(state.cds.filter(c => state.sel.has(c.id)));
   if (act === "edit") openBulk();
   if (act === "delete") openDel();
 });

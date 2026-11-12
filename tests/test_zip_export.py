@@ -126,3 +126,75 @@ def test_password_without_7zip_is_refused(monkeypatch):
     monkeypatch.setattr(zx, "seven_zip", lambda: None)
     with pytest.raises(zx.ZipExportError, match="7-Zip"):
         zx.start(CD, SRC, "catalog", out_dir=OUT, password="x")
+
+
+# ---------------------------------------------------------------- several CDs → one zip
+
+def _many_setup():
+    a = os.path.join(tmp, "lib", "UNDER DOLL vol1")
+    b = os.path.join(tmp, "lib", "UNDER DOLL vol2")
+    for d, tag in ((a, b"A"), (b, b"B")):
+        os.makedirs(os.path.join(d, "bonus"), exist_ok=True)
+        for rel in ("01.mp3", "bonus/fs.mp3"):
+            with open(os.path.join(d, rel), "wb") as f:
+                f.write(tag * 3000)
+    ca = db.insert_cd({"title": "UNDER:DOLL 1", "release_date": "2020-01-01", "catalog_no": "UD-1", "audio_dir": a})
+    cb = db.insert_cd({"title": "UNDER:DOLL 2", "audio_dir": b})
+    none = db.insert_cd({"title": "no folder"})
+    dup = db.insert_cd({"title": "same folder", "audio_dir": a})
+    return a, b, ca, cb, none, dup
+
+
+def test_many_plan_names_and_skips():
+    a, b, ca, cb, none, dup = _many_setup()
+    p = zx.plan_many([ca, cb, none, dup], "UNDER:DOLL", "folder", out_dir=OUT)
+    assert p["name"].startswith("UNDER：DOLL") and [i["inner"] for i in p["items"]] == ["UNDER DOLL vol1", "UNDER DOLL vol2"]
+    assert {k["cd_id"] for k in p["skipped"]} == {none, dup} and p["files"] == 4
+    assert zx.plan_many([ca, cb], "x")["out_dir"] == os.path.dirname(a)       # the folder both share
+    p = zx.plan_many([ca, cb], "x", "catalog", out_dir=OUT)
+    assert [i["inner"] for i in p["items"]] == ["UD-1 UNDER：DOLL 1", "UNDER：DOLL 2"]
+    with pytest.raises(zx.ZipExportError, match="name"):
+        zx.plan_many([ca], "  ", out_dir=OUT)
+    with pytest.raises(zx.ZipExportError, match="outside"):
+        zx.plan_many([ca], "x", out_dir=os.path.join(a, "bonus"))
+    with pytest.raises(zx.ZipExportError, match="None of"):
+        zx.plan_many([none], "x", out_dir=OUT)
+
+
+def test_many_without_password():
+    a, b, ca, cb, *_ = _many_setup()
+    before = snapshot(a), snapshot(b)
+    j = wait(zx.start_many([ca, cb], "together", "title_date", out_dir=OUT))
+    assert j["state"] == "done", j
+    with zipfile.ZipFile(j["path"]) as z:
+        names = {i.filename for i in z.infolist() if not i.is_dir()}
+    assert names == {"UNDER：DOLL 1 (2020-01-01)/01.mp3", "UNDER：DOLL 1 (2020-01-01)/bonus/fs.mp3",
+                     "UNDER：DOLL 2/01.mp3", "UNDER：DOLL 2/bonus/fs.mp3"}
+    assert (snapshot(a), snapshot(b)) == before
+
+
+@pytest.mark.skipif(not zx.seven_zip(), reason="needs 7-Zip")
+def test_many_with_password_leaves_folders_intact():
+    a, b, ca, cb, *_ = _many_setup()
+    before = snapshot(a), snapshot(b)
+    j = wait(zx.start_many([ca, cb], "locked", "folder", out_dir=OUT, password="pw"))
+    assert j["state"] == "done", j
+    with zipfile.ZipFile(j["path"]) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        assert {i.filename for i in infos} == {"UNDER DOLL vol1/01.mp3", "UNDER DOLL vol1/bonus/fs.mp3",
+                                               "UNDER DOLL vol2/01.mp3", "UNDER DOLL vol2/bonus/fs.mp3"}
+        assert all(i.flag_bits & 0x1 for i in infos)
+    assert (snapshot(a), snapshot(b)) == before
+
+
+def test_many_includes_archive_cd():
+    arc = os.path.join(tmp, "lib", "packed.zip")
+    with zipfile.ZipFile(arc, "w") as z:
+        z.writestr("t.mp3", b"zz" * 100)
+    a, b, ca, *_ = _many_setup()
+    cz = db.insert_cd({"title": "Packed", "audio_dir": arc})
+    j = wait(zx.start_many([ca, cz], "with-archive", "folder", out_dir=OUT))
+    assert j["state"] == "done", j
+    with zipfile.ZipFile(j["path"]) as z:
+        names = {i.filename for i in z.infolist() if not i.is_dir()}
+    assert "packed/t.mp3" in names and not any(n.endswith(archives.DONE) for n in names)

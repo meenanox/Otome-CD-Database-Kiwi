@@ -933,6 +933,15 @@ class Handler(BaseHTTPRequestHandler):
                 return zip_export.start(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
             except zip_export.ZipExportError as e:
                 raise ApiError(str(e))
+        if path in ("/api/zip-export/plan-many", "/api/zip-export/start-many"):
+            # Library > select CDs > Zip selected: several CDs' folders into one zip, one top folder per CD
+            args = (data.get("cd_ids") or [], data.get("name"), data.get("inner") or "folder", data.get("out_dir") or None)
+            try:
+                if path.endswith("/plan-many"):
+                    return zip_export.plan_many(*args, password=data.get("password"))
+                return zip_export.start_many(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
+            except zip_export.ZipExportError as e:
+                raise ApiError(str(e))
         if path == "/api/zip-export/cancel":
             return zip_export.cancel()
         if path == "/api/zip-export/reveal":

@@ -28,7 +28,48 @@ function close() {
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) close(); });
 
+// Library > select CDs > 🗜 Zip selected: all their folders into one zip, one top folder per CD
+function openMany(cds) {
+  if (Z.job && Z.job.state === "running") { ov.hidden = false; return showJob(Z.job); }
+  Z.many = cds.map(c => c.id); Z.cd = null; Z.plan = null; Z.job = null;
+  const series = [...new Set(cds.map(c => (c.series || c.series_jp || "").trim()))];
+  Z.s.zipName = series.length === 1 && series[0] ? series[0] : "";
+  Z.s.inner = Z.s.inner || "folder";
+  $("#zipTitle", ov).textContent = `Zip ${cds.length} CD${cds.length === 1 ? "" : "s"} together`;
+  ov.hidden = false;
+  form();
+}
+
+function formMany() {
+  const s = Z.s;
+  body.innerHTML = `<form id="zipForm" autocomplete="off">
+    <p class="hint">Makes one .zip holding every selected CD, each in its own folder inside it. The CDs' folders are only read — nothing is moved or deleted.</p>
+    <div class="conv-row"><b>Name of the zip</b>
+      <div class="m-form"><input name="zipName" value="${esc(s.zipName || "")}" placeholder="e.g. UNDER:DOLL" maxlength="150"></div></div>
+    <div class="conv-row"><b>Folders inside the zip</b>
+      ${radio("inner", "folder", s.inner === "folder", "Each CD's own folder name")}
+      ${radio("inner", "title_date", s.inner === "title_date", "Title + date", ` <span class="conv-sub">Title (2024-01-31)</span>`)}
+      ${radio("inner", "catalog", s.inner === "catalog", "Catalogue number + title", ` <span class="conv-sub">CD with no number: title + date</span>`)}</div>
+    <div class="conv-row"><b>Password</b> <span class="conv-sub">Optional. Leave empty for a zip anyone can open.</span>
+      <div class="m-form" style="margin-top:6px"><input name="password" type="password" placeholder="No password" autocomplete="new-password" spellcheck="false">
+        <label class="m-check" style="margin:0"><input type="checkbox" data-zip="show"> Show</label></div>
+      <div id="zipEnc" hidden>
+        ${radio("encryption", "aes256", s.encryption === "aes256", "AES-256 (strong)", `<br><span class="conv-sub">Opens in 7-Zip, WinRAR, Bandizip, PeaZip and the macOS Archive Utility. Windows Explorer can't open it.</span>`)}
+        ${radio("encryption", "zipcrypto", s.encryption === "zipcrypto", "ZipCrypto (opens anywhere, weak)", `<br><span class="conv-sub">Windows Explorer can open it, but it's easy to crack.</span>`)}
+      </div></div>
+    <div class="conv-row"><b>Save in</b>
+      <div class="m-form"><input name="out_dir" value="${esc(s.out_dir)}" placeholder="The folder the CDs' folders are in">
+        <button type="button" class="btn" data-zip="pick-out">Choose…</button></div></div>
+    <div class="conv-row" id="zipPlan"><p class="hint">Counting the files in ${Z.many.length} CDs' folders…</p></div>
+    <div class="m-btns" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" class="btn" data-zip="close">Cancel</button>
+      <button class="btn primary" id="zipGo" disabled>Export</button></div></form>`;
+  syncEnc();
+  replan(0);
+}
+
 function open(cd) {
+  Z.many = null; $("#zipTitle", ov).textContent = "Zip and Export";
   Z.cd = cd; Z.plan = null; Z.job = null; Z.s.custom = "";
   Z.sources = [...new Set([cd.audio_dir, cd.local_path].filter(Boolean))];
   Z.s.source = Z.sources[0] || "";
@@ -42,6 +83,7 @@ const radio = (name, value, on, label, extra = "", disabled = false) =>
     <span>${label}${extra}</span></label>`;
 
 function form() {
+  if (Z.many) return formMany();
   const s = Z.s, cd = Z.cd;
   const srcs = Z.sources.includes(s.source) || !s.source ? Z.sources : Z.sources.concat(s.source);
   const dateTitle = `${cd.title || cd.title_jp || ""}${cd.release_date ? ` (${cd.release_date})` : ""}`;
@@ -79,6 +121,8 @@ function form() {
 
 function values() {
   const f = $("#zipForm", body);
+  if (Z.many) return { cd_ids: Z.many, name: f.zipName.value, inner: Z.s.inner, out_dir: f.out_dir.value.trim(),
+    password: f.password.value, encryption: Z.s.encryption };
   return { cd_id: Z.cd.id, source: Z.s.source, scheme: Z.s.scheme, tag: f.tag.value, custom: f.custom.value,
     out_dir: f.out_dir.value.trim(), password: f.password.value, encryption: Z.s.encryption };
 }
@@ -95,10 +139,20 @@ function replan(delay = 300) {
     if (!out) return;
     go.disabled = true;
     const v = values();
-    try { Z.plan = await api("/api/zip-export/plan", { method: "POST", body: v, timeout: 120000 }); }
+    try { Z.plan = await api(Z.many ? "/api/zip-export/plan-many" : "/api/zip-export/plan", { method: "POST", body: v, timeout: 120000 }); }
     catch (e) { Z.plan = null; out.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     if (!$("#zipForm", body)) return;
     const p = Z.plan;
+    if (Z.many) {
+      out.innerHTML = `<b>Will be saved as</b><span class="zip-path">${esc(p.path)}</span>
+        <span class="conv-sub">${p.items.length} CD${p.items.length === 1 ? "" : "s"}${p.files ? `, ${p.files} file${p.files === 1 ? "" : "s"}, ${size(p.bytes)}` : ""}${p.pending ? ` · ${p.pending} archive${p.pending === 1 ? " is" : "s are"} unpacked first` : ""}${p.renamed ? " · A zip with that name is already there, so this one gets a number." : ""}</span>
+        <details style="margin-top:6px"><summary class="conv-sub">Folders inside the zip</summary>
+          <ul class="zip-list">${p.items.map(i => `<li>📁 <span class="zip-path">${esc(i.inner)}</span>${i.folder ? ` <span class="conv-sub">${i.files} files, ${size(i.bytes)}</span>` : ` <span class="conv-sub">archive, unpacked first</span>`}</li>`).join("")}</ul></details>
+        ${p.skipped.length ? `<div class="err">Left out (${p.skipped.length}): ${p.skipped.map(k => `${esc(k.title)} — ${esc(k.why)}`).join("; ")}</div>` : ""}
+        ${p.needs_7zip ? `<div class="err">A password needs 7-Zip on this PC — install it under Maintenance → Tools &amp; catalogs.</div>` : ""}`;
+      go.disabled = p.needs_7zip;
+      return;
+    }
     out.innerHTML = `<b>Will be saved as</b><span class="zip-path">${esc(p.path)}</span>
       <span class="conv-sub">${p.folder ? `${p.files} file${p.files === 1 ? "" : "s"}, ${size(p.bytes)}` : "The archive is unpacked first (that can take a minute)."}${p.renamed ? " · A zip with that name is already there, so this one gets a number." : ""}</span>
       ${p.needs_7zip ? `<div class="err">A password needs 7-Zip on this PC — install it under Maintenance → Tools &amp; catalogs.</div>` : ""}`;
@@ -109,13 +163,14 @@ function replan(delay = 300) {
 function showJob(j) {
   Z.job = j;
   const run = j.state === "running";
-  const phase = { unpacking: "Unpacking the archive…", zipping: `Zipping… ${j.pct || 0}%`, checking: "Checking the zip…" }[j.phase] || "Working…";
+  const phase = { unpacking: j.cds ? `Unpacking ${j.current || "an archive"}…` : "Unpacking the archive…", zipping: `Zipping… ${j.pct || 0}%`, checking: "Checking the zip…" }[j.phase] || "Working…";
   const head = run ? phase : j.state === "done" ? "Done" : j.state === "cancelled" ? "Stopped" : "Couldn't make the zip";
   body.innerHTML = `<h3 style="margin:0 0 8px">${head}</h3>
     <p class="hint"><span class="zip-path">${esc(j.name)}</span></p>
     ${run ? `<div class="progress"><div style="width:${j.phase === "checking" ? 100 : j.pct || 0}%"></div></div>
       <p class="hint">${esc(j.current || "")}</p>` : ""}
-    ${j.state === "done" ? `<p class="hint">Saved ${j.files} file${j.files === 1 ? "" : "s"} (${size(j.size || 0)})${j.password ? `, protected with ${j.encryption === "zipcrypto" ? "ZipCrypto" : "AES-256"}` : ", no password"}. Every file was checked${j.password ? " with the password" : ""}. The original folder is unchanged.</p>
+    ${j.state === "done" ? `<p class="hint">Saved ${j.cds ? `${j.cds} CDs, ` : ""}${j.files} file${j.files === 1 ? "" : "s"} (${size(j.size || 0)})${j.password ? `, protected with ${j.encryption === "zipcrypto" ? "ZipCrypto" : "AES-256"}` : ", no password"}. Every file was checked${j.password ? " with the password" : ""}. The original folder${j.cds ? "s are" : " is"} unchanged.</p>
+      ${j.skipped && j.skipped.length ? `<p class="hint">Left out: ${j.skipped.map(k => esc(k.title)).join(", ")}</p>` : ""}
       <p class="hint zip-path">${esc(j.path)}</p>` : ""}
     ${j.state === "cancelled" ? `<p class="hint">Nothing was saved; the half-made zip was removed.</p>` : ""}
     ${j.error ? `<div class="err">${esc(j.error)}</div><p class="hint">Nothing was saved and the folder is unchanged.</p>` : ""}
@@ -166,6 +221,7 @@ ov.addEventListener("input", e => {
     if (n === "tag") save();
   }
   if (n === "out_dir") { Z.s.out_dir = e.target.value.trim(); save(); }
+  if (n === "zipName") Z.s.zipName = e.target.value;
   if (e.target.type !== "radio") replan();
 });
 ov.addEventListener("change", e => {
@@ -179,9 +235,9 @@ ov.addEventListener("submit", async e => {
   const go = $("#zipGo", body);
   if (!go || go.disabled) return;
   go.disabled = true;
-  try { showJob(await api("/api/zip-export/start", { method: "POST", body: values(), timeout: 600000 })); }
+  try { showJob(await api(Z.many ? "/api/zip-export/start-many" : "/api/zip-export/start", { method: "POST", body: values(), timeout: 600000 })); }
   catch (err) { toast(err.message, true); go.disabled = false; }
 });
 
-window.OtomeZip = { open };
+window.OtomeZip = { open, openMany };
 })();

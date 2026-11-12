@@ -57,6 +57,7 @@ from meta import metadata
 from meta import series_fill
 from audio import convert
 from core import zip_export
+from core import forum_post
 from audio import player
 from scanning import scanner
 from audio import optional_tools as tools
@@ -942,6 +943,35 @@ class Handler(BaseHTTPRequestHandler):
                 return zip_export.start_many(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
             except zip_export.ZipExportError as e:
                 raise ApiError(str(e))
+        if path.startswith("/api/post/"):
+            # Zip and Export > Create post: a BBCode forum post for one CD or several (core/forum_post.py)
+            try:
+                if path == "/api/post/data":
+                    return forum_post.data_many(data.get("cd_ids") or []) if data.get("cd_ids") else forum_post.data(data.get("cd_id"))
+                if path == "/api/post/render":
+                    urls, host = data.get("urls") or [], data.get("host") or ""
+                    if data.get("kind") == "many":
+                        return {"text": forum_post.render_many(data.get("template"), data.get("slide"), data.get("values"),
+                                                               data.get("items"), urls, host, bool(data.get("cover_links")))}
+                    return {"text": forum_post.render(data.get("template"), data.get("values"), data.get("header"),
+                                                      data.get("characters"), urls, host)}
+                if path == "/api/post/template":
+                    kind = data.get("kind") or "one"
+                    return {"text": forum_post.save_template(kind, data["text"]) if "text" in data else forum_post.template(kind),
+                            "default": forum_post.DEFAULTS.get(kind, "")}
+                if path == "/api/post/save":
+                    return forum_post.save(data.get("text"), data.get("out_dir"), data.get("name"))
+                if path == "/api/post/reveal":
+                    if not forum_post.was_saved(data.get("path") or ""):
+                        raise ApiError("That post wasn't saved here.", 404)
+                    try:
+                        scanner.open_folder(data["path"])
+                    except FileNotFoundError as e:
+                        raise ApiError(str(e), 404)
+                    return {"ok": True}
+            except forum_post.PostError as e:
+                raise ApiError(str(e))
+            raise ApiError("No such post action.", 404)
         if path == "/api/zip-export/cancel":
             return zip_export.cancel()
         if path == "/api/zip-export/reveal":

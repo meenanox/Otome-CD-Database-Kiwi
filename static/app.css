@@ -1217,6 +1217,22 @@ body.mini-pip { margin: 0; background: var(--card); }
   display: grid; place-items: center; background: var(--rose); color: #fff; font-size: 15px; font-weight: 700; box-shadow: 0 0 0 2px var(--card); }
 .conv-tile.sel .pre-tile-t { color: var(--rose-ink); }
 #zipOv .modal { width: min(640px, 100%); }
+#postOv .modal { width: min(820px, 100%); }
+.post-f { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 140px; margin-top: 6px; }
+.post-f input, .post-f textarea, .post-tabs input { height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; }
+.post-f textarea { height: auto; padding: 8px 10px; resize: vertical; }
+.post-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.post-text { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: inherit; font: 12px/1.45 ui-monospace, Consolas, monospace; resize: vertical; }
+.post-imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin-top: 6px; }
+.post-imgs figure { margin: 0; border: 2px solid transparent; border-radius: 10px; padding: 4px; background: var(--surface-2, rgba(0,0,0,.03)); }
+.post-imgs figure.on { border-color: var(--accent, #c25b7a); }
+.post-imgs img { width: 100%; height: 84px; object-fit: cover; border-radius: 6px; display: block; }
+.post-imgs figcaption { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12px; margin-top: 4px; }
+.post-imgs figcaption .conv-sub { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.post-tabs { margin: 6px 0 0; padding-left: 22px; display: grid; gap: 4px; }
+.post-tabs li { display: flex; gap: 4px; align-items: center; }
+.post-tabs input { flex: 1; min-width: 0; }
+.post-tpl { margin-top: 8px; }
 #zipOv .mbody { padding: 16px 22px 20px; }
 .zip-path { display: block; word-break: break-all; font-size: 13px; color: var(--ink-2); }
 .m-check .zip-path { display: inline; }

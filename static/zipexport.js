@@ -23,7 +23,7 @@ const body = $("#zipBody", ov);
 
 function close() {
   if (Z.job && Z.job.state === "running") { ov.hidden = true; toast("The zip keeps being made in the background."); return; }
-  ov.hidden = true; clearTimeout(Z.timer); clearTimeout(Z.planTimer); Z.cd = null;
+  ov.hidden = true; clearTimeout(Z.timer); clearTimeout(Z.planTimer); Z.cd = null; Z.lastPassword = "";
 }
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) close(); });
@@ -62,6 +62,7 @@ function formMany() {
         <button type="button" class="btn" data-zip="pick-out">Choose…</button></div></div>
     <div class="conv-row" id="zipPlan"><p class="hint">Counting the files in ${Z.many.length} CDs' folders…</p></div>
     <div class="m-btns" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" class="btn" data-zip="post" title="A ready-to-paste BBCode forum post for this, saved as a .txt">📝 Create post…</button>
       <button type="button" class="btn" data-zip="close">Cancel</button>
       <button class="btn primary" id="zipGo" disabled>Export</button></div></form>`;
   syncEnc();
@@ -113,6 +114,7 @@ function form() {
         <button type="button" class="btn" data-zip="pick-out">Choose…</button></div></div>
     <div class="conv-row" id="zipPlan"><p class="hint">…</p></div>
     <div class="m-btns" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" class="btn" data-zip="post" title="A ready-to-paste BBCode forum post for this, saved as a .txt">📝 Create post…</button>
       <button type="button" class="btn" data-zip="close">Cancel</button>
       <button class="btn primary" id="zipGo" disabled>Export</button></div></form>`;
   syncEnc();
@@ -176,7 +178,7 @@ function showJob(j) {
     ${j.error ? `<div class="err">${esc(j.error)}</div><p class="hint">Nothing was saved and the folder is unchanged.</p>` : ""}
     <div class="m-btns" style="justify-content:flex-end;margin-top:14px">
       ${run ? `<button class="btn" data-zip="stop">Stop</button>` : ""}
-      ${j.state === "done" ? `<button class="btn" data-zip="reveal">📁 Show in folder</button>` : ""}
+      ${j.state === "done" ? `<button class="btn" data-zip="post">📝 Create post…</button><button class="btn" data-zip="reveal">📁 Show in folder</button>` : ""}
       ${!run && j.state !== "done" ? `<button class="btn" data-zip="back">Back</button>` : ""}
       <button class="btn${run ? "" : " primary"}" data-zip="close">${run ? "Hide" : "Close"}</button></div>`;
   clearTimeout(Z.timer);
@@ -201,6 +203,10 @@ ov.addEventListener("click", async e => {
   if (k === "close") return close();
   if (k === "show") { $("#zipForm", body).password.type = b.checked ? "text" : "password"; return; }
   if (k === "back") { Z.job = null; return form(); }
+  if (k === "post") {     // the password typed for the zip goes into the post (kept in memory only)
+    const f = $("#zipForm", body), pw = f ? f.password.value : Z.lastPassword || "";
+    return window.OtomePost.open(Z.many ? { cd_ids: Z.many } : { cd_id: Z.cd.id }, pw);
+  }
   b.disabled = true;
   const label = b.textContent;
   try {
@@ -235,6 +241,7 @@ ov.addEventListener("submit", async e => {
   const go = $("#zipGo", body);
   if (!go || go.disabled) return;
   go.disabled = true;
+  Z.lastPassword = values().password;
   try { showJob(await api(Z.many ? "/api/zip-export/start-many" : "/api/zip-export/start", { method: "POST", body: values(), timeout: 600000 })); }
   catch (err) { toast(err.message, true); go.disabled = false; }
 });

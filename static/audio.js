@@ -12,8 +12,8 @@ const fmtClock = s => {
 const live = j => !!j && (j.state === "running" || j.state === "queued");
 const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
 const LANG_TITLE = { JP: "Japanese", EN: "English", ZH: "Chinese", KO: "Korean" };
-const srtTags = t => (t.langs || (t.transcript ? ["JP"] : [])).map(c =>
-  `<span class="pill ready srt-${esc(c.toLowerCase())}" title="${esc(LANG_TITLE[c] || c)} subtitles">SRT-${esc(c)}</span>`).join(" ");
+const srtTags = (t, short) => (t.langs || (t.transcript ? ["JP"] : [])).map(c =>
+  `<span class="pill ready srt-${esc(c.toLowerCase())}" title="${esc(LANG_TITLE[c] || c)} subtitles (SRT-${esc(c)})">${short ? "S" : "SRT-"}${esc(c)}</span>`).join(" ");
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
 
 // ------------------------------------------------------------ shared: audio element, track data, jobs
@@ -580,8 +580,7 @@ function renderPlayerTracks() {
     <span class="pl-ix">${t.path === P.path && !audio.paused ? "❚❚" : "▶"}</span>
     <span class="pl-tn" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
     ${listenMark(t)}
-    ${t.summary ? `<span class="pill ready" title="${esc(t.summary.summary)}">Summary</span>` : ""}
-    ${srtTags(t)}</li>`).join("");
+    <span class="pl-tags">${srtTags(t, true)}${t.summary ? ` <span class="pill ready" title="Summary: ${esc(t.summary.summary)}">Sum</span>` : ""}</span></li>`).join("");
 }
 function renderPlayerNow() {
   const t = currentTrack();

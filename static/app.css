@@ -879,6 +879,9 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .pl-tracks .pl-ix { width: 20px; flex: none; text-align: center; font-size: 11px; color: var(--rose); }
 .pl-tracks .pl-tn { flex: 1; min-width: 0; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-tracks .pl-tn small { color: var(--muted); }
+.pl-tracks .pl-tags { flex: none; display: flex; gap: 3px; align-items: center; }
+.pl-tracks .pl-tags .pill { font-size: 10.5px; padding: 1px 6px; min-height: 0; line-height: 1.4; border-radius: 7px; }
+.pl-tracks li { gap: 6px; padding: 8px 8px; }
 .pl-tracks li.hint, .pl-tracks li.err { cursor: default; background: none; }
 
 .pl-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }

@@ -71,6 +71,7 @@ function buildPlayer() {
       <div class="pl-cover" id="plCover"></div>
       <div class="pl-meta" id="plMeta"></div>
       <ol class="pl-tracks" id="plTracks"></ol>
+      <div class="pl-grip" id="plGrip" role="separator" aria-orientation="vertical" title="Drag to resize the track list (double-click to reset)"></div>
     </aside>
     <section class="pl-main">
       <div class="pl-top">
@@ -119,6 +120,25 @@ function buildPlayer() {
   </div>`;
   const q = s => $(s, P.root);
 
+  {   // drag the edge of the track list to resize it; remembered
+    const pl = q(".pl"), side = q(".pl-side"), grip = q("#plGrip"), KEY = "otome.plSideW";
+    const clamp = w => Math.max(220, Math.min(640, Math.round(w)));
+    const apply = w => { if (w) pl.style.setProperty("--pl-w", clamp(w) + "px"); else pl.style.removeProperty("--pl-w"); };
+    apply(store.get(KEY, 0));
+    grip.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      const zoom = side.getBoundingClientRect().width / (side.offsetWidth || 1) || 1, x0 = e.clientX, w0 = side.offsetWidth;
+      grip.setPointerCapture(e.pointerId); grip.classList.add("drag"); document.body.style.userSelect = "none";
+      const move = ev => apply(w0 + (ev.clientX - x0) / zoom);
+      const up = () => {
+        grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
+        grip.classList.remove("drag"); document.body.style.userSelect = "";
+        store.set(KEY, clamp(side.offsetWidth));
+      };
+      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
+    });
+    grip.addEventListener("dblclick", () => { apply(0); store.set(KEY, 0); });
+  }
   q("#plCd").addEventListener("change", e => openPlayerCd(+e.target.value));
   q("#plTracks").addEventListener("click", e => {
     const li = e.target.closest("li[data-path]");

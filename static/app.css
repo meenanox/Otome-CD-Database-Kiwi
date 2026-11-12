@@ -863,7 +863,7 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 /* ---------- Player ---------- */
 body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: calc(100vh / var(--z, 1)); }
 #viewPlayer, #viewTranscribe { height: calc(calc(100vh / var(--z, 1)) - var(--top-h, 110px)); }
-.pl { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; height: 100%; min-height: 0; }
+.pl { position: relative; display: grid; grid-template-columns: var(--pl-w, minmax(280px, 360px)) 1fr; height: 100%; min-height: 0; }
 .pl-side { background: var(--d-left); color: var(--ink); border-right: 1px solid var(--line); padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: hidden; }
 .pl-side .field select { width: 100%; max-width: none; }
 .pl-cover { border-radius: 14px; overflow: hidden; aspect-ratio: 1; background: var(--cover-bg); display: grid; place-items: center; box-shadow: var(--shadow); flex: none; max-height: calc(34vh / var(--z, 1)); justify-self: center; }
@@ -2014,3 +2014,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .menu-size { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
 .menu-size .size-label { font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 500; margin-right: 4px; }
 .menu-size .theme-opt { width: auto; padding: 5px 10px; }
+
+/* drag handle on the player's track-list edge */
+.pl-side { position: relative; }
+.pl-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; z-index: 5; touch-action: none; }
+.pl-grip:hover, .pl-grip.drag { background: linear-gradient(90deg, transparent 3px, var(--rose) 3px, var(--rose) 5px, transparent 5px); }
+@media (max-width: 860px) { .pl-grip { display: none; } }

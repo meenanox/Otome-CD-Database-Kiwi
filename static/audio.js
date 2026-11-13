@@ -1382,14 +1382,15 @@ function buildTranscribe() {
   T.root.innerHTML = `<div class="tx">
     <aside class="tx-lib">
       <div class="tx-lib-h"><h2>Library</h2><span class="muted" id="txCount"></span>
-        <button class="knob-btn tx-t-btn" id="txShowT" aria-pressed="false" title="Show how many tracks of each CD have translated subtitles (SRT-T)">
-          <span class="knob"></span><span>SRT-T</span></button></div>
+        <details class="tx-menu"><summary class="icon-btn" title="Library view options" aria-label="Library view options">⋯</summary>
+          <div class="tx-menu-pop"><button class="knob-btn tx-t-btn" id="txShowT" aria-pressed="false" title="Show how many tracks of each CD have translated subtitles (SRT-T)">
+            <span class="knob"></span><span>Show translated (SRT-T) counts</span></button></div></details></div>
       <input id="txQ" class="tx-q" type="search" placeholder="Filter your CDs…" autocomplete="off">
       <div class="seg2" id="txFilter" role="group" aria-label="Filter">
         <button data-f="todo" class="on" title="CDs with an audio folder that still have tracks without subtitles">Needs SRT</button><button data-f="done" title="CDs where every track already has an SRT">Has SRT</button><button data-f="">All</button>
       </div>
       <div class="tx-list" id="txList"></div>
-      <div class="tx-batch">
+      <div class="tx-batch" id="txBatchBar" hidden>
         <button class="btn translate" id="txTrBatch" disabled title="Translate every track without English in the ticked CDs: tracks without Japanese subtitles are transcribed first, and each CD's glossary and tone are collected just before its turn">Translate selection</button>
         <span class="tx-batch-st" id="txTrBatchSt" hidden></span>
         <button class="btn primary" id="txBatch" disabled>Transcribe missing…</button>
@@ -1441,6 +1442,7 @@ function buildTranscribe() {
     else if (e.target.closest("[data-tour-open]") && T.opts) { T.opts = false; renderTxBar(); }   // the how-to points at the Options button
   };
   q("#txBar").addEventListener("click", toggleOpts);
+  document.addEventListener("click", e => { for (const d of $$("details.tx-menu[open]", T.root)) if (!d.contains(e.target)) d.open = false; });
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
   q("#txWork").addEventListener("click", onWorkClick);
@@ -1515,8 +1517,8 @@ function txStatus(cd) {
   if (!ov) return { cls: "", text: "Scanning…" };
   if (ov.error) return { cls: "err", text: ov.error };
   if (!ov.tracks) return { cls: "none", text: "No audio files found" };
-  return { cls: ov.missing ? "todo" : "ok", text: ov.missing ? `${ov.done}/${ov.tracks} with SRT` : `All ${ov.tracks} with SRT`,
-    pct: ov.tracks ? ov.done / ov.tracks : 0, tText: `SRT-T ${ov.translated || 0}/${ov.tracks}`, tPct: ov.tracks ? (ov.translated || 0) / ov.tracks : 0 };
+  return { cls: ov.missing ? "todo" : "ok", text: ov.missing ? `${ov.done}/${ov.tracks} SRT` : `All ${ov.tracks} SRT`,
+    pct: ov.tracks ? ov.done / ov.tracks : 0, tText: `T ${ov.translated || 0}/${ov.tracks}`, tPct: ov.tracks ? (ov.translated || 0) / ov.tracks : 0 };
 }
 function renderTxList() {
   const box = $("#txList", T.root);
@@ -1548,7 +1550,8 @@ function renderTxList() {
 function renderTxBatch() {
   const n = T.batch.size, b = $("#txBatch", T.root);
   b.disabled = !n;
-  b.textContent = n ? `Transcribe missing in ${n} CD${n === 1 ? "" : "s"}` : "Tick CDs to transcribe in bulk";
+  b.textContent = n ? `Transcribe missing in ${n} CD${n === 1 ? "" : "s"}` : "Transcribe missing…";
+  $("#txBatchBar", T.root).hidden = !n && !TB.jobs.length;
   $("#txClear", T.root).hidden = !n;
   const tb = $("#txTrBatch", T.root), busy = TB.jobs.some(live);
   tb.disabled = !n || busy;
@@ -1683,7 +1686,7 @@ function renderTxBar() {
   const cur = models.find(m => m.key === st.model);
   bar.innerHTML = `<label class="field"><span>Model</span><select data-wopt="model" ${busy ? "disabled" : ""}>${models.map(m =>
       `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
-    <p class="tx-note">${esc(cur ? cur.note : "")}<br>Runs on ${ws.device === "cuda" && st.device !== "cpu" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt files are ${st.next_to_audio ? "saved next to each audio file" : "kept in the app's data\\transcripts folder"}</b></p>
+    <p class="tx-note" title="${esc(cur ? cur.note : "")}">Runs on ${ws.device === "cuda" && st.device !== "cpu" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt ${st.next_to_audio ? "next to the audio" : "in the app's data folder"}</b></p>
     <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
     <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
     ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
@@ -1735,7 +1738,8 @@ function renderTxWork() {
       <div class="tx-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}</div>
       <div class="tx-title"><h2>${esc(cd.title)}</h2>${altTitle(cd) ? `<p class="jp">${esc(altTitle(cd))}</p>` : ""}
         ${folder ? `<div class="a-folder"><span class="a-path" title="${esc(folder)}">📁 ${esc(folder)}</span>
-          <span class="a-btns"><button class="btn" data-act="open">Open containing folder</button><button class="btn" data-act="recheck" title="Look in the folder again for subtitle files added since it was opened">Check for subtitles</button><button class="btn" data-act="pick">Change folder…</button><button class="btn ghost" data-act="unlink">Unlink</button></span></div>` :
+          <span class="a-btns"><details class="tx-menu"><summary class="icon-btn" title="Folder actions" aria-label="Folder actions">⋯</summary><div class="tx-menu-pop">
+            <button data-act="open">Open containing folder</button><button data-act="recheck" title="Look in the folder again for subtitle files added since it was opened">Check for subtitles</button><button data-act="pick">Change folder…</button><button data-act="unlink">Unlink</button></div></details></span></div>` :
           `<p class="hint" style="margin:6px 0 10px">Link the folder with this CD's audio files. Subtitles are written there.</p>
            <button class="btn primary" data-act="pick">Choose folder…</button>`}
         ${folder ? "" : `<form class="a-paste" data-paste><input name="dir" placeholder="…or paste a folder path, e.g. D:\\Drama CDs\\Honey jam 04"><button class="btn ghost">Link</button></form>`}
@@ -1784,16 +1788,19 @@ function renderTxActions() {
   if (!job && T.pr && T.pr.cd === cd.id) { box.innerHTML = promptPanel(cd); return; }
   box.innerHTML = job ? `<button class="btn ghost" data-act="stop" data-job="${esc(job.id)}">Stop</button>
       <span class="hint" style="margin:0">${job.state === "queued" ? "Waiting for the other transcription to finish…" : esc(job.phase || `Transcribing ${job.track || ""}`)}</span>` :
-    `<button class="btn primary" data-act="run" ${n && rd.ok ? "" : "disabled"}>${n ? `Transcribe ${n} selected` : "Select tracks to transcribe"}</button>
-      <button class="btn translate" data-act="tr-sel" ${n && !live(T.tr.job) ? "" : "disabled"} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and tone are collected">${live(T.tr.job) ? "Translating…" : n ? `Translate ${n} selected` : "Translate selection"}</button>
-      <button class="link-btn" data-act="sel-missing" ${missing ? "" : "disabled"}>Select ${missing} without SRT</button>
-      <button class="link-btn" data-act="sel-none" ${n ? "" : "disabled"}>Clear selection</button>`;
+    !n ? (missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : "") :
+    `<div class="tx-selbar"><b>${n} selected</b>
+      <button class="btn primary" data-act="run" ${rd.ok ? "" : "disabled"}>Transcribe</button>
+      <button class="btn translate" data-act="tr-sel" ${live(T.tr.job) ? "disabled" : ""} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and tone are collected">${live(T.tr.job) ? "Translating…" : "Translate"}</button>
+      ${missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : ""}
+      <button class="link-btn" data-act="sel-none">Clear</button></div>`;
   const cb = $("input[data-all]", T.root);
   if (cb) cb.checked = n === d.tracks.length;
 }
 async function onWorkClick(e) {
   const b = e.target.closest("[data-act]");
   if (!b) return;
+  const menu = b.closest("details.tx-menu"); if (menu) menu.open = false;
   const cd = cdById(T.cdId);
   switch (b.dataset.act) {
     case "open": try { await api(`/api/cds/${cd.id}/open-audio-folder`, { method: "POST", body: {} }); } catch (err) { toast(err.message, true); } return;

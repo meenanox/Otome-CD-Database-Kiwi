@@ -2057,3 +2057,4 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tk-tools .search { flex: 1 1 260px; min-width: 200px; }
 .tk-sum { margin: 0; font-size: 13px; }
 .tk-tools .tx-menu-pop { z-index: 40; }
+.tk-bar-btns { display: flex; gap: 8px; flex-wrap: wrap; }

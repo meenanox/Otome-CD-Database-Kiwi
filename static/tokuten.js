@@ -82,7 +82,7 @@ function render() {
         const open = !!T.f.q.trim() || T.open.has(gameKey(es[0]));
         return `<section class="tk-group card${open ? " open" : ""}" style="${open ? `order:${-(T.open.get(gameKey(es[0])) || 0) - 1}` : ""}" data-game="${esc(gameKey(es[0]))}">${groupHead(es[0], es.length, es.filter(e => e.status === "have").length, open)}
           <div class="tk-body"><div class="tk-rows">
-            <div class="tk-bar"><b>${esc(es[0].game_title)}</b><button class="btn" data-add-to="${esc(gameKey(es[0]))}">+ Tokuten</button></div>
+            <div class="tk-bar"><b>${esc(es[0].game_title)}</b><span class="tk-bar-btns"><button class="btn" data-find="${esc(gameKey(es[0]))}" title="Read this game's official page and product pages for tokuten dramas (特装版, 店舗別特典)">🔎 Find tokuten</button><button class="btn" data-add-to="${esc(gameKey(es[0]))}">+ Tokuten</button></span></div>
             ${es.map(rowHtml).join("")}</div></div></section>`;
       }).join("")}</div>`
       : `<p class="hint">${d.counts.total ? "No game tokuten match these filters." : "Nothing here yet. Add the tokuten drama CDs that come with game pre-orders and limited editions: search for the game and it's linked through VNDB."}</p>`}
@@ -150,6 +150,8 @@ root.addEventListener("click", ev => {
     return;
   }
   if (t.closest("[data-open-folder]")) { const e = entryOf(t); if (e) api("/api/tokuten/open-folder", { method: "POST", body: { id: e.id } }).catch(err => toast(err.message, true)); return; }
+  const fd = t.closest("[data-find]");
+  if (fd) { const e = T.data.entries.find(x => gameKey(x) === fd.dataset.find); return findTokuten(pickGame(e), e.official_url); }
   const to = t.closest("[data-add-to]");
   if (to) { const e = T.data.entries.find(x => gameKey(x) === to.dataset.addTo); return openForm({ game: pickGame(e) }); }
   const p = t.closest("[data-play]");
@@ -301,6 +303,7 @@ function formView() {
       </div>
       <datalist id="tkEditions">${M.releases.map(r => `<option value="${esc(relName(r))}">`).join("")}</datalist>
       ${field("official_url", "Official game / product page", e.official_url || g.official_url, 'type="url" placeholder="https://…"')}
+      ${M.game || M.entry ? `<p class="hint" style="margin:-6px 0 0"><button type="button" class="link-btn" data-find-form>🔎 Find tokuten on the official page</button></p>` : ""}
       <div class="tk-grid">
         <label class="field"><span>Status</span><select name="status">
           ${[["want", "Want"], ["have", "Have"], ["", "Not marked"]].map(([v, l]) => `<option value="${v}" ${(e.status ?? "want") === v ?"selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -313,6 +316,37 @@ function formView() {
     </form>
     ${releases ? `<h3 class="tk-gh" style="margin-top:22px">Releases on VNDB</h3>
       <p class="hint" style="margin-top:0">Bonus lines from each release's notes are suggestions: click one to use it as the title.</p>${releases}` : ""}`;
+}
+
+/* "Find tokuten": read the game's official page and product pages, list the drama bonuses found per shop. */
+async function findTokuten(game, url, back) {
+  M = { entry: null, game, manual: false, releases: [], results: null, busy: true, err: "", q: "", mode: "find", scan: null, choosing: false, find: null, back };
+  $("#tkTitle", ov).textContent = "Find tokuten on the official page";
+  ov.hidden = false;
+  body.innerHTML = `<p class="hint">Reading the official page and its product pages…</p>`;
+  try {
+    const qs = new URLSearchParams({ url: url || game.official_url || "", vndb_id: game.vndb_id || "", game_title: game.game_title || "" });
+    M.find = await api("/api/tokuten/find?" + qs);
+  } catch (e) { M.err = e.message; }
+  M.busy = false;
+  findView();
+}
+
+function findView() {
+  const f = M.find, g = M.game;
+  const back = M.back ? `<button type="button" class="btn" data-find-back>← Back</button>` : "";
+  if (!f) { body.innerHTML = `<div class="err">${esc(M.err || "Nothing found.")}</div><div class="actions">${back}<button type="button" class="btn" data-close>Close</button></div>`; return; }
+  const n = f.items.length;
+  body.innerHTML = `<p class="hint" style="margin-top:0"><b>${esc(g.game_title)}</b>: read ${f.pages.length} page${f.pages.length === 1 ? "" : "s"} (${f.pages.map(p => `<a href="${esc(p)}" target="_blank" rel="noopener">${esc(new URL(p).pathname)}</a>`).join(", ")}).
+      ${n ? `${n} tokuten drama${n === 1 ? "" : "s"} found; tick the ones to add as Want.` : "No tokuten dramas found on those pages."}</p>
+    ${M.err ? `<div class="err">${esc(M.err)}</div>` : ""}
+    <form data-find-add class="tk-form">
+      <div class="tk-rel-list">${f.items.map((it, i) => `<label class="tk-rel" style="display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start">
+        <input type="checkbox" name="on${i}" ${it.exists ? "" : "checked"}>
+        <span><b>${esc(it.title)}</b> ${it.exists ? `<span class="muted">· already added</span>` : ""}
+          <span class="muted" style="display:block">${esc([it.store, it.edition].filter(Boolean).join(" · ") || "Edition not named")}${it.note ? " · " + esc(it.note) : ""}</span></span></label>`).join("")}</div>
+      <div class="actions">${back}<button type="button" class="btn" data-close>Cancel</button>
+        ${n ? `<button class="btn primary" type="submit" ${M.busy ? "disabled" : ""}>Add ticked as Want</button>` : ""}</div></form>`;
 }
 
 async function fetchGame(id, fromGroup) {
@@ -333,6 +367,14 @@ async function fetchGame(id, fromGroup) {
 ov.addEventListener("click", ev => {
   const t = ev.target;
   if (t.closest("[data-close]")) return closeForm();
+  if (t.closest("[data-find-back]")) { const b = M.back; M = b.M; $("#tkTitle", ov).textContent = b.title; return formView(); }
+  if (t.closest("[data-find-form]")) {
+    const f = $("form[data-save]", body), draft = f ? Object.fromEntries(new FormData(f)) : {};
+    const saved = { ...M, draft: { ...(M.draft || {}), ...draft } };
+    const game = { ...(M.entry ? pickGame(M.entry) : {}), ...(M.game || {}), ...(M.manual ? Object.fromEntries(["game_title", "game_title_jp", "brand", "game_released"].filter(k => draft[k]).map(k => [k, draft[k]])) : {}) };
+    if (!game.game_title) { M.err = "Choose or enter the game first."; return formView(); }
+    return findTokuten(game, draft.official_url, { M: saved, title: $("#tkTitle", ov).textContent });
+  }
   if (t.closest("[data-pick-folder]")) return pickFolder();
   if (t.closest("[data-choose-game]")) { M.choosing = true; M.q = M.q || M.scan.game_guess; return folderView(); }
   if (t.closest("[data-back]")) {
@@ -379,6 +421,17 @@ ov.addEventListener("submit", async ev => {
     try { M.results = (await api("/api/tokuten/vndb/search?q=" + encodeURIComponent(M.q))).games; }
     catch (e) { M.err = e.message; }
     M.busy = false; return searchView();
+  }
+  if (f.matches("[data-find-add]")) {
+    const v = new FormData(f), picks = M.find.items.filter((_, i) => v.has("on" + i));
+    if (!picks.length) { M.err = "Tick at least one tokuten."; return findView(); }
+    M.busy = true; M.err = ""; findView();
+    try {
+      for (const it of picks)
+        await api("/api/tokuten/add", { method: "POST", body: { ...M.game, official_url: M.game.official_url || M.find.url, title: it.title, store: it.store, edition: it.edition, note: it.note, status: "want" } });
+      const n = picks.length; closeForm(); toast(`${n} game tokuten added as Want`); await load();
+    } catch (e) { M.busy = false; M.err = e.message; findView(); }
+    return;
   }
   if (f.matches("[data-save-folders]")) {
     const v = new FormData(f);

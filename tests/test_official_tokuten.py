@@ -1,0 +1,35 @@
+"""Reading tokuten dramas off a game's official product page (no network)."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from meta import official_tokuten as o
+
+PAGE = """<html><body><nav>TOP</nav><main>
+<h2>特装版</h2><p>CONTENT</p>
+<p>★</p><p>「Confidential Audio Archives -音声資料-」</p><p>ボイスドラマCD『Episode.0』</p><p>【出演】</p><p>アクセル（CV.石川界人）</p>
+<p>★</p><p>オリジナルサウンドトラックDLカード</p>
+<p>アニメイト</p><p>アニメイト限定セット</p>
+<p>◆</p><p>アニメイト限定小冊子ストリーミング</p>
+<p>◆</p><p>録り下ろしドラマストリーミング</p><p>【１】録り下ろしドラマストリーミング</p><p>『The Ultimate Detective Ashley Trivia Quiz!』</p><p>【出演】</p><p>アクセル（cv.石川界人）</p><p>ジャン（cv.鈴木崚汰）</p>
+<p>◆</p><p>ミニフォト3枚</p><p>アニメイト特典</p>
+<p>◆</p><p>録り下ろしドラマストリーミング</p><p>『The Ultimate Detective Ashley Trivia Quiz!』</p>
+<p>ステラワース</p><p>キャラ別特装版セット</p>
+<p>◆</p><p>ステラセット特典CD「Sweet Memories」</p><p>【出演】</p><p>ユアン(CV.岡本信彦)</p>
+<p>ティーム</p><p>ストア</p><p>ティームストア特装版</p>
+<p>◆</p><p>ボイスドラマコード「The Friendly Eleven」</p>
+</main></body></html>"""
+
+
+def test_store_dramas_are_found_per_shop():
+    got = {(i["store"], i["title"]) for i in o.parse_page(PAGE)}
+    assert ("アニメイト", "The Ultimate Detective Ashley Trivia Quiz!") in got
+    assert ("ステラワース", "Sweet Memories") in got
+    assert ("ティームストア", "The Friendly Eleven") in got
+
+
+def test_edition_drama_and_noise():
+    items = o.parse_page(PAGE)
+    assert any(i["title"] == "Episode.0" and i["edition"] == "特装版" and not i["store"] for i in items)
+    assert not any("サウンドトラック" in i["title"] or "小冊子" in i["title"] for i in items)
+    assert len([i for i in items if i["store"] == "アニメイト"]) == 1      # listed twice on the page, kept once
+    quiz = next(i for i in items if i["store"] == "アニメイト")
+    assert quiz["note"] == "CV: 石川界人, 鈴木崚汰"

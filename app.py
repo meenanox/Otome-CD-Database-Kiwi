@@ -61,6 +61,7 @@ from core import forum_post
 from audio import player
 from scanning import scanner
 from audio import optional_tools as tools
+from meta import official_tokuten
 from meta import tokuten
 from audio import translate
 from audio import subtrans
@@ -592,6 +593,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return {"games": vndb.search(q.get("q"))}
             except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
+        if path == "/api/tokuten/find":
+            url = (q.get("url") or "").strip()
+            try:
+                if not url and q.get("vndb_id"):
+                    url = vndb.game(q["vndb_id"]).get("official_url") or ""
+                key = q.get("vndb_id") or (q.get("game_title") or "").lower()
+                known = [e["title"] for e in tokuten.listing()["entries"] if (e["vndb_id"] or e["game_title"].lower()) == key]
+                return official_tokuten.find(url, known)
+            except (ValueError, vndb.VndbError) as e:
                 raise ApiError(str(e), 502)
         if path == "/api/tokuten/vndb/game":
             try:

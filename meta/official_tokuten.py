@@ -1,0 +1,194 @@
+"""Find a game's tokuten dramas on its official site.
+
+Game sites list what each shop adds to a pre-order on their product page (製品情報, 特装版, 店舗別特典):
+a heading for the shop or edition, then ◆ / ★ bullets for each bonus, and for a drama its 『title』, 【出演】
+cast and 【内容】. This reads those pages as plain text, so it doesn't depend on any one site's markup, and
+returns the audio bonuses (drama CDs, voice drama codes, streaming dramas) as tokuten candidates:
+{title, store, edition, cast, note, url}.
+"""
+import re
+import unicodedata
+from urllib.parse import urljoin, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+
+USER_AGENT = "Mozilla/5.0 (OtomeCDBrowser)"
+MARKERS = "◆★◇☆■●▼▶◎"
+STORES = [
+    ("アニメイト", r"アニメイト|animate"),
+    ("ステラワース", r"ステラワース|stellaworth"),
+    ("ステラプレイヤー", r"ステラプレイヤー"),
+    ("ティームストア", r"ティーム\s*ストア|team\s*store|ティームEC"),
+    ("ebten", r"ebten"),
+    ("WonderGOO", r"wonder\s*goo"),
+    ("アリスNET", r"アリス\s*NET"),
+    ("あみあみ", r"あみあみ"),
+    ("Amazon", r"amazon"),
+    ("楽天ブックス", r"楽天"),
+    ("ゲーマーズ", r"ゲーマーズ|gamers"),
+    ("とらのあな", r"とらのあな"),
+    ("メロンブックス", r"メロンブックス"),
+    ("HMV", r"HMV"),
+    ("ソフマップ", r"ソフマップ"),
+    ("ポケットドラマCD", r"ポケットドラマ|ポケドラ"),
+    ("びっく宝島", r"びっく宝島"),
+    ("ネオ・ウィング", r"ネオ[・･]?\s*ウィング|neowing"),
+    ("らぶカル", r"らぶカル"),
+    ("セブンネット", r"セブンネット"),
+    ("TSUTAYA", r"TSUTAYA|ツタヤ"),
+    ("DMM", r"DMM"),
+    ("公式通販", r"公式通販|公式ショップ|公式ストア"),
+]
+STORE_RES = [(n, re.compile(p, re.I)) for n, p in STORES]
+HEAD_RE = re.compile(r"特典|特装|限定|セット|通販|フェア|予約|通常版|豪華版|パック|ストア|同梱|店舗", re.I)
+AUDIO_RE = re.compile(r"ドラマ|ボイス|CD|音声|音源|Voice", re.I)
+NOT_DRAMA = re.compile(r"サウンドトラック|OST|主題歌|ソング|壁紙|小冊子|ブックレット|カード$", re.I)
+QUOTED = re.compile(r"[『「“]([^』」”\n]{2,120})[』」”]")
+LINK_RE = re.compile(r"product|goods|item|special|edition|tokuten|bonus|benefit|limited|package|shop|store|特典|特装|限定|製品|商品|店舗|購入", re.I)
+GUESS = ("product/", "products/", "goods/", "special/", "tokuten/", "bonus/", "benefit/")
+MAX_PAGES = 7
+
+
+def _norm(text):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or "")).lower()
+
+
+def store_of(text):
+    for name, rx in STORE_RES:
+        if rx.search(text or "") or rx.search(re.sub(r"\s+", "", text or "")):
+            return name
+    return ""
+
+
+def _lines(html):
+    soup = BeautifulSoup(html, "html.parser")
+    for t in soup(["script", "style", "noscript", "nav", "header", "footer"]):
+        t.decompose()
+    out = []
+    for raw in soup.get_text("\n").splitlines():
+        line = raw.strip().replace("　", " ").strip()
+        if not line:
+            continue
+        if line[0] in MARKERS and len(line) > 1:        # "◆録り下ろし…" -> marker + text
+            out += [line[0], line[1:].strip()]
+        else:
+            out.append(line)
+    merged, i = [], 0
+    while i < len(out):                                 # a shop name split over two lines (ティーム / ストア)
+        if i + 1 < len(out) and len(out[i]) <= 12 and len(out[i + 1]) <= 12 and out[i] not in MARKERS and out[i + 1] not in MARKERS \
+                and not store_of(out[i]) and store_of(out[i] + out[i + 1]):
+            merged.append(out[i] + out[i + 1]); i += 2
+        else:
+            merged.append(out[i]); i += 1
+    return merged
+
+
+def _is_head(lines, i):
+    line = lines[i]
+    return (line not in MARKERS and len(line) <= 40 and not line.startswith("※") and not re.search(r"[。、]", line)
+            and (i == 0 or lines[i - 1] not in MARKERS)
+            and bool(store_of(line) or HEAD_RE.search(line))
+            and (i + 1 < len(lines) and lines[i + 1] in MARKERS
+                 # a shop name, then the edition's name, then the bullets
+                 or (store_of(line) and len(line) <= 20 and i + 2 < len(lines) and lines[i + 2] in MARKERS)))
+
+
+def _cast(block):
+    names = re.findall(r"[（(]\s*c\.?v\.?\s*[:：.]?\s*([^）)]+)[）)]", "\n".join(block), re.I)
+    return [re.sub(r"\s+", "", n) for n in names]
+
+
+def parse_page(html, default_edition=""):
+    """Audio bonuses listed on one page of a game's site."""
+    lines = _lines(html)
+    page_has_tokusou = any("特装版" in l for l in lines)
+    store, edition = "", default_edition or ("特装版" if page_has_tokusou else "")
+    items, i = [], 0
+    while i < len(lines):
+        if _is_head(lines, i):
+            s = store_of(lines[i])
+            if s:
+                store = s
+                rest = next(rx for n, rx in STORE_RES if n == s).sub("", re.sub(r"\s+", "", lines[i]))
+                edition = "" if re.fullmatch(r"(?:\.co\.jp|限定|特典|有償特典|店舗特典)*", rest) else lines[i]
+            else:
+                edition = lines[i]
+            i += 1
+            continue
+        if lines[i] in MARKERS:
+            j = i + 1
+            while j < len(lines) and lines[j] not in MARKERS and not _is_head(lines, j):
+                j += 1
+            block = lines[i + 1:j]
+            text = "\n".join(block)
+            if block and AUDIO_RE.search(block[0]) and not NOT_DRAMA.search(block[0]):
+                q = next((m for l in block if re.search(r"ドラマ|CD", l) for m in [QUOTED.search(l)] if m), None) or QUOTED.search(text)
+                if q or re.search(r"ドラマ|CD", block[0]):
+                    title = (q.group(1) if q else block[0]).strip()
+                    cast = _cast(block)
+                    items.append({"title": title, "store": store, "edition": edition,
+                                  "cast": cast, "note": ("CV: " + ", ".join(dict.fromkeys(cast))) if cast else ""})
+            i = j
+            continue
+        i += 1
+    seen, out = set(), []
+    for it in items:
+        k = (it["store"], _norm(it["title"]))
+        if k not in seen:
+            seen.add(k)
+            out.append(it)
+    return out
+
+
+def _get(url):
+    r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
+    r.raise_for_status()
+    if not r.encoding or r.encoding.lower() == "iso-8859-1":
+        r.encoding = r.apparent_encoding
+    return r.text
+
+
+def _product_links(html, base):
+    host = urlparse(base).netloc
+    found = []
+    for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        u = urljoin(base, a["href"]).split("#")[0]
+        p = urlparse(u)
+        if p.scheme in ("http", "https") and p.netloc == host and u.rstrip("/") != base.rstrip("/") \
+                and LINK_RE.search(p.path + " " + a.get_text(" ")) and u not in found:
+            found.append(u)
+    return found
+
+
+def find(official_url, known_titles=()):
+    """Read the official page and its product pages. Returns {url, pages, items}; items carry exists=True when the
+    tokuten (same title) is already in known_titles."""
+    if not re.match(r"^https?://", official_url or ""):
+        raise ValueError("This game has no official page link yet. Add one first (or link it to VNDB).")
+    try:
+        home = _get(official_url)
+    except requests.RequestException as e:
+        raise ValueError(f"Couldn't open the official page: {e}")
+    pages = [official_url]
+    todo = _product_links(home, official_url)
+    if not todo:
+        todo = [urljoin(official_url if official_url.endswith("/") else official_url + "/", g) for g in GUESS]
+    items = [dict(it, url=official_url) for it in parse_page(home)]
+    for u in todo[:MAX_PAGES - 1]:
+        try:
+            html = _get(u)
+        except requests.RequestException:
+            continue
+        pages.append(u)
+        items += [dict(it, url=u) for it in parse_page(html)]
+    seen, out = set(), []
+    known = {_norm(t) for t in known_titles}
+    for it in items:
+        k = (it["store"], _norm(it["title"]))
+        if k in seen:
+            continue
+        seen.add(k)
+        it["exists"] = _norm(it["title"]) in known
+        out.append(it)
+    return {"url": official_url, "pages": pages, "items": out}

@@ -47,7 +47,7 @@ NOT_DRAMA = re.compile(r"サウンドトラック|OST|主題歌|ソング|壁紙
 QUOTED = re.compile(r"[『「“]([^』」”\n]{2,120})[』」”]")
 LINK_RE = re.compile(r"product|info|goods|item|special|edition|tokuten|bonus|benefit|limited|package|shop|store|特典|特装|限定|製品|商品|店舗|購入", re.I)
 GUESS = ("product/", "info/", "products/", "goods/", "special/", "tokuten/", "bonus/", "benefit/")
-MAX_PAGES = 7
+MAX_PAGES = 12
 
 
 def _norm(text):
@@ -116,7 +116,9 @@ def _parse_by_title_lines(lines):
     for i, line in enumerate(lines):
         line = re.sub(r"^ご購入はこちら", "", line)
         inline = re.match(r"^(?:[^「『]{0,12})(?:ドラマ|ボイス)[^「『]{0,10}[「『]([^」』]{2,120})[」』]", line)
-        if line in MARKERS or (len(line) > 30 and not inline):
+        if line.startswith("※"):          # a footnote; the page's text can run the next shop's name onto it (…のみ。ebten)
+            line = line.rsplit("。", 1)[1].strip() if "。" in line else ""
+        if not line or line in MARKERS or (len(line) > 30 and not inline):
             continue
         audio = AUDIO_RE.search(line) and not NOT_DRAMA.search(line)
         if inline and audio:
@@ -144,7 +146,8 @@ def _parse_by_title_lines(lines):
             store = sname
             rest = next(rx for n, rx in STORE_RES if n == sname).sub("", re.sub(r"\s+", "", line))
             rest = re.sub(r"^店舗特典|^(?:\.co\.jp|限定|特典|有償特典|店舗特典)+$", "", rest)
-            edition = line if rest else ""
+            at_start = next(rx for n, rx in STORE_RES if n == sname).match(re.sub(r"\s+", "", line))
+            edition = line if rest and at_start and HEAD_RE.search(rest) else ""
         elif len(line) <= 24 and EDITION_RE.search(line) and not re.search(r"[。、]|円", line):
             edition = line
             store = "" if re.search(r"特装版|限定版|BOX|ボックス|予約特典|通常版|豪華版", line) else store
@@ -194,12 +197,18 @@ def parse_page(html, default_edition=""):
     return out
 
 
-def _get(url):
+def _fetch(url):
+    """(html, final url): a game's link often redirects (VNDB's cendrillon_phalika -> cendrillon_palika), and the
+    pages under it have to be built from where it ended up."""
     r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
     r.raise_for_status()
     if not r.encoding or r.encoding.lower() == "iso-8859-1":
         r.encoding = r.apparent_encoding
-    return r.text
+    return r.text, r.url
+
+
+def _get(url):
+    return _fetch(url)[0]
 
 
 def _product_links(html, base):
@@ -220,7 +229,7 @@ def find(official_url, known_titles=()):
     if not re.match(r"^https?://", official_url or ""):
         raise ValueError("This game has no official page link yet. Add one first (or link it to VNDB).")
     try:
-        home = _get(official_url)
+        home, official_url = _fetch(official_url)
     except requests.RequestException as e:
         raise ValueError(f"Couldn't open the official page: {e}")
     pages = [official_url]
@@ -232,13 +241,25 @@ def find(official_url, known_titles=()):
     if len(linked) < 2:
         todo += [urljoin(base, g) for g in GUESS if urljoin(base, g) not in todo]
     items = [dict(it, url=official_url) for it in parse_page(home)]
-    for u in todo[:MAX_PAGES - 1]:
+    done = {official_url.rstrip("/")}
+    i = 0
+    while i < len(todo) and len(pages) < MAX_PAGES:
+        u = todo[i]; i += 1
+        if u.rstrip("/") in done:
+            continue
+        done.add(u.rstrip("/"))
         try:
-            html = _get(u)
+            html, final = _fetch(u)
         except requests.RequestException:
             continue
-        pages.append(u)
-        items += [dict(it, url=u) for it in parse_page(html)]
+        pages.append(final)
+        items += [dict(it, url=final) for it in parse_page(html)]
+        # one level deeper for listing pages: /info/ -> /info/shop.php, /info/limited.php …
+        if re.search(r"info|product|goods|tokuten|bonus|benefit|edition", urlparse(final).path, re.I)                 and urlparse(final).path.rstrip("/").count("/") <= urlparse(base).path.rstrip("/").count("/") + 1:
+            here = urlparse(final).path.rsplit("/", 1)[0] + "/"
+            deeper = [v for v in _product_links(html, final)
+                      if urlparse(v).path.startswith(here) and v.rstrip("/") not in done and v not in todo]
+            todo[i:i] = deeper                  # read these before the other top-level pages
     seen, out = set(), []
     known = {_norm(t) for t in known_titles}
     for it in items:

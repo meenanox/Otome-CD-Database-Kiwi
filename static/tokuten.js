@@ -67,16 +67,16 @@ function render() {
   }
   root.innerHTML = `<div class="tk">
     <div class="tk-top">
-      <p class="hint" style="margin:0"><b>${d.counts.total}</b> game tokuten from <b>${d.counts.games}</b> games · <b>${d.counts.have}</b> have · <b>${d.counts.want}</b> want.
-        Store and DLsite bonuses are ticked “Obtained” on each CD's own page.</p>
-      <div class="frow wrap">
+      <div class="frow wrap tk-tools">
         <input class="search" data-f="q" type="search" placeholder="Search game, tokuten, edition, store…" value="${esc(T.f.q)}">
-        <label class="field"><span>Status</span><select data-f="status">
-          ${[["", "All"], ["have", "Have"], ["want", "Want"], ["none", "Not marked"]].map(([v, l]) => `<option value="${v}" ${v === T.f.status ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <button class="btn" data-check-folders title="Look inside each CD's audio folder for 特典 sub-folders and tick the matching bonuses Obtained">Check folders for tokuten</button>
-        <button class="btn" data-add-folder title="Pick a folder of tokuten audio; each sub-folder becomes one tokuten">📁 Add by folder</button>
+        <select data-f="status" aria-label="Status" title="Show tokuten by status">
+          ${[["", "All"], ["have", "Have"], ["want", "Want"], ["none", "Not marked"]].map(([v, l]) => `<option value="${v}" ${v === T.f.status ? "selected" : ""}>${l}</option>`).join("")}</select>
         <button class="btn primary" data-add>+ Add game tokuten</button>
+        <details class="tx-menu"><summary class="icon-btn" title="More" aria-label="More">⋯</summary><div class="tx-menu-pop">
+          <button data-add-folder title="Pick a folder of tokuten audio; each sub-folder becomes one tokuten">📁 Add by folder</button>
+          <button data-check-folders title="Look inside each CD's audio folder for 特典 sub-folders and tick the matching bonuses Obtained">Check folders for tokuten</button></div></details>
       </div>
+      <p class="hint tk-sum"><b>${d.counts.total}</b> tokuten · <b>${d.counts.games}</b> games · <b>${d.counts.have}</b> have · <b>${d.counts.want}</b> want</p>
     </div>
     ${list.length ? `<div class="tk-cards">${[...groups.values()].map(es => {
         const open = !!T.f.q.trim() || T.open.has(gameKey(es[0]));
@@ -130,6 +130,8 @@ root.addEventListener("keydown", ev => {
 });
 root.addEventListener("click", ev => {
   const t = ev.target;
+  const menu = t.closest("details.tx-menu"); if (menu && t.closest(".tx-menu-pop button")) menu.open = false;
+  for (const d of root.querySelectorAll("details.tx-menu[open]")) if (!d.contains(t)) d.open = false;
   const tg = t.closest("[data-toggle]");
   if (tg && !t.closest("a, button, select")) return toggleGroup(tg.closest(".tk-group"));
   const o = t.closest("[data-open]");

@@ -2050,3 +2050,10 @@ body.mini-pip { margin: 0; background: var(--card); }
 .tx-en-h h3 { font: 600 14px var(--sans, inherit); color: var(--ink-2); }
 .tx-en-h .muted { font-size: 12.5px; }
 .tx-en .pl-tr { padding: 12px 0; }
+
+/* Tokuten page: one toolbar row, summary underneath */
+.tk-top { gap: 6px; }
+.tk-tools { align-items: center; }
+.tk-tools .search { flex: 1 1 260px; min-width: 200px; }
+.tk-sum { margin: 0; font-size: 13px; }
+.tk-tools .tx-menu-pop { z-index: 40; }

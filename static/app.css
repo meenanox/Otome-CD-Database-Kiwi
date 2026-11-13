@@ -887,7 +887,7 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .pl-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .pl-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 28px; border-bottom: 1px solid var(--line); }
 .pl-now { min-width: 0; display: grid; }
-.pl-now b { font: 700 19px var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-now b { font: 700 19px/1.3 var(--serif); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .pl-now small { color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-tools { display: flex; gap: 6px; flex: none; }
 .pl-tools button { border: 1px solid var(--line-strong); background: var(--field); border-radius: 9px; padding: 6px 12px; font-size: 14px; color: var(--ink-2); }
@@ -901,6 +901,14 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .pl-tools .pl-seg button { border: 0; background: none; border-radius: 999px; padding: 6px 14px; font-size: 13.5px; }
 .pl-tools .pl-seg button.on { background: var(--rose); color: #fff; }
 #viewPlayer.is-listen #plFollow { display: none; }
+.pl-aa { position: relative; display: inline-flex; }
+.pl-tools .pl-aa > button { font: 600 14px var(--serif, inherit); min-width: 40px; }
+.pl-aa-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; gap: 8px; min-width: 210px; padding: 10px 12px;
+  background: var(--surface, var(--card)); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.25); }
+.pl-aa-menu[hidden] { display: none; }
+.pl-aa-row { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.pl-aa-row span { margin-right: auto; }
+.pl-tools .pl-aa-menu .pl-aa-follow { text-align: left; }
 .pl-listen { --pl-size: 30px; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 clamp(20px, calc(8vw / var(--z, 1)), 140px); overflow-y: auto; }
 .pl-listen[hidden] { display: none; }
 .pl-cur { margin: 0; font: 600 calc(var(--pl-size) * 1.25)/1.5 var(--sans); color: var(--ink); }
@@ -1690,9 +1698,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pre-word { font-size: 17px; font-weight: 500; }
 .pre-line b { color: var(--rose-ink); }
 /* the Player's page inside 📖 Learning: Learning mode only, with a way back */
-#viewPlayer .pl-back-btn { display: none; }
-#viewPlayer.in-learning .pl-back-btn { display: inline-block; }
-#viewPlayer:not(.in-learning) .pl-mine, #viewPlayer:not(.in-learning) #plAnkiBtn, #viewPlayer:not(.in-learning) .pl-pick { display: none; }
+#viewPlayer:not(.in-learning) .pl-mine, #viewPlayer:not(.in-learning) .pl-pick { display: none; }
 #viewPlayer.in-learning .pl-learn-btn, #viewPlayer.in-learning .pl-seg[aria-label="View"], #viewPlayer.in-learning #plLang { display: none; }
 /* JP / EN switch in the header, left of the theme button */
 .lang-seg { align-self: flex-end; height: 38px; margin: 0 0 9px auto; }

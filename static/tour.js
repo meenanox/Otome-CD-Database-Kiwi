@@ -86,7 +86,7 @@ const TOURS = {
     { title: "Mine it",
       body: "On the pick card, check it's the word you meant: click a neighbour to choose that instead, or <b>Shift+click</b> to widen the selection when a word was split apart. Then press <b>⛏ Mine 「word」</b>. The card gets the word, reading, meanings, this line's audio, the CD cover, the source and the English line, tagged with the CD and track." },
     { sel: "#plMine", title: "Mining with Yomitan instead",
-      body: "Prefer Yomitan? Shift-hover a word and add it with Alt+E as usual, then press <b>⛏ Mine</b> (or <b>M</b>) to put this line's audio, cover and source on that card. With <b>Fill in Yomitan's new cards automatically</b> on in Setup, it happens by itself." },
+      body: "Prefer Yomitan? Shift-hover a word and add it with Alt+E as usual, then press <b>⛏ Fill Yomitan card</b> (or <b>M</b>) to put this line's audio, cover and source on that card. With <b>Fill in Yomitan's new cards automatically</b> on in Setup, it happens by itself." },
     { title: "You're ready ♡",
       body: "Your mined cards are in Anki. With the Jiten key in, <b>Difficulty</b> rates how hard each CD is for you, and <b>Pre-study</b> makes cards of a CD's new words before you listen. Replay this guide with the <b>?</b> on the Learning page." },
   ] },

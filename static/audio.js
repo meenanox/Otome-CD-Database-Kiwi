@@ -82,23 +82,27 @@ function buildPlayer() {
             <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
           </span>
           <button id="plLearnBtn" class="pl-learn-btn" title="Open this track in 📖 Learning: every word clickable, to look it up and mine it. The audio keeps playing.">📖 Learn</button>
-          <button id="plBackBtn" class="pl-back-btn" title="Back to the Player (the audio keeps playing)">◀ Player</button>
           <span class="pl-seg" id="plLang" role="group" aria-label="Subtitle language" hidden>
             <button data-lang="ja" title="Japanese only">日本語</button>
             <button data-lang="both" title="Japanese with English underneath">JP + EN</button>
             <button data-lang="en" title="English only">English</button>
           </span>
-          <button id="plMine" class="pl-mine" title="Put this line on the card you just added with Yomitan (M): its audio, the cover, the source and the English line">⛏ Mine</button>
-          <button id="plAnkiBtn" title="Anki mining settings" aria-label="Anki mining settings">Anki</button>
-          <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
-          <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button>
-          <button id="plFollow" title="Keep the current line centred" class="on">Follow</button>
+          <button id="plMine" class="pl-mine" title="Added a card with Yomitan? This puts the current line on it (M): its audio, the cover and the source">⛏ Fill Yomitan card</button>
+          <span class="pl-aa">
+            <button id="plAa" aria-haspopup="true" aria-expanded="false" title="Text size and scrolling">Aa</button>
+            <div class="pl-aa-menu" id="plAaMenu" role="menu" hidden>
+              <div class="pl-aa-row"><span>Text size</span>
+                <button id="plSmaller" title="Smaller text" aria-label="Smaller text">A−</button>
+                <button id="plBigger" title="Larger text" aria-label="Larger text">A+</button></div>
+              <button id="plFollow" class="pl-aa-follow on" title="Keep the current line centred">Follow the current line</button>
+            </div>
+          </span>
           <button id="plFull" title="Full screen (F)">⛶ Full screen</button>
         </div>
       </div>
       <div class="pl-job" id="plJob" hidden></div>
       <div class="pl-pick" id="plPick" hidden></div>
-      <details class="pl-sum" id="plSum" hidden open></details>
+      <details class="pl-sum" id="plSum" hidden></details>
       <div class="pl-lines" id="plLines"></div>
       <div class="pl-listen" id="plListen" hidden></div>
       <footer class="pl-bar">
@@ -171,9 +175,12 @@ function buildPlayer() {
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   q("#plMine").addEventListener("click", () => mineLine());
-  q("#plAnkiBtn").addEventListener("click", () => showView("learning", { tab: "setup" }));
   q("#plLearnBtn").addEventListener("click", () => showView("learning", { tab: "learn" }));
-  q("#plBackBtn").addEventListener("click", () => showView("player"));
+  const aa = q("#plAaMenu"), aaBtn = q("#plAa");
+  const aaShow = on => { aa.hidden = !on; aaBtn.setAttribute("aria-expanded", String(on)); aaBtn.classList.toggle("on", on); };
+  aaBtn.addEventListener("click", e => { e.stopPropagation(); aaShow(aa.hidden); });
+  document.addEventListener("click", e => { if (!aa.hidden && !e.target.closest(".pl-aa")) aaShow(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !aa.hidden) aaShow(false); });
   q("#plPick").addEventListener("click", pickerClick);
   const lines = q("#plLines");
   lines.addEventListener("click", e => {
@@ -396,8 +403,7 @@ function renderPicker(msg) {
   box.innerHTML = head + `<div class="pk-line" lang="ja">${chips}</div>
     ${!d.splitter ? `<p class="hint">Install the word splitter (Maintenance) to pick whole words instead of single characters.</p>` : ""}
     ${preview}
-    <div class="pk-btns"><button class="btn primary" data-pk="mine" ${can && !K.busy ? "" : "disabled"}>${K.busy ? "Adding…" : `⛏ Mine ${sel ? "「" + esc(m ? m.expr : seg.text.slice(sel.start, sel.end)) + "」" : ""}`}</button>
-      <button class="btn" data-pk="close">Cancel</button></div>`;
+    <div class="pk-btns"><button class="btn primary" data-pk="mine" ${can && !K.busy ? "" : "disabled"}>${K.busy ? "Adding…" : `⛏ Mine ${sel ? "「" + esc(m ? m.expr : seg.text.slice(sel.start, sel.end)) + "」" : ""}`}</button></div>`;
 }
 async function pickerClick(e) {
   const t = e.target.closest("[data-pk-t]");
@@ -455,7 +461,7 @@ function renderAnki() {
     <p class="muted">In <b>Learn</b>, click a word in the transcript and press ⛏ Mine: the card gets the word, its reading and
       definitions, this line's audio, the CD cover, the source and the English line, tagged <i>CD::title</i>, <i>Track03</i> and
       <i>OtomeAudioWeb</i>, in the deck below. Cards you add with Yomitan yourself (Shift-hover, Alt+E) get the same treatment;
-      press <b>⛏ Mine</b> (or M) if one doesn't by itself.</p>
+      press <b>⛏ Fill Yomitan card</b> (or M) if one doesn't by itself.</p>
     <p>Words are looked up with ${st.yomitan ? `<span class="pill ready">Yomitan (API on)</span> — your own card format, dictionaries and pitch`
       : `<span class="pill planned">the built-in dictionaries</span> <small>(Dictionaries &amp; mining, below).
         With Firefox open and Yomitan's settings → General → <i>Enable Yomitan API</i> on, Yomitan does it instead, with your pitch dictionaries.</small>`}</p>
@@ -523,8 +529,7 @@ function setMode(m) {
   if (was !== P.mode && (was === "learn" || P.mode === "learn")) {
     applyLang();
     P.idx = -1;
-    const sum = $("#plSum", P.root);
-    if (sum) sum.open = P.mode !== "learn";
+    renderSummary();
     if (P.lines.length) renderPlayerLines();
   }
   if (P.mode !== "listen") scrollToLine(P.idx, true);
@@ -594,6 +599,10 @@ async function openPlayerCd(cdId) {
   renderSummary();
 }
 
+// hovering a track name: its file, and which subtitles / summary it has
+const trackTip = t => [t.path, (t.langs || (t.transcript ? ["JP"] : [])).length
+  ? "Subtitles: " + (t.langs || ["JP"]).map(c => LANG_TITLE[c] || c).join(", ") : "No subtitles yet",
+  t.summary ? "Has a track summary" : ""].filter(Boolean).join("\n");
 function renderPlayerTracks() {
   const d = trackCache[P.cdId], box = $("#plTracks", P.root);
   if (!d) return;
@@ -601,9 +610,9 @@ function renderPlayerTracks() {
   if (!d.tracks.length) { box.innerHTML = `<li class="hint">No audio files found in this folder.</li>`; return; }
   box.innerHTML = d.tracks.map(t => `<li data-path="${esc(t.path)}" class="${t.path === P.path ? "on" : ""}${t.listen && t.listen.played ? " heard" : ""}">
     <span class="pl-ix">${t.path === P.path && !audio.paused ? "❚❚" : "▶"}</span>
-    <span class="pl-tn" title="${esc(t.path)}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
+    <span class="pl-tn" title="${esc(trackTip(t))}">${t.folder ? `<small>${esc(t.folder)}\\</small>` : ""}${esc(t.name)}</span>
     ${listenMark(t)}
-    <span class="pl-tags">${srtTags(t, true)}${t.summary ? ` <span class="pill ready" title="Summary: ${esc(t.summary.summary)}">Sum</span>` : ""}</span></li>`).join("");
+    ${t.transcript ? "" : `<span class="pl-tags"><span class="pill planned" title="No Japanese subtitles yet: make them on the Transcription tab">no SRT</span></span>`}</li>`).join("");
 }
 function renderPlayerNow() {
   const t = currentTrack();
@@ -611,9 +620,15 @@ function renderPlayerNow() {
   $("#plNowSub", P.root).textContent = t ? (cdById(P.cdId) || {}).title || "" : "Pick a track to start";
   renderSummary();
 }
+const sumKey = () => inLearn() ? "otome.sumOpenLearn" : "otome.sumOpen";
 function renderSummary() {
   const box = $("#plSum", P.root), t = currentTrack(), s = t && t.summary;
   if (!box) return;
+  if (!box.dataset.wired) {
+    box.dataset.wired = "1";
+    box.addEventListener("toggle", () => { if (!box.hidden) store.set(sumKey(), box.open); });
+  }
+  box.open = store.get(sumKey(), false) === true;
   box.hidden = !s;
   if (!s) return;
   const terms = Object.entries(s.terms || {});
@@ -1332,6 +1347,7 @@ function leaveLearn() {
   home.parent.insertBefore(P.root, home.next);
   P.root.classList.remove("in-learning");
   if (K.line >= 0) closePicker(false);
+  if (P.built) renderSummary();
   P.root.hidden = document.body.dataset.view !== "player";
   if (P.built && P.mode === "learn") setMode(home.mode || "read");
   else if (P.built) { applyLang(); P.idx = -1; renderPlayerLines(); }   // back to the Player's own JP / EN choice

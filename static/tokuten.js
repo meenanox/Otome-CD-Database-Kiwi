@@ -303,7 +303,7 @@ function formView() {
       </div>
       <datalist id="tkEditions">${M.releases.map(r => `<option value="${esc(relName(r))}">`).join("")}</datalist>
       ${field("official_url", "Official game / product page", e.official_url || g.official_url, 'type="url" placeholder="https://…"')}
-      ${M.game || M.entry ? `<p class="hint" style="margin:-6px 0 0"><button type="button" class="link-btn" data-find-form>🔎 Find tokuten on the official page</button></p>` : ""}
+      ${M.game || M.entry ? `<div class="row" style="margin:-4px 0 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button type="button" class="btn" data-find-form>🔎 Search for tokuten</button><span class="muted">Reads the official page, its /info/ and product pages for drama bonuses.</span></div>` : ""}
       <div class="tk-grid">
         <label class="field"><span>Status</span><select name="status">
           ${[["want", "Want"], ["have", "Have"], ["", "Not marked"]].map(([v, l]) => `<option value="${v}" ${(e.status ?? "want") === v ?"selected" : ""}>${l}</option>`).join("")}</select></label>

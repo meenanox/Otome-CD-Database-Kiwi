@@ -45,8 +45,8 @@ HEAD_RE = re.compile(r"特典|特装|限定|セット|通販|フェア|予約|�
 AUDIO_RE = re.compile(r"ドラマ|ボイス|CD|音声|音源|Voice", re.I)
 NOT_DRAMA = re.compile(r"サウンドトラック|OST|主題歌|ソング|壁紙|小冊子|ブックレット|カード$", re.I)
 QUOTED = re.compile(r"[『「“]([^』」”\n]{2,120})[』」”]")
-LINK_RE = re.compile(r"product|goods|item|special|edition|tokuten|bonus|benefit|limited|package|shop|store|特典|特装|限定|製品|商品|店舗|購入", re.I)
-GUESS = ("product/", "products/", "goods/", "special/", "tokuten/", "bonus/", "benefit/")
+LINK_RE = re.compile(r"product|info|goods|item|special|edition|tokuten|bonus|benefit|limited|package|shop|store|特典|特装|限定|製品|商品|店舗|購入", re.I)
+GUESS = ("product/", "info/", "products/", "goods/", "special/", "tokuten/", "bonus/", "benefit/")
 MAX_PAGES = 7
 
 
@@ -224,9 +224,13 @@ def find(official_url, known_titles=()):
     except requests.RequestException as e:
         raise ValueError(f"Couldn't open the official page: {e}")
     pages = [official_url]
-    todo = _product_links(home, official_url)
-    if not todo:
-        todo = [urljoin(official_url if official_url.endswith("/") else official_url + "/", g) for g in GUESS]
+    base = official_url if official_url.endswith("/") else official_url + "/"
+    linked = _product_links(home, official_url)
+    # /info/ and /product/ are where the shop bonuses usually are, even when the top page doesn't link them
+    first = [urljoin(base, g) for g in ("info/", "product/")]
+    todo = list(dict.fromkeys([u for u in first if u.rstrip("/") not in {x.rstrip("/") for x in linked}] + linked))
+    if len(linked) < 2:
+        todo += [urljoin(base, g) for g in GUESS if urljoin(base, g) not in todo]
     items = [dict(it, url=official_url) for it in parse_page(home)]
     for u in todo[:MAX_PAGES - 1]:
         try:

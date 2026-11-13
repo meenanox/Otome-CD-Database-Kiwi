@@ -617,7 +617,7 @@ function renderDetailBody() {
       <span class="lbl">In my collection</span>
       <label class="switch"><input type="checkbox" data-act="owned" ${cd.owned ? "checked" : ""} aria-label="In my collection"><span></span></label>
       <button class="fmt ${formats.includes("CD") ? "on" : ""}" data-fmt="CD">CD</button>
-      <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB<br>RIP</button>
+      <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB RIP</button>
     </div>
     ${listenHTML(cd)}
     <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>

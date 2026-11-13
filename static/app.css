@@ -2071,3 +2071,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .d-pane[hidden] { display: none; }
 .d-tabs .tags .link-btn[data-act="tag-place"] { display: none; }
 #detail.d-tabs { min-height: min(680px, 86vh); }
+/* smaller CD / WEB RIP format pills */
+.collect { padding: 12px 16px; gap: 10px; }
+.collect .lbl { font-size: 16px; }
+.fmt { width: auto; height: 30px; padding: 0 12px; border-radius: 99px; font-size: 13px; white-space: nowrap; }

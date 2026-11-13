@@ -37,7 +37,8 @@ try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { sa
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
   src: saved.src || "rukoji", learn: saved.learn === true,
-  lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player query: "", q: "", sel: null, sources: [], results: null,
+  lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player
+  query: "", q: "", sel: null, sources: [], results: null,
   pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
@@ -83,6 +84,30 @@ function setTab(tab) {
   persist();
   render();
   list.scrollTop = 0;
+}
+/* The + in the menu isn't a section: it adds whatever belongs to the section you're in.
+   Library and Player: find a CD to add. Diary: pick a CD for a new entry on the chosen day. Shop: a price to watch. */
+const PLUS = {library: "Add CD", add: "Add CD", player: "Add CD", diary: "New entry", shop: "Add item"};
+async function plus() {
+  if (state.tab === "diary") {            // an entry is about a CD: pick one for the chosen day
+    if (state.sel) closeItem();
+    const f = list.querySelector('[data-dy="find"]');
+    if (f) { f.scrollIntoView({block: "center"}); f.focus(); }
+    return;
+  }
+  if (state.tab === "shop") {
+    state.shopView = "shop";
+    state.sel = null;
+    persist();
+    render();
+    await renderList(true);
+    const f = $("#shopText");
+    if (f) f.focus();
+    return;
+  }
+  if (state.tab !== "add") { setTab("add"); await renderList(); }
+  const q = $("#q");
+  if (q) q.focus();
 }
 function openItem(kind, id) {
   state.sel = {kind, id};
@@ -187,6 +212,7 @@ function render() {
   app.classList.toggle("open", !!state.sel);
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
   $("#heading").textContent = HEADINGS[state.tab] || "";
+  $("#plusLbl").textContent = PLUS[state.tab] || "Add";
   renderList();
   renderDetail();
 }
@@ -1560,7 +1586,7 @@ async function dyFromCd(el, a) {
 
 document.addEventListener("click", ev => {
   const tab = ev.target.closest(".tab");
-  if (tab) return setTab(tab.dataset.tab);
+  if (tab) return tab.dataset.tab === "add" ? plus().catch(fail) : setTab(tab.dataset.tab);
   const el = ev.target.closest("[data-act]");
   if (el && el.tagName !== "FORM") { ev.preventDefault(); return act(el, ev).catch(fail); }
   const row = ev.target.closest(".row[data-kind]");

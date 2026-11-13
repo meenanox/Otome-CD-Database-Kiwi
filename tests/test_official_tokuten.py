@@ -33,3 +33,17 @@ def test_edition_drama_and_noise():
     assert len([i for i in items if i["store"] == "アニメイト"]) == 1      # listed twice on the page, kept once
     quiz = next(i for i in items if i["store"] == "アニメイト")
     assert quiz["note"] == "CV: 石川界人, 鈴木崚汰"
+
+
+PAGE2 = """<body><p>特</p><p>装版特典</p><p>ドラマＣＤ</p><p>「今夜は乾杯！」</p><p>五右衛門</p><p>(CV.八代 拓)</p><p>【あらすじ】</p><p>あらすじ文</p>
+<p>★</p><p>アニメイト限定セット</p><p>録りおろしドラマストリーミングコード</p><p>「悩めるお年頃！」</p><p>(CV.斉藤壮馬)</p>
+<p>★</p><p>ご購入はこちらebtenDXパック</p><p>ドラマCD「一名様ご案内！」</p><p>(CV.古川 慎)</p>
+<p>★</p><p>アニメイト限定特典小冊子（描きおろし）</p></body>"""
+
+
+def test_pages_without_bullets_per_item():
+    got = {(i["store"], i["edition"], i["title"]) for i in o.parse_page(PAGE2)}
+    assert ("", "特装版特典", "今夜は乾杯！") in got
+    assert ("アニメイト", "アニメイト限定セット", "悩めるお年頃！") in got
+    assert ("ebten", "ebtenDXパック", "一名様ご案内！") in got
+    assert len(got) == 3

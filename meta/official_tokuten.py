@@ -81,7 +81,13 @@ def _lines(html):
             merged.append(out[i] + out[i + 1]); i += 2
         else:
             merged.append(out[i]); i += 1
-    return merged
+    joined, i = [], 0
+    while i < len(merged):
+        if len(merged[i]) == 1 and merged[i] not in MARKERS and i + 1 < len(merged) and merged[i + 1] not in MARKERS:
+            joined.append(merged[i] + merged[i + 1]); i += 2
+        else:
+            joined.append(merged[i]); i += 1
+    return joined
 
 
 def _is_head(lines, i):
@@ -99,9 +105,56 @@ def _cast(block):
     return [re.sub(r"\s+", "", n) for n in names]
 
 
+EDITION_RE = re.compile(r"特装版|限定版|BOX|ボックス|予約特典|通常版|豪華版|早期|店舗特典|フェア|セット")
+TITLE_LINE = re.compile(r"^[『「“](.{2,120})[』」”]$")
+
+
+def _parse_by_title_lines(lines):
+    """Pages without bullets: a line naming the bonus (ドラマCD, ドラマストリーミングコード…) followed by its
+    「title」 on the next line, under a heading for the shop or edition."""
+    store, edition, items = "", "", []
+    for i, line in enumerate(lines):
+        line = re.sub(r"^ご購入はこちら", "", line)
+        inline = re.match(r"^(?:[^「『]{0,12})(?:ドラマ|ボイス)[^「『]{0,10}[「『]([^」』]{2,120})[」』]", line)
+        if line in MARKERS or (len(line) > 30 and not inline):
+            continue
+        audio = AUDIO_RE.search(line) and not NOT_DRAMA.search(line)
+        if inline and audio:
+            items.append({"title": inline.group(1).strip(), "store": store, "edition": edition, "cast": [], "note": ""})
+            continue
+        if audio and (re.search(r"ドラマ|CD", line)):
+            m = next((TITLE_LINE.match(lines[k]) for k in (i + 1, i + 2) if k < len(lines) and TITLE_LINE.match(lines[k])), None)
+            if m:
+                items.append({"title": m.group(1).strip(), "store": store, "edition": edition, "cast": [], "note": ""})
+                j, cast = i + 3, []
+                while j < len(lines) and len(cast) < 8 and not lines[j].startswith("【"):
+                    c = re.search(r"[（(]\s*c\.?v\.?\s*[:：.]?\s*([^）)]+)[）)]", lines[j], re.I)
+                    if c:
+                        cast.append(re.sub(r"\s+", "", c.group(1)))
+                    elif lines[j] in MARKERS:
+                        break
+                    j += 1
+                items[-1]["cast"] = cast
+                items[-1]["note"] = ("CV: " + ", ".join(dict.fromkeys(cast))) if cast else ""
+            continue
+        if audio:
+            continue
+        sname = store_of(line)
+        if sname:
+            store = sname
+            rest = next(rx for n, rx in STORE_RES if n == sname).sub("", re.sub(r"\s+", "", line))
+            rest = re.sub(r"^店舗特典|^(?:\.co\.jp|限定|特典|有償特典|店舗特典)+$", "", rest)
+            edition = line if rest else ""
+        elif len(line) <= 24 and EDITION_RE.search(line) and not re.search(r"[。、]|円", line):
+            edition = line
+            store = "" if re.search(r"特装版|限定版|BOX|ボックス|予約特典|通常版|豪華版", line) else store
+    return items
+
+
 def parse_page(html, default_edition=""):
     """Audio bonuses listed on one page of a game's site."""
     lines = _lines(html)
+    by_title = _parse_by_title_lines(lines)
     page_has_tokusou = any("特装版" in l for l in lines)
     store, edition = "", default_edition or ("特装版" if page_has_tokusou else "")
     items, i = [], 0
@@ -133,7 +186,7 @@ def parse_page(html, default_edition=""):
             continue
         i += 1
     seen, out = set(), []
-    for it in items:
+    for it in items + by_title:
         k = (it["store"], _norm(it["title"]))
         if k not in seen:
             seen.add(k)

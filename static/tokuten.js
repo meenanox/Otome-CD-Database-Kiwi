@@ -356,6 +356,9 @@ async function fetchGame(id, fromGroup) {
     M.game = { vndb_id: g.vndb_id, game_title: g.title, game_title_jp: g.title_jp, game_released: g.released,
       game_image: g.image_full || g.image, game_nsfw: g.nsfw, brand: g.developer, official_url: g.official_url };
     M.releases = g.releases;
+    // the page typed or saved for the previous game isn't this game's: let the new game's own page show
+    if (M.draft) delete M.draft.official_url;
+    if (M.entry) M.entry = { ...M.entry, official_url: "" };
   } catch (e) {
     M.err = e.message;
     if (!fromGroup) M.game = null;          // from a game's own "+ Tokuten" the stored game still works without VNDB

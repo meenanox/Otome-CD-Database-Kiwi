@@ -12,7 +12,7 @@ const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
   jiten: { enabled: false, ratings: {} },
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
-  tagList: [], tagLang: "en", tagPlace: "notes", tagAdding: false, metaLang: "en",
+  tagList: [], tagLang: "en", tagPlace: "notes", tagAdding: false, tagsAll: false, detailTab: "details", detailLayout: "classic", metaLang: "en",
 };
 
 // ------------------------------------------------------------ utils
@@ -122,13 +122,15 @@ function tagIndex() {
 function tagsHTML(cd, where) {
   if (state.tagPlace !== where) return "";
   const jp = state.tagLang === "jp";
-  const chips = (cd.tag_items || []).map(t => {
+  const all = cd.tag_items || [], cap = state.detailLayout === "tabs" || state.tagsAll ? Infinity : 8;
+  const chips = all.slice(0, cap).map(t => {
     const mine = t.kind === "custom" || (t.origin === "user" && t.kind !== "system");
     const sugg = t.origin === "suggested";
     return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}${sugg ? " sugg" : ""}"><a data-tagid="${t.id}" title="Show every CD with this tag${sugg ? " · added from a tag suggestion" : ""}">${sugg ? "✦ " : ""}${esc(tagLabel(t))}</a>${
       t.kind === "custom" ? `<button class="tag-x" data-act="tag-del" data-name="${esc(t.name)}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>`
       : sugg ? `<button class="tag-x" data-act="tag-unsuggest" data-id="${t.id}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>` : ""}</span>`;
-  }).join("");
+  }).join("") + (all.length > 8 && state.detailLayout !== "tabs"
+    ? `<button class="tag add" data-act="tags-more">${state.tagsAll ? "Show fewer" : `+${all.length - 8} more`}</button>` : "");
   const sugHere = where === (state.tagPlace === "rating" ? "rating" : "notes");
   const mineNames = [...new Set(state.tagList.filter(t => t.kind === "custom").map(t => t.name))];
   const adder = state.tagAdding
@@ -561,7 +563,7 @@ const trUi = { open: false, busy: false, engines: null, models: null, modelsFor:
 let obtained = new Set();      // this CD's bonuses ticked "Obtained": "store\u0001item"
 async function openDetail(id) {
   current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
-  mode = "original"; trUi.open = false;
+  mode = "original"; trUi.open = false; state.tagsAll = false; state.detailTab = "details";
   obtained = new Set();
   if ((current.bonuses || []).length) {
     try { obtained = new Set((await api(`/api/tokuten/obtained?cd_id=${id}`)).obtained.map(([s, i]) => s + "\u0001" + i)); } catch { /* ticks are optional */ }
@@ -588,8 +590,19 @@ function renderDetailBody() {
   if (safeUrl(cd.source_url)) links.push(`<a href="${esc(safeUrl(cd.source_url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))} entry ↗</a>`);
   for (const l of cd.links || []) if (safeUrl(l.url)) links.push(`<a href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="${esc(l.note || "")}">${esc(l.label)} ↗${l.note ? ` <small>(${esc(l.note)})</small>` : ""}</a>`);
 
-  $("#detail").innerHTML = `
-  <aside class="d-left">
+  const tabs = state.detailLayout === "tabs";
+  $("#detail").classList.toggle("d-tabs", tabs);
+  const wished = state.wish.has(cd.id);
+  const menu = `<details class="tx-menu d-menu"><summary class="btn ghost icon-btn" title="More actions" aria-label="More actions">⋯</summary><div class="tx-menu-pop">
+      <button data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
+      ${cd.source_url ? `<button data-act="check">Compare with source</button>` : ""}
+      ${cd.local_path ? `<button data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
+      ${cd.local_path || cd.audio_dir ? `<button data-act="zip-export" title="Make a .zip of this CD's folder, optionally with a password">🗜 Zip and Export…</button>` : ""}
+      <button data-act="wish" aria-pressed="${wished}" title="Watch this CD's price in the Wishlist tab">${wished ? "🛍️ Remove from wishlist" : "🛍️ Add to wishlist"}</button>
+      <button data-mode="${translated ? "original" : "translate"}">🌐 ${translated ? "Show original" : "Translate"}</button>
+      <button data-act="tr-open">⚙ Translation options</button>
+      <button class="danger" data-act="delete">Delete</button></div></details>`;
+  const left = `<aside class="d-left">
     <div class="d-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}
       <div class="cover-edit ${src ? "" : "show"}">
         <button class="btn" data-act="cover-find">🔍 Find online</button>
@@ -608,32 +621,19 @@ function renderDetailBody() {
     </div>
     ${listenHTML(cd)}
     <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
-    ${tagsHTML(cd, "rating")}
-    ${links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
-    <div class="d-actions">
-      ${cd.source_url ? `<button class="btn ghost" data-act="check">Compare with source</button>` : ""}
-      ${cd.local_path ? `<button class="btn ghost" data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
-      ${cd.local_path || cd.audio_dir ? `<button class="btn ghost" data-act="zip-export" title="Make a .zip of this CD's folder, optionally with a password">🗜 Zip and Export…</button>` : ""}
-      <button class="btn ghost${state.wish.has(cd.id) ? " on" : ""}" data-act="wish" aria-pressed="${state.wish.has(cd.id)}" title="Watch this CD's price in the Wishlist tab">${state.wish.has(cd.id) ? "🛍️ On wishlist" : "🛍️ Add to wishlist"}</button>
-      <button class="btn ghost danger" data-act="delete">Delete</button>
-    </div>
-  </aside>
-  <section class="d-right">
-    <div class="d-tools">
-      <button class="btn ghost" data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
-      <button class="btn ghost" data-act="edit"><span class="def-ico">✏️</span><span class="xmas-ico">🎁</span> Edit details</button>
+    ${tabs ? "" : tagsHTML(cd, "rating")}
+    ${!tabs && links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
+  </aside>`;
+  const head = `<div class="d-tools">
+      <button class="btn" data-act="edit"><span class="def-ico">✏️</span><span class="xmas-ico">🎁</span> Edit details</button>
+      ${menu}
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
-    <div class="mode">
-      <button class="${translated ? "" : "on"}" data-mode="original">Original</button>
-      <button class="${translated ? "on" : ""}" data-mode="translate"><span class="globe">🌐</span>Translate</button>
-      <button class="tr-gear ${trUi.open ? "on" : ""}" data-act="tr-open" title="Translation options" aria-label="Translation options">⚙</button>
-    </div>
     ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
-    ${translated ? `<p class="tr-via">Translated${tr.engine ? ` with ${esc(tr.engine)}` : ""} · <a data-act="tr-open">Re-translate</a></p>` : ""}
+    ${translated ? `<p class="tr-via">Showing the translation${tr.engine ? ` (${esc(tr.engine)})` : ""} · <a data-mode="original">Show original</a> · <a data-act="tr-open">Re-translate</a></p>` : ""}
     <h2 class="d-title">${esc(shownTitle(cd))}</h2>
-    ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}
-    <dl class="facts">
+    ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}`;
+  const facts = `<dl class="facts">
       ${fact("Release", esc(fmtDate(cd.release_date)))}
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
       ${fact("Label", filterLink("label", cd.label))}
@@ -645,23 +645,38 @@ function renderDetailBody() {
       ${fact("Illustrator", esc(cd.illustrator || ""))}
       ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
       ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
-      ${fact("Added", esc(fmtDate((cd.added_at || "").slice(0, 10))))}
-      ${fact("Updated", esc(fmtDate((cd.updated_at || "").slice(0, 10))))}
-      <dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>
+      ${tabs ? "" : `<dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>`}
     </dl>
-    ${tagsHTML(cd, "notes")}
-    <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>
-    ${(cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : ""}
-    ${(cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
-      `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : ""}
-    ${(cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
-      `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li><label class="m-check"><input type="checkbox" data-obtained data-store="${esc(b.store || "")}" data-item="${esc(i)}" ${obtained.has((b.store || "") + "\u0001" + i) ? "checked" : ""}> <span>${esc(i)}</span> <span class="muted">Obtained</span></label></li>`).join("")}</ul>`).join("")}</div>` : ""}
-    ${cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : ""}
-    ${cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : ""}
-    ${state.jiten.enabled ? `<div class="sec">Difficulty for you</div><div id="diffBox"></div>` : ""}
-    <div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>
-  </section>`;
+    <p class="d-foot">Added ${esc(fmtDate((cd.added_at || "").slice(0, 10)))} · Updated ${esc(fmtDate((cd.updated_at || "").slice(0, 10)))}</p>`;
+  const vas = (cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
+  const trackList = (cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
+      `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
+  const bonuses = (cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
+      `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li><label class="m-check"><input type="checkbox" data-obtained data-store="${esc(b.store || "")}" data-item="${esc(i)}" ${obtained.has((b.store || "") + "\u0001" + i) ? "checked" : ""}> <span>${esc(i)}</span> <span class="muted">Obtained</span></label></li>`).join("")}</ul>`).join("")}</div>` : "";
+  const story = cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : "";
+  const chars = cd.characters && !translated ? `<div class="sec">Characters</div><p class="prose">${esc(cd.characters)}</p>` : "";
+  const diff = state.jiten.enabled ? `<div class="sec">Difficulty for you</div><div id="diffBox"></div>` : "";
+  const audioSec = `<div class="sec">Audio &amp; transcripts</div><div id="audioBox"></div>`;
+  let right;
+  if (!tabs) {
+    right = `<section class="d-right">${head}${facts}${tagsHTML(cd, "notes")}
+      <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>${vas}${trackList}${bonuses}${story}${chars}${diff}${audioSec}</section>`;
+  } else {
+    const tab = ["details", "story", "tags", "notes", "more"].includes(state.detailTab) ? state.detailTab : "details";
+    const nTags = (cd.tag_items || []).length;
+    const defs = [["details", "Details"], ["story", "Story and cast"], ["tags", `Tags${nTags ? ` (${nTags})` : ""}`], ["notes", "Notes and diary"], ["more", "Tracks and audio"]];
+    const pane = (k, html) => `<div class="d-pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${html}</div>`;
+    right = `<section class="d-right">${head}
+      <div class="d-tabbar" role="tablist">${defs.map(([k, l]) => `<button role="tab" data-act="dtab" data-tab="${k}" data-dtab-btn aria-selected="${k === tab}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
+      ${pane("details", facts + (links.length ? `<div class="d-links">${links.join("")}</div>` : ""))}
+      ${pane("story", (story + chars + vas) || `<p class="hint">No story or cast listed yet.</p>`)}
+      ${pane("tags", tagsHTML(cd, state.tagPlace))}
+      ${pane("notes", `<div class="sec">Notes</div><textarea class="notes" data-act="notes" rows="3" placeholder="Add a note…">${esc(cd.notes || "")}</textarea><div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>`)}
+      ${pane("more", trackList + bonuses + diff + audioSec)}
+    </section>`;
+  }
+  $("#detail").innerHTML = left + right;
   renderAudioBox();
   renderDiffBox();
   const adding = $("#detail .tag-in");
@@ -844,6 +859,9 @@ function renderAudioBox() {
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
       <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
 }
+document.addEventListener("click", e => {
+  for (const d of $$("details.d-menu[open]")) if (!d.contains(e.target) || e.target.closest(".tx-menu-pop button")) d.open = false;
+});
 $("#detail").addEventListener("click", async e => {
   const b = e.target.closest("[data-aact]");
   if (!b || !current) return;
@@ -948,6 +966,12 @@ $("#detail").addEventListener("click", async e => {
     case "tr-models": return loadModels(true);
     case "tr-run": return trUi.busy ? undefined : runTr();
     case "close": return closeDetail();
+    case "tags-more": state.tagsAll = !state.tagsAll; return renderDetail();
+    case "dtab":
+      state.detailTab = t.dataset.tab;
+      $$("#detail [data-dtab-btn]").forEach(x => { const on = x.dataset.tab === state.detailTab; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+      $$("#detail [data-pane]").forEach(x => { x.hidden = x.dataset.pane !== state.detailTab; });
+      return;
     case "wish": return toggleWish(current.id);
     case "delete":
       return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
@@ -2621,6 +2645,14 @@ $("#themePick").addEventListener("keydown", e => {
   if (t === "halloween" || t === "midnight") { t = "plum"; store.set("otome.theme", t); }
   applyTheme(t);
 }
+// detail page layout (Classic sidebar | Tabs), set from the same menu
+state.detailLayout = store.get("otome.detailLayout", "classic") === "tabs" ? "tabs" : "classic";
+function markDetailLayout() { $$("[data-detail-layout]").forEach(b => { const on = b.dataset.detailLayout === state.detailLayout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); }
+markDetailLayout();
+$$("[data-detail-layout]").forEach(b => b.addEventListener("click", () => {
+  state.detailLayout = b.dataset.detailLayout; store.set("otome.detailLayout", state.detailLayout);
+  markDetailLayout(); if (current) renderDetail();
+}));
 // interface size (the zoom itself is set in index.html before the page draws)
 // z is the Size button's value (0.75 / 0.85 / 1), relative to UI_BASE
 function applyUiScale(z) {

@@ -1691,7 +1691,11 @@ function renderTxBar() {
     <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
     ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
     ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}`;
-  $("#txOpts", T.root).innerHTML = T.opts ? optionsHTML(st) : "";
+  // progress polls redraw the bar every second while a job runs; rebuilding an unchanged panel would close an
+  // open dropdown (Run on) and drop focus, so only replace it when its contents actually change
+  const box = $("#txOpts", T.root), html = T.opts ? optionsHTML(st) : "";
+  const key = html.replace("a-opts slide", "a-opts ");   // the slide-in class alone isn't a change
+  if (key !== T.optsHtml || !box.firstChild !== !html) { box.innerHTML = html; T.optsHtml = key; }
 }
 function optionsHTML(st) {
   const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>

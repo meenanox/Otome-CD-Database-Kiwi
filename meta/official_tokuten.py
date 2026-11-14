@@ -44,6 +44,24 @@ STORE_RES = [(n, re.compile(p, re.I)) for n, p in STORES]
 HEAD_RE = re.compile(r"特典|特装|限定|セット|通販|フェア|予約|通常版|豪華版|パック|ストア|同梱|店舗", re.I)
 AUDIO_RE = re.compile(r"ドラマ|ボイス|CD|音声|音源|Voice", re.I)
 NOT_DRAMA = re.compile(r"サウンドトラック|OST|主題歌|ソング|壁紙|小冊子|ブックレット|カード$", re.I)
+# goods that come with a set (cards, badges, booklets…): never a drama, and never the set's / edition's name
+GOODS_RE = re.compile(r"カード|バッジ|ブロマイド|アクリル|クリアファイル|ポスター|タペストリー|ステッカー|しおり|色紙|クロス|フォト|"
+                      r"イラスト|小冊子|ペーパー|フィギュア|キーチェーン|スタンド|壁紙|パネル|タオル|ジャケット|ブックレット|台本|"
+                      r"ポーチ|キーホルダー|ラバー|缶|チャーム|ポストカード", re.I)
+
+
+def _is_audio(line):
+    """A line naming an audio bonus. "ドラマストリーミングコードカード" is a drama even though it's a card; "CDジャケット
+    サイズイラストカード" isn't."""
+    if re.search(r"ドラマ|ボイス|音声|朗読", line):
+        return not re.search(r"サウンドトラック|OST|主題歌|ソング|台本", line, re.I)
+    return bool(AUDIO_RE.search(line)) and not NOT_DRAMA.search(line) and not GOODS_RE.search(line)
+
+
+def _edition_name(line):
+    return re.sub(r"(?:セット)?の?内容$", "", line).strip() or line
+
+
 QUOTED = re.compile(r"[『「“]([^』」”\n]{2,120})[』」”]")
 LINK_RE = re.compile(r"product|info|goods|item|special|edition|tokuten|bonus|benefit|limited|package|shop|store|特典|特装|限定|製品|商品|店舗|購入", re.I)
 GUESS = ("product/", "info/", "products/", "goods/", "special/", "tokuten/", "bonus/", "benefit/")
@@ -77,7 +95,8 @@ def _lines(html):
     merged, i = [], 0
     while i < len(out):                                 # a shop name split over two lines (ティーム / ストア)
         if i + 1 < len(out) and len(out[i]) <= 12 and len(out[i + 1]) <= 12 and out[i] not in MARKERS and out[i + 1] not in MARKERS \
-                and not store_of(out[i]) and store_of(out[i] + out[i + 1]):
+                and not store_of(out[i]) and not store_of(out[i + 1]) and not re.search(r"[『「“]", out[i]) \
+                and store_of(out[i] + out[i + 1]):
             merged.append(out[i] + out[i + 1]); i += 2
         else:
             merged.append(out[i]); i += 1
@@ -120,7 +139,7 @@ def _parse_by_title_lines(lines):
             line = line.rsplit("。", 1)[1].strip() if "。" in line else ""
         if not line or line in MARKERS or (len(line) > 30 and not inline):
             continue
-        audio = AUDIO_RE.search(line) and not NOT_DRAMA.search(line)
+        audio = _is_audio(line)
         if inline and audio:
             items.append({"title": inline.group(1).strip(), "store": store, "edition": edition, "cast": [], "note": ""})
             continue
@@ -143,13 +162,16 @@ def _parse_by_title_lines(lines):
             continue
         sname = store_of(line)
         if sname:
-            store = sname
+            prev, store = store, sname
             rest = next(rx for n, rx in STORE_RES if n == sname).sub("", re.sub(r"\s+", "", line))
             rest = re.sub(r"^店舗特典|^(?:\.co\.jp|限定|特典|有償特典|店舗特典)+$", "", rest)
             at_start = next(rx for n, rx in STORE_RES if n == sname).match(re.sub(r"\s+", "", line))
-            edition = line if rest and at_start and HEAD_RE.search(rest) else ""
-        elif len(line) <= 24 and EDITION_RE.search(line) and not re.search(r"[。、]|円", line):
-            edition = line
+            if rest and GOODS_RE.search(rest):      # "アニメイト限定小冊子": goods in that shop's set, not a new set
+                edition = edition if sname == prev else ""
+            else:
+                edition = _edition_name(line) if rest and at_start and HEAD_RE.search(rest) else ""
+        elif len(line) <= 24 and EDITION_RE.search(line) and not re.search(r"[。、]|円", line) and not GOODS_RE.search(line):
+            edition = _edition_name(line)
             store = "" if re.search(r"特装版|限定版|BOX|ボックス|予約特典|通常版|豪華版", line) else store
     return items
 
@@ -165,11 +187,12 @@ def parse_page(html, default_edition=""):
         if _is_head(lines, i):
             s = store_of(lines[i])
             if s:
-                store = s
+                same, store = s == store, s
                 rest = next(rx for n, rx in STORE_RES if n == s).sub("", re.sub(r"\s+", "", lines[i]))
-                edition = "" if re.fullmatch(r"(?:\.co\.jp|限定|特典|有償特典|店舗特典)*", rest) else lines[i]
-            else:
-                edition = lines[i]
+                edition = "" if re.fullmatch(r"(?:\.co\.jp|限定|特典|有償特典|店舗特典)*", rest) else \
+                    (edition if GOODS_RE.search(rest) and same else _edition_name(lines[i]))
+            elif not GOODS_RE.search(lines[i]):
+                edition = _edition_name(lines[i])
             i += 1
             continue
         if lines[i] in MARKERS:
@@ -178,7 +201,7 @@ def parse_page(html, default_edition=""):
                 j += 1
             block = lines[i + 1:j]
             text = "\n".join(block)
-            if block and AUDIO_RE.search(block[0]) and not NOT_DRAMA.search(block[0]):
+            if block and _is_audio(block[0]):
                 q = next((m for l in block if re.search(r"ドラマ|CD", l) for m in [QUOTED.search(l)] if m), None) or QUOTED.search(text)
                 if q or re.search(r"ドラマ|CD", block[0]):
                     title = (q.group(1) if q else block[0]).strip()
@@ -262,9 +285,10 @@ def find(official_url, known_titles=()):
             todo[i:i] = deeper                  # read these before the other top-level pages
     seen, out = set(), []
     known = {_norm(t) for t in known_titles}
+    with_store = {_norm(it["title"]) for it in items if it["store"]}
     for it in items:
         k = (it["store"], _norm(it["title"]))
-        if k in seen:
+        if k in seen or (not it["store"] and k[1] in with_store):
             continue
         seen.add(k)
         it["exists"] = _norm(it["title"]) in known

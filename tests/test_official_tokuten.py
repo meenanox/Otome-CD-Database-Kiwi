@@ -47,3 +47,18 @@ def test_pages_without_bullets_per_item():
     assert ("アニメイト", "アニメイト限定セット", "悩めるお年頃！") in got
     assert ("ebten", "ebtenDXパック", "一名様ご案内！") in got
     assert len(got) == 3
+
+
+PAGE3 = """<body><p>特装版セット内容</p><p>特典小冊子</p><p>キャラクタークリアカード5枚セット</p><p>ドラマCD『彼女への贈り物』</p>
+<p>アニメイト</p><p>店舗特典ドラマストリーミングコードカード</p><p>『錬金術で恋愛占い』</p>
+<p>アニメイト限定セット</p><p>アニメイト限定小冊子</p><p>ストリーミングコードカード</p><p>【1】録り下ろしドラマストリーミング</p><p>『伯爵一日代理』</p>
+<p>ebtenDXパック</p><p>缶バッジ6種セット</p><p>CDジャケットサイズイラストカード1種</p><p>店舗特典ドラマCD</p><p>『館の七不思議？』</p></body>"""
+
+
+def test_goods_are_not_editions_and_drama_cards_count():
+    got = {(i["store"], i["edition"], i["title"]) for i in o.parse_page(PAGE3)}
+    assert ("", "特装版", "彼女への贈り物") in got                      # not "キャラクタークリアカード5枚セット"
+    assert ("アニメイト", "", "錬金術で恋愛占い") in got                 # a ドラマ…コードカード is still a drama
+    assert ("アニメイト", "アニメイト限定セット", "伯爵一日代理") in got   # not "アニメイト限定小冊子"
+    assert ("ebten", "ebtenDXパック", "館の七不思議？") in got          # not "缶バッジ6種セット"
+    assert len(got) == 4

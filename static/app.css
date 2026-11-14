@@ -2075,3 +2075,18 @@ body.mini-pip { margin: 0; background: var(--card); }
 .collect { padding: 12px 16px; gap: 10px; }
 .collect .lbl { font-size: 16px; }
 .fmt { width: auto; height: 30px; padding: 0 12px; border-radius: 99px; font-size: 13px; white-space: nowrap; }
+
+/* Maintenance > Health: one line of totals, the actions, then only the checks that need something */
+.h-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.h-sum { margin: 0; color: var(--ink-2); }
+.h-top .m-btns { align-items: center; }
+.h-top .tx-menu-pop { right: 0; left: auto; z-index: 40; min-width: 260px; }
+.h-list { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 10px; }
+.h-row { display: grid; grid-template-columns: 1fr auto 130px; align-items: center; gap: 14px; padding: 8px 14px; }
+.h-row + .h-row { border-top: 1px dashed var(--line-strong); }
+.h-row b.bad { color: var(--rose); }
+.h-row .btn { justify-self: end; font-size: 14px; padding: 6px 12px; }
+.h-ok { margin: 0 0 14px; }
+.bk-json { align-items: center; }
+.bk-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.bk-json input[type=file] { max-width: 240px; }

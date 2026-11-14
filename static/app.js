@@ -2847,13 +2847,13 @@ const MACTIONS = {
 
 views.maintenance = { show() { setMTab(M.tab); } };
 async function setMTab(t) {
+  if (t === "ignored") t = "health";       // Deleted CDs is now a list on Health
   M.tab = t; M.pending = null;
   $$(".mtabs button").forEach(b => b.classList.toggle("on", b.dataset.mtab === t));
   $("#maintOut").innerHTML = `<p class="hint">Loading…</p>`;
   try {
     if (t === "health") await renderHealth();
     else if (t === "cv") await renderCv();
-    else if (t === "ignored") await renderIgnored();
     else if (t === "tools") await renderToolsTab();
     else if (t === "convert") await window.OtomeConvert.render();
     else await renderBackup();
@@ -2870,27 +2870,39 @@ function openTools() { M.tab = "tools"; showView("maintenance"); }
 
 async function renderHealth() {
   const d = M.data = await api("/api/maintenance/integrity");
-  const n = (v, bad = true) => `<b class="${v && bad ? "bad" : ""}">${v}</b>`;
-  const btn = (act, label, cls = "") => `<button class="btn ${cls}" data-m="${act}">${label}</button>`;
+  const btn = (act, label, cls = "", tip = "") => `<button class="btn ${cls}" data-m="${act}"${tip ? ` title="${esc(tip)}"` : ""}>${label}</button>`;
+  const item = (act, label, tip = "") => `<button data-m="${act}"${tip ? ` title="${esc(tip)}"` : ""}>${label}</button>`;
+  // each check, with the fix that clears it; only checks with something to fix get a row
+  const checks = [
+    ["Duplicate catalogue numbers", d.duplicate_catalog.count, null],
+    ["Missing cover files", d.missing_covers.count, null],
+    ["Unused cover files", d.stale_covers.count, ["covers", "Clean up"]],
+    ["Paths that no longer exist", d.missing_paths.count, ["paths", "Clear"]],
+    ["Unused voice actors / tags", d.orphan_voice_actors + d.orphan_tags, ["rebuild", "Remove"]],
+    ["Orphan transcript folders", d.orphan_transcripts, ["orphans", "Review"]],
+    ["Unused unpacked archives", d.orphan_archives, ["archives", "Review"]],
+    ["Works split into sub-folders", d.split_works, ["split", "Fix"]],
+    ["Possible duplicate CV names", d.cv_groups, ["tab-cv", "Open CV names"]],
+    ["Garbled (mojibake) fields", d.mojibake, ["mojibake", "Repair"]],
+  ];
+  const bad = checks.filter(c => c[1]), ok = checks.filter(c => !c[1]);
   $("#maintOut").innerHTML = `
-    <div class="m-stats">
-      <div>CDs in library: ${n(d.total, false)}</div>
-      <div>Duplicate catalogue numbers: ${n(d.duplicate_catalog.count)}</div>
-      <div>Missing cover files: ${n(d.missing_covers.count)}</div>
-      <div>Unused cover files: ${n(d.stale_covers.count)}</div>
-      <div>Paths that no longer exist: ${n(d.missing_paths.count)}</div>
-      ${d.offline_drives.length ? `<div>Drives not connected (skipped): ${n(d.offline_drives.map(o => o.root).join(" "), false)}</div>` : ""}
-      <div>Unused voice actors / tags: ${n(d.orphan_voice_actors + d.orphan_tags)}</div>
-      <div>Orphan transcript folders: ${n(d.orphan_transcripts)}</div>
-      <div>Unused unpacked archives: ${n(d.orphan_archives)}</div>
-      <div>Works split into sub-folders: ${n(d.split_works)}</div>
-      <div>CDs kept out (deleted or merged): ${n(d.ignored, false)}</div>
-      <div>Possible duplicate CV names: ${n(d.cv_groups)}</div>
-      <div>Garbled (mojibake) fields: ${n(d.mojibake)}</div>
+    <div class="h-top">
+      <p class="h-sum"><b>${d.total}</b> CDs · <button class="link-btn" data-m="ignored" title="CDs deleted with “Don't bring these back”, and copies merged away in Duplicates">${plural(d.ignored, "CD")} kept out</button>
+        ${d.offline_drives.length ? ` · <span class="muted">drives not connected (skipped): ${esc(d.offline_drives.map(o => o.root).join(" "))}</span>` : ""}</p>
+      <div class="m-btns">
+        ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("rukoji", "Check rukoji for updates")}
+        <details class="tx-menu"><summary class="icon-btn" title="More fixes" aria-label="More fixes">⋯</summary><div class="tx-menu-pop">
+          ${item("rktitles", "Japanese titles for rukoji CDs")}${item("rebuild", "Rebuild indexes", "Also drops voice actors and tags no CD uses")}
+          ${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
+          ${item("paths", "Clear invalid paths")}${item("split", "Fix works split into sub-folders")}${item("covers", "Preview cover cleanup")}</div></details>
+        <button class="icon-btn" data-m="refresh" title="Check again" aria-label="Check again">↻</button>
+      </div>
     </div>
-    <div class="m-btns">${btn("refresh", "Refresh")}${btn("covers", "Preview cover cleanup")}${btn("rebuild", "Rebuild indexes")}
-      ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("mojibake", "Scan mojibake")}${btn("orphans", "Find orphan transcripts")}${btn("archives", "Find unused unpacked archives")}${btn("paths", "Clear invalid paths")}${btn("split", "Fix works split into sub-folders")}${btn("rukoji", "Check rukoji for updates")}${btn("rktitles", "Japanese titles for rukoji CDs")}</div>
-    <p class="hint">Rebuild indexes also drops voice actors and tags no CD uses. Everything else shows a preview first; nothing changes until you press Apply.</p>
+    ${bad.length ? `<div class="h-list">${bad.map(([label, n, fix]) => `<div class="h-row"><span>${label}</span><b class="bad">${n}</b>
+        ${fix ? btn(fix[0], fix[1]) : "<span></span>"}</div>`).join("")}</div>` : ""}
+    <p class="hint h-ok">✓ ${bad.length ? "Fine" : "Everything checks out"}: ${ok.map(c => c[0].toLowerCase()).join(" · ")}.
+      Fixes show a preview first; nothing changes until you press Apply.</p>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}
     <div id="mOut"></div>`;
@@ -2898,6 +2910,8 @@ async function renderHealth() {
 
 async function mAction(act) {
   if (act === "refresh") return renderHealth();
+  if (act === "tab-cv") return setMTab("cv");
+  if (act === "ignored") return renderIgnored();
   if (act === "series") return fixSeries();
   if (act === "rukoji") return rukojiUpdates();
   if (act === "rk-check") return rukojiCheck();
@@ -3043,10 +3057,11 @@ async function cvFill(dry) {
 async function renderIgnored() {
   const { ignored } = await api("/api/ignored");
   const what = c => c.startsWith("src:") ? "Source entry " + c.slice(4) : c.startsWith("cat:") ? "Catalogue no. " + c.slice(4) : "Folder " + c.slice(5);
-  $("#maintOut").innerHTML = `
+  mOut(`<div class="m-box" id="ignoredBox"><h3>CDs kept out · ${ignored.length}</h3>
     <p class="hint" style="margin-top:0">CDs you deleted with “Don't bring these back”, and the copies merged away in Duplicates. Import previews leave them unticked and Main Collection rescans skip them. Remove an entry to allow it again.</p>
     ${ignored.length ? ignored.map(r => `<div class="m-group"><div><b>${esc(r.title || "—")}</b> <span class="x1">${esc(what(r.code))} · ${r.reason === "merged" ? "merged away · " : ""}${esc(fmtDate(r.created_at))}</span></div>
-      <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}`;
+      <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}</div>`);
+  $("#ignoredBox")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // --- backup: automatic snapshots to another drive (core/backup.py), then the JSON export / import
@@ -3084,19 +3099,19 @@ async function renderBackup() {
         <button class="btn primary" data-m="bk-now">Back up now</button>
       </div>
       ${list.length ? `<div class="bk-scroll"><table class="table bk-list"><thead><tr><th>When</th><th>Why</th><th>CDs</th><th>Size</th><th></th></tr></thead><tbody>
-        ${list.map(b => `<tr><td>${esc(bkWhen(b.made_at))}</td><td>${esc(BK_REASON[b.reason] || b.reason)}</td>
+        ${list.map((b, i) => `<tr${i >= 5 ? ` class="bk-more" hidden` : ""}><td>${esc(bkWhen(b.made_at))}</td><td>${esc(BK_REASON[b.reason] || b.reason)}</td>
           <td>${b.cds ?? "?"}${b.owned != null ? ` <span class="muted">(${b.owned} owned)</span>` : ""}</td><td>${b.size ? fmtSize(b.size) : ""}</td>
-          <td><button class="btn ghost" data-m="bk-restore" data-a="${esc(b.name)}">Restore</button></td></tr>`).join("")}</tbody></table></div>`
+          <td><button class="btn ghost" data-m="bk-restore" data-a="${esc(b.name)}">Restore</button></td></tr>`).join("")}</tbody></table></div>
+        ${list.length > 5 ? `<button class="link-btn" data-m="bk-all">Show all ${list.length} backups</button>` : ""}`
         : `<p class="hint">No backups in this folder yet.</p>`}` : ""}
     </div>
-    <div class="m-box"><h3>Export the library as JSON</h3>
-      <p class="hint">Saves every CD with its cast, tags, ratings, notes, translations, listening history and saved CV spellings as one JSON file, to keep or move to another PC. Cover images stay in the data/covers folder.</p>
-      <button class="btn" data-m="export">Export JSON</button></div>
-    <div class="m-box"><h3>Import a JSON export</h3>
-      <p class="hint">CDs already in the library are skipped unless you tick the box below.</p>
-      <input type="file" id="importFile" accept=".json,application/json">
-      <label class="m-check"><input type="checkbox" id="importReplace"> Overwrite CDs that already exist</label>
-      <p style="margin:10px 0 0"><button class="btn" data-m="import">Import JSON</button></p><div id="importOut"></div></div>`;
+    <div class="m-box"><h3>Move the library (JSON)</h3>
+      <p class="hint">Export saves every CD with its cast, tags, ratings, notes, translations, listening history and saved CV spellings as one file, to keep or move to another PC (cover images stay in data/covers). Import skips CDs already in the library unless you tick Overwrite.</p>
+      <div class="m-btns bk-json"><button class="btn" data-m="export">Export JSON</button>
+        <span class="bk-sep"></span>
+        <input type="file" id="importFile" accept=".json,application/json">
+        <label class="m-check"><input type="checkbox" id="importReplace"> Overwrite existing</label>
+        <button class="btn" data-m="import">Import JSON</button></div><div id="importOut"></div></div>`;
 }
 async function bkAction(m, b) {
   if (m === "bk-now") {
@@ -3152,6 +3167,7 @@ $("#pairMobileBtn").addEventListener("click", async e => {
 $("#viewMaintenance").addEventListener("click", async e => {
   const t = e.target.closest(".mtabs button");
   if (t) return setMTab(t.dataset.mtab);
+  for (const d of document.querySelectorAll("#viewMaintenance details.tx-menu[open]")) if (!d.contains(e.target) || e.target.closest(".tx-menu-pop button")) d.open = false;
   const b = e.target.closest("[data-m]");
   if (!b) return;
   b.disabled = true;
@@ -3169,9 +3185,10 @@ $("#viewMaintenance").addEventListener("click", async e => {
       await renderCv(); load().catch(() => {});
     }
     else if (m === "cv-del") { await api("/api/seiyuu/aliases/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderCv(); }
-    else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderIgnored(); }
+    else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); b.closest(".m-group").remove(); }
     else if (m === "export") await mExport();
     else if (m === "import") await mImport();
+    else if (m === "bk-all") { $$("#maintOut .bk-more").forEach(r => { r.hidden = false; }); b.remove(); }
     else if (m.startsWith("bk-")) await bkAction(m, b);
     else await mAction(m);
   } catch (err) { toast(err.message, true); }

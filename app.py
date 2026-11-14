@@ -1004,6 +1004,12 @@ class Handler(BaseHTTPRequestHandler):
                                              on_converted=listening.renamed_track)
             except convert.ConvertError as e:
                 raise ApiError(str(e))
+        if path == "/api/convert/fix":
+            # a finished job's "Convert anyway": float / u-law / ADPCM WAVs it skipped go into FLAC too
+            try:
+                return convert.start_fix(data.get("job") or "", on_converted=listening.renamed_track)
+            except convert.ConvertError as e:
+                raise ApiError(str(e))
         if path == "/api/convert/cancel":
             job = convert.active_job()
             if job:

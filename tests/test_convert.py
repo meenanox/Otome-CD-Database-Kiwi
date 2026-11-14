@@ -225,6 +225,48 @@ def test_float_wav_is_skipped_not_converted(tmp_path):
     job = run_job(root=str(tmp_path), mode="flac")
     assert job["skipped"] == 1 and job["converted"] == 0 and (tmp_path / "float.wav").exists()
     assert "float" in job["problems"][0]["reason"] and not (tmp_path / "float.flac").exists()
+    assert job["problems"][0]["fix"] == "float24"
+
+
+def wait(job):
+    for _ in range(600):
+        if job["state"] != "running":
+            return job
+        time.sleep(0.1)
+    raise AssertionError("conversion didn't finish")
+
+
+@needs_ffmpeg
+def test_convert_anyway_puts_float_wav_into_24_bit_flac(tmp_path):
+    make(tmp_path / "float.wav", speechy(), codec="pcm_f32le")
+    make(tmp_path / "mulaw.wav", codec="pcm_mulaw")
+    first = run_job(root=str(tmp_path), mode="flac", originals="delete")
+    assert first["skipped"] == 2 and {p["fix"] for p in first["problems"]} == {"float24", "decode"}
+    job = wait(convert.start_fix(first["id"]))
+    assert job["converted"] == 2 and job["failed"] == 0
+    log = {os.path.basename(r["src"]): r for r in map(json.loads, open(job["log"], encoding="utf-8"))}
+    assert log["float.wav"]["checks"]["exact_24bit"] and not log["float.wav"]["checks"].get("bit_exact")
+    assert log["mulaw.wav"]["checks"]["bit_exact"] and log["mulaw.wav"]["original"] == "deleted"
+    # float isn't bit for bit, so "delete" moves that WAV aside instead
+    assert (tmp_path.parent / (tmp_path.name + " (converted originals)") / "float.wav").exists()
+    assert convert.probe(str(tmp_path / "float.flac"), FFPROBE)["bits"] == 24
+    with pytest.raises(convert.ConvertError):
+        convert.start_fix(first["id"])          # nothing left to do
+
+
+@needs_ffmpeg
+def test_float_wav_over_full_scale_is_clipped_or_turned_down(tmp_path):
+    # a 5 s tone at half scale with one stray sample at +1.5, and one that's loud the whole way
+    make(tmp_path / "stray.wav", "aevalsrc=if(eq(n\\,1000)\\,1.5\\,0.5*sin(2*PI*440*t)):d=5", codec="pcm_f32le")
+    make(tmp_path / "loud.wav", "aevalsrc=1.4*sin(2*PI*440*t)|1.4*sin(2*PI*440*t):d=2", codec="pcm_f32le")
+    first = run_job(root=str(tmp_path), mode="flac", originals="keep")
+    job = wait(convert.start_fix(first["id"]))
+    assert job["converted"] == 2
+    log = {os.path.basename(r["src"]): r for r in map(json.loads, open(job["log"], encoding="utf-8"))}
+    assert any("clipped" in w for w in log["stray.wav"]["warnings"])
+    assert any("turned down" in w for w in log["loud.wav"]["warnings"])
+    over, _, peak = convert.float_peaks(str(tmp_path / "loud.flac"), FFMPEG)
+    assert over == 0 and peak > -0.1         # turned down just enough
 
 
 @needs_ffmpeg

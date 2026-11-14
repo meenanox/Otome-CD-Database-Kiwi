@@ -216,6 +216,7 @@ function showJob(j) {
     ${!run && j.originals === "delete" && j.target === "replace" && j.converted ? `<p class="hint">Originals: ${plural(j.converted, "WAV")} deleted, each after its FLAC matched it bit for bit.</p>` : ""}
     ${!run ? `<p class="hint">Log of every file: ${esc(j.log)}</p>` : ""}
     ${run ? `<div class="m-btns"><button class="btn" data-conv="stop">Stop after the files in progress</button></div>` : ""}
+    ${run ? "" : fixBox(j)}
     ${probs.length ? pre(probs) : ""}</div>`;
   if (run) C.timer = setTimeout(async () => {
     try { showJob(await api(`/api/jobs/${j.id}`)); } catch (e) { toast(e.message, true); }
@@ -225,6 +226,17 @@ function showJob(j) {
     api("/api/convert/library/scan", { method: "POST", body: {}, timeout: 900000 })
       .then(async r => { C.lib = r.cds; await render(); }).catch(e => toast(e.message, true));
   }
+}
+
+// files FLAC can't hold as they are (audio/convert.py fix_for): offered once the run is over
+function fixBox(j) {
+  const fx = j.problems.filter(p => p.fix), fl = fx.filter(p => p.fix === "float24").length, other = fx.length - fl;
+  if (!fx.length) return "";
+  const del = j.originals === "delete" && j.target === "replace";
+  return `<div class="conv-row" style="margin-top:10px"><b>${plural(fx.length, "file")} skipped that can still go into FLAC</b>
+    ${fl ? `<span class="conv-sub">${plural(fl, "float WAV")}: saved as 24-bit FLAC, which keeps all the detail a float recording holds. Each FLAC is checked against its WAV rounded to 24-bit. A few stray peaks above full scale are clipped (you can't hear it); if there are more, the file is turned down just enough that nothing clips. Either way it's listed below.${del ? " Since this isn't bit for bit, those WAVs are moved aside rather than deleted." : ""}</span>` : ""}
+    ${other ? `<span class="conv-sub">${plural(other, "other WAV")} (μ-law, A-law, ADPCM…): the decoded audio goes in sample for sample, but the FLAC can come out bigger than the WAV.</span>` : ""}
+    <div class="m-btns" style="margin-top:6px"><button class="btn primary" data-conv="fix" data-job="${esc(j.id)}">Convert ${fx.length === 1 ? "it" : `these ${fx.length}`} anyway</button></div></div>`;
 }
 
 async function act(b, e) {
@@ -272,6 +284,10 @@ async function act(b, e) {
   } else if (k === "libopen") {
     closeMenu();
     await api(`/api/cds/${b.dataset.cd}/open-folder`, { method: "POST", body: {} });
+  } else if (k === "fix") {
+    const j = await api("/api/convert/fix", { method: "POST", body: { job: b.dataset.job }, timeout: 600000 });
+    if (j.library) C.rescan = true;
+    showJob(j);
   } else if (k === "stop") {
     await api("/api/convert/cancel", { method: "POST", body: {} });
     toast("Stopping after the files being converted now");

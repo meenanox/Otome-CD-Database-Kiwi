@@ -58,6 +58,10 @@ LOSSY_PRESETS = [k for k, p in PRESETS.items() if not p.get("lossless")]
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 TAG_KEYS = ("title", "artist", "album", "track")
 FLAC_PCM = {"pcm_u8", "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_s32be"}
+FLOAT_PCM = {"pcm_f16le", "pcm_f24le", "pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be"}
+# float WAV -> 24-bit FLAC: when no more than this share of samples is over full scale they're clipped
+# (a few stray peaks can't be heard); with more, the whole file is turned down just enough instead
+CLIP_SHARE = 1e-5
 
 # checks, tuned on speech and music: envelope blocks are 20 ms of a 1 kHz mono decode
 ENV_RATE, ENV_BLOCK = 1000, 20
@@ -71,7 +75,20 @@ _jobs = {}
 
 
 class ConvertError(Exception):
-    pass
+    def __init__(self, msg, fix=None):
+        super().__init__(msg)
+        self.fix = fix          # how the file could still go into FLAC, when asked (see fix_for)
+
+
+def fix_for(codec):
+    """A WAV that FLAC can't hold as it is, but can when the user asks: "float24" (float samples,
+    saved as 24-bit, which holds all the detail a float recording has), "decode" (u-law, A-law,
+    ADPCM...: the decoded audio goes in sample for sample, though the FLAC may be bigger), or None."""
+    if codec in FLOAT_PCM:
+        return "float24"
+    if codec and codec.startswith(("pcm_", "adpcm_")) and codec not in FLAC_PCM:
+        return "decode"
+    return None
 
 
 # ---------------------------------------------------------------- planning
@@ -214,13 +231,44 @@ def probe(path, ffprobe):
             "has_art": any(s.get("codec_type") == "video" for s in streams)}
 
 
-def pcm_md5(path, ffmpeg):
-    """MD5 of the decoded audio as 32-bit PCM, so 16/24-bit WAV and FLAC compare like for like."""
-    r = _run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
-              "-c:a", "pcm_s32le", "-f", "md5", "-"])
+def pcm_md5(path, ffmpeg, fmt="pcm_s32le", af=None):
+    """MD5 of the decoded audio as 32-bit PCM, so 16/24-bit WAV and FLAC compare like for like.
+    fmt="pcm_s24le" (and af, the filter the FLAC was made with) checks a float WAV's 24-bit FLAC."""
+    r = _run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0"]
+             + (["-af", af] if af else []) + ["-c:a", fmt, "-f", "md5", "-"])
     if r.returncode or r.stderr.strip():
         raise ConvertError(f"decode error: {r.stderr.strip()[-200:]}")
     return r.stdout.strip().removeprefix("MD5=")
+
+
+def float_peaks(path, ffmpeg):
+    """A float WAV's samples over full scale: (how many, share of all samples, loudest in dBFS)."""
+    proc = subprocess.Popen([ffmpeg, "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-c:a", "pcm_f32le",
+                             "-f", "f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=NO_WINDOW)
+    over = total = 0
+    peak = 0.0
+    rest = b""
+    try:
+        while True:
+            chunk = proc.stdout.read(1 << 22)
+            if not chunk:
+                break
+            chunk = rest + chunk
+            cut = len(chunk) // 4 * 4
+            rest = chunk[cut:]
+            a = array.array("f")
+            a.frombytes(chunk[:cut])
+            total += len(a)
+            hi, lo = max(a, default=0.0), min(a, default=0.0)
+            peak = max(peak, hi, -lo)
+            if hi >= 1.0 or lo <= -1.0:         # only then look at every sample
+                over += sum(1 for x in a if x >= 1.0 or x <= -1.0)
+    finally:
+        proc.stdout.close()
+        if proc.wait():
+            raise ConvertError("FFmpeg couldn't read the float audio")
+    return over, over / total if total else 0.0, 20 * math.log10(peak) if peak else -math.inf
 
 
 def envelope(path, ffmpeg):
@@ -291,14 +339,23 @@ def _add_opus_art(src, dst):
 
 # ---------------------------------------------------------------- one file
 
-def _encode_args(preset, info):
+def _skip_reason(codec):
+    if codec in FLOAT_PCM:
+        bits = "".join(c for c in codec if c.isdigit())
+        return f"{bits}-bit float WAV, which FLAC can't hold as it is"
+    return f"{codec} audio can't go into FLAC unchanged"
+
+
+def _encode_args(preset, info, fix=False):
     p = PRESETS[preset]
     args = list(p["args"])
     if p["fmt"] == "flac":
-        if info["codec"] not in FLAC_PCM:
-            raise ConvertError(f"skipped: {info['codec']} audio can't go into FLAC unchanged"
-                               + (" (32-bit float WAV)" if info["codec"] and "f32" in info["codec"] else ""))
-        if info["bits"] > 24:
+        how = fix_for(info["codec"]) if fix else None
+        if info["codec"] not in FLAC_PCM and not how:
+            raise ConvertError("skipped: " + _skip_reason(info["codec"]), fix=fix_for(info["codec"]))
+        if how == "float24":
+            args += (["-af", info["af"]] if info.get("af") else []) + ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
+        elif info["bits"] > 24:
             args += ["-strict", "experimental"]
     elif p["fmt"] == "opus":
         args += ["-ar", "48000"]        # Opus always runs at 48 kHz
@@ -311,7 +368,8 @@ def _encode_args(preset, info):
 
 
 def verify(src, dst, preset, src_info, ffmpeg, ffprobe):
-    """Raises ConvertError if dst isn't a good copy of src; returns (checks, warnings)."""
+    """Raises ConvertError if dst isn't a good copy of src; returns (checks, warnings).
+    A float WAV made into 24-bit FLAC (src_info["float24"]) must match the WAV rounded to 24-bit."""
     p = PRESETS[preset]
     out = probe(dst, ffprobe)
     checks, warnings = {}, []
@@ -320,9 +378,14 @@ def verify(src, dst, preset, src_info, ffmpeg, ffprobe):
     if p.get("lossless"):
         if out["sample_rate"] != src_info["sample_rate"]:
             raise ConvertError("sample rate changed")
-        if pcm_md5(src, ffmpeg) != pcm_md5(dst, ffmpeg):
-            raise ConvertError("the decoded audio doesn't match the original")
-        checks["bit_exact"] = True
+        if src_info.get("float24"):
+            if pcm_md5(src, ffmpeg, "pcm_s24le", src_info.get("af")) != pcm_md5(dst, ffmpeg, "pcm_s24le"):
+                raise ConvertError("the decoded audio doesn't match the original rounded to 24-bit")
+            checks["exact_24bit"] = True
+        else:
+            if pcm_md5(src, ffmpeg) != pcm_md5(dst, ffmpeg):
+                raise ConvertError("the decoded audio doesn't match the original")
+            checks["bit_exact"] = True
     else:
         a, da = envelope(src, ffmpeg)
         b, db = envelope(dst, ffmpeg)
@@ -358,21 +421,34 @@ def _free_name(path):
     return f"{base} ({n}){ext}"
 
 
-def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe):
-    """Convert, check, then rename into place. Returns a result dict; never leaves a .part behind."""
+def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe, fix=False):
+    """Convert, check, then rename into place. Returns a result dict; never leaves a .part behind.
+    fix: also put WAVs FLAC can't hold as they are into FLAC (see fix_for); otherwise they're skipped
+    with res["fix"] saying how they could be."""
     src, dst = item["src"], item["dst"]
     res = {"src": src, "dst": dst, "bytes_in": item["size"], "bytes_out": 0, "warnings": []}
     p = PRESETS[preset]
     part = dst + ".part"
     try:
         info = probe(src, ffprobe)
-        cmd = [ffmpeg, "-nostdin", "-v", "error", "-y", "-i", src] + _encode_args(preset, info) + ["-f", p["fmt"], part]
+        if fix and p["fmt"] == "flac" and fix_for(info["codec"]) == "float24":
+            info["float24"] = True
+            over, share, peak = float_peaks(src, ffmpeg)
+            if over and share <= CLIP_SHARE:
+                res["warnings"].append(f"{over} sample{'s' if over != 1 else ''} over full scale (up to "
+                                       f"+{peak:.2f} dB) clipped in 24-bit")
+            elif over:
+                down = math.ceil(peak * 100) / 100 + 0.01
+                info["af"] = f"volume=-{down:.2f}dB:precision=float"
+                res["warnings"].append(f"turned down {down:.2f} dB: {over} samples were over full scale")
+        cmd = [ffmpeg, "-nostdin", "-v", "error", "-y", "-i", src] + _encode_args(preset, info, fix) + ["-f", p["fmt"], part]
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         r = _run(cmd)
         if r.returncode or not os.path.exists(part):
             raise ConvertError(f"FFmpeg failed: {r.stderr.strip()[-300:] or 'no output'}")
         art = p["fmt"] == "opus" and info["has_art"] and _add_opus_art(src, part)
-        res["checks"], res["warnings"] = verify(src, part, preset, info, ffmpeg, ffprobe)
+        res["checks"], warnings = verify(src, part, preset, info, ffmpeg, ffprobe)
+        res["warnings"] += warnings
         if p["fmt"] == "opus" and info["has_art"] and not art:
             res["warnings"].append("cover art not copied")
         st = os.stat(src)
@@ -381,9 +457,14 @@ def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe):
             raise ConvertError(f"{os.path.basename(dst)} appeared while converting")
         os.replace(part, dst)
         res["bytes_out"] = os.path.getsize(dst)
-        if target == "replace" and originals == "delete":
-            if not res["checks"].get("bit_exact"):      # never without the sample-for-sample check
+        if fix and res["bytes_out"] >= item["size"]:
+            res["warnings"].append("the FLAC is no smaller than the WAV")
+        if target == "replace" and originals == "delete" and not res["checks"].get("bit_exact"):
+            if not fix:                                 # never without the sample-for-sample check
                 raise ConvertError("not checked bit for bit, so the original stays")
+            originals = "move"
+            res["warnings"].append("24-bit from float isn't bit for bit, so the WAV was moved aside, not deleted")
+        if target == "replace" and originals == "delete":
             os.remove(src)
             res["original"] = "deleted"
         elif target == "replace" and originals in ("move", "zip"):
@@ -395,6 +476,8 @@ def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe):
     except ConvertError as e:
         msg = str(e)
         res["status"], res["reason"] = ("skipped", msg[len("skipped: "):]) if msg.startswith("skipped: ") else ("failed", msg)
+        if e.fix:
+            res["fix"] = e.fix
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         res["status"], res["reason"] = "failed", str(e)
     finally:
@@ -561,7 +644,8 @@ def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
         if job["cancel"]:
             return
         job["current"] = item["rel"]
-        res = convert_file(item, job["preset"], job["target"], originals, item["root"], ffmpeg, ffprobe)
+        res = convert_file(item, job["preset"], job["target"], originals, item["root"], ffmpeg, ffprobe,
+                           fix=job.get("fix", False))
         with lock:
             job["done"] += 1
             if res["status"] == "converted":
@@ -580,7 +664,8 @@ def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
                 job["failed" if res["status"] == "failed" else "skipped"] += 1
             if res["status"] != "converted" or res["warnings"]:
                 if len(job["problems"]) < 500:
-                    job["problems"].append({k: res.get(k) for k in ("src", "status", "reason", "warnings")})
+                    job["problems"].append({k: res.get(k) for k in ("src", "status", "reason", "warnings", "fix")}
+                                           | ({"item": item} if res.get("fix") else {}))
             job["recent"] = (job["recent"] + [os.path.basename(res["dst"])])[-8:]
             with open(job["log"], "a", encoding="utf-8") as f:
                 f.write(json.dumps(res, ensure_ascii=False) + "\n")
@@ -691,12 +776,38 @@ def start_library(cds, originals="move", on_converted=None):
           "out_dir": None, "originals_dir": originals_dir(cds[0]["folder"]) if one_cd else None}
     job = _new_job(pl, originals, todo, skipped, cds=[c.get("id") for c in cds], library=True,
                    originals_beside=originals == "move" and not one_cd)
+    _launch(job, todo, originals, ffmpeg, ffprobe, _library_hook(on_converted))
+    return job
 
+
+def _library_hook(on_converted):
     def converted(item, res):
         if on_converted and item.get("cd_id") is not None:
             on_converted(item["cd_id"], os.path.relpath(item["src"], item["root"]),
                          os.path.relpath(res["dst"], item["root"]))
-    _launch(job, todo, originals, ffmpeg, ffprobe, converted)
+    return converted
+
+
+def start_fix(job_id, on_converted=None):
+    """Convert anyway the WAVs a finished FLAC job skipped because FLAC can't hold them as they are
+    (float, u-law, ADPCM...), with the same folder, target and originals. on_converted: as for
+    start_library, used when the job was a library one."""
+    if active_job():
+        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    old = get_job(job_id)
+    if not old:
+        raise ConvertError("That conversion is gone (the app was restarted) — run it again.")
+    items = [p["item"] for p in old["problems"] if p.get("fix") and p.get("item")]
+    todo = [i for i in items if os.path.isfile(i["src"]) and not os.path.exists(i["dst"])]
+    if not todo:
+        raise ConvertError("Those files are gone or already converted.")
+    ffmpeg, ffprobe = _ffmpeg()
+    pl = {k: old[k] for k in ("root", "mode", "preset", "target", "out_dir")}
+    pl["originals_dir"] = old.get("originals_dir") or (originals_dir(old["root"]) if old["root"] else None)
+    job = _new_job(pl, old["originals"], todo, [], fix=True, library=old.get("library", False),
+                   cds=old.get("cds"), originals_beside=old.get("originals_beside", False),
+                   log=os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}-anyway.jsonl"))
+    _launch(job, todo, old["originals"], ffmpeg, ffprobe, _library_hook(on_converted) if old.get("library") else None)
     return job
 
 

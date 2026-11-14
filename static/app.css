@@ -294,6 +294,9 @@ button.chip:hover, button.chip:focus-visible { filter: brightness(.94); text-dec
 .badge { padding: 5px 14px; border-radius: 999px; font-size: 15px; background: var(--tag-bg); color: var(--ink-2); border: 1px solid transparent; }
 .badge.owned { background: var(--green-soft); color: var(--green); border-color: var(--green-line); }
 .badge.src { background: var(--lav); color: var(--lav-ink); text-decoration: none; }
+.badge.wish { cursor: pointer; font: inherit; font-size: 15px; border-color: var(--line); background: var(--card); color: var(--ink-2); }
+.badge.wish:hover { background: var(--hover); }
+.badge.wish.on { background: var(--rose-soft, #fbe4ea); color: var(--rose-ink); border-color: transparent; }
 .collect { background: var(--collect); border-radius: 14px; padding: 14px 18px; display: flex; align-items: center; gap: 14px; }
 .collect .lbl { font-size: 18px; line-height: 1.2; color: var(--ink-2); flex: 1; }
 .switch { position: relative; width: 62px; height: 36px; flex: none; }

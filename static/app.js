@@ -612,6 +612,9 @@ function renderDetailBody() {
       ${cd.favorite ? `<span class="badge fav">♥ Favorite</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
       ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
+      ${!cd.owned || wished ? `<button type="button" class="badge wish${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
+        title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Add to wishlist: watch this CD's price in the Wishlist tab"}"
+        aria-label="${wished ? "Remove from wishlist" : "Add to wishlist"}">${wished ? "🛍️✓" : "+🛍️"}</button>` : ""}
     </div>
     <div class="collect">
       <span class="lbl">In my collection</span>

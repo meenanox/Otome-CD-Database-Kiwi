@@ -337,6 +337,94 @@ def _add_opus_art(src, dst):
     return True
 
 
+# ---------------------------------------------------------------- tags FFmpeg garbles
+# A WAV can carry its tags twice: a RIFF INFO chunk (no stated encoding; Japanese ones are
+# Shift-JIS) and an ID3 chunk (Unicode). FFmpeg copies the INFO bytes into the new file as if
+# they were UTF-8, so they come out as mojibake. After encoding, any tag that came out garbled
+# is written again from the good copy.
+
+INFO_KEYS = {b"INAM": "title", b"IART": "artist", b"IPRD": "album", b"ICMT": "comment", b"ICRD": "date",
+             b"IGNR": "genre", b"ITRK": "track", b"IPRT": "track", b"ICOP": "copyright"}
+
+
+def riff_info(path):
+    """The RIFF LIST/INFO tags of a WAV, decoded as UTF-8 or else Shift-JIS ({ffprobe key: text})."""
+    out = {}
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+            if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+                return out
+            while True:
+                ch = fh.read(8)
+                if len(ch) < 8:
+                    break
+                cid, size = ch[:4], int.from_bytes(ch[4:], "little")
+                if cid == b"LIST" and size >= 4 and size < 1 << 20:
+                    body = fh.read(size)
+                    if body[:4] == b"INFO":
+                        i = 4
+                        while i + 8 <= len(body):
+                            sid, n = body[i:i + 4], int.from_bytes(body[i + 4:i + 8], "little")
+                            raw = body[i + 8:i + 8 + n].split(b"\0")[0].strip()
+                            if sid in INFO_KEYS and raw:
+                                out[INFO_KEYS[sid]] = _read_text(raw)[0].strip()
+                            i += 8 + n + (n & 1)
+                    fh.seek(size & 1, 1)
+                else:
+                    fh.seek(size + (size & 1), 1)
+    except OSError:
+        pass
+    return out
+
+
+def _good_tags(src, info):
+    """The source's tags as text that isn't garbled: ffprobe's (the ID3 copy wins), else the INFO copy."""
+    good = {k: v.strip() for k, v in info["tags"].items() if isinstance(v, str) and v.strip() and "�" not in v}
+    if src.lower().endswith((".wav", ".wave")):
+        for k, v in riff_info(src).items():
+            if k not in good and v and "�" not in v:
+                good[k] = v
+    return good
+
+
+def repair_tags(path, fmt, good, ffprobe):
+    """Rewrite tags of the new file that came out garbled (or as other text than the source's title,
+    artist or album). Returns the keys rewritten."""
+    got = probe(path, ffprobe)["tags"]
+    bad = {k: v for k, v in good.items() if k in got and (got[k] or "").strip() != v
+           and ("�" in (got[k] or "") or k in ("title", "artist", "album"))}
+    for k in ("title", "artist", "album"):         # FFmpeg dropped it: put it back too
+        if k in good and not (got.get(k) or "").strip():
+            bad[k] = good[k]
+    if not bad:
+        return []
+    names = {"track": "tracknumber", "album_artist": "albumartist", "disc": "discnumber"}
+    try:
+        if fmt == "mp3":
+            from mutagen.easyid3 import EasyID3
+            f = EasyID3(path)
+            valid = set(EasyID3.valid_keys)
+        elif fmt == "opus":
+            from mutagen.oggopus import OggOpus
+            f, valid = OggOpus(path), None
+        else:
+            from mutagen.flac import FLAC
+            f, valid = FLAC(path), None
+        done = []
+        for k, v in bad.items():
+            key = names.get(k, k)
+            if valid is not None and key not in valid:
+                continue
+            f[key] = [v]
+            done.append(k)
+        if done:
+            f.save()
+        return done
+    except Exception:
+        return []
+
+
 # ---------------------------------------------------------------- one file
 
 def _skip_reason(codec):
@@ -447,6 +535,11 @@ def convert_file(item, preset, target, originals, root, ffmpeg, ffprobe, fix=Fal
         if r.returncode or not os.path.exists(part):
             raise ConvertError(f"FFmpeg failed: {r.stderr.strip()[-300:] or 'no output'}")
         art = p["fmt"] == "opus" and info["has_art"] and _add_opus_art(src, part)
+        good = _good_tags(src, info)
+        fixed = repair_tags(part, p["fmt"], good, ffprobe)
+        if fixed:
+            res["tags_repaired"] = fixed
+        info["tags"] = {**info["tags"], **good}
         res["checks"], warnings = verify(src, part, preset, info, ffmpeg, ffprobe)
         res["warnings"] += warnings
         if p["fmt"] == "opus" and info["has_art"] and not art:

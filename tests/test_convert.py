@@ -269,6 +269,48 @@ def test_float_wav_over_full_scale_is_clipped_or_turned_down(tmp_path):
     assert over == 0 and peak > -0.1         # turned down just enough
 
 
+def add_shift_jis_info(path, tags):
+    """Append a RIFF LIST/INFO chunk in Shift-JIS, like Japanese Windows rippers write."""
+    ids = {"title": b"INAM", "artist": b"IART", "album": b"IPRD", "genre": b"IGNR"}
+    body = b"INFO"
+    for k, v in tags.items():
+        raw = v.encode("cp932") + b"\0"
+        body += ids[k] + len(raw).to_bytes(4, "little") + raw + (b"\0" if len(raw) & 1 else b"")
+    data = bytearray(open(path, "rb").read())
+    data += b"LIST" + len(body).to_bytes(4, "little") + body
+    data[4:8] = (len(data) - 8).to_bytes(4, "little")
+    open(path, "wb").write(bytes(data))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("mode,preset,ext", [("flac", "flac", ".flac"), ("lossy", "mp3320", ".mp3"),
+                                             ("lossy", "opus96", ".opus")])
+def test_shift_jis_info_tags_dont_come_out_as_mojibake(tmp_path, mode, preset, ext):
+    from mutagen.wave import WAVE
+    from mutagen.id3 import TIT2, TPE1, TALB
+    root = tmp_path / "lib"
+    src = make(root / "01.wav", speechy(), tags=None)
+    w = WAVE(src)
+    w.add_tags()
+    w.tags.add(TIT2(encoding=1, text=JP["title"]))
+    w.tags.add(TPE1(encoding=1, text="木村良平"))
+    w.tags.add(TALB(encoding=1, text="アンデッドミュージカルCD「Corpse Heart」"))
+    w.save()
+    add_shift_jis_info(src, {"title": JP["title"], "artist": "木村良平",
+                             "album": "アンデッドミュージカルCD「Corpse Heart」", "genre": "ドラマ"})
+    kw = {"preset": preset, "target": "export", "out_dir": str(tmp_path / "out")} if mode == "lossy" else {}
+    job = run_job(root=str(root), mode=mode, originals="keep", **kw)
+    assert job["converted"] == 1, job["problems"]
+    rec = json.loads(open(job["log"], encoding="utf-8").readline())
+    assert not [w for w in rec["warnings"] if w.startswith("tag")], rec["warnings"]
+    out = rec["dst"]
+    assert out.endswith(ext)
+    tags = convert.probe(out, FFPROBE)["tags"]
+    assert tags["artist"] == "木村良平" and tags["album"] == "アンデッドミュージカルCD「Corpse Heart」"
+    assert tags["title"] == JP["title"]
+    assert not any("�" in str(v) for v in tags.values()), tags
+
+
 @needs_ffmpeg
 def test_broken_wav_fails_and_is_left_alone(tmp_path):
     good = make(tmp_path / "x.wav")

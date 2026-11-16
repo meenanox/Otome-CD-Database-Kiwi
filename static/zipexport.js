@@ -173,7 +173,7 @@ function showJob(j) {
       <p class="hint">${esc(j.current || "")}</p>` : ""}
     ${j.state === "done" ? `<p class="hint">Saved ${j.cds ? `${j.cds} CDs, ` : ""}${j.files} file${j.files === 1 ? "" : "s"} (${size(j.size || 0)})${j.password ? `, protected with ${j.encryption === "zipcrypto" ? "ZipCrypto" : "AES-256"}` : ", no password"}. Every file was checked${j.password ? " with the password" : ""}. The original folder${j.cds ? "s are" : " is"} unchanged.</p>
       ${j.skipped && j.skipped.length ? `<p class="hint">Left out: ${j.skipped.map(k => esc(k.title)).join(", ")}</p>` : ""}
-      <p class="hint zip-path">${esc(j.path)}</p>` : ""}
+      <p class="hint zip-path">${esc(j.path)}</p><div id="zipUp"></div>` : ""}
     ${j.state === "cancelled" ? `<p class="hint">Nothing was saved; the half-made zip was removed.</p>` : ""}
     ${j.error ? `<div class="err">${esc(j.error)}</div><p class="hint">Nothing was saved and the folder is unchanged.</p>` : ""}
     <div class="m-btns" style="justify-content:flex-end;margin-top:14px">
@@ -181,6 +181,7 @@ function showJob(j) {
       ${j.state === "done" ? `<button class="btn" data-zip="post">📝 Create post…</button><button class="btn" data-zip="reveal">📁 Show in folder</button>` : ""}
       ${!run && j.state !== "done" ? `<button class="btn" data-zip="back">Back</button>` : ""}
       <button class="btn${run ? "" : " primary"}" data-zip="close">${run ? "Hide" : "Close"}</button></div>`;
+  if (j.state === "done") window.OtomeUpload.panel($("#zipUp", body), { zipJob: j.id, folder: j.name.replace(/\.zip$/i, "") });
   clearTimeout(Z.timer);
   if (run) Z.timer = setTimeout(async () => {
     try { const n = await api(`/api/jobs/${j.id}`); if (!ov.hidden || n.state === "running") showJob(n); else if (n.state === "done") toast(`Zip saved: ${n.name}`); else toast(n.error || "The zip was stopped.", n.state === "error"); }
@@ -205,7 +206,8 @@ ov.addEventListener("click", async e => {
   if (k === "back") { Z.job = null; return form(); }
   if (k === "post") {     // the password typed for the zip goes into the post (kept in memory only)
     const f = $("#zipForm", body), pw = f ? f.password.value : Z.lastPassword || "";
-    return window.OtomePost.open(Z.many ? { cd_ids: Z.many } : { cd_id: Z.cd.id }, pw);
+    const zipJob = Z.job && Z.job.state === "done" ? Z.job.id : "";   // so the post can upload it / use its links
+    return window.OtomePost.open(Z.many ? { cd_ids: Z.many } : { cd_id: Z.cd.id }, pw, zipJob);
   }
   b.disabled = true;
   const label = b.textContent;

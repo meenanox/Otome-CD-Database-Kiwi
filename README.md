@@ -551,6 +551,12 @@ of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行
 - **Save in**: beside the folder by default, or any folder outside it.
 - The zip is written as `<name>.zip.tmp`, every file is checked (sizes, CRC, and the password with 7-Zip), and
   only then renamed. Stopping or an error leaves nothing behind. Code: `core/zip_export.py`, `static/zipexport.js`.
+- **⬆ Upload** (once the zip is made, and in **📝 Create post…** opened from there): sends the zip to **Gofile**,
+  **Send.now**, **Buzzheavier** or **1fichier**, each into a new folder named after the CD (editable). The first
+  finished link fills the post's Download link; **Use in post** swaps in another. Uploads stream from disk with
+  progress and **Stop**, and keep going if the dialog is closed. Only zips the app made can be uploaded.
+  The keys go in **Maintenance → Tools & catalogs → Upload hosts** and are kept in `data/uploads.json` (only their
+  last 4 characters are ever shown; never sent to the phone). Code: `core/uploads.py`, `static/uploads.js`.
 
 ## Shop and database sources
 

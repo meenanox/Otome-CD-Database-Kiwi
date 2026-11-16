@@ -23,8 +23,9 @@ ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) { e.stopImmediatePropagation(); close(); } }, true);
 
 // open({cd_id} | {cd_ids}, password?) — the zip dialog passes the password typed there, if any
-async function open(what, password = "") {
-  P.many = !!what.cd_ids; P.d = null; P.saved = null; P.password = password || "";
+// zipJob: the Zip and Export job whose zip this post is for — adds ⬆ Upload, and fills in links already made
+async function open(what, password = "", zipJob = "") {
+  P.many = !!what.cd_ids; P.d = null; P.saved = null; P.password = password || ""; P.zipJob = zipJob || "";
   $("#postTitle", ov).textContent = P.many ? `Create post for ${what.cd_ids.length} CDs` : "Create post";
   body.innerHTML = `<p class="hint">${P.many ? "Reading the CDs…" : "Reading the CD and its DLsite page…"}</p>`;
   ov.hidden = false;
@@ -45,12 +46,13 @@ function form() {
     ${d.warning ? `<div class="err">${esc(d.warning)}</div>` : ""}
     <div class="conv-row"><b>Download</b>
       <label class="post-f"><span class="conv-sub">Link — one per line when the upload is split (they become 001, 002…)</span>
-        <textarea name="urls" rows="2" spellcheck="false" placeholder="https://…"></textarea></label>
+        <textarea name="urls" rows="2" spellcheck="false" placeholder="https://…">${esc(P.zipJob ? (window.OtomeUpload.links(P.zipJob)[0] || {}).url || "" : "")}</textarea></label>
       <div class="post-grid">
         ${field("host", "Host name (guessed from the link)", "", 'placeholder="e.g. Gofile"')}
         ${field("password", "Password", P.password, 'spellcheck="false" placeholder="None"')}
         ${field("hide_group", "Hide group", s.hide_group, 'inputmode="numeric" style="max-width:110px"')}
       </div></div>
+    ${P.zipJob ? `<div id="postUp"></div>` : ""}
     <div class="conv-row"><b>Details</b>
       ${field("title", P.many ? "Post title" : "Title", v.title)}
       ${P.many ? `<label class="post-f"><span class="conv-sub">Note under the title (optional, a blue box)</span><textarea name="intro" rows="2"></textarea></label>
@@ -90,6 +92,13 @@ function form() {
       ${P.saved ? `<button type="button" class="btn" data-post="reveal">📁 Show in folder</button>` : ""}
       <button type="button" class="btn" data-post="copy">📋 Copy</button>
       <button class="btn primary" id="postGo">Save .txt</button></div></form>`;
+  if (P.zipJob) window.OtomeUpload.panel($("#postUp", body), { zipJob: P.zipJob, folder: "",
+    onLink: (j, chosen) => {       // a finished upload fills the link (another one replaces it only when chosen)
+      const f = $("#postForm", body);
+      if (!f || (!chosen && f.urls.value.trim())) return;
+      f.urls.value = j.url; f.host.value = "";
+      rerender(0);
+    } });
   rerender(0);
 }
 

@@ -2866,8 +2866,8 @@ async function setMTab(t) {
 // optional tools and the local catalogs (both drawn by the Add CD code above)
 async function renderToolsTab() {
   $("#maintOut").innerHTML = `<div id="toolsBox"></div><p class="hint">Dictionaries &amp; mining moved to
-    <a href="#learning" data-learning-setup>📖 Learning → Setup</a>.</p><div id="catalogBox"></div>`;
-  await Promise.all([renderTools(), pollCatalogs()]);
+    <a href="#learning" data-learning-setup>📖 Learning → Setup</a>.</p><div id="uploadHostsBox"></div><div id="catalogBox"></div>`;
+  await Promise.all([renderTools(), pollCatalogs(), window.OtomeUpload.renderSettings($("#uploadHostsBox"))]);
 }
 function openTools() { M.tab = "tools"; showView("maintenance"); }
 
@@ -3219,7 +3219,7 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFace
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

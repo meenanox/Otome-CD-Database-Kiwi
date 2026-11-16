@@ -2093,3 +2093,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .bk-json { align-items: center; }
 .bk-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 .bk-json input[type=file] { max-width: 240px; }
+
+/* ⬆ Upload (static/uploads.js) */
+.up-job { margin-top: 8px; }
+.up-job .progress { margin: 4px 0; }
+.up-job .btn.ghost { padding: 2px 8px; }
+#uploadHostsBox .up-key { width: 100%; max-width: 280px; }

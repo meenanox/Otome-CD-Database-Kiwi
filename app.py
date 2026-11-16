@@ -57,6 +57,7 @@ from meta import metadata
 from meta import series_fill
 from audio import convert
 from core import zip_export
+from core import uploads
 from core import forum_post
 from audio import player
 from scanning import scanner
@@ -724,6 +725,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
                     "metadata": collection.fetch_metadata_status(), "bulk": bulkmeta.status(),
                     "meta_job": bulkmeta.job_view()}
+        if path == "/api/uploads/settings":    # Maintenance → Tools & catalogs → Upload hosts
+            return {"hosts": uploads.public()}
         if path == "/api/anki/status":
             return anki.status()
         if path == "/api/jiten/settings":   # 📖 Learning → Setup
@@ -788,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
                    or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
-                   or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)))
+                   or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)) or uploads.get_job(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -983,6 +986,21 @@ class Handler(BaseHTTPRequestHandler):
             except forum_post.PostError as e:
                 raise ApiError(str(e))
             raise ApiError("No such post action.", 404)
+        if path.startswith("/api/uploads/"):
+            # Zip and Export / Create post > ⬆ Upload: the zip into a new folder on Gofile, Send.now or Buzzheavier
+            try:
+                if path == "/api/uploads/settings":
+                    return {"hosts": uploads.save_settings(data.get("keys") or {})}
+                if path == "/api/uploads/start":     # only a zip this app made (a Zip and Export job)
+                    job = zip_export.get_job(data.get("zip_job") or "")
+                    if not job or job["state"] != "done":
+                        raise ApiError("Make the zip first.", 404)
+                    return uploads.start(data.get("host"), job["path"], data.get("folder"))
+                if path == "/api/uploads/cancel":
+                    return uploads.cancel(data.get("job"))
+            except uploads.UploadError as e:
+                raise ApiError(str(e))
+            raise ApiError("No such upload action.", 404)
         if path == "/api/zip-export/cancel":
             return zip_export.cancel()
         if path == "/api/zip-export/reveal":

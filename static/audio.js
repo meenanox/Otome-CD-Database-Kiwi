@@ -1383,9 +1383,8 @@ function buildTranscribe() {
   T.root.innerHTML = `<div class="tx">
     <aside class="tx-lib">
       <div class="tx-lib-h"><h2>Library</h2><span class="muted" id="txCount"></span>
-        <details class="tx-menu"><summary class="icon-btn" title="Library view options" aria-label="Library view options">⋯</summary>
-          <div class="tx-menu-pop"><button class="knob-btn tx-t-btn" id="txShowT" aria-pressed="false" title="Show how many tracks of each CD have translated subtitles (SRT-T)">
-            <span class="knob"></span><span>Show translated (SRT-T) counts</span></button></div></details></div>
+        <button class="knob-btn tx-t-btn" id="txShowT" aria-pressed="false" title="Show how many tracks of each CD have translated subtitles (SRT-T)">
+          <span class="knob"></span><span>Show SRT-T</span></button></div>
       <input id="txQ" class="tx-q" type="search" placeholder="Filter your CDs…" autocomplete="off">
       <div class="seg2" id="txFilter" role="group" aria-label="Filter">
         <button data-f="todo" class="on" title="CDs with an audio folder that still have tracks without subtitles">Needs SRT</button><button data-f="done" title="CDs where every track already has an SRT">Has SRT</button><button data-f="">All</button>

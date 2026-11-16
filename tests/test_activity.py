@@ -39,3 +39,13 @@ assert [e["title"] for e in activity.feed()["log"]] == ["Deleted a CD", "Transcr
 activity.clear()
 assert activity.feed()["log"] == []
 print("ok")
+
+# the ✕ in the panel: only running jobs whose worker checks a cancel flag can be stopped
+transcribe._jobs["t2"] = {"id": "t2", "kind": "transcribe", "title": "Stop me", "state": "running", "cancel": False,
+                          "total": 2, "done": 0, "results": []}
+library._jobs["i2"] = {"id": "i2", "state": "running", "total": 1, "done": 0, "results": []}   # no cancel flag
+run = {e["id"]: e for e in activity.feed()["running"]}
+assert run["t2"]["can_cancel"] and not run["t2"]["stopping"] and not run["i2"]["can_cancel"]
+assert activity.cancel("t2") and transcribe._jobs["t2"]["cancel"] is True
+assert {e["id"]: e for e in activity.feed()["running"]}["t2"]["stopping"]
+assert not activity.cancel("i2") and not activity.cancel("t1") and not activity.cancel("nope")

@@ -232,10 +232,21 @@ def feed(limit=150):
         live.append({"id": job["id"], "kind": kind, "title": title, "state": job["state"], "cd_id": job.get("cd_id"),
                      "started": job.get("started") or (_seen.get(job["id"]) if _seen.get(job["id"]) is not True else None),
                      "done": job.get("done", 0), "total": job.get("total", 0),
+                     # jobs whose worker checks a cancel flag can be stopped from the panel; "stopping" once asked
+                     "can_cancel": "cancel" in job, "stopping": bool(job.get("cancel")),
                      "detail": job.get("phase") or job.get("current") or job.get("track") or ""})
     with _lock:
         done = list(reversed(_log[-limit:]))
     return {"running": live, "log": done}
+
+
+def cancel(job_id):
+    """Ask a running job to stop (the ✕ in the panel). Its worker winds down and the sweep logs it as Stopped."""
+    for job in _jobs():
+        if job["id"] == job_id and job.get("state") in LIVE and "cancel" in job:
+            job["cancel"] = True
+            return True
+    return False
 
 
 def clear():

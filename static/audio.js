@@ -1010,7 +1010,8 @@ function vocStatus(j) {
 function renderVoc() {
   const box = $("#txVoc", T.root);
   if (!box) return;
-  box.hidden = !T.tr.open || trCfg.kind !== "llm";
+  // shown whenever the local LLM is the engine (not only with Translate… open), so the glossary is always editable
+  box.hidden = trCfg.kind !== "llm";
   if (box.hidden) return;
   const cd = cdById(T.enCd) || {}, running = live(V.job);
   if (V.global === null) loadGlobalGlossary();

@@ -923,6 +923,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/activity/clear":
             activity.clear()
             return {"ok": True}
+        if path == "/api/activity/cancel":
+            return {"ok": activity.cancel(data.get("id") or "")}
         if path == "/api/mobile/on":            # Maintenance > Pair mobile; the Phone page (/mobile) takes it from there
             mobile_on()
             return {"ok": True, "port": MOBILE["port"]}

@@ -2722,7 +2722,8 @@ function actRow(e, live) {
   const time = live ? (e.total ? `${e.done}/${e.total}` : "") : actAgo(e.finished);
   return `<div class="act-row k-${esc(e.kind)}${live ? " running" : ""}${e.cd_id ? " link" : ""}"${e.cd_id ? ` data-act-cd="${e.cd_id}" role="button" tabindex="0"` : ""}>
     <span class="act-ico" aria-hidden="true">${ACT_ICON[e.kind] || "•"}</span>
-    <span class="act-title">${esc(e.title)}</span><span class="act-time">${esc(time)}</span>
+    <span class="act-title">${esc(e.title)}</span><span class="act-time">${e.stopping ? "Stopping…" : esc(time)}${live && e.can_cancel && !e.stopping
+      ? `<button class="act-x" data-act-cancel="${esc(e.id)}" title="Stop this job" aria-label="Stop ${esc(e.title)}">✕</button>` : ""}</span>
     ${e.detail ? `<span class="act-detail">${esc(e.detail)}</span>` : ""}
     ${live ? `<span class="act-bar${e.total ? "" : " indet"}"><i style="width:${pct}%"></i></span>` : ""}
     ${ACT_STATE[e.state] ? `<span class="act-state ${esc(e.state)}">${ACT_STATE[e.state]}</span>` : ""}
@@ -2780,7 +2781,14 @@ $("#activityClose").addEventListener("click", closeActivity);
 $("#activityClear").addEventListener("click", async () => {
   try { await api("/api/activity/clear", { method: "POST", body: {} }); pollActivity(); } catch (e) { toast(e.message, true); }
 });
-$("#activityBody").addEventListener("click", e => {
+$("#activityBody").addEventListener("click", async e => {
+  const x = e.target.closest("[data-act-cancel]");
+  if (x) {
+    x.disabled = true;
+    try { await api("/api/activity/cancel", { method: "POST", body: { id: x.dataset.actCancel } }); pollActivity(); }
+    catch (err) { x.disabled = false; toast(err.message, true); }
+    return;
+  }
   const r = e.target.closest("[data-act-cd]");
   if (r) { closeActivity(); openDetail(+r.dataset.actCd); }
 });

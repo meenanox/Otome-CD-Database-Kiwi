@@ -2154,3 +2154,6 @@ body[data-group="settings"] #mainNav { display: none; }
 
 /* Listen has a single screen (the Player), so it needs no row of small tabs */
 body[data-group="listen"] #mainNav { display: none; }
+
+/* narrow windows: the owned/in-library counts are repeated under the list title, so the header can spare them */
+@media (max-width: 1000px) { #headStats { display: none; } }

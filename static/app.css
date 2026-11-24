@@ -2141,3 +2141,10 @@ body[data-group="settings"] #mainNav { display: none; }
 .achip:hover { background: var(--card); }
 .more-filters { padding-top: 4px; border-top: 1px solid var(--line); }
 .more-filters .spacer { flex: 1 1 40px; }
+
+/* narrower windows: keep brand, sections and actions on one header row (sub-tabs get their own row below) */
+@media (max-width: 1300px) {
+  #groupNav button { padding: 0 14px; }
+  .act-btn .act-label { display: none; }
+  .top { column-gap: 10px; }
+}

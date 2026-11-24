@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-24T00:00:00Z",
+  "title": "Design System: Otome CD Collection",
+  "extensions": {
+    "colorMeta": {
+      "rose": { "role": "primary", "displayName": "Dusty Rose", "canonical": "#c04f6d", "tonalRamp": ["#4a1626","#6e2339","#8f3149","#a83f5c","#c04f6d","#d98197","#eab4c1","#fbe6ea"] },
+      "cream": { "role": "secondary", "displayName": "Cream", "canonical": "#f6efdd", "tonalRamp": ["#3d2f10","#5c4719","#876a2e","#b08f48","#d4b872","#e6d4a4","#f6efdd","#fcf9ef"] },
+      "green": { "role": "tertiary", "displayName": "Owned Green", "canonical": "#2f8a57", "tonalRamp": ["#0f3320","#17492e","#1f6841","#2f8a57","#5fae82","#92cba9","#bfe3cc","#e6f5ec"] },
+      "paper": { "role": "neutral", "displayName": "Paper", "canonical": "#fdfaf9", "tonalRamp": ["#2f2228","#5b4a52","#8c7d83","#b9aab0","#e2d4d3","#eee3e2","#faf4f3","#fdfaf9"] }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "App name in header." },
+      "heading": { "displayName": "Heading", "purpose": "Group headings, CD titles, empty-state headlines." },
+      "body": { "displayName": "Body", "purpose": "All interface text." },
+      "label": { "displayName": "Label", "purpose": "Uppercase field captions." }
+    },
+    "shadows": [
+      { "name": "rest", "value": "0 1px 2px rgba(80,40,50,.05), 0 6px 18px rgba(80,40,50,.06)", "purpose": "Cards and panels at rest." },
+      { "name": "hover-lift", "value": "0 2px 4px rgba(80,40,50,.06), 0 12px 26px rgba(80,40,50,.10)", "purpose": "Card hover." },
+      { "name": "primary-glow", "value": "0 4px 12px rgba(185,72,106,.28)", "purpose": "Primary buttons." },
+      { "name": "focus-ring", "value": "0 0 0 3px rgba(192,79,109,.12)", "purpose": "Input focus halo." }
+    ],
+    "motion": [
+      { "name": "card-lift", "value": "transform .15s ease, box-shadow .15s ease", "purpose": "Card hover lift." },
+      { "name": "knob", "value": ".25s ease", "purpose": "Toggle knob slide." }
+    ],
+    "breakpoints": [
+      { "name": "wide", "value": "1300px" },
+      { "name": "tablet", "value": "900px" },
+      { "name": "narrow", "value": "640px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button", "kind": "button", "refersTo": "button-primary",
+      "description": "Main action; rose gradient with glow.",
+      "html": "<button class=\"ds-btn-primary\">Save</button>",
+      "css": ".ds-btn-primary { background: linear-gradient(180deg,#c95a77,#b9486a); color:#fff; border:1px solid transparent; border-radius:10px; padding:9px 16px; font-weight:600; box-shadow:0 4px 12px rgba(185,72,106,.28); font-family:system-ui,sans-serif; cursor:pointer; } .ds-btn-primary:hover { filter:brightness(1.05); } .ds-btn-primary:focus-visible { outline:3px solid rgba(192,79,109,.4); }"
+    },
+    {
+      "name": "Secondary Button", "kind": "button", "refersTo": "button-secondary",
+      "description": "Neutral action; turns rose on hover.",
+      "html": "<button class=\"ds-btn\">Cancel</button>",
+      "css": ".ds-btn { background:#fff; color:#2f2228; border:1px solid #e2d4d3; border-radius:10px; padding:9px 16px; font-weight:600; font-family:system-ui,sans-serif; cursor:pointer; } .ds-btn:hover { border-color:#c04f6d; color:#c04f6d; } .ds-btn:focus-visible { outline:3px solid rgba(192,79,109,.4); }"
+    },
+    {
+      "name": "Search Field", "kind": "input", "refersTo": "input",
+      "description": "Text field with rose focus halo.",
+      "html": "<input class=\"ds-input\" placeholder=\"Search CDs\">",
+      "css": ".ds-input { height:46px; padding:0 16px; border:1px solid #e2d4d3; border-radius:10px; background:#fff; color:#2f2228; font-size:16px; font-family:system-ui,sans-serif; } .ds-input:focus { outline:none; border-color:#c04f6d; box-shadow:0 0 0 3px rgba(192,79,109,.12); }"
+    },
+    {
+      "name": "Label Chip", "kind": "chip", "refersTo": "chip",
+      "description": "Pill chip for label or series.",
+      "html": "<span class=\"ds-chip\">Rejet</span>",
+      "css": ".ds-chip { display:inline-block; padding:3px 11px; border-radius:999px; font-size:13px; line-height:1.5; background:#fbe6ea; color:#b04466; font-family:system-ui,sans-serif; }"
+    },
+    {
+      "name": "CD Card", "kind": "card", "refersTo": "card",
+      "description": "Cover-first card that lifts on hover.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-cover\"></div><div class=\"ds-card-body\">Title</div></div>",
+      "css": ".ds-card { width:220px; background:#fff; border:1px solid #eee3e2; border-radius:14px; overflow:hidden; box-shadow:0 1px 2px rgba(80,40,50,.05),0 6px 18px rgba(80,40,50,.06); transition:transform .15s ease, box-shadow .15s ease; cursor:pointer; } .ds-card:hover { transform:translateY(-2px); box-shadow:0 2px 4px rgba(80,40,50,.06),0 12px 26px rgba(80,40,50,.10); } .ds-cover { aspect-ratio:1; background:#f6eeee; } .ds-card-body { padding:12px 14px; font-family:Georgia,serif; font-weight:700; color:#2f2228; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Collector's Vanity",
+    "overview": "A private dressing-table shelf where treasured CDs are laid out to be admired and kept in order. Warm paper with rose accents; covers lead and the interface stays quiet around them. Soft, romantic and orderly, with real density kept calm.",
+    "keyCharacteristics": ["Rose-tinted neutrals; no pure gray or black.", "Serif for titles, system sans for everything else, Noto Sans JP always in the stack.", "Rounded corners (10 to 14px) and pill chips.", "Soft rose-tinted shadows with a small lift on hover.", "Theme-swappable through CSS variables."],
+    "rules": [
+      { "name": "The Role-First Rule", "body": "Always use the semantic variable, never a literal hex, so themes keep working.", "section": "colors" },
+      { "name": "The Green Means Owned Rule", "body": "Green is reserved for owned and success states.", "section": "colors" },
+      { "name": "The Muted Floor Rule", "body": "--muted (#8c7d83) falls under 4.5:1 on white and pink backgrounds; use it only for non-essential or large text.", "section": "colors" },
+      { "name": "The Serif-For-Names Rule", "body": "Serif is for CD titles, group headings and empty-state headlines only.", "section": "typography" },
+      { "name": "The Rose-Shadow Rule", "body": "Shadows are tinted with the theme's rose, never neutral black, except on tiny overlays.", "section": "elevation" }
+    ],
+    "dos": ["Do use the semantic CSS variables so themes keep working.", "Do keep rose for actions, selection and focus; green for owned.", "Do put covers first and keep chrome quiet.", "Do keep Noto Sans JP in every font stack.", "Do pair text on tinted backgrounds with the darker ink variant."],
+    "donts": ["Don't use pure gray or pure black.", "Don't use sharp corners.", "Don't use neutral black drop shadows on cards.", "Don't set required reading text in --muted on white or pink.", "Don't use infinite pulse animations for decoration."]
+  }
+}

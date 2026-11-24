@@ -168,6 +168,8 @@ Hybrid: borders carry structure, soft shadows carry lift. Surfaces rest on a hai
 
 Gently curved, never sharp, never fully geometric. Controls are 10px, cards 14px, large buttons and panels 12px, small items 8px. Tags, chips, badges and toggle knobs are fully pill-shaped (999px). Borders are 1px hairlines; dashed hairlines mark "add" affordances. Covers are always square (1:1) and cropped with object-fit cover.
 
+In CSS the scale is `--r-sm` (8px), `--r-md` (10px), `--r-lg` (12px), `--r-xl` (14px) and `--r-pill` (999px). Use these instead of literal radii. Round things such as the owned dot and toggle knobs keep `50%`. The shared danger red is `--danger` (#c0392b), and small controls floating over a cover use `--shadow-float`.
+
 ## Components
 
 ### Buttons

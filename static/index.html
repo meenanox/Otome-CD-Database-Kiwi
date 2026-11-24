@@ -106,7 +106,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
 <div id="viewLibrary" data-view-pane="library">
 <section class="filters">
   <div class="frow">
-    <input id="q" class="search" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
+    <input id="q" class="search" aria-label="Search the library" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
     <label class="field"><span>Sort</span>
       <select id="sort">
         <option value="title">Title A→Z</option>
@@ -224,7 +224,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
 
 <!-- detail drawer -->
 <div class="overlay" id="detailOv" hidden>
-  <article class="detail" id="detail" role="dialog" aria-modal="true"></article>
+  <article class="detail" id="detail" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="detailTitle"></article>
 </div>
 
 <!-- add CD modal -->

@@ -86,6 +86,42 @@ _mobile_lock = threading.Lock()
 MOBILE_PAGE = os.path.join(db.ROOT, "mobile", "pc", "phone.html")
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
 CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
+
+THUMB_DIR = os.path.join(db.DATA_DIR, "cache", "thumbs")        # downsized covers for the grid, made on first request
+THUMB_WIDTHS = (160, 320, 480, 640)
+_thumb_lock = threading.Lock()
+
+
+def cover_thumb(full, want):
+    """Path of a JPEG copy of the cover `full` no wider than `want` (snapped up to a fixed step); the original if it is
+    already small, missing, or cannot be read. Copies are cached by name, width and the original's modified time."""
+    try:
+        w = next((x for x in THUMB_WIDTHS if x >= want), THUMB_WIDTHS[-1])
+        st = os.stat(full)
+        out = os.path.join(THUMB_DIR, f"{os.path.basename(full)}.{w}.{int(st.st_mtime)}.jpg")
+        if os.path.isfile(out):
+            return out
+        from PIL import Image
+        with _thumb_lock:
+            if os.path.isfile(out):
+                return out
+            with Image.open(full) as im:
+                if im.width <= w and st.st_size < 200_000:
+                    return full
+                im.draft("RGB", (w * 2, w * 2))
+                im = im.convert("RGBA") if "A" in im.getbands() or im.mode == "P" else im.convert("RGB")
+                im.thumbnail((w, w * 3), Image.LANCZOS)
+                if im.mode == "RGBA":
+                    bg = Image.new("RGB", im.size, (255, 255, 255))
+                    bg.paste(im, mask=im.getchannel("A"))
+                    im = bg
+                os.makedirs(THUMB_DIR, exist_ok=True)
+                tmp = out + ".tmp"
+                im.save(tmp, "JPEG", quality=82, optimize=True)
+                os.replace(tmp, out)
+        return out
+    except Exception:
+        return full
 SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
 
 
@@ -401,7 +437,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(os.path.join(STATIC, "index.html"))
         if path.startswith("/covers/"):
             name = os.path.basename(path)
-            return self.send_file(os.path.join(db.COVERS_DIR, name), cache=True)
+            full = os.path.join(db.COVERS_DIR, name)
+            w = parse_qs(urlparse(self.path).query).get("w", [""])[0]
+            if w.isdigit():         # ?w=480: a small cached copy for grids, instead of the full-size original
+                full = cover_thumb(full, int(w))
+            return self.send_file(full, cache=True)
         if path.startswith("/tokuten-cover/"):
             return self.send_file(os.path.join(tokuten.COVER_DIR, os.path.basename(path)), cache=True)
         m = re.fullmatch(r"/media/(\d+)", path)

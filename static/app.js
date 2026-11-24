@@ -72,6 +72,7 @@ function fmtDate(d) {
 // Only real web addresses become clickable links (never javascript:, data:, file: …).
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
+const coverThumb = (cd, w = 480) => cd.cover_path ? `${coverSrc(cd)}?w=${w}` : "";   // small cached copy for grids and lists
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
   : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
 // the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
@@ -466,7 +467,7 @@ function renderCont() {
   box.hidden = !list.length;
   if (!list.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<h3>Continue listening</h3><div class="cont-row">${list.map(cd => {
-    const src = coverSrc(cd), l = cd.listen, pct = l.total ? Math.round(l.heard / l.total * 100) : 0;
+    const src = coverThumb(cd, 320), l = cd.listen, pct = l.total ? Math.round(l.heard / l.total * 100) : 0;
     return `<button class="cont-item" data-cont="${cd.id}" title="Carry on with ${esc(cd.title)}">
       <span class="cont-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}<span class="cont-play">▶</span></span>
       <span class="cont-t">${esc(cd.title)}</span>
@@ -494,8 +495,8 @@ document.addEventListener("otome:listen", e => {
 // ------------------------------------------------------------ list rendering
 const heartBtn = (cd, cls = "") => `<button class="heart${cd.favorite ? " on" : ""} ${cls}" data-fav="${cd.id}" aria-pressed="${!!cd.favorite}" title="${cd.favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${cd.favorite ? "Remove from favorites" : "Add to favorites"}">${cd.favorite ? "♥" : "♡"}</button>`;
 function cardHTML(cd) {
-  const src = coverSrc(cd);
-  return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}">
+  const src = coverThumb(cd, 640);
+  return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}" aria-label="${esc(cd.title)}">
     <div class="cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}
       ${cd.owned ? `<span class="owned-dot">✓ Owned</span>` : ""}
       ${heartBtn(cd, "cover-heart")}
@@ -516,13 +517,15 @@ function cardHTML(cd) {
 function tableHTML(list) {
   return `<table class="table"><thead><tr><th></th><th>Title</th><th>Voice actors</th><th>Label</th><th>Series</th><th>Release</th><th>Owned</th></tr></thead><tbody>
   ${list.map(cd => `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
-    <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverSrc(cd))}" alt="">` : `<div class="thumb"></div>`}</td>
+    <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverThumb(cd, 160))}" alt="">` : `<div class="thumb"></div>`}</td>
     <td><div class="t">${esc(shownTitle(cd))}</div><div class="tj">${esc(otherTitle(cd))}</div></td>
     <td class="va">${esc(vaNames(cd))}</td>
     <td>${esc(labelShown(cd))}</td><td>${esc(seriesShown(cd))}</td>
     <td>${esc(fmtDate(cd.release_date))}</td>
     <td>${heartBtn(cd, "row-heart")}${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
+const LIST_CHUNK = 120;
+let listLimit = LIST_CHUNK, listSig = "", listObserver = null;
 function renderList() {
   const list = sorted(state.cds.filter(matches));
   const owned = list.filter(c => c.owned).length;
@@ -541,8 +544,25 @@ function renderList() {
       <button class="btn" data-act="reset">Reset filters</button></div>`;
     return;
   }
-  const render = items => state.view === "grid" ? `<div class="grid">${items.map(cardHTML).join("")}</div>` : tableHTML(items);
-  if (!state.f.group) { out.innerHTML = render(list); return; }
+  // Only the first screens of CDs are built; more are added as you scroll (1,500+ cards at once is ~25,000 page elements).
+  const sig = JSON.stringify([state.f, state.view, state.hideTokuten, list.length]);
+  if (sig !== listSig) { listSig = sig; listLimit = LIST_CHUNK; }
+  let budget = listLimit;
+  const render = items => {
+    const part = items.slice(0, Math.max(budget, 0));
+    budget -= part.length;
+    return part.length ? (state.view === "grid" ? `<div class="grid">${part.map(cardHTML).join("")}</div>` : tableHTML(part)) : "";
+  };
+  const more = () => list.length > listLimit
+    ? `<div class="more-sentinel" id="moreSentinel"><button class="btn" data-act="more-cds">Show more · ${list.length - listLimit} left</button></div>` : "";
+  const watch = () => {
+    listObserver?.disconnect();
+    const el = $("#moreSentinel");
+    if (!el || !("IntersectionObserver" in window)) return;
+    listObserver = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { listObserver.disconnect(); listLimit += LIST_CHUNK; renderList(); } }, { rootMargin: "900px" });
+    listObserver.observe(el);
+  };
+  if (!state.f.group) { out.innerHTML = render(list) + more(); watch(); return; }
   const groups = new Map();
   for (const cd of list) for (const k of groupKeys(cd)) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(cd); }
   const keys = [...groups.keys()].sort((a, b) => state.f.group === "year" ? cmpStr(b, a) : cmpStr(a, b));
@@ -550,8 +570,10 @@ function renderList() {
     const items = groups.get(k);
     const jp = state.f.group === "series" ? (items[0].series_jp || "") :
       state.f.group === "va" ? ((items[0].voice_actors || []).find(v => v.name === k)?.name_jp || "") : "";
+    if (budget <= 0) return "";
     return `<div class="group-h"><h3>${esc(k)}</h3>${jp ? `<span class="jp">${esc(jp)}</span>` : ""}<span class="muted">${items.length}</span></div>${render(items)}`;
-  }).join("");
+  }).join("") + more();
+  watch();
 }
 
 // ------------------------------------------------------------ detail drawer
@@ -561,7 +583,9 @@ const trCfg = Object.assign({ kind: "web", web: "auto", deepl_key: "", preset: "
   store.get("translate", {}));
 const trUi = { open: false, busy: false, engines: null, models: null, modelsFor: "", modelsErr: "" };
 let obtained = new Set();      // this CD's bonuses ticked "Obtained": "store\u0001item"
+let detailOpener = null;     // what had keyboard focus before the panel opened, so closing can hand it back
 async function openDetail(id) {
+  if (!document.querySelector("#detailOv") || $("#detailOv").hidden) detailOpener = document.activeElement;
   current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
   mode = "original"; trUi.open = false; state.tagsAll = false; state.detailTab = "details";
   obtained = new Set();
@@ -571,8 +595,13 @@ async function openDetail(id) {
   renderDetail();
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
+  $("#detail").focus({ preventScroll: true });          // keyboard users start inside the panel, not behind it
 }
-function closeDetail() { state.tagAdding = false; $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null; }
+function closeDetail() {
+  state.tagAdding = false; $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null;
+  if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
+  detailOpener = null;
+}
 
 // the Diary fills its section of the panel (diary.js) after every render
 function renderDetail() {
@@ -634,7 +663,7 @@ function renderDetailBody() {
     </div>
     ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
     ${translated ? `<p class="tr-via">Showing the translation${tr.engine ? ` (${esc(tr.engine)})` : ""} · <a data-mode="original">Show original</a> · <a data-act="tr-open">Re-translate</a></p>` : ""}
-    <h2 class="d-title">${esc(shownTitle(cd))}</h2>
+    <h2 class="d-title" id="detailTitle">${esc(shownTitle(cd))}</h2>
     ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}`;
   const facts = `<dl class="facts">
       ${fact("Release", esc(fmtDate(cd.release_date)))}
@@ -2034,6 +2063,7 @@ $("#list").addEventListener("click", e => {
   if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
 });
 $("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
+  if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
 $("#list").addEventListener("keydown", e => {
   if (e.key !== "Enter" || !e.target.matches(".card")) return;
   if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);

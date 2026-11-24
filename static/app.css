@@ -2112,3 +2112,32 @@ body.mini-pip { margin: 0; background: var(--card); }
 
 .more-sentinel { display: flex; justify-content: center; padding: 24px 0 8px; }
 .detail:focus { outline: none; }
+
+/* ---------- sections: four groups on the top row, a group's own screens as small tabs beside it ---------- */
+#groupNav { margin: 0 0 0 auto; }
+#groupNav button { padding: 0 22px; font-size: 15.5px; }
+#groupNav button.busy::after { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--rose);
+  margin-left: 8px; animation: pulse 1.4s ease-in-out infinite; }
+#mainNav { margin: 0 auto 12px 14px; align-self: center; gap: 6px; }
+#mainNav button { display: none; height: 34px; margin: 0; padding: 0 16px; font-size: 14px; font-weight: 500; border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill); background: transparent; box-shadow: none; color: var(--ink-2); }
+#mainNav button:hover { background: var(--hover); color: var(--rose-ink); border-color: var(--rose); }
+#mainNav button.on { height: 34px; margin: 0; padding: 0 16px; background: var(--rose-soft); color: var(--rose-ink); border: 1px solid var(--rose); font-weight: 600; }
+body[data-group="lib"] #mainNav [data-group="lib"], body[data-group="listen"] #mainNav [data-group="listen"],
+body[data-group="study"] #mainNav [data-group="study"], body[data-group="shop"] #mainNav [data-group="shop"] { display: inline-flex; align-items: center; }
+body[data-group="settings"] #mainNav { display: none; }
+.more-menu-wrap { position: relative; }
+.more-menu-wrap .theme-menu { min-width: 190px; }
+@media (max-width: 1100px) { #mainNav { order: 4; width: 100%; margin: 0 0 8px; justify-content: flex-start; } #groupNav { margin: 0 0 0 auto; } }
+
+/* ---------- library filters: one calm row; everything else sits behind "Filters" ---------- */
+.filters .main-row { align-items: center; }
+.filters .main-row .field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.filters .main-row .more-btn { flex: none; }
+.filters .main-row .search { flex: 1; }
+.active-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.achip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 12px; border: 1px solid var(--rose); border-radius: var(--r-pill);
+  background: var(--rose-soft); color: var(--rose-ink); font-size: 13.5px; font-weight: 600; }
+.achip:hover { background: var(--card); }
+.more-filters { padding-top: 4px; border-top: 1px solid var(--line); }
+.more-filters .spacer { flex: 1 1 40px; }

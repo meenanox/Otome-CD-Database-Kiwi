@@ -280,10 +280,37 @@ function renderFacets() {
   $("#fTag").classList.toggle("active", !!picked);
   if (!$("#tagPop").hidden) renderTagPop();
   // "Filters" button: how many of the tucked-away filters are on
-  const n = [f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data].filter(Boolean).length;
+  const n = [f.series, f.va, f.type, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data].filter(Boolean).length;
   $("#moreN").textContent = n; $("#moreN").hidden = !n;
   $("#moreBtn").classList.toggle("active", n > 0);
+  renderActiveChips();
 }
+// what is filtering the list right now, each with a ✕ that undoes just that one
+function renderActiveChips() {
+  const f = state.f, sel = id => { const o = $(id).selectedOptions[0]; return o ? o.textContent.replace(/\s*\(\d+\)\s*$/, "") : ""; };
+  const chips = [];
+  const add = (key, text, blank) => chips.push({ key, text, blank });
+  if (f.series) add("series", "Series: " + sel("#fSeries"), "");
+  if (f.va) add("va", "Voice: " + sel("#fVa"), "");
+  if (f.type) add("type", "Type: " + f.type, "");
+  if (f.label) add("label", "Label: " + sel("#fLabel"), "");
+  if (f.tag) { const t = state.tagList.find(x => x.id === f.tag); add("tag", "Tag: " + (t ? tagLabel(t) : f.tag), 0); }
+  if (f.owned) add("owned", f.owned === "1" ? "Owned" : "Not owned", "");
+  if (f.listen) add("listen", "Listened: " + sel("#fListen"), "");
+  if (f.diff && state.jiten && state.jiten.enabled) add("diff", "Difficulty: " + sel("#fDiff"), "");
+  if (f.fav) add("fav", f.fav === "1" ? "♥ Favorites" : "Not favorites", "");
+  if (f.data) add("data", f.data === "1" ? "Data matched" : "Data unmatched", "");
+  if (f.group) add("group", "Grouped by " + sel("#group").toLowerCase(), "");
+  const box = $("#activeChips");
+  box.hidden = !chips.length;
+  box.innerHTML = chips.map(c => `<button class="achip" data-clear="${c.key}" title="Remove this filter" aria-label="Remove filter: ${esc(c.text)}">${esc(c.text)} <span aria-hidden="true">✕</span></button>`).join("");
+  $("#resetBtn").hidden = !chips.length && !f.q;
+}
+$("#activeChips").addEventListener("click", e => {
+  const b = e.target.closest("[data-clear]"); if (!b) return;
+  state.f[b.dataset.clear] = b.dataset.clear === "tag" ? 0 : "";
+  saveFilters(); syncControls(); renderFacets(); renderList();
+});
 function setMoreFilters(open) {
   $("#moreFilters").hidden = !open;
   $("#moreBtn").setAttribute("aria-expanded", String(open));
@@ -527,6 +554,7 @@ function tableHTML(list) {
 const LIST_CHUNK = 120;
 let listLimit = LIST_CHUNK, listSig = "", listObserver = null;
 function renderList() {
+  renderActiveChips();
   const list = sorted(state.cds.filter(matches));
   const owned = list.filter(c => c.owned).length;
   $("#count").textContent = `${list.length} CD${list.length === 1 ? "" : "s"}`;
@@ -657,6 +685,7 @@ function renderDetailBody() {
     ${!tabs && links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
   </aside>`;
   const head = `<div class="d-tools">
+      ${cd.audio_dir ? `<button class="btn primary" data-play="${cd.id}" title="Open this CD in the Player">▶ Play</button>` : ""}
       <button class="btn" data-act="edit"><span class="def-ico">✏️</span><span class="xmas-ico">🎁</span> Edit details</button>
       ${menu}
       <button class="d-close" data-act="close" aria-label="Close">×</button>
@@ -2041,7 +2070,10 @@ async function toggleFavorite(id) {
     if (current && current.id === id && !$("#detailOv").hidden) renderDetail();
   } catch (err) { toast(err.message, true); }
 }
-$("#detail").addEventListener("click", e => { const h = e.target.closest("[data-fav]"); if (h) toggleFavorite(+h.dataset.fav); });
+$("#detail").addEventListener("click", e => {
+  const h = e.target.closest("[data-fav]"); if (h) return toggleFavorite(+h.dataset.fav);
+  const pl = e.target.closest(".d-tools [data-play]"); if (pl) showView("player", { cd: +pl.dataset.play });
+});
 $("#list").addEventListener("click", e => {
   const hb = e.target.closest("[data-fav]");
   if (hb) return toggleFavorite(+hb.dataset.fav);
@@ -2679,7 +2711,7 @@ $("#themePick").addEventListener("keydown", e => {
   applyTheme(t);
 }
 // detail page layout (Classic sidebar | Tabs), set from the same menu
-state.detailLayout = store.get("otome.detailLayout", "classic") === "tabs" ? "tabs" : "classic";
+state.detailLayout = store.get("otome.detailLayout", "tabs") === "classic" ? "classic" : "tabs";   // tabs by default; Classic stays a choice
 function markDetailLayout() { $$("[data-detail-layout]").forEach(b => { const on = b.dataset.detailLayout === state.detailLayout; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); }
 markDetailLayout();
 $$("[data-detail-layout]").forEach(b => b.addEventListener("click", () => {
@@ -2705,11 +2737,20 @@ function showView(name, opts = {}) {
   const was = view;
   view = name;
   $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
-  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === (name === "wishlist" || name === "secondhand" ? "shopping" : name)));
+  const navName = name === "wishlist" || name === "secondhand" ? "shopping" : name;
+  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === navName));
+  const grp = GROUP_OF[navName] || "lib";
+  lastInGroup[grp] = navName;
+  $$("#groupNav [data-group]").forEach(b => b.classList.toggle("on", b.dataset.group === grp));
+  document.body.dataset.group = grp;
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
   const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
   if (location.hash !== hash) history.replaceState(null, "", hash);
+// Sections: the top row has four groups (+ Maintenance); each group's own screens show as small tabs beside it.
+const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "listen", learning: "study", transcribe: "study",
+  shopping: "shop", tokuten: "shop", maintenance: "settings" };
+const lastInGroup = {};     // the screen to return to when a group is clicked again
   if (was && was !== name && views[was] && views[was].hide) views[was].hide();
   fitTop();
   if (views[name]) views[name].show(opts);
@@ -2731,6 +2772,25 @@ document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has 
 // ------------------------------------------------------------ activity panel
 // Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
 // since the panel was last opened (or what's running right now).
+$("#groupNav").addEventListener("click", e => {
+  const b = e.target.closest("[data-group]"); if (!b) return;
+  const first = { lib: "library", listen: "player", study: "learning", shop: "shopping", settings: "maintenance" };
+  showView(lastInGroup[b.dataset.group] || first[b.dataset.group]);
+});
+// a busy sub-tab (transcription running, audio playing) lights its group tab too
+new MutationObserver(() => {
+  $$("#groupNav [data-group]").forEach(g => g.classList.toggle("busy",
+    !!$(`#mainNav [data-group="${g.dataset.group}"].busy, #mainNav [data-group="${g.dataset.group}"] .nav-dot:not([hidden])`)));
+}).observe($("#mainNav"), { attributes: true, subtree: true, attributeFilter: ["class", "hidden"] });
+// the ⋯ menu (tour, reload)
+function moreMenu(open) {
+  $("#moreMenu").hidden = !open; $("#moreMenuBtn").setAttribute("aria-expanded", open);
+  if (open) $("#moreMenu button").focus();
+}
+$("#moreMenuBtn").addEventListener("click", () => moreMenu($("#moreMenu").hidden));
+$("#moreMenu").addEventListener("click", () => moreMenu(false));
+document.addEventListener("click", e => { if (!$("#moreMenu").hidden && !e.target.closest("#moreMenuWrap")) moreMenu(false); });
+$("#moreMenuWrap").addEventListener("keydown", e => { if (e.key === "Escape" && !$("#moreMenu").hidden) { e.stopPropagation(); moreMenu(false); $("#moreMenuBtn").focus(); } });
 const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
   metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
   "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫" };

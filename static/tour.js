@@ -25,7 +25,7 @@ const TOURS = {
     { sel: '[data-nav="voices"]', title: "Voices",
       body: "Every voice actor in your collection, with how many characters they play and how much of their work you've heard. Click one to open a folder of all their CDs." },
     { sel: '#groupNav [data-group="listen"]', title: "Listen",
-      body: "The <b>Player</b> plays owned CDs with the transcript following along, and the <b>Diary</b> keeps your listening notes." },
+      body: "The <b>Player</b> plays owned CDs with the transcript following along. It stays at the bottom while you browse. Your listening <b>Diary</b> lives under <b>Library</b>." },
     { sel: '#groupNav [data-group="study"]', title: "Study",
       body: "<b>Learning</b> rates how hard each CD is and builds Anki cards. <b>Transcription</b> makes subtitles with Whisper (and translates them) and saves them next to the audio. The <b>?</b> on that page shows you how, step by step." },
     { sel: '#groupNav [data-group="shop"]', title: "Shop",

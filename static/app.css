@@ -2151,3 +2151,6 @@ body[data-group="settings"] #mainNav { display: none; }
 
 /* the subtitle language is one button that cycles: Japanese, Japanese with English, English */
 .pl-tools .pl-lang-btn { min-width: 84px; border-radius: var(--r-pill); font-size: 13.5px; font-weight: 600; color: var(--rose-ink); border-color: var(--rose); background: var(--rose-soft); }
+
+/* Listen has a single screen (the Player), so it needs no row of small tabs */
+body[data-group="listen"] #mainNav { display: none; }

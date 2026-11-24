@@ -2742,15 +2742,15 @@ function showView(name, opts = {}) {
   const grp = GROUP_OF[navName] || "lib";
   lastInGroup[grp] = navName;
   $$("#groupNav [data-group]").forEach(b => b.classList.toggle("on", b.dataset.group === grp));
+// Sections: the top row has four groups (+ Maintenance); each group's own screens show as small tabs beside it.
+const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib", learning: "study", transcribe: "study",
+  shopping: "shop", tokuten: "shop", maintenance: "settings" };
+const lastInGroup = {};     // the screen to return to when a group is clicked again
   document.body.dataset.group = grp;
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
   const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
   if (location.hash !== hash) history.replaceState(null, "", hash);
-// Sections: the top row has four groups (+ Maintenance); each group's own screens show as small tabs beside it.
-const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "listen", learning: "study", transcribe: "study",
-  shopping: "shop", tokuten: "shop", maintenance: "settings" };
-const lastInGroup = {};     // the screen to return to when a group is clicked again
   if (was && was !== name && views[was] && views[was].hide) views[was].hide();
   fitTop();
   if (views[name]) views[name].show(opts);
@@ -2759,19 +2759,6 @@ const lastInGroup = {};     // the screen to return to when a group is clicked a
 function fitTop() { document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px"); }
 window.addEventListener("resize", fitTop);
 $("#mainNav").addEventListener("click", e => { const b = e.target.closest("[data-nav]"); if (b) showView(b.dataset.nav); });
-function routeFromHash() {
-  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
-  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
-}
-window.addEventListener("hashchange", () => {
-  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
-  if (m && m[1] !== view) routeFromHash();
-});
-document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
-
-// ------------------------------------------------------------ activity panel
-// Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
-// since the panel was last opened (or what's running right now).
 $("#groupNav").addEventListener("click", e => {
   const b = e.target.closest("[data-group]"); if (!b) return;
   const first = { lib: "library", listen: "player", study: "learning", shop: "shopping", settings: "maintenance" };
@@ -2804,6 +2791,19 @@ function actAgo(t) {
 }
 function actDay(t) {
   const d = new Date(t * 1000), today = new Date();
+function routeFromHash() {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
+}
+window.addEventListener("hashchange", () => {
+  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
+  if (m && m[1] !== view) routeFromHash();
+});
+document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
+
+// ------------------------------------------------------------ activity panel
+// Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
+// since the panel was last opened (or what's running right now).
   const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }

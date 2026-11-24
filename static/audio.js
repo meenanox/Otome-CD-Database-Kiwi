@@ -82,11 +82,7 @@ function buildPlayer() {
             <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
           </span>
           <button id="plLearnBtn" class="pl-learn-btn" title="Open this track in 📖 Learning: every word clickable, to look it up and mine it. The audio keeps playing.">📖 Learn</button>
-          <span class="pl-seg" id="plLang" role="group" aria-label="Subtitle language" hidden>
-            <button data-lang="ja" title="Japanese only">日本語</button>
-            <button data-lang="both" title="Japanese with English underneath">JP + EN</button>
-            <button data-lang="en" title="English only">English</button>
-          </span>
+          <button id="plLang" class="pl-lang-btn" title="Subtitle language: click to switch" hidden></button>
           <button id="plMine" class="pl-mine" title="Added a card with Yomitan? This puts the current line on it (M): its audio, the cover and the source">⛏ Fill Yomitan card</button>
           <span class="pl-aa">
             <button id="plAa" aria-haspopup="true" aria-expanded="false" title="Text size and scrolling">Aa</button>
@@ -171,7 +167,7 @@ function buildPlayer() {
   q("#plBigger").addEventListener("click", () => setSize(P.size + 4));
   q("#plFollow").addEventListener("click", () => setFollow(!P.follow));
   for (const b of $$("[data-mode]", P.root)) b.addEventListener("click", () => setMode(b.dataset.mode));
-  for (const b of $$("[data-lang]", P.root)) b.addEventListener("click", () => setLang(b.dataset.lang));
+  q("#plLang").addEventListener("click", () => setLang(LANG_NEXT[P.lang] || "ja"));
   q("#plListen").addEventListener("click", e => { if (e.target.closest("[data-go]")) showView("transcribe", { cd: P.cdId, path: P.path }); });
   q("#plFull").addEventListener("click", toggleFull);
   q("#plMine").addEventListener("click", () => mineLine());
@@ -702,12 +698,18 @@ function applyLang() {
       return at >= 0 ? P.en[at].text : "";
     });
   }
-  const seg = $("#plLang", P.root);
-  if (seg) {
-    seg.hidden = !has;
-    for (const b of $$("[data-lang]", seg)) b.classList.toggle("on", b.dataset.lang === P.lang);
+  const btn = $("#plLang", P.root);
+  if (btn) {
+    btn.hidden = !has;
+    const now = LANG_LABEL[P.lang] || LANG_LABEL.both, next = LANG_LABEL[LANG_NEXT[P.lang] || "ja"];
+    btn.textContent = now;
+    btn.title = `Subtitle language: ${now}. Click for ${next}`;
+    btn.setAttribute("aria-label", `Subtitle language: ${now}. Click to switch to ${next}`);
   }
 }
+// one button cycles the subtitle language: Japanese → Japanese with English → English → Japanese
+const LANG_NEXT = { ja: "both", both: "en", en: "ja" };
+const LANG_LABEL = { ja: "日本語", both: "JP + EN", en: "English" };
 function setLang(lang) {
   P.lang = lang;
   applyLang();

@@ -5,7 +5,7 @@ colors:
   rose: "#c04f6d"
   rose-deep: "#a83f5c"
   rose-soft: "#fbe6ea"
-  rose-ink: "#b04466"
+  rose-ink: "#a63d5f"
   mauve: "#9d6aa0"
   cream: "#f6efdd"
   cream-ink: "#876a2e"
@@ -107,7 +107,7 @@ A rose-and-cream palette on warm off-white, with status colors kept small.
 
 ### Primary
 - **Dusty Rose** (#c04f6d): actions, selection, focus rings, active tab, hearts. Primary buttons use a vertical gradient from #c95a77 to #b9486a with a rose glow.
-- **Deep Rose** (#a83f5c): pressed and secondary emphasis. **Rose Ink** (#b04466): rose text on tinted backgrounds, such as label chips and active selects.
+- **Deep Rose** (#a83f5c): pressed and secondary emphasis. **Rose Ink** (#a63d5f): rose text on tinted backgrounds, such as label chips and active selects.
 - **Blush** (#fbe6ea): selected segments, hover wash, label chips.
 
 ### Secondary

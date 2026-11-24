@@ -10,7 +10,7 @@
   --rose: #c04f6d;
   --rose-2: #a83f5c;
   --rose-soft: #fbe6ea;
-  --rose-ink: #b04466;
+  --rose-ink: #a63d5f;
   --mauve: #9d6aa0;
   --cream: #f6efdd;
   --cream-ink: #876a2e;
@@ -712,8 +712,8 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 [data-theme="ocean"] {
   --bg: #f3f9fa; --panel: #e9f4f5; --card: #ffffff; --surface: #ffffff; --field: #ffffff; --hover: #eef7f8;
   --line: #d5e8ea; --line-strong: #bfdade;
-  --ink: #173943; --ink-2: #3e5e68; --muted: #4f7079; --title-ink: #12333d;
-  --rose: #2a8fa8; --rose-2: #1f7690; --rose-soft: #dcf0f4; --rose-ink: #1b6f88; --mauve: #3aa58c;
+  --ink: #173943; --ink-2: #3e5e68; --muted: #46666f; --title-ink: #12333d;
+  --rose: #2a8fa8; --rose-2: #1f7690; --rose-soft: #dcf0f4; --rose-ink: #1a6a82; --mauve: #3aa58c;
   --cream: #e1f3ea; --cream-ink: #2a7a5d; --cream-line: #c3e4d4;
   --green: #2c8a68; --green-soft: #def3ea; --green-line: #b5e0cd;
   --lav: #e1edfb; --lav-ink: #3a6db0; --link: #2a6fc4; --star: #e1a93b; --star-off: #c7d9dc;

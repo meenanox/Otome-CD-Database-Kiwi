@@ -7,7 +7,7 @@
                                         scrapers, whisper / ffmpeg / 7-Zip (tools/bin), tests,
                                         the phone app's source and your library (data/).
   Otome-CD-Catalogs-<version>.zip       only your offline catalogs: data/catalogs/catalogs.db
-                                        (every source), the otomex + pokedora covers, the VA
+                                        (every public source, never your own import), the otomex + pokedora covers, the VA
                                         name directory and the REJET lists. Unzip it over the app
                                         folder (same "Otome CD Collection/" folder inside).
 
@@ -46,6 +46,7 @@ CATALOG_COVER_DIRS = ("data/scrape_covers/otomex_covers", "data/scrape_covers/po
 CATALOG_DATA = ("data/catalogs/va_names.json",)
 CATALOG_DATA_DIRS = ("data/catalogs/dlsite_va",)
 REJET_SHARED = "JSONS/rejet_unshared_catalog.json"
+PERSONAL = ("myimport",)      # catalog sources that are yours (wanted / owned marks): never shipped
 
 
 def git(*args):
@@ -88,6 +89,9 @@ def catalog_db_copy(dest):
     out = sqlite3.connect(dest)
     src.backup(out)
     src.close()
+    for table in ("catalog_records", "catalog_series", "catalog_meta"):     # your own import = wants/ownership
+        out.execute(f"DELETE FROM {table} WHERE source IN ({','.join('?' * len(PERSONAL))})", PERSONAL)
+    out.commit()
     out.execute("PRAGMA journal_mode=DELETE")
     out.execute("VACUUM")
     kept = out.execute("SELECT source, COUNT(*) FROM catalog_records GROUP BY source ORDER BY 1").fetchall()
@@ -106,7 +110,7 @@ the zip already has an "Otome CD Collection" folder inside, so merge it in.
 
 What it adds
   data/catalogs/catalogs.db      every offline catalog (otomex, REJET, HIBIKIFORUM, StellaPlayer,
-                                 otome18x, and the My import snapshot), already built
+                                 otome18x), already built
   data/catalogs/va_names.json    voice-actor name directory
   data/catalogs/dlsite_va/       DLsite voice-actor pen names
   data/scrape_covers/            otomex + pokedora cover images

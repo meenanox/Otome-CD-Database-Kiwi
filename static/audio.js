@@ -1682,7 +1682,7 @@ function renderTxBar() {
   const ws = w.status, st = w.settings, models = ws.models, rd = whisperReady();
   const busy = J.jobs.some(live);
   if (!ws.installed) {
-    bar.innerHTML = `<div class="err" style="margin:0;width:100%">faster-whisper isn't installed${ws.error ? ` (${esc(ws.error)})` : ""}. Run <b>install-whisper.bat</b> once, then restart the app.</div>`;
+    bar.innerHTML = `<div class="err" style="margin:0;width:100%">faster-whisper isn't installed${ws.error ? ` (${esc(ws.error)})` : ""}. Run <b>install-whisper.bat</b> (in the <b>bats\\install</b> folder) once, then restart the app.</div>`;
     $("#txOpts", T.root).innerHTML = ""; return;
   }
   const cur = models.find(m => m.key === st.model);
@@ -1691,8 +1691,8 @@ function renderTxBar() {
     <p class="tx-note" title="${esc(cur ? cur.note : "")}">Runs on ${ws.device === "cuda" && st.device !== "cpu" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt ${st.next_to_audio ? "next to the audio" : "in the app's data folder"}</b></p>
     <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
     <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
-    ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
-    ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}`;
+    ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> (in the <b>bats\\install</b> folder) again and pick one, then restart the app.</div>` : ""}
+    ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b> (in the <b>bats\\install</b> folder).</div>` : ""}`;
   // progress polls redraw the bar every second while a job runs; rebuilding an unchanged panel would close an
   // open dropdown (Run on) and drop focus, so only replace it when its contents actually change
   const box = $("#txOpts", T.root), html = T.opts ? optionsHTML(st) : "";

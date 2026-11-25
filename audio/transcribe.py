@@ -1114,7 +1114,7 @@ def start(cd, paths=None, overrides=None, prompt=None):
         raise ValueError("Unknown model")
     if not is_installed(settings["model"]):
         raise ValueError(f"{MODELS[settings['model']]['name']} isn't installed. "
-                         "Run install-whisper.bat and pick it, then try again.")
+                         "Run install-whisper.bat (in the bats\\install folder) and pick it, then try again.")
     prompt = prompt_for(cd, prompt) if settings["hotwords"] else None
     tracks = scan(audio_dir, settings)
     if paths:

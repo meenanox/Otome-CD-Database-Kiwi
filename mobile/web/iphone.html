@@ -25,6 +25,8 @@
   .s { color: var(--muted); font-size: 14px; }
   code { background: var(--rose-soft); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
   .note { background: var(--rose-soft); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+  .wrong { border: 2px solid var(--rose); background: var(--card); border-radius: 14px; padding: 14px; margin: 0 0 18px; }
+  .wrong b.t { display: block; font-size: 17px; margin-bottom: 6px; color: var(--rose); }
 </style>
 </head>
 <body>
@@ -32,6 +34,11 @@
   <img src="/mobile/web/icon-180.png" alt="" width="64" height="64" style="border-radius:14px">
   <h1>Otome Lite on iPhone</h1>
   <p class="lead">Your CD library, Player and Continue listening on an iPhone, with CDs saved for offline listening. A one-time set-up of about two minutes, done in Safari.</p>
+  <!-- shown until the PC answers: a file preview (Files, a chat app, the zip) runs no script, so it stays up there -->
+  <div class="wrong" id="wrong"><b class="t">Open this page from your PC, in Safari</b>
+    This copy isn't coming from your PC, so its buttons can't work. On the PC: start Otome with <b>run.bat</b> and turn on
+    <b>Pair mobile</b> (Maintenance tab). Its Phone page shows an address like <code>http://192.168.1.23:8779/mobile/iphone</code>:
+    type that into <b>Safari</b> on this iPhone, on the same Wi-Fi. If the iPhone has a <b>VPN</b> on, turn it off first.</div>
   <ol>
     <li><b class="t">Get this PC's certificate</b>
       It lets the iPhone open your PC's app over a secure connection, which the app needs to work offline. It only vouches for this PC.
@@ -54,6 +61,7 @@
 </main>
 <script>
 fetch("/mobile/where").then(r => r.json()).then(w => {
+  document.getElementById("wrong").hidden = true;        // the PC answered: this is the real page
   if (!w.tls_port) {
     document.getElementById("where").textContent = "The PC is still getting the iPhone version ready (the first time takes about a minute). Reload this page in a moment.";
     document.getElementById("open").style.display = "none";
@@ -66,7 +74,7 @@ fetch("/mobile/where").then(r => r.json()).then(w => {
   document.getElementById("where").innerHTML = (byName ? `Address: <code>${byName}</code><br>If it doesn't open, try <a href="${byIp}">${byIp}</a> (works too, but if your router gives the PC a new address later, saved CDs need saving again).`
                                                         : `Address: <code>${byIp}</code>`);
   if (w.ca) { document.getElementById("caName").textContent = w.ca; document.getElementById("caName2").textContent = w.ca; }
-}).catch(() => { document.getElementById("where").textContent = "Couldn't ask the PC. Is Pair mobile on?"; });
+}).catch(() => { document.getElementById("where").textContent = "Couldn't reach your PC: see the note at the top."; });
 </script>
 </body>
 </html>

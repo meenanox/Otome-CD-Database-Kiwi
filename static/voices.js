@@ -4,7 +4,7 @@
 (() => {
 "use strict";
 const { $, esc, store, state, views, openDetail, showView, coverSrc, NOTE_SVG, listenStatus, listenBadge, ago,
-        filterLibrary, plural } = window.OtomeApp;
+        filterLibrary, plural, vaShown, vaOther } = window.OtomeApp;
 
 const root = $("#viewVoices");
 const V = { open: null, char: "", st: "",
@@ -19,7 +19,7 @@ function gather() {
   for (const cd of pool) {
     for (const v of cd.voice_actors || []) {
       let a = map.get(v.id);
-      if (!a) map.set(v.id, a = { id: v.id, name: v.name, name_jp: v.name_jp, works: new Map(), chars: new Map() });
+      if (!a) map.set(v.id, a = { id: v.id, name: v.name, name_jp: v.name_jp, name_en: v.name_en, works: new Map(), chars: new Map() });
       let w = a.works.get(cd.id);
       if (!w) a.works.set(cd.id, w = { cd, roles: [] });
       const ch = (v.character || "").trim();
@@ -39,12 +39,12 @@ function gather() {
 }
 
 const SORTS = {
-  works: ["Most works", (a, b) => b.n - a.n || cmpStr(a.name, b.name)],
-  heard: ["Most heard", (a, b) => b.done - a.done || b.n - a.n || cmpStr(a.name, b.name)],
-  togo: ["Most left to hear", (a, b) => (b.n - b.done) - (a.n - a.done) || cmpStr(a.name, b.name)],
+  works: ["Most works", (a, b) => b.n - a.n || cmpStr(vaShown(a), vaShown(b))],
+  heard: ["Most heard", (a, b) => b.done - a.done || b.n - a.n || cmpStr(vaShown(a), vaShown(b))],
+  togo: ["Most left to hear", (a, b) => (b.n - b.done) - (a.n - a.done) || cmpStr(vaShown(a), vaShown(b))],
   recent: ["Recently heard", (a, b) => cmpStr(b.last, a.last) || b.n - a.n],
   chars: ["Most characters", (a, b) => b.chars.size - a.chars.size || b.n - a.n],
-  name: ["Name A–Z", (a, b) => cmpStr(a.name, b.name)],
+  name: ["Name A–Z", (a, b) => cmpStr(vaShown(a), vaShown(b))],
 };
 
 // a 2×2 of their covers; empty squares when they have fewer than four
@@ -67,7 +67,7 @@ function render() {
   if (V.open != null) return renderFolder();
   const all = gather();
   const q = V.f.q.trim().toLowerCase();
-  const list = all.filter(a => !q || [a.name, a.name_jp, ...a.chars.keys()].some(s => (s || "").toLowerCase().includes(q)))
+  const list = all.filter(a => !q || [a.name, a.name_jp, a.name_en, ...a.chars.keys()].some(s => (s || "").toLowerCase().includes(q)))
     .sort((SORTS[V.f.sort] || SORTS.works)[1]);
   const heardAll = all.reduce((s, a) => s + (a.done ? 1 : 0), 0);
   root.innerHTML = `<div class="vo">
@@ -82,11 +82,11 @@ function render() {
     <p class="vo-count"><b>${plural(all.length, "voice actor")}</b> <span class="muted">in ${V.f.scope === "all" ? "your whole library" : "what you own"}
       · you've finished something by ${heardAll}</span>${q ? ` <span class="muted">· ${list.length} match</span>` : ""}</p>
     ${list.length ? `<div class="vo-grid">${list.map(a => `
-      <button class="vo-card" data-va="${a.id}" title="Open ${esc(a.name)}'s works">
+      <button class="vo-card" data-va="${a.id}" title="Open ${esc(vaShown(a))}'s works">
         ${mosaic(a.works)}
         <span class="vo-info">
-          <span class="vo-name">${esc(a.name)}</span>
-          ${a.name_jp && a.name_jp !== a.name ? `<span class="vo-jp">${esc(a.name_jp)}</span>` : ""}
+          <span class="vo-name">${esc(vaShown(a))}</span>
+          ${vaOther(a) ? `<span class="vo-jp">${esc(vaOther(a))}</span>` : ""}
           <span class="vo-meta">${plural(a.n, "work")} · ${plural(a.chars.size, "character")}</span>
           ${bar(a)}
           <span class="vo-heard">${heardLine(a)}</span>
@@ -108,7 +108,7 @@ function renderFolder() {
     <div class="vo-head">
       ${mosaic(a.works, "big")}
       <div class="vo-head-txt">
-        <h2>${esc(a.name)}${a.name_jp && a.name_jp !== a.name ? ` <span class="vo-jp">${esc(a.name_jp)}</span>` : ""}</h2>
+        <h2>${esc(vaShown(a))}${vaOther(a) ? ` <span class="vo-jp">${esc(vaOther(a))}</span>` : ""}</h2>
         <p class="vo-meta">${plural(a.n, "work")} · ${plural(a.chars.size, "character")}${a.last ? ` · last heard ${esc(ago(a.last))}` : ""}</p>
         ${bar(a)}
         <p class="vo-heard">${heardLine(a)} · ${a.n ? Math.round(a.done / a.n * 100) : 0}%</p>
@@ -170,6 +170,7 @@ root.addEventListener("change", e => {
 const live = () => { if (!root.hidden) render(); };
 document.addEventListener("otome:cds", live);
 document.addEventListener("otome:listen", live);
+document.addEventListener("otome:lang", live);
 
 views.voices = {
   show(opts = {}) {

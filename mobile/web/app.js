@@ -154,6 +154,7 @@ function syncNow() {
   syncing = (async () => {
     try {
       const r = await call("pc_sync");
+      refreshAllSubs();
       if (r.dropped.length) toast(`${r.dropped.length} CD${r.dropped.length > 1 ? "s" : ""} you added weren't kept on the PC`);
       state.reviews = await call("pc_reviews");
       if (state.reviews.length && !reviewShown && !state.sel) {
@@ -431,7 +432,22 @@ function playerBar(st) {
   const later = state.laterCount && state.pc.online
     ? `<div class="bar"><button class="btn main" data-act="mineLater">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""} to mine</button></div>`
     : state.laterCount ? `<div class="bar s">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""}: they open here at home.</div>` : "";
-  return chipsHtml + later + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
+  return nowCard() + chipsHtml + later + `<div class="bar s" id="dlLine">${dlLine() || used}</div>`;
+}
+
+// "Now playing": back to the track that's playing, its lines at the playhead (subtitles, when it has them)
+function nowCard() {
+  const n = state.now, t = n && n.tracks[n.idx];
+  if (!t) return "";
+  const subs = t.transcript || t.translation || (t.segments && t.segments.length) || (t.segments_en && t.segments_en.length);
+  return `<div class="row nowcard" data-kind="play" data-id="${n.id}">${cover(n)}
+    <div class="grow"><div class="s nowlbl">${audio.paused ? "Paused" : "Now playing"}${subs ? " · 字 subtitles" : ""}</div>
+      <div class="t">${esc(t.name)}</div><div class="s">${esc(n.title)}</div></div>
+    <span class="nowgo" aria-hidden="true">›</span></div>`;
+}
+function showNowCard() {
+  const el = list.querySelector(".nowcard .nowlbl");
+  if (el) el.textContent = el.textContent.replace(/^(Now playing|Paused)/, audio.paused ? "Paused" : "Now playing");
 }
 
 /* ---------------- offline albums: copying chosen tracks into Download/OtomePlayer */
@@ -557,6 +573,7 @@ async function playTrack(i) {
   audio.playbackRate = n.rate || 1;
   audio.play().catch(e => toast(`Can't play this track (${e.message})`));
   renderDetail();
+  if (state.tab === "player") renderList(true);
   const t = n.tracks[i], ja = !n.segments.length && t.transcript, en = !n.segEn.length && t.translation;
   if ((ja || en) && state.pc.online) {
     // English is optional: a missing or unreadable one never hides the Japanese
@@ -568,6 +585,35 @@ async function playTrack(i) {
     }
   }
   if (state.now === n && n.idx === i) learnStart();
+}
+
+/* Subtitles made or edited on the PC after a CD was downloaded: at home the phone copies them again
+   (Downloads › OtomePlayer, over the old file) and its read-along lines follow. One CD when it opens
+   in the Player; every downloaded CD after a sync, at most every 15 minutes. */
+async function refreshSubs(id) {
+  let r;
+  try { r = await call("dl_refresh", id == null ? {} : {id}); } catch (e) { return; }
+  if (r.queued) runDownloads();
+  const n = state.now;
+  if (!r.changed || !n || (id != null && n.id != id)) return;
+  const local = Object.fromEntries((await call("dl_tracks", {id: n.id})).map(x => [x.path, x]));
+  if (state.now !== n) return;
+  for (const t of n.tracks) {
+    const m = local[t.path];
+    if (m && t.local) Object.assign(t, {segments: m.segments, segments_en: m.segments_en, summary: m.summary || t.summary});
+  }
+  const cur = n.tracks[n.idx];
+  if (cur && cur.local) {
+    n.segments = cur.segments || [];
+    n.segEn = cur.segments_en || [];
+    if (state.sel && state.sel.kind === "play" && state.sel.id == n.id) renderDetail();
+  }
+}
+let subsCheckedAt = 0;
+function refreshAllSubs() {
+  if (Date.now() - subsCheckedAt < 15 * 60000) return;
+  subsCheckedAt = Date.now();
+  refreshSubs(null);
 }
 
 // Learning starts with the picker open on the line at the playhead (the first one for a new track), so it is
@@ -604,6 +650,7 @@ audio.addEventListener("timeupdate", showTime);
 audio.addEventListener("loadedmetadata", showTime);
 audio.addEventListener("play", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "❚❚"; });
 audio.addEventListener("pause", () => { for (const b of document.querySelectorAll("#pp, .pk-play")) b.textContent = "▶"; });
+for (const e of ["play", "pause"]) audio.addEventListener(e, showNowCard);
 // Autoplay next is remembered per CD (as on the PC): on, the next track starts when one ends; off, it stops
 function autoNextAll() { try { return JSON.parse(localStorage.getItem("lite.autoNext") || "{}"); } catch (e) { return {}; } }
 const autoNext = id => id != null && !!autoNextAll()[id];
@@ -729,9 +776,10 @@ async function playDetail(id) {
     const keep = state.now;
     // covers for the now-playing card: the web cover, else the PC's cover file when at home
     const pcCover = c.pc_id != null && state.pc.online && state.pc.media ? `${state.pc.media}/cover/${c.pc_id}` : "";
-    state.now = {id, title: c.title, cover_url: c.cover_url, covers: [c.cover_url, pcCover].filter(Boolean),
+    state.now = {id, title: c.title, cover_url: c.cover_url, pc_id: c.pc_id, covers: [c.cover_url, pcCover].filter(Boolean),
                  tracks: list, idx: -1, segments: [], segEn: [], rate: keep ? keep.rate : 1};
     if (keep) { audio.pause(); audio.removeAttribute("src"); }
+    if (local.length && state.pc.online && !c.added_here) refreshSubs(id);
   }
   const n = state.now, cur = n.tracks[n.idx];
   const list = n.tracks.map((t, k) => `<div class="ptrack ${k === n.idx ? "on" : ""} ${t.src ? "" : "off"}" data-act="${t.src ? "track" : ""}" data-i="${k}">

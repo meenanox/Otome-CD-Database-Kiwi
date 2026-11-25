@@ -47,6 +47,8 @@ LATER_COLUMNS = (
     ("translation", "TEXT"),                 # the English subtitle file the PC's Player pairs with it
     ("segments_en", "TEXT"),                 # its lines, JSON (audio rows)
     ("summary", "TEXT"),                     # the track summary (summarize.py), JSON
+    ("stamp", "TEXT"),                       # sub rows: the PC file's change stamp when copied;
+                                             # audio rows: which subtitles (and versions) its lines came from
 )
 AUDIO_MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
               ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav",
@@ -121,20 +123,24 @@ def queue(cd_id, paths, mode):
                                                                                 "application/octet-stream"), None)
                       for s in t["subtitles"]]
             summary = json.dumps(t["summary"], ensure_ascii=False) if t.get("summary") else None
+            stamps = t.get("stamps") or {}
             for kind, source, filename, mime, size in files:
                 audio = kind == "audio"
                 cur = con.execute(
                     """INSERT INTO dl_files(cd_id, track, kind, source, mode, filename, mime, name, length, size,
-                                            translation, summary)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                                            translation, summary, stamp)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(cd_id, track, kind, source) DO UPDATE SET
                          status = CASE WHEN dl_files.status = 'done' AND dl_files.mode = excluded.mode
                                        THEN 'done' ELSE 'queued' END,
+                         stamp = CASE WHEN dl_files.status = 'done' AND dl_files.mode = excluded.mode
+                                      THEN dl_files.stamp ELSE excluded.stamp END,
                          mode = excluded.mode, filename = excluded.filename, mime = excluded.mime,
                          translation = excluded.translation, summary = excluded.summary,
                          error = NULL""",
                     (cd_id, t["path"], kind, source, track_mode, filename, mime, t["name"], t.get("length"), size,
-                     t.get("translation") if audio else None, summary if audio else None))
+                     t.get("translation") if audio else None, summary if audio else None,
+                     _lines_key(t) if audio else stamps.get(source)))
                 added += cur.rowcount
         con.commit()
     return status()
@@ -209,6 +215,90 @@ def _transcript_for(row):
             (row["cd_id"], row["track"]))]
     plain = [s for s in subs if not re.search(r"\.(en|eng)\.\w+$", s, re.I)]
     return (plain or subs or [None])[0]
+
+
+# ---------------------------------------------------------------- keeping subtitles current (at home)
+
+def _lines_key(t):
+    """Which subtitle files (and which versions of them) a track's read-along lines are read from."""
+    st = t.get("stamps") or {}
+    return json.dumps([t.get("transcript"), st.get(t.get("transcript")),
+                       t.get("translation"), st.get(t.get("translation"))])
+
+
+def refresh(cd_id):
+    """At home: bring a downloaded CD's subtitles in line with the PC. Subtitle files made or edited
+    on the PC since the copy are queued to copy again (the app saves over the old file), and the
+    read-along lines are read again when the files they came from changed. Tracks keep playing
+    from the phone either way. Returns how many things changed and how many files were queued."""
+    cd_id = int(cd_id)
+    with db._lock:
+        audio = {r["track"]: r for r in _con().execute(
+            "SELECT * FROM dl_files WHERE cd_id = ? AND kind = 'audio' AND status = 'done'", (cd_id,))}
+    pc_id = pc.pc_id(cd_id) if audio else None
+    if pc_id is None:
+        return {"changed": 0, "queued": 0}
+    listing = pc.call(f"/mobile/download-plan/{pc_id}", timeout=pc.SLOW)
+    if listing.get("error"):
+        return {"changed": 0, "queued": 0}
+    changed = queued = 0
+    for t in listing["tracks"]:
+        a = audio.get(t["path"])
+        if not a:
+            continue
+        stamps = t.get("stamps") or {}
+        summary = json.dumps(t["summary"], ensure_ascii=False) if t.get("summary") else None
+        with db._lock:
+            con = _con()
+            have = {r["source"]: r for r in con.execute(
+                "SELECT id, source, status, stamp FROM dl_files WHERE cd_id = ? AND track = ? AND kind = 'sub'",
+                (cd_id, t["path"]))}
+            for src in t["subtitles"]:
+                new, old = stamps.get(src), have.get(src)
+                if not old:
+                    con.execute(
+                        """INSERT INTO dl_files(cd_id, track, kind, source, mode, filename, mime, name, stamp)
+                           VALUES (?,?,'sub',?,?,?,?,?,?)""",
+                        (cd_id, t["path"], src, a["mode"], clean_name(os.path.basename(src)),
+                         SUB_MIME.get(os.path.splitext(src)[1].lower(), "application/octet-stream"), a["name"], new))
+                    queued += 1
+                elif new and old["stamp"] != new and old["status"] == "done":
+                    con.execute("UPDATE dl_files SET status = 'queued', stamp = ?, error = NULL WHERE id = ?",
+                                (new, old["id"]))
+                    queued += 1
+            if summary != a["summary"]:
+                con.execute("UPDATE dl_files SET summary = ? WHERE id = ?", (summary, a["id"]))
+                changed += 1
+            con.commit()
+        key = _lines_key(t)
+        if key == a["stamp"] and (a["segments"] or not t.get("transcript")):
+            continue
+        ja = _lines(a, t.get("transcript")) if t.get("transcript") else "[]"
+        en = _lines(a, t.get("translation")) if t.get("translation") else "[]"
+        if ja is None or en is None:
+            continue                      # the PC couldn't read one: tried again next time
+        ja, en = (ja if ja != "[]" else None), (en if en != "[]" else None)
+        with db._lock:
+            con = _con()
+            con.execute("UPDATE dl_files SET segments = ?, segments_en = ?, translation = ?, stamp = ? WHERE id = ?",
+                        (ja, en, t.get("translation"), key, a["id"]))
+            con.commit()
+        if ja != a["segments"] or en != a["segments_en"]:
+            changed += 1
+    return {"changed": changed, "queued": queued}
+
+
+def refresh_all():
+    """refresh() for every CD with tracks on the phone (after a sync at home)."""
+    out = {"changed": 0, "queued": 0}
+    for cd_id in cds():
+        try:
+            r = refresh(cd_id)
+        except Exception:
+            continue                      # that CD's folder is offline on the PC: the rest still go
+        out["changed"] += r["changed"]
+        out["queued"] += r["queued"]
+    return out
 
 
 def failed(id, error):

@@ -1941,6 +1941,8 @@ function buildManual(cd = null) {
   // a credit under another name is shown as that name, so saving links it to the person again
   const vas = cd ? (cd.voice_actors || []).map(x => x.credited_as || (x.name_jp ? `${x.name} / ${x.name_jp}` : x.name)).join("\n") : "";
   const tracks = cd ? (cd.tracks || []).map(t => t.duration ? `${t.title} (${t.duration})` : t.title).join("\n") : "";
+  // bonuses: one per line, "Store: item" (or just "item" with no store)
+  const bonuses = cd ? (cd.bonuses || []).flatMap(b => (b.items || []).map(i => b.store ? `${b.store}: ${i}` : i)).join("\n") : "";
   f.innerHTML = `
     <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
     <label>Japanese title<input name="title_jp" value="${v("title_jp")}"></label>
@@ -1961,6 +1963,7 @@ function buildManual(cd = null) {
     <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
     <label>Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
     <label>Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
+    <label class="full">Bonus content (特典) <span class="hint">one per line — “Store: item”, e.g. “ポケドラ: 嘘つき悪魔に愛をこめて”</span><textarea name="bonuses">${esc(bonuses)}</textarea></label>
     <label>Cover image URL<input name="cover_url" type="url" value="${v("cover_url")}"></label>
     <label>…or upload a cover<input name="cover_file" type="file" accept="image/*" style="padding-top:8px"></label>
     <label class="full">Notes<textarea name="notes">${v("notes")}</textarea></label>
@@ -1988,6 +1991,15 @@ $("#manualForm").addEventListener("submit", async e => {
     const m = /^(.*?)\s*[(（](\d{1,3}:\d{2}(?::\d{2})?)[)）]\s*$/.exec(l);
     return { no: i + 1, title: m ? m[1] : l, duration: m ? m[2] : null };
   });
+  const groups = [];      // consecutive lines for the same store share one entry
+  for (const l of (fd.get("bonuses") || "").split("\n").map(s => s.trim()).filter(Boolean)) {
+    const m = /^([^:：]{1,60}?)\s*[:：]\s*(.+)$/.exec(l);
+    const store = m ? m[1] : "", item = m ? m[2] : l;
+    let g = groups.find(x => x.store === store);
+    if (!g) groups.push(g = { store, items: [] });
+    g.items.push(item);
+  }
+  body.bonuses = groups;
   const file = f.cover_file.files[0];
   try {
     let cd;
@@ -2026,6 +2038,7 @@ $("#langSeg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   state.metaLang = b.dataset.lang; store.set("otome.metaLang", state.metaLang); syncControls(); renderList();
   if (current && !$("#detailOv").hidden) renderDetail();
+  document.dispatchEvent(new CustomEvent("otome:lang"));
 });
 function applyLabels(hide) {
   $("#list").classList.toggle("labels-off", hide);
@@ -2082,6 +2095,7 @@ $("#list").addEventListener("click", e => {
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
+  if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
   // a label/series chip on a card filters the library to it
   const ch = e.target.closest("[data-chip]");
   if (ch && !state.sel.size && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -2095,7 +2109,6 @@ $("#list").addEventListener("click", e => {
   if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
 });
 $("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
-  if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
 $("#list").addEventListener("keydown", e => {
   if (e.key !== "Enter" || !e.target.matches(".card")) return;
   if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);
@@ -2729,6 +2742,10 @@ $$("[data-ui-scale]").forEach(b => b.addEventListener("click", () => { store.set
 applyUiScale(uiSize());
 // ------------------------------------------------------------ views: Library / Player / Transcription
 const VIEWS = ["library", "voices", "diary", "wishlist", "shopping", "secondhand", "player", "learning", "transcribe", "tokuten", "maintenance"];
+// Sections: the top row has four groups (+ Maintenance); each group's own screens show as small tabs beside it.
+const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib", learning: "study", transcribe: "study",
+  shopping: "shop", tokuten: "shop", maintenance: "settings" };
+const lastInGroup = {};     // the screen to return to when a group is clicked again
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
 function showView(name, opts = {}) {
@@ -2742,10 +2759,6 @@ function showView(name, opts = {}) {
   const grp = GROUP_OF[navName] || "lib";
   lastInGroup[grp] = navName;
   $$("#groupNav [data-group]").forEach(b => b.classList.toggle("on", b.dataset.group === grp));
-// Sections: the top row has four groups (+ Maintenance); each group's own screens show as small tabs beside it.
-const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib", learning: "study", transcribe: "study",
-  shopping: "shop", tokuten: "shop", maintenance: "settings" };
-const lastInGroup = {};     // the screen to return to when a group is clicked again
   document.body.dataset.group = grp;
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
@@ -2778,19 +2791,6 @@ $("#moreMenuBtn").addEventListener("click", () => moreMenu($("#moreMenu").hidden
 $("#moreMenu").addEventListener("click", () => moreMenu(false));
 document.addEventListener("click", e => { if (!$("#moreMenu").hidden && !e.target.closest("#moreMenuWrap")) moreMenu(false); });
 $("#moreMenuWrap").addEventListener("keydown", e => { if (e.key === "Escape" && !$("#moreMenu").hidden) { e.stopPropagation(); moreMenu(false); $("#moreMenuBtn").focus(); } });
-const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
-  metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
-  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫" };
-const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
-const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
-function actAgo(t) {
-  const s = Date.now() / 1000 - t;
-  if (s < 50) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-function actDay(t) {
-  const d = new Date(t * 1000), today = new Date();
 function routeFromHash() {
   const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
   showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
@@ -2804,6 +2804,19 @@ document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has 
 // ------------------------------------------------------------ activity panel
 // Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
 // since the panel was last opened (or what's running right now).
+const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
+  metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
+  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫" };
+const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
+const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
+function actAgo(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 50) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function actDay(t) {
+  const d = new Date(t * 1000), today = new Date();
   const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
@@ -2919,6 +2932,15 @@ const MACTIONS = {
     fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} ${plural(r.count, "garbled field")}.` : "No garbled text found.",
       ...r.items.slice(0, 40).map(i => `${i.title} · ${i.field}: ${i.before.slice(0, 60)} → ${i.after.slice(0, 60)}`)],
   },
+  tracknames: {
+    run: d => api("/api/maintenance/fix-track-names", { method: "POST", body: { dry_run: d }, timeout: 600000 }),
+    has: r => r.dry_run && r.found - r.blocked > 0,
+    fmt: r => [r.found ? `${r.dry_run ? "Found" : "Renamed"} ${plural(r.dry_run ? r.found : r.count, "garbled file/folder name")} on ${plural(r.cds, "CD")}. Applying renames them on disk, along with their .srt files, saved transcripts and listening history.`
+      : "No garbled file or folder names.",
+      ...(r.unsure ? [`${r.unsure} file${r.unsure === 1 ? "" : "s"} marked “?” decode cleanly but match no catalogue track title.`] : []),
+      ...(r.blocked ? [`${r.blocked} will be left alone (marked “skip”).`] : []), ...r.errors,
+      ...r.items.slice(0, 80).map(i => `${i.skip ? "skip" : i.confirmed ? "✓" : i.confirmed === false ? "?" : " "} ${i.title} · ${i.rel.split(/[\\/]/).slice(0, -1).join("\\")}${i.rel.includes("\\") || i.rel.includes("/") ? "\\" : ""}${i.before} → ${i.after}${i.skip ? ` (${i.skip})` : ""}`)],
+  },
   split: {
     run: d => d ? api("/api/maintenance/split-works", { timeout: 300000 }) : api("/api/maintenance/split-works", { method: "POST", body: { dry_run: false }, timeout: 300000 }),
     has: r => r.dry_run && r.works > 0,
@@ -2995,7 +3017,7 @@ async function renderHealth() {
         ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("rukoji", "Check rukoji for updates")}
         <details class="tx-menu"><summary class="icon-btn" title="More fixes" aria-label="More fixes">⋯</summary><div class="tx-menu-pop">
           ${item("rktitles", "Japanese titles for rukoji CDs")}${item("rebuild", "Rebuild indexes", "Also drops voice actors and tags no CD uses")}
-          ${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
+          ${item("tracknames", "Fix track names", "Garbled file and folder names (πÇÉπâñ…) back to Japanese")}${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
           ${item("paths", "Clear invalid paths")}${item("split", "Fix works split into sub-folders")}${item("covers", "Preview cover cleanup")}</div></details>
         <button class="icon-btn" data-m="refresh" title="Check again" aria-label="Check again">↻</button>
       </div>
@@ -3058,6 +3080,7 @@ async function rukojiCheck() {
 async function mApply() {
   const act = M.pending; if (!act) return;
   if (act === "orphans" && !confirm("Delete these transcript folders? Transcripts you made with Whisper in them can't be recovered.")) return;
+  if (act === "tracknames" && !confirm("Rename these files and folders on disk? A backup of the library data is taken first; the audio files themselves are only renamed, never changed.")) return;
   const r = await MACTIONS[act].run(false);
   M.pending = null;
   toast(MACTIONS[act].fmt(r)[0]);
@@ -3317,7 +3340,7 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFace
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

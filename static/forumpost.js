@@ -22,14 +22,49 @@ const close = () => { ov.hidden = true; clearTimeout(P.timer); P.d = null; };
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) { e.stopImmediatePropagation(); close(); } }, true);
 
+// Fetch the metadata for CDs that lack it (the Fetch MetaData search), then fill in only the confident matches —
+// the same rule the metadata dialog ticks by itself. Nothing is overwritten; the dialog closing stops the wait.
+async function fetchMetadata(ids) {
+  const say = t => { body.innerHTML = `<p class="hint">${esc(t)}</p>`; };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  say(`Fetching the metadata for ${ids.length} CD${ids.length === 1 ? "" : "s"}…`);
+  let job = await api("/api/metadata/search", { method: "POST", body: { ids, online: true }, timeout: 60000 });
+  while (job.state === "running") {
+    if (ov.hidden) return;
+    await wait(1000);
+    job = await api(`/api/jobs/${job.id}`);
+    say(`Fetching the metadata… ${job.done} of ${job.total}${job.current ? ` (${job.current})` : ""}`);
+  }
+  const choices = (job.results || [])
+    .filter(r => { const c = (r.candidates || [])[0]; return c && c.sure && c.changes && c.changes.length; })
+    .map(r => ({ cd_id: r.cd_id, index: 0, fields: {} }));
+  if (!choices.length || ov.hidden) return;
+  say("Filling in the metadata…");
+  let a = await api("/api/metadata/apply", { method: "POST", body: { job_id: job.id, choices, merge_same: store.get("otome.metaMerge", true) }, timeout: 60000 });
+  while (a.state === "running") {
+    if (ov.hidden) return;
+    await wait(500);
+    a = await api(`/api/jobs/${a.id}`);
+  }
+}
+
 // open({cd_id} | {cd_ids}, password?) — the zip dialog passes the password typed there, if any
 // zipJob: the Zip and Export job whose zip this post is for — adds ⬆ Upload, and fills in links already made
 async function open(what, password = "", zipJob = "") {
+  if (what.cd_ids && what.cd_ids.length === 1) what = { cd_id: what.cd_ids[0] };   // one CD: its own post, no [TABS]
   P.many = !!what.cd_ids; P.d = null; P.saved = null; P.password = password || ""; P.zipJob = zipJob || "";
   $("#postTitle", ov).textContent = P.many ? `Create post for ${what.cd_ids.length} CDs` : "Create post";
   body.innerHTML = `<p class="hint">${P.many ? "Reading the CDs…" : "Reading the CD and its DLsite page…"}</p>`;
   ov.hidden = false;
-  try { P.d = await api("/api/post/data", { method: "POST", body: what, timeout: 60000 }); }
+  try {
+    P.d = await api("/api/post/data", { method: "POST", body: what, timeout: 60000 });
+    if (P.d.gap_ids && P.d.gap_ids.length) {       // metadata first, so every section of the post can be filled
+      try { await fetchMetadata(P.d.gap_ids); }
+      catch (e) { toast(`Metadata: ${e.message}`, true); }
+      if (ov.hidden) return;
+      P.d = await api("/api/post/data", { method: "POST", body: what, timeout: 60000 });
+    }
+  }
   catch (e) { body.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   P.d.picked = { header: P.d.header || "", chars: new Set(P.d.characters || []) };
   P.d.name = P.many ? `${P.d.values.title || "CDs"} post` : `${P.d.values.code || P.d.values.title || "CD"} post`;
@@ -44,6 +79,7 @@ function form() {
   const img = d.images || [];
   body.innerHTML = `<form id="postForm" autocomplete="off">
     ${d.warning ? `<div class="err">${esc(d.warning)}</div>` : ""}
+    ${(d.gaps || []).length ? `<div class="hint"><b>Metadata still missing:</b> ${esc(d.gaps.join(" · "))}</div>` : ""}
     <div class="conv-row"><b>Download</b>
       <label class="post-f"><span class="conv-sub">Link — one per line when the upload is split (they become 001, 002…)</span>
         <textarea name="urls" rows="2" spellcheck="false" placeholder="https://…">${esc(P.zipJob ? (window.OtomeUpload.links(P.zipJob)[0] || {}).url || "" : "")}</textarea></label>

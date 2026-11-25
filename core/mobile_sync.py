@@ -310,6 +310,17 @@ def _subtitle_files(audio_dir, track):
     return found
 
 
+def _stamp(audio_dir, rel):
+    """When a subtitle file last changed (and its size): the phone re-copies it when this differs."""
+    from audio import transcribe
+    full = transcribe.resolve(audio_dir, rel)
+    try:
+        st = os.stat(full)
+        return f"{int(st.st_mtime)}-{st.st_size}"
+    except (OSError, TypeError):
+        return None
+
+
 def download_plan(cd_id):
     """What "Download to phone" would copy for one CD: each track with its subtitle files and
     the size of both choices (Original, Phone copy). Whether phone copies can be made at all
@@ -325,10 +336,12 @@ def download_plan(cd_id):
         if not full:
             continue
         size = os.path.getsize(full)
+        subs = _subtitle_files(cd["audio_dir"], t)
         out.append({"path": t["path"], "name": t["name"], "length": t.get("length"), "playable": t["playable"],
                      "size_original": size,
                      "size_phone": int((t.get("length") or size / 32000) * PHONE_COPY_BYTES_PER_SEC),
-                     "subtitles": _subtitle_files(cd["audio_dir"], t), "transcript": t.get("transcript"),
+                     "subtitles": subs, "stamps": {p: _stamp(cd["audio_dir"], p) for p in subs},
+                     "transcript": t.get("transcript"),
                      "translation": t.get("translation"), "summary": t.get("summary")})
     return {"title": cd["title"], "tracks": out, "error": None, "ffmpeg": bool(optional_tools.find("ffmpeg"))}
 

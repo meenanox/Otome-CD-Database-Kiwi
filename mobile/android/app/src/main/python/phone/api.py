@@ -489,6 +489,12 @@ def dl_missing(uris):
     return downloads.forget_missing(uris)
 
 
+def dl_refresh(id=None):
+    """At home: subtitles made or changed on the PC reach the downloaded tracks (one CD, or all)."""
+    from phone import downloads
+    return downloads.refresh(int(id)) if id is not None else downloads.refresh_all()
+
+
 def dl_tracks(id):
     from phone import downloads
     return downloads.local_tracks(int(id))
@@ -589,7 +595,7 @@ def diary_session(uid):
 
 METHODS = {f.__name__: f for f in (alerts_status, alerts_set, alerts_seen, alerts_run,
                                     dl_plan, dl_queue, dl_next, dl_done, dl_failed, dl_retry, dl_status, dl_remove,
-                                    dl_saved, dl_missing, dl_tracks, offline_list,
+                                    dl_saved, dl_missing, dl_tracks, dl_refresh, offline_list,
 status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,

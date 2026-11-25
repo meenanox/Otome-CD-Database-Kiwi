@@ -50,8 +50,8 @@
   --toast: #33232b;
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23333' stroke-width='1.8' fill='none'/%3E%3C/svg%3E");
   --chev-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23ccc' stroke-width='1.8' fill='none'/%3E%3C/svg%3E");
-  --serif: "Libre Baskerville", Georgia, "Times New Roman", serif;
-  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif;
+  --serif: "Libre Baskerville", Georgia, "Times New Roman", "Noto Sans JP", serif;
+  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
   --r-sm: 8px; --r-md: 10px; --r-lg: 12px; --r-xl: 14px; --r-pill: 999px;   /* corner scale: chips and knobs are pills, controls md, cards xl */
   --danger: #c0392b;
   --shadow-float: 0 1px 6px rgba(0, 0, 0, .18);                             /* small controls floating over a cover */
@@ -1809,17 +1809,17 @@ body.mini-pip { margin: 0; background: var(--card); }
 /* Summary review */
 .dy-sum-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 20px 0 14px; flex-wrap: wrap; }
 .dy-eyebrow { color: var(--rose); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-.dy-big { margin: 2px 0 0; font-size: 40px; font-family: Georgia, "Times New Roman", serif; font-weight: 500; }
+.dy-big { margin: 2px 0 0; font-size: 40px; font-family: Georgia, "Times New Roman", "Noto Sans JP", serif; font-weight: 500; }
 .dy-sum-pick { display: flex; align-items: center; gap: 8px; }
 .dy-sum-pick .seg { height: 36px; }
 .dy-sum-pick select { height: 36px; }
 .dy-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .dy-tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 14px; display: flex; flex-direction: column; }
-.dy-tile b { font-size: 28px; font-family: Georgia, serif; font-weight: 500; }
+.dy-tile b { font-size: 28px; font-family: Georgia, "Noto Sans JP", serif; font-weight: 500; }
 .dy-tile span { color: var(--muted); font-size: 13px; }
 .dy-tile small { color: var(--muted); font-size: 12px; }
 .dy-card { margin: 14px 0; }
-.dy-card h3 { font-family: Georgia, serif; font-weight: 500; }
+.dy-card h3 { font-family: Georgia, "Noto Sans JP", serif; font-weight: 500; }
 .dy-chart { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; height: 180px; align-items: end; }
 .dy-col { display: flex; flex-direction: column; align-items: center; height: 100%; }
 .dy-col-bars { flex: 1; width: 100%; display: flex; gap: 2px; align-items: flex-end; justify-content: center; }
@@ -1895,7 +1895,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .dy-st { color: var(--star); letter-spacing: 1px; }
 .dy-chev { color: var(--muted); font-size: 20px; }
 /* the selected day: a card per CD with what was heard of each track */
-.dy-day-head h3 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: 22px; margin: 1px 0 0; }
+.dy-day-head h3 { font-family: Georgia, "Times New Roman", "Noto Sans JP", serif; font-weight: 500; font-size: 22px; margin: 1px 0 0; }
 .dy-day-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 8px 0 4px; font-size: 13.5px; color: var(--ink-2); }
 .dy-day-facts > span { color: var(--muted); }
 .dy-day-facts b { font-size: 17px; color: var(--ink); font-weight: 600; }
@@ -1944,7 +1944,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .dy-hcv img { width: 100%; height: 100%; object-fit: cover; }
 .dy-hcv svg { width: 40%; color: var(--ph); }
 .dy-hero-t { min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.dy-hero-t h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-weight: 500; font-size: 28px; line-height: 1.25; }
+.dy-hero-t h2 { margin: 0; font-family: Georgia, "Times New Roman", "Noto Sans JP", serif; font-weight: 500; font-size: 28px; line-height: 1.25; }
 .dy-crumbs { color: var(--rose); font-size: 13.5px; }
 .dy-crumbs span { color: var(--muted); margin: 0 4px; }
 .dy-pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -2104,6 +2104,9 @@ body.mini-pip { margin: 0; background: var(--card); }
 .up-job .progress { margin: 4px 0; }
 .up-job .btn.ghost { padding: 2px 8px; }
 #uploadHostsBox .up-key { width: 100%; max-width: 280px; }
+
+/* bonuses: the "Obtained" word only appears once ticked */
+.bonus .m-check input:not(:checked) ~ .muted { display: none; }
 
 /* live-state dots stop pulsing for people who ask for less motion */
 @media (prefers-reduced-motion: reduce) {

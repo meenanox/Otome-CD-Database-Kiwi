@@ -178,3 +178,29 @@ def test_phones_with_the_old_table_get_the_new_columns(home):
         con.commit()
         cols = {r[1] for r in downloads._con().execute("PRAGMA table_info(dl_files)")}
     assert {"translation", "segments_en", "summary"} <= cols
+
+
+def test_subtitles_made_or_changed_on_the_pc_reach_downloaded_tracks(home, tmp_path):
+    _, cd_id = home
+    folder = tmp_path / "Snowfall Shrine"
+    call("dl_queue", id=cd_id, paths=["01 Prologue.wav", "02 Tea.mp3"], mode="original")
+    while (f := call("dl_next")):
+        call("dl_done", id=f["id"], uri=f"content://test/{f['id']}", size=1)
+    assert call("dl_refresh", id=cd_id) == {"changed": 0, "queued": 0}      # nothing new on the PC
+    # later on the PC: Tea gets transcribed, and the Prologue's lines are corrected
+    (folder / "02 Tea.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nお茶をどうぞ\n", encoding="utf-8")
+    ja = folder / "01 Prologue.srt"
+    ja.write_text("1\n00:00:00,000 --> 00:00:02,000\nお嬢様、おかえりなさい\n", encoding="utf-8")
+    os.utime(ja, (ja.stat().st_mtime + 5,) * 2)
+    r = call("dl_refresh", id=cd_id)
+    assert r == {"changed": 2, "queued": 2}
+    again = []
+    while (f := call("dl_next")):                                            # copied again, over the old file
+        again.append(f["filename"])
+        call("dl_done", id=f["id"], uri=f"content://test/{f['id']}", size=1)
+    assert sorted(again) == ["01 Prologue.srt", "02 Tea.srt"]
+    by = {t["name"]: t for t in call("dl_tracks", id=cd_id)}
+    assert [s["text"] for s in by["01 Prologue.wav"]["segments"]] == ["お嬢様、おかえりなさい"]
+    assert [s["text"] for s in by["02 Tea.mp3"]["segments"]] == ["お茶をどうぞ"]
+    assert [s["text"] for s in by["01 Prologue.wav"]["segments_en"]] == ["My lady"]
+    assert call("dl_refresh") == {"changed": 0, "queued": 0}                 # every CD, and now up to date

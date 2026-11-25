@@ -71,9 +71,14 @@ def _sections(lines, head=""):
     """Split description lines into (heading, [lines]) blocks at ◆／■／【…】 style headings."""
     out, body, prev = [], [], ""
     for line in lines:
-        if line and HEADING_RE.match(line) and len(line) <= 40 and not TRACK_RE.match(line)                 and not TRACK_RE.match(prev):     # "Track1(08:14)" then "【title】" is a track, not a heading
-            out.append((head, body))
-            head, body = re.sub(r"^[◆◇■□●○★☆▼▽◎♦♢※〓\s]+|[【】＜＞<>―\-=]", "", line).strip(), []
+        if line and HEADING_RE.match(line) and len(line) <= 40 and not TRACK_RE.match(line) \
+                and not TRACK_RE.match(prev):     # "Track1(08:14)" then "【title】" is a track, not a heading
+            name = re.sub(r"^[◆◇■□●○★☆▼▽◎♦♢※〓\s]+|[【】＜＞<>―\-=]", "", line).strip()
+            if name:
+                out.append((head, body))
+                head, body = name, []
+            else:       # a bare divider ("-----", "◆◆◆") names nothing: the text after it still belongs to the heading before
+                body.append(line)
         else:
             body.append(line)
         prev = line or prev
@@ -243,11 +248,31 @@ def parse_work(html_text, url, info=None):
     if secs:
         whole = "\n".join(lines)
 
-        def section(pattern):
-            return next((b for h, b in secs if re.search(pattern, h, re.I)), None)
-        story = section(r"あらすじ|ストーリー|story|物語")
-        chars = section(r"キャラ|character|登場人物|プロフィール")
-        rec["synopsis"] = _text(story) if story else _text(next(b for _, b in secs))[:3000]
+        def section(pattern, avoid=None):
+            hits = [b for h, b in secs if re.search(pattern, h, re.I)]
+            if avoid:       # a heading naming both ("キャラクター&ストーリー紹介") is the fallback, not the first pick
+                clear = [b for h, b in secs if re.search(pattern, h, re.I) and not re.search(avoid, h, re.I)]
+                hits = clear or hits
+            return next(iter(hits), None)
+        story_re, chars_re = r"あらすじ|ストーリー|story|物語", r"キャラ|character|登場人物|プロフィール"
+        story = section(story_re, avoid=chars_re)
+        # the characters run on under sub-headings ("年齢:23歳", "性格", "本作のヒロイン") until a heading for something else
+        stop_re = r"track|トラック|information|企画|制作|クレジット|スタッフ|公式|特典|introduction|ポイント|ストーリー|story|シナリオ|イラスト|https?:"
+        chars = None
+        for i, (h, b) in enumerate(secs):
+            if re.search(chars_re, h, re.I):
+                chars = list(b)
+                for h2, b2 in secs[i + 1:]:
+                    if re.search(stop_re, h2, re.I) or (story_re and re.search(story_re, h2, re.I)):
+                        break
+                    chars += ([h2] if h2 else []) + b2
+                break
+        if not story:       # no story heading: the first block of prose, past the promo, URL, track and character blocks
+            promo = re.compile(r"体験版|フォロー|SNS|https?|URL|ご紹介|特典|ダウンロード|収録|フリートーク|公式|サークル|クレジット|制作|スタッフ|声優|キャスト|track|トラック|キャラ|character|information|introduction", re.I)
+            prose = lambda b: len(_text(b)) >= 40 and not any(re.search(r"https?://|^\s*URL", l) for l in b)
+            story = next((b for h, b in secs if not re.search(promo, h) and prose(b) and not re.search(chars_re, h, re.I)), None) \
+                or next(b for _, b in secs)
+        rec["synopsis"] = _text(story)[:3000]
         if chars:
             rec["characters"] = _text(chars)
         items = soup.select(".work_tracklist_item")

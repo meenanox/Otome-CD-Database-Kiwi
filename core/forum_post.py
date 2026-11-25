@@ -320,6 +320,27 @@ def _names(cd):
     return out
 
 
+def gaps(cds):
+    """(ids, notes): the CDs whose metadata isn't complete yet (ids: fetch these first), and what each lacks."""
+    ids, notes = [], []
+    for c in cds:
+        lack = []
+        if (c.get("source") or "") in ("", "folder"):
+            lack.append("no source matched")
+        if not c.get("release_date"):
+            lack.append("release date")
+        if not any(_names(c)):
+            lack.append("voice actors")
+        if not (c.get("synopsis") or "").strip():
+            lack.append("synopsis")
+        if not c.get("cover_path") or not os.path.exists(os.path.join(db.COVERS_DIR, c["cover_path"])):
+            lack.append("cover")
+        if lack:
+            ids.append(c["id"])
+            notes.append(f"{c.get('title') or c['id']}: {', '.join(lack)}")
+    return ids, notes
+
+
 def story(text):
     """A synopsis stored from DLsite has a blank line after every line; one line break each reads as the page does."""
     text = (text or "").strip().replace("\r\n", "\n")
@@ -356,8 +377,11 @@ def data(cd_id):
     if cd.get("cover_url") and stem(cd["cover_url"]) not in {stem(i["url"]) for i in images}:
         images.insert(0, {"url": cd["cover_url"], "kind": "cover", "section": "cover"})
     samples = [i for i in images if i["kind"] == "sample" and i["section"] != "main"]
+    gap_ids, gap_notes = gaps([cd])
     return {
         "cd_id": cd["id"],
+        "gap_ids": gap_ids,
+        "gaps": gap_notes,
         "values": {
             "title": cd.get("title_jp") or cd.get("title") or "",
             "code_label": "DLSITE" if pid else "Catalog No.",
@@ -401,7 +425,9 @@ def data_many(cd_ids):
                       "format": audio_format(c.get("audio_dir") or c.get("local_path")),
                       "voice_actors": ", ".join(n for n in _names(c) if n),
                       "story": story(c.get("synopsis")), "tokuten": _tokuten(c)})
+    gap_ids, gap_notes = gaps(cds)
     return {"values": {"title": title or items[0]["title"], "intro": "", "cover_url": cds[0].get("cover_url") or ""},
+            "gap_ids": gap_ids, "gaps": gap_notes,
             "items": items, "template": template("many"), "slide": template("slide"),
             "save_dir": default_dir(cds[0])}
 

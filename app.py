@@ -53,6 +53,7 @@ from core import pricewatch
 from core import secondhand
 from core import shopping
 from scanning import maintenance
+from scanning import fixnames
 from meta import metadata
 from meta import series_fill
 from audio import convert
@@ -1494,7 +1495,8 @@ class Handler(BaseHTTPRequestHandler):
     # bulk actions that rewrite many CDs: a safety backup (core/backup.py) right before they apply
     BACKUP_BEFORE = {"/api/maintenance/fix-titles": "tidy-titles", "/api/maintenance/rukoji-titles": "rukoji-titles",
                      "/api/maintenance/fix-mojibake": "mojibake", "/api/maintenance/split-works": "split-works",
-                     "/api/maintenance/fix-series": "fix-series", "/api/seiyuu/merge": "cv-merge",
+                     "/api/maintenance/fix-series": "fix-series", "/api/maintenance/fix-track-names": "fix-track-names",
+                     "/api/seiyuu/merge": "cv-merge",
                      "/api/seiyuu/backfill-romanizations": "cv-romanizations"}
 
     def maintenance_post(self, path, data):
@@ -1522,6 +1524,8 @@ class Handler(BaseHTTPRequestHandler):
                 return maintenance.invalid_paths(dry)
             if path == "/api/maintenance/split-works":
                 return maintenance.split_works(dry)
+            if path == "/api/maintenance/fix-track-names":
+                return fixnames.fix_track_names(dry, data.get("cd_id"))
             if path == "/api/maintenance/fix-series":
                 return series_fill.fix_series_apply(data.get("fill") or [], data.get("merge") or [], data.get("order") or [])
             if path == "/api/maintenance/rukoji-updates":

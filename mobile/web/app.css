@@ -164,6 +164,26 @@ a.row, a.pill { color: inherit; text-decoration: none; }      /* the source pick
 .stars button { border: 0; background: none; font-size: 24px; line-height: 1; padding: 2px; color: var(--star-off); cursor: pointer; }
 .stars button.on { color: var(--star); }
 .sect { font-size: 12.5px; color: var(--muted); margin: 16px 0 6px; text-transform: none; }
+/* Continue listening: one sideways row of covers at the top of the Library */
+.cont { padding: 0 16px 8px; border-bottom: 1px solid var(--line); }
+.cont .sect { margin-top: 10px; }
+.cont-row { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 4px; scrollbar-width: none; }
+.cont-row::-webkit-scrollbar { display: none; }
+.cont-item { flex: none; width: 112px; display: grid; gap: 2px; text-align: left; border: 0; padding: 0; background: none;
+  color: var(--ink); font: inherit; cursor: pointer; scroll-snap-align: start; -webkit-touch-callout: none; user-select: none; }
+.cont-cv { position: relative; display: block; width: 112px; height: 112px; border-radius: 10px; overflow: hidden; background: var(--cover-bg); }
+.cont-img { width: 100%; height: 100%; object-fit: cover; display: grid; place-items: center; font-size: 34px; color: var(--muted); }
+.cont-play { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,255,255,.94); color: var(--rose); font-size: 11px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.cont-home { position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px; font-size: 11px;
+  background: rgba(0,0,0,.62); color: #fff; }
+.cont-item.away .cont-img { opacity: .5; filter: saturate(.6); }
+.cont-item.holding .cont-cv { outline: 3px solid var(--rose); }
+.cont-t { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cont-s { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cont-hint { margin-bottom: 10px; }
+.pk .t { font-weight: 600; }
+.pk .actions .btn { margin: 0 6px 6px 0; }
 .track { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 textarea.field { min-height: 84px; resize: vertical; }
 .saved { font-size: 12px; color: var(--green); margin-left: 6px; }

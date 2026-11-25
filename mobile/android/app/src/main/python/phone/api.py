@@ -514,6 +514,38 @@ def offline_list():
     return [row | {"downloaded": have[row["id"]]} for row in library() if row["id"] in have]
 
 
+def continue_list():
+    """Continue listening: CDs in progress, the newest listen first, from the PC's index with the phone's own
+    unsent listens laid over it. A CD stays until it's finished or taken off (here or on the PC); playing it
+    again after that brings it back. Each row says where to pick up and whether it's on the phone."""
+    from phone import downloads, store
+    have = downloads.cds()
+    mine, hides = store.local_listens(), store.cont_hides()
+    out = []
+    for row in library():
+        pc = row["listen"] or {}
+        here = mine.get(row["id"])
+        status = pc.get("status") or "unheard"
+        if status == "finished" or (status == "unheard" and not here):
+            continue
+        last = max(pc.get("last_at") or "", here["at"] if here else "")
+        res = pc.get("resume") or None
+        if here and here["t"] is not None and (not res or (res.get("at") or "") <= here["at"]):
+            res = {"track": here["track"], "t": here["t"], "at": here["at"]}
+        hidden = max(pc.get("cont_hidden") or "", hides.get(row["id"]) or "")
+        if hidden and hidden > last:          # a listen in the same second as the removal wins, as on the PC
+            continue
+        out.append(row | {"last": last, "resume": res, "on_phone": row["id"] in have})
+    out.sort(key=lambda r: r["last"], reverse=True)
+    return out
+
+
+def cont_hide(id):
+    from phone import store
+    store.cont_hide(int(id))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- price alerts (phone/alerts.py)
 
 def alerts_status():
@@ -602,4 +634,5 @@ status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
                                     anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove,
                                     listen, diary_month, diary_save, diary_delete, diary_cd,
-                                    diary_notes, diary_session)}
+                                    diary_notes, diary_session,
+                                    continue_list, cont_hide)}

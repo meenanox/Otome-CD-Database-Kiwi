@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS listen_state (
     last_at      TEXT,                     -- the newest listen
     resume_track TEXT,
     resume_t     REAL,
-    resume_at    TEXT
+    resume_at    TEXT,
+    cont_hidden  TEXT                      -- when it was taken off Continue listening; a newer listen clears it
 );
 """
 
@@ -130,6 +131,9 @@ def record(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, star
         con.execute("INSERT OR IGNORE INTO listen_state(cd_id) VALUES (?)", (cd_id,))
         con.execute("UPDATE listen_state SET last_at = MAX(COALESCE(last_at, ''), ?) WHERE cd_id = ?",
                     (ended_at or ts, cd_id))
+        # playing it again (after it was taken off) puts it back on Continue listening
+        con.execute("UPDATE listen_state SET cont_hidden = NULL WHERE cd_id = ? AND cont_hidden <= ?",
+                    (cd_id, ended_at or ts))
         if resume_t is not None:
             _set_resume(con, cd_id, track, resume_t, ended_at or ts)
         con.commit()
@@ -175,6 +179,22 @@ def renamed_track(cd_id, old, new):
             con.execute("UPDATE listen_state SET resume_track = ? WHERE cd_id = ? AND resume_track = ?",
                         (n, int(cd_id), o))
         con.commit()
+
+
+def hide_continue(cd_id, at=None):
+    """Take a CD off Continue listening (PC ✕ or a phone's long-press). Its status and saved spot stay.
+    Ignored when the CD was listened to at or after ``at``: that listen keeps it on the row (a tie goes to the listen,
+    as it does on the phone)."""
+    at = at or db.now()
+    with db._lock:
+        con = _con()
+        if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
+            return None
+        con.execute("INSERT OR IGNORE INTO listen_state(cd_id) VALUES (?)", (int(cd_id),))
+        con.execute("UPDATE listen_state SET cont_hidden = ? WHERE cd_id = ? AND COALESCE(last_at, '') < ? "
+                    "AND COALESCE(cont_hidden, '') < ?", (at, int(cd_id), at, at))
+        con.commit()
+    return summary(cd_id)
 
 
 def set_override(cd_ids, value):
@@ -296,14 +316,15 @@ def _summary_row(r):
     return {"status": r["status"], "heard": r["heard"], "total": r["total"], "passes": r["passes"],
             "override": r["override"], "first_done": r["first_done"], "last_at": r["last_at"],
             "resume": {"track": r["resume_track"], "t": r["resume_t"], "at": r["resume_at"]}
-            if r["resume_track"] else None}
+            if r["resume_track"] else None, "cont_hidden": r["cont_hidden"]}
 
 
 def summary(cd_id):
     with db._lock:
         r = _con().execute("SELECT * FROM listen_state WHERE cd_id = ?", (int(cd_id),)).fetchone()
     return _summary_row(r) if r else {"status": "unheard", "heard": 0, "total": 0, "passes": 0, "override": None,
-                                      "first_done": None, "last_at": None, "resume": None}
+                                      "first_done": None, "last_at": None, "resume": None,
+                                      "cont_hidden": None}
 
 
 def all_states():
@@ -348,10 +369,11 @@ def track_marks(cd_id, tracks):
     return out
 
 
-def continue_listening(limit=8):
-    """CDs in progress, the most recently listened first."""
+def continue_listening(limit=-1):
+    """CDs in progress and not taken off the row, the most recently listened first (all of them by default:
+    a CD stays until it's finished or removed)."""
     with db._lock:
-        rows = _con().execute("SELECT cd_id FROM listen_state WHERE status = 'progress' "
+        rows = _con().execute("SELECT cd_id FROM listen_state WHERE status = 'progress' AND cont_hidden IS NULL "
                               "ORDER BY COALESCE(last_at, resume_at, '') DESC LIMIT ?", (limit,)).fetchall()
     return [r[0] for r in rows]
 

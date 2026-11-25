@@ -561,6 +561,13 @@ def apply(device_id, payload):
                 counts["listens"] += 1
         except (KeyError, TypeError, ValueError):
             continue
+    # CDs taken off Continue listening on the phone (after its listens, which a newer one would undo)
+    for h in payload.get("cont_hides") or []:
+        try:
+            if int(h["pc_id"]) in known:
+                listening.hide_continue(int(h["pc_id"]), h.get("at"))
+        except (KeyError, TypeError, ValueError):
+            continue
     # diary sessions written on the phone (items carry PC ids); the newer edit wins
     from core import diary
     counts["diary"] = 0

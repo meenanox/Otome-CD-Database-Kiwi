@@ -1531,6 +1531,11 @@ body.mini-pip { margin: 0; background: var(--card); }
 .cont-play { position: absolute; right: 8px; bottom: 8px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(255,255,255,.94); color: var(--rose); font-size: 12px; box-shadow: var(--shadow-float); }
 .cont-item:hover .cont-cover, .cont-item:focus-visible .cont-cover { outline: 3px solid var(--rose-soft); }
+.cont-wrap { position: relative; flex: none; display: flex; scroll-snap-align: start; }
+.cont-x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.cont-wrap:hover .cont-x, .cont-x:focus-visible { opacity: 1; }
+@media (hover: none) { .cont-x { opacity: .85; } }
 .cont-t { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cont-s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cont-bar { height: 3px; border-radius: 2px; background: var(--line-strong); overflow: hidden; }

@@ -100,6 +100,7 @@ function closeItem() {
 /* Called by the app for the system Back gesture: true = handled here. */
 window.appBack = () => {
   if (pk.open) { closePicker(); return true; }
+  if ($("#contSheet") && !$("#contSheet").hidden) { contClose(); return true; }
   if (state.sel && !wide()) { closeItem(); return true; }
   if (state.sel) { closeItem(); return true; }
   if (state.tab !== "library") { setTab("library"); return true; }
@@ -211,12 +212,16 @@ const chips = (name, current, opts) => `<div class="bar">${opts.map(([v, l]) =>
   `<button class="chip ${v === current ? "on" : ""}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}</div>`;
 
 async function libraryList() {
-  const rows = await call("library", {query: state.query, show: state.libShow});
+  const plain = !state.query && state.libShow === "all";       // a search or filter hides Continue listening
+  const [rows, cont] = await Promise.all([call("library", {query: state.query, show: state.libShow}),
+                                          plain ? call("continue_list").catch(() => []) : []]);
+  contRows = Object.fromEntries(cont.map(c => [String(c.id), c]));
   const waitingN = state.pc.online ? (state.reviews || []).length : 0;
   const bar = (waitingN ? `<div class="row" data-act="openReview"><div class="cover">✓</div><div class="grow">
       <div class="t">${waitingN} CD${waitingN > 1 ? "s" : ""} you added ${waitingN > 1 ? "are" : "is"} waiting for review</div>
       <div class="s">Decide here or on the PC's Phone page</div></div></div>` : "")
-    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]]);
+    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]])
+    + contHtml(cont);
   if (!rows.length) {
     return bar + (state.query || state.libShow !== "all"
       ? `<div class="empty"><b>Nothing matches</b>Try another search or filter.</div>`
@@ -231,6 +236,67 @@ async function libraryList() {
         ${diffLine(c.jiten)}
       </div></div>`).join("");
 }
+
+/* ---- Continue listening: CDs in progress, newest listen first, until finished or removed (hold a cover).
+   Tap plays from the saved spot; away from home a CD that isn't on the phone opens its page instead. */
+let contRows = {}, contAway = null;
+const contPlayable = c => !!c.on_phone || (state.pc.online && !c.added_here);
+function contWhere(c) {
+  const r = c.resume, l = c.listen || {};
+  if (r && r.track) {
+    const name = r.track.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+    return `${name} · ${clock(r.t || 0)}`;
+  }
+  return l.total ? `${l.heard}/${l.total} heard` : "In progress";
+}
+function contHtml(cont) {
+  if (!cont.length) return "";
+  return `<section class="cont" aria-label="Continue listening"><div class="sect">Continue listening</div><div class="cont-row">${cont.map(c => {
+    const ok = contPlayable(c);
+    return `<button class="cont-item${ok ? "" : " away"}" data-act="contPlay" data-id="${c.id}" title="${ok ? "Carry on from where you stopped" : "Plays at home"} (hold to remove)">
+      <span class="cont-cv">${cover(c, "cont-img")}${ok ? `<span class="cont-play" aria-hidden="true">▶</span>` : `<span class="cont-home">At home</span>`}</span>
+      <span class="cont-t">${esc(c.title)}</span><span class="cont-s">${esc(contWhere(c))}</span></button>`;
+  }).join("")}</div></section>`;
+}
+async function contPlay(id) {
+  const c = contRows[id];
+  if (!c) return;
+  if (!contPlayable(c)) { contAway = String(id); return openItem("cd", id); }
+  state.tab = "player"; persist(); render();
+  state.sel = {kind: "play", id: String(id)};
+  app.classList.add("open"); markSelected();
+  await renderDetail();
+  detail.scrollTop = 0;
+  const n = state.now, r = c.resume;
+  if (!n || n.id != id) return;
+  let i = r ? n.tracks.findIndex(t => t.path === r.track && t.src) : -1;
+  const spot = i >= 0 && r.t > 0 ? Math.max(0, r.t - 3) : 0;      // a few seconds back, to catch the line again
+  if (i < 0) i = n.tracks.findIndex(t => t.src);
+  if (i < 0) return;
+  await playTrack(i);
+  if (spot) {
+    const go = () => { if (state.now === n && n.idx === i) audio.currentTime = spot; };
+    if (audio.readyState >= 1) go(); else audio.addEventListener("loadedmetadata", go, {once: true});
+  }
+}
+function contMenu(id) {
+  const c = contRows[id];
+  if (!c) return;
+  let el = $("#contSheet");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "contSheet"; el.className = "pk-wrap";
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="pk-back" data-act="contClose"></div><div class="pk" role="dialog" aria-label="Continue listening">
+    <div class="t">${esc(c.title)}</div><div class="s">${esc(contWhere(c))}</div>
+    <div class="actions"><button class="btn main" data-act="contHide" data-id="${c.id}">Remove from Continue listening</button>
+      <button class="btn" data-act="contOpen" data-id="${c.id}">Open CD page</button>
+      <button class="btn" data-act="contClose">Cancel</button></div>
+    <p class="s">It keeps its place, and comes back if you play it again.</p></div>`;
+  el.hidden = false;
+}
+function contClose() { const el = $("#contSheet"); if (el) el.hidden = true; }
 
 /* ---- price checks: anything older than stale_hours is re-read when the tab opens, one item at a time */
 const prices = {busy: false, done: 0, total: 0};
@@ -829,13 +895,20 @@ document.addEventListener("pointerdown", ev => {
   const w = ev.target.closest(".lw");
   hold.timer = setTimeout(() => { hold.fired = Date.now(); holdCancel(); openPicker(+ln.dataset.k, null, w ? +w.dataset.n : -1); }, HOLD_MS);
 });
+document.addEventListener("pointerdown", ev => {          // hold a Continue listening cover: remove it / open it
+  const it = ev.target.closest(".cont-item");
+  if (!it) return;
+  hold.x = ev.clientX; hold.y = ev.clientY; hold.el = it;
+  it.classList.add("holding");
+  hold.timer = setTimeout(() => { hold.fired = Date.now(); holdCancel(); contMenu(it.dataset.id); }, HOLD_MS);
+});
 document.addEventListener("pointermove", ev => { if (hold.timer && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > 10) holdCancel(); });
 for (const e of ["pointerup", "pointercancel"]) document.addEventListener(e, holdCancel);
 // a hold that opened the picker mustn't also jump to the line when the finger lifts
 document.addEventListener("click", ev => {
   if (Date.now() - hold.fired < 700) { ev.stopPropagation(); ev.preventDefault(); hold.fired = 0; }
 }, true);
-document.addEventListener("contextmenu", ev => { if (ev.target.closest(".line, .pk-w")) ev.preventDefault(); });
+document.addEventListener("contextmenu", ev => { if (ev.target.closest(".line, .pk-w, .cont-item")) ev.preventDefault(); });
 
 function sheet() {
   let el = $("#pkSheet");
@@ -1140,9 +1213,12 @@ async function cdDetail(id) {
     } catch (e) { /* the phone's own copy will do */ }
   }
   const diaryHtml = await cdDiaryHtml(c.id);
+  const awayHint = contAway === String(c.id) && !c.on_phone && !state.pc.online
+    ? `<div class="bar s cont-hint">You're partway through this one. It plays when you're home, or download it to the phone next time you're home.</div>` : "";
+  if (contAway === String(c.id)) contAway = null;
   const stars = [1, 2, 3, 4, 5].map(n => `<button class="${n <= c.rating ? "on" : ""}" data-act="rate" data-v="${n}" aria-label="${n} stars">★</button>`).join("");
   const tracks = (c.tracks || []).map(t => `<div class="track"><span>${esc(t.no ?? "")} ${esc(t.title)}</span><span class="s">${esc(t.duration || "")}</span></div>`).join("");
-  return `<div class="dhead">${cover(c)}<div class="grow">
+  return `${awayHint}<div class="dhead">${cover(c)}<div class="grow">
       <div class="dtitle">${esc(c.title)}</div>
       ${c.title_jp && c.title_jp !== c.title ? `<div class="s">${esc(c.title_jp)}</div>` : ""}
       <div class="s">${esc([c.series, c.catalog_no, c.release_date].filter(Boolean).join(" · "))}</div>
@@ -1217,6 +1293,14 @@ async function act(el, ev) {
   const a = el.dataset.act, id = state.sel && state.sel.id;
   if (a.startsWith("dy")) return (a === "dyLogCd" || a === "dyGo" ? dyFromCd : dyAct)(el, a);
   switch (a) {
+    case "contPlay": return contPlay(el.dataset.id);
+    case "contClose": return contClose();
+    case "contOpen": contClose(); return openItem("cd", el.dataset.id);
+    case "contHide":
+      contClose();
+      await call("cont_hide", {id: el.dataset.id});
+      toast("Removed from Continue listening");
+      return renderList(true);
     case "libShow": state.libShow = el.dataset.v; persist(); return renderList();
     case "shopView": state.shopView = el.dataset.v; state.sel = null; persist(); return render();
     case "back": return closeItem();

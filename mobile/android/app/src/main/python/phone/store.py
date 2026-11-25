@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS pc_ids (
 );
 CREATE TABLE IF NOT EXISTS outbox (
     id      INTEGER PRIMARY KEY,
-    kind    TEXT NOT NULL,          -- add | edit | wish_remove | shop_remove
+    kind    TEXT NOT NULL,          -- add | edit | wish_remove | shop_remove | cont_hide
     cd_id   INTEGER,                -- the phone's cds.id (add, edit)
     pc_id   INTEGER,                -- the PC's id (edit, wish_remove)
     data    TEXT NOT NULL DEFAULT '{}',
@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_outbox_edit ON outbox(cd_id) WHERE kind = 'edit';
 CREATE TABLE IF NOT EXISTS phone_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS cont_hides (       -- CDs taken off Continue listening here (the PC hears via the outbox)
+    cd_id INTEGER PRIMARY KEY,              -- the phone's cds.id
+    at    TEXT NOT NULL                     -- a listen after this puts the CD back on the row
+);
 CREATE TABLE IF NOT EXISTS listens_out (     -- stretches played on the phone, until the PC has them
     ext_id      TEXT PRIMARY KEY,
     cd_id       INTEGER NOT NULL,           -- the phone's cds.id
@@ -289,6 +293,37 @@ def listen_states():
             "SELECT p.cd_id, l.data FROM listen_index l JOIN pc_ids p ON p.pc_id = l.pc_id")}
 
 
+def local_listens():
+    """The phone's cds.id -> its newest stretch played here (ended_at, track, resume_t). The PC's index only
+    has these after a sync, so Continue listening lays them over it."""
+    with db._lock:
+        con = _con()
+        out = {}
+        for r in con.execute("SELECT cd_id, track, ended_at, resume_t FROM listens_out ORDER BY ended_at"):
+            out[r["cd_id"]] = {"at": r["ended_at"], "track": r["track"], "t": r["resume_t"]}
+        return out
+
+
+def cont_hides():
+    """The phone's cds.id -> when it was taken off Continue listening on this phone."""
+    with db._lock:
+        return dict(_con().execute("SELECT cd_id, at FROM cont_hides").fetchall())
+
+
+def cont_hide(cd_id):
+    """Take a CD off Continue listening; the PC does the same at the next sync (CDs added here stay phone-only)."""
+    at = db.now()
+    with db._lock:
+        con = _con()
+        con.execute("INSERT INTO cont_hides(cd_id, at) VALUES (?, ?) ON CONFLICT(cd_id) DO UPDATE SET at = excluded.at",
+                    (int(cd_id), at))
+        pc_id = _pc_id(con, int(cd_id))
+        if pc_id is not None:
+            _outbox(con, "cont_hide", cd_id=int(cd_id), pc_id=pc_id, data={"at": at})
+        con.commit()
+    return at
+
+
 def jiten_states():
     """The phone's cds.id -> difficulty badge (label, word_cov, line_comp, new…) from the last index."""
     with db._lock:
@@ -400,7 +435,7 @@ def pending():
         since = meta("synced_at") or ""
         rows = con.execute("SELECT id, kind, cd_id, pc_id, data FROM outbox WHERE sent_at IS NULL ORDER BY id").fetchall()
         out = {"since": since, "outbox_ids": [r[0] for r in rows],
-               "adds": [], "edits": [], "wish_removes": [], "shop_removes": []}
+               "adds": [], "edits": [], "wish_removes": [], "shop_removes": [], "cont_hides": []}
         for r in rows:
             data = json.loads(r[4])
             if r[1] == "add":
@@ -414,6 +449,8 @@ def pending():
                 out["wish_removes"].append(r[3])
             elif r[1] == "shop_remove":
                 out["shop_removes"].append(data["url"])
+            elif r[1] == "cont_hide":
+                out["cont_hides"].append({"pc_id": r[3], "at": data.get("at")})
         links = {}
         for cd_id, store, url in con.execute("SELECT cd_id, store, url FROM wish_links").fetchall():
             links.setdefault(cd_id, []).append({"store": store, "url": url})

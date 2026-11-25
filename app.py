@@ -902,6 +902,15 @@ class Handler(BaseHTTPRequestHandler):
                 return {"session": diary.delete_session(data.get("uid") or "")}
             except ValueError as e:
                 raise ApiError(str(e))
+        if path == "/api/listening/hide-continue":
+            # ✕ on a Continue listening cover: off the row until the CD is played again
+            try:
+                out = listening.hide_continue(int(data.get("id")))
+            except (TypeError, ValueError) as e:
+                raise ApiError(str(e))
+            if out is None:
+                raise ApiError("No such CD", 404)
+            return {"listen": out}
         if path == "/api/listening/status":
             try:
                 out = listening.set_override(data.get("ids") or [], data.get("status"))

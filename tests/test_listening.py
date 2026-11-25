@@ -134,3 +134,48 @@ def test_phone_store_queues_and_acks(monkeypatch):
     assert store.pending()["listens"] == []
     store.listen(cur.lastrowid, "01.mp3", "ph-x", 95, 100, reached_end=True)   # the stretch went on
     assert [r["heard_s"] for r in store.pending()["listens"]] == [95]
+
+
+# ------------------------------------------------------------------ Continue listening: removing a CD from the row
+def test_removing_from_continue_listening(tmp_path):
+    cd = add_cd(tmp_path, ["01.wav", "02.wav"])
+    listening.record(cd, "01.wav", "c1", heard_s=1, length_s=2, resume_t=1.0, ended_at="2026-11-20T10:00:00+00:00")
+    assert cd in listening.continue_listening()
+    before = listening.summary(cd)
+    out = listening.hide_continue(cd, at="2026-11-21T10:00:00+00:00")
+    assert out["cont_hidden"] == "2026-11-21T10:00:00+00:00"
+    assert cd not in listening.continue_listening()
+    # status and the saved spot stay as they were
+    assert (out["status"], out["resume"]) == (before["status"], before["resume"])
+    # an older listen arriving late (a phone syncing) doesn't bring it back...
+    listening.record(cd, "01.wav", "c2", heard_s=1, length_s=2, ended_at="2026-11-20T12:00:00+00:00")
+    assert cd not in listening.continue_listening()
+    # ...playing it again does
+    listening.record(cd, "02.wav", "c3", heard_s=1, length_s=2, ended_at="2026-11-22T09:00:00+00:00")
+    assert cd in listening.continue_listening() and listening.summary(cd)["cont_hidden"] is None
+
+
+def test_a_removal_older_than_the_last_listen_is_ignored(tmp_path):
+    cd = add_cd(tmp_path, ["01.wav", "02.wav"])
+    listening.record(cd, "01.wav", "old1", heard_s=1, length_s=2, ended_at="2026-11-20T10:00:00+00:00")
+    listening.hide_continue(cd, at="2026-11-19T10:00:00+00:00")       # removed on a phone before that listen
+    assert cd in listening.continue_listening()
+
+
+def test_continue_listening_has_no_cap(tmp_path):
+    ids = []
+    for k in range(10):
+        d = tmp_path / f"cd{k}"
+        ids.append(add_cd(d, ["01.wav", "02.wav"]))
+        listening.record(ids[-1], "01.wav", f"n{k}", heard_s=1, length_s=2, ended_at=f"2026-11-2{k % 10}T10:00:00+00:00")
+    assert set(ids) <= set(listening.continue_listening())
+
+
+def test_a_phone_removal_reaches_the_pc(tmp_path):
+    from core import mobile_sync as ms
+    cd = add_cd(tmp_path, ["01.wav", "02.wav"])
+    listening.record(cd, "01.wav", "p1", heard_s=1, length_s=2, ended_at="2026-11-20T10:00:00+00:00")
+    ms.apply("phone-a", {"cont_hides": [{"pc_id": cd, "at": "2026-11-21T08:00:00+00:00"}]})
+    assert cd not in listening.continue_listening()
+    # the index the phone takes back says so
+    assert next(r for r in ms.index() if r["pc_id"] == cd)["listen"]["cont_hidden"] == "2026-11-21T08:00:00+00:00"

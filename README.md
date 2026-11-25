@@ -251,11 +251,11 @@ transcribes Japanese speech into Japanese subtitles with
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper).
 
 - **Setup (optional):** Whisper isn't part of the normal install — run.bat
-  never installs it or downloads a model. Double-click **batsinstallinstall-whisper.bat**:
+  never installs it or downloads a model. Double-click **`bats\install\install-whisper.bat`**:
   it installs faster-whisper (~1 GB), then asks about each model (answer `y`
   for the ones you want; the default is no). Restart run.bat afterwards. Run
   it again any time to add another model, or name them directly:
-  `install-whisper.bat kotoba-v2 large-v2`. An NVIDIA GPU is used
+  `bats\install\install-whisper.bat kotoba-v2 large-v2`. An NVIDIA GPU is used
   automatically; without one it runs (slowly) on the CPU.
 - **Models** (pick an installed one in the CD view; it's remembered):
 

@@ -45,7 +45,7 @@ const TOURS = {
     { sel: "#viewTranscribe .tx-head", title: "2. Link its audio folder",
       body: "Whisper needs the CD's audio files. Press <b>Choose folder…</b> or paste the folder path. Already linked? The folder is shown here, and you can open or change it." },
     { sel: "#txBar .field", title: "3. Choose a model",
-      body: "Bigger models are more accurate but slower. The note beside it says whether it runs on your GPU (fast) or the CPU (slow). Only installed models can be picked — add more with <b>install-whisper.bat</b>." },
+      body: "Bigger models are more accurate but slower. The note beside it says whether it runs on your GPU (fast) or the CPU (slow). Only installed models can be picked — add more with <b>install-whisper.bat</b> (in the <b>bats\\install</b> folder)." },
     { sel: "#txBar [data-opts]", title: "Options (optional)",
       body: "The defaults work well. Keep <b>Save .srt next to the audio</b> on so other players find the subtitles too, and <b>Hint names from this CD</b> on so character names are spelled right." },
     { sel: "#viewTranscribe .tx-tracks", title: "4. Tick the tracks",

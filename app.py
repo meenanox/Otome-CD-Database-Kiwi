@@ -33,6 +33,31 @@ class ThreadingHTTPServer(_ThreadingHTTPServer):
         host, port = self.server_address[:2]
         self.server_name, self.server_port = str(host), port
 
+
+class TLSServer(ThreadingHTTPServer):
+    """The https listener for the iPhone version (core/mobile_tls.py). The TLS handshake runs in each
+    request's own thread, so a slow or refusing phone never holds up the others."""
+
+    def __init__(self, address, handler, ctx):
+        self.ctx = ctx
+        super().__init__(address, handler)
+
+    def get_request(self):
+        sock, addr = self.socket.accept()
+        return self.ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
+
+    def finish_request(self, request, client_address):
+        try:
+            request.settimeout(20)
+            request.do_handshake()
+            request.settimeout(None)
+        except (OSError, ValueError):
+            return          # an iPhone that doesn't trust the certificate yet, or a dropped connection
+        super().finish_request(request, client_address)
+
+    def handle_error(self, request, client_address):
+        pass                # TLS noise (phones closing connections) isn't worth a traceback
+
 import requests
 
 from core import activity
@@ -81,10 +106,11 @@ STATIC = os.path.join(db.ROOT, "static")
 # Mobile Lite: the phone app's calls under /mobile/. Off until Maintenance > Pair mobile (or --mobile)
 # turns it on; it then stays on at later starts until turned off on the Phone page. While on,
 # other devices on the network can reach only those calls. core/mobile_sync.py.
-MOBILE = {"on": False, "port": None}
-SERVER = {"host": None, "port": None, "lan": None}      # the main listener, and the network one Pair mobile opens
+MOBILE = {"on": False, "port": None, "tls_port": None}
+SERVER = {"host": None, "port": None, "lan": None, "tls": None}  # the main listener, the network one Pair mobile opens, its https twin
 _mobile_lock = threading.Lock()
 MOBILE_PAGE = os.path.join(db.ROOT, "mobile", "pc", "phone.html")
+MOBILE_WEB = os.path.join(db.ROOT, "mobile", "web")     # the phone app's screens; iPhones run them from here
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
 CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
 
@@ -307,7 +333,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_file(MOBILE_PAGE)
                 return False
             if path == "/mobile/pc/state":
+                from core import mobile_tls
                 return {**ms.pairing_code(), "on": MOBILE["on"], "addresses": ms.lan_addresses(), "port": MOBILE["port"],
+                        "tls_port": MOBILE.get("tls_port"), "tls_ok": mobile_tls.available(),
+                        "tls_install": mobile_tls.INSTALL,
                         "devices": ms.devices(), "reviews": ms.reviews()}
             if path == "/mobile/pc/on" and method == "POST":
                 mobile_on()
@@ -323,6 +352,41 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/mobile/pc/decide" and method == "POST":
                 return ms.decide(data.get("id"), bool(data.get("accept")))
             raise ApiError("Not found", 404)
+        raw = urlparse(self.path).path          # `path` has lost its trailing slash
+        if raw == "/mobile/web" and method == "GET":
+            self.send_response(301)
+            self.send_header("Location", "/mobile/web/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        m = re.fullmatch(r"/mobile/web/([\w-]+\.[\w]+)?", raw)
+        if m and method == "GET":       # the iPhone version: the phone app's own screens, as a web app
+            name = m.group(1) or "index.html"
+            full = os.path.join(MOBILE_WEB, name)
+            if os.path.dirname(os.path.abspath(full)) != os.path.abspath(MOBILE_WEB) or not os.path.isfile(full):
+                raise ApiError("Not found", 404)
+            self.send_file(full)
+            return False
+        if path in ("/mobile/ca.crt", "/mobile/iphone.crt") and method == "GET":
+            from core import mobile_tls
+            if not mobile_tls.available():
+                raise ApiError("The PC is still getting a piece it needs for iPhones: try again in a minute", 503)
+            data = mobile_tls.ca_pem()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-x509-ca-cert")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="Otome-CD-Collection.crt"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return False
+        if path == "/mobile/iphone" and method == "GET":    # setup steps, opened in Safari over plain http
+            self.send_file(os.path.join(MOBILE_WEB, "iphone.html"))
+            return False
+        if path == "/mobile/where" and method == "GET":     # the setup page asks where the https address is
+            from core import mobile_tls
+            return {"tls_port": MOBILE.get("tls_port"), "port": MOBILE["port"], "name": mobile_tls.local_name(),
+                    "ca": mobile_tls.ca_name() if mobile_tls.available() else None}
         if path == "/mobile/pair" and method == "POST":
             try:
                 return ms.pair(data.get("code"), data.get("device"))
@@ -352,12 +416,12 @@ class Handler(BaseHTTPRequestHandler):
             full = ms.subtitle_or_audio(m.group(2), q.get("path"))
             if not full:
                 raise ApiError("No such file", 404)
-            if q.get("as") == "phone" and not full.lower().endswith(ms.SUB_EXTS):
+            if q.get("as") in ("phone", "aac") and not full.lower().endswith(ms.SUB_EXTS):
                 try:
-                    full = ms.phone_copy(full)
+                    full = ms.phone_copy(full, "aac" if q.get("as") == "aac" else "opus")
                 except RuntimeError as e:
                     raise ApiError(str(e), 503)
-                self.send_range(full, "audio/ogg")
+                self.send_range(full, "audio/mp4" if full.endswith(".m4a") else "audio/ogg")
             elif full.lower().endswith(ms.SUB_EXTS):
                 self.send_range(full, "text/plain; charset=utf-8")
             else:
@@ -409,6 +473,10 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/mobile/download-plan/(\d+)", path)
             if m:
                 return ms.download_plan(m.group(1))
+            # the iPhone version can't read shop sites itself (Safari won't let a page do that), so at
+            # home this PC does the shopping calls for it: lists, price checks, the second-hand search
+            if path.startswith("/mobile/shop/"):
+                return ms.web_shop(path[len("/mobile/shop/"):], data, method)
             m = re.fullmatch(r"/mobile/(cd|tracks|transcript)/(\d+)", path)
             if m:
                 q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -1641,6 +1709,7 @@ def mobile_on(remember=True):
                 threading.Thread(target=lan.serve_forever, daemon=True, name="mobile-lan").start()
                 SERVER["lan"], port = lan, lan.server_port
             MOBILE.update(on=True, port=port)
+            _start_tls()
             mobile_sync.start_discovery(lambda: MOBILE["port"] if MOBILE["on"] else None)
             addrs = ", ".join(f"{a}:{port}" for a in mobile_sync.lan_addresses()) or f"this PC, port {port}"
             print(f"  Phone app: on for your home network ({addrs}).\n"
@@ -1650,15 +1719,59 @@ def mobile_on(remember=True):
             mobile_sync.remember_network(True)
 
 
+TLS_PORT = 8780         # the iPhone version's https address; kept the same so its saved data stays put
+
+
+def _start_tls():
+    """The https twin of the phone listener, for the iPhone version (core/mobile_tls.py). Skipped, with a
+    note, when the 'cryptography' package is missing; Android phones don't need it."""
+    from core import mobile_sync, mobile_tls
+    if not mobile_tls.available():
+        # nobody should have to type pip: get the missing piece in the background, then open the address
+        def get_then_start():
+            print("  iPhone version: getting one more piece it needs (a minute or so)...")
+            if mobile_tls.install() and MOBILE["on"] and not SERVER["tls"]:
+                _start_tls()
+            elif not mobile_tls.available():
+                print(f"  iPhone version: off. Couldn't install the 'cryptography' package: {mobile_tls.INSTALL['error']}")
+        threading.Thread(target=get_then_start, daemon=True, name="mobile-tls-install").start()
+        return
+    try:
+        ctx = mobile_tls.context(mobile_sync.lan_addresses())
+        try:
+            tls = TLSServer(("0.0.0.0", TLS_PORT), Handler, ctx)
+        except OSError:
+            tls = TLSServer(("0.0.0.0", free_port(TLS_PORT + 1, "0.0.0.0")), Handler, ctx)
+    except Exception as e:      # never let the iPhone side stop Pair mobile
+        print(f"  iPhone version: off ({e}).")
+        return
+    tls.mobile_only = True
+    threading.Thread(target=tls.serve_forever, daemon=True, name="mobile-tls").start()
+    SERVER["tls"], MOBILE["tls_port"] = tls, tls.server_port
+
+    def watch():                # a new address on the home network: a new certificate for it
+        while SERVER["tls"] is tls:
+            time.sleep(600)
+            try:
+                mobile_tls.reload(ctx, mobile_sync.lan_addresses())
+            except Exception:
+                pass
+    threading.Thread(target=watch, daemon=True, name="mobile-tls-watch").start()
+    print(f"  iPhone version: https://{mobile_tls.local_name() or 'this-pc'}:{tls.server_port}/mobile/web/ "
+          f"(set-up steps: http://<this PC>:{MOBILE['port']}/mobile/iphone)\n")
+
+
 def mobile_off():
     """Close the phone app's calls again (the Phone page's Turn off), and stop turning them on at start."""
     from core import mobile_sync
     with _mobile_lock:
         was_on, MOBILE["on"] = MOBILE["on"], False
         lan, SERVER["lan"] = SERVER["lan"], None
+        tls, SERVER["tls"], MOBILE["tls_port"] = SERVER["tls"], None, None
         mobile_sync.remember_network(False)
-    if lan:
-        threading.Thread(target=lambda: (lan.shutdown(), lan.server_close()), daemon=True).start()
+    for srv in (lan, tls):
+        if srv:
+            threading.Thread(target=lambda s=srv: (s.shutdown(), s.server_close()), daemon=True).start()
     if was_on:
         print("  Phone app: off.\n")
 

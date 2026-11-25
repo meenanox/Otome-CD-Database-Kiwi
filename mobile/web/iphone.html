@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Otome Lite on iPhone</title>
+<!-- Served by the PC over plain http at /mobile/iphone: the one-time set-up before the https web app opens.
+     Lives in mobile/web/ beside the screens; the Android app never shows it. -->
+<style>
+  :root { --bg: #fdfaf9; --ink: #2f2228; --muted: #8c7d83; --rose: #c04f6d; --rose-soft: #fbe6ea; --line: #eee3e2; --card: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #2a1420; --ink: #fbeef2; --muted: #c9a7b5; --rose: #ec7f9b; --rose-soft: rgba(236,127,155,.18); --line: #55303f; --card: #3b1f2f; }
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 4px 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 18px; }
+  ol { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+  li { counter-increment: step; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 14px 52px; margin-bottom: 12px; position: relative; }
+  li::before { content: counter(step); position: absolute; left: 14px; top: 14px; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--rose); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+  li b.t { display: block; margin-bottom: 4px; }
+  .btn { display: inline-block; margin-top: 8px; padding: 10px 16px; border-radius: 10px; background: var(--rose); color: #fff; text-decoration: none; font-weight: 600; }
+  .s { color: var(--muted); font-size: 14px; }
+  code { background: var(--rose-soft); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
+  .note { background: var(--rose-soft); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/mobile/web/icon-180.png" alt="" width="64" height="64" style="border-radius:14px">
+  <h1>Otome Lite on iPhone</h1>
+  <p class="lead">Your CD library, Player and Continue listening on an iPhone, with CDs saved for offline listening. A one-time set-up of about two minutes, done in Safari.</p>
+  <ol>
+    <li><b class="t">Get this PC's certificate</b>
+      It lets the iPhone open your PC's app over a secure connection, which the app needs to work offline. It only vouches for this PC.
+      <br><a class="btn" href="/mobile/ca.crt">Download certificate</a>
+      <div class="s">Safari asks whether to allow a configuration profile: tap <b>Allow</b>, then <b>Close</b>.</div></li>
+    <li><b class="t">Install it</b>
+      Open <b>Settings</b>. Near the top, tap <b>Profile Downloaded</b>, then <b>Install</b> (top right) and enter your passcode.
+      <div class="s">If it isn't there: Settings › General › VPN &amp; Device Management › <span id="caName">Otome CD Collection</span>.</div></li>
+    <li><b class="t">Trust it</b>
+      Settings › General › About › <b>Certificate Trust Settings</b> (at the very bottom). Turn on <b id="caName2">Otome CD Collection</b> and tap <b>Continue</b>.</li>
+    <li><b class="t">Open the app</b>
+      <a class="btn" id="open" href="#">Open Otome Lite</a>
+      <div class="s" id="where">Looking for the secure address…</div></li>
+    <li><b class="t">Add it to your Home Screen</b>
+      In Safari tap <b>Share</b>, then <b>Add to Home Screen</b>. Open it from there from now on: that's the copy that works offline.</li>
+    <li><b class="t">Connect</b>
+      Tap <b>Connect</b> (top right) and type the 6-digit code from the PC's Phone page. Then open a CD and tap <b>⤓ Download to phone</b> for the ones you want offline.</li>
+  </ol>
+  <p class="note">Your PC needs to be on, with <b>Pair mobile</b> on, while you're at home: that's when the iPhone syncs your listening, streams, and saves CDs. Saved CDs play anywhere after that. Saved CDs are kept inside the app, so they don't appear in the Files app.</p>
+</main>
+<script>
+fetch("/mobile/where").then(r => r.json()).then(w => {
+  if (!w.tls_port) {
+    document.getElementById("where").textContent = "The PC is still getting the iPhone version ready (the first time takes about a minute). Reload this page in a moment.";
+    document.getElementById("open").style.display = "none";
+    return;
+  }
+  const byName = w.name ? `https://${w.name}:${w.tls_port}/mobile/web/` : null;
+  const byIp = `https://${location.hostname}:${w.tls_port}/mobile/web/`;
+  const open = document.getElementById("open");
+  open.href = byName || byIp;
+  document.getElementById("where").innerHTML = (byName ? `Address: <code>${byName}</code><br>If it doesn't open, try <a href="${byIp}">${byIp}</a> (works too, but if your router gives the PC a new address later, saved CDs need saving again).`
+                                                        : `Address: <code>${byIp}</code>`);
+  if (w.ca) { document.getElementById("caName").textContent = w.ca; document.getElementById("caName2").textContent = w.ca; }
+}).catch(() => { document.getElementById("where").textContent = "Couldn't ask the PC. Is Pair mobile on?"; });
+</script>
+</body>
+</html>

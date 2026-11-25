@@ -357,26 +357,31 @@ def subtitle_or_audio(cd_id, rel):
     return full if ext in SUB_EXTS or ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS else None
 
 
-def phone_copy(full):
+AAC_ARGS = ["-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"]
+
+
+def phone_copy(full, fmt="opus"):
     """An Opus 96 kbps copy of one track for the phone (the desktop's "speech, drama CDs" preset),
-    made once into data/cache/phone_copies and reused. The original is only read."""
+    made once into data/cache/phone_copies and reused. The original is only read.
+    fmt="aac": an AAC .m4a instead, for iPhones older than iOS 18.4 (they can't play Ogg/Opus)."""
     from audio import convert, optional_tools
     ffmpeg = optional_tools.find("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg isn't installed on the PC (Maintenance › Tools & catalogs)")
     st = os.stat(full)
-    key = hashlib.sha1(f"{full}|{st.st_size}|{st.st_mtime}|opus96".encode("utf-8")).hexdigest()[:24]
+    aac = fmt == "aac"
+    key = hashlib.sha1(f"{full}|{st.st_size}|{st.st_mtime}|{'aac96' if aac else 'opus96'}".encode("utf-8")).hexdigest()[:24]
     folder = os.path.join(db.DATA_DIR, "cache", "phone_copies")
-    out = os.path.join(folder, key + ".opus")
+    out = os.path.join(folder, key + (".m4a" if aac else ".opus"))
     with _lock:
         lock = _copy_locks.setdefault(key, threading.Lock())
     with lock:
         if os.path.isfile(out):
             return out
         os.makedirs(folder, exist_ok=True)
-        part = out + ".part.opus"
+        part = out + (".part.m4a" if aac else ".part.opus")
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", full, "-vn", "-map_metadata", "0",
-               *convert.PRESETS["opus96"]["args"], part]
+               *(AAC_ARGS if aac else convert.PRESETS["opus96"]["args"]), part]
         import subprocess
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -747,3 +752,52 @@ def start_discovery(port):
                 if data.strip() == DISCOVERY_ASK and now:
                     s.sendto(json.dumps({"app": "otome", "name": socket.gethostname(), "port": now}).encode(), addr)
     threading.Thread(target=serve, daemon=True, name="mobile-discovery").start()
+
+
+# ---------------------------------------------------------------- the iPhone version's shopping calls
+
+def _web_wish_item(item):
+    """A Wishlist row as the phone screens show it (phone/api.py _wish_item), with the PC's ids."""
+    import importers
+    found = db.get_cd(item["cd_id"])
+    item["cover_url"] = found and found.get("cover_url")
+    item["pc_id"] = item["cd_id"]
+
+    def name(store):
+        src = importers.SOURCES.get(store)
+        return src.name if src else store
+    for row in [*item["links"], *item["history"], item.get("best") or {}]:
+        if row.get("store"):
+            row["store_name"] = name(row["store"])
+    return item
+
+
+def web_shop(action, data, method):
+    """What the iPhone version asks this PC to do at home, since Safari can't read shop sites itself:
+    the Wishlist and Shopping list with their price checks, and the second-hand search."""
+    from core import secondhand
+    post = method == "POST"
+    if action == "wishlist":
+        out = pricewatch.listing()
+        out["items"] = [_web_wish_item(i) for i in out["items"]]
+        return out
+    if action == "refresh-wish" and post:
+        return _web_wish_item(pricewatch.refresh(int(data["id"])))
+    if action == "shopping":
+        return shopping.listing()
+    if action == "refresh-shop" and post:
+        return shopping.refresh(int(data["id"]))
+    if action == "shop-add" and post:
+        return shopping.add(str(data.get("text") or ""))
+    if action == "shop-remove" and post:
+        shopping.remove(int(data["id"]))
+        return shopping.listing()
+    if action == "secondhand" and post:
+        query, vas = str(data.get("query") or ""), []
+        if data.get("cd_id"):
+            found = db.get_cd(int(data["cd_id"]))
+            if not found:
+                raise ValueError("That CD isn't in the library any more")
+            query, vas = found["title"], [v["name"] for v in found.get("voice_actors") or [] if v.get("name")]
+        return secondhand.search(query, vas, force=bool(data.get("force")))
+    raise ValueError("Unknown shopping call")

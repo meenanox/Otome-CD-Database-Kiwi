@@ -45,6 +45,9 @@
     <div class="muted" id="addr"></div>
     <p><button id="newCode">New code</button></p>
   </div>
+
+  <h2>iPhone and iPad</h2>
+  <div class="card" id="iphone"><span class="muted">Loading…</span></div>
   </div>
 
   <h2>Added on a phone, waiting for review</h2>
@@ -69,6 +72,17 @@
     $("addr").innerHTML = s.addresses.length
       ? `If the phone doesn't find this PC by itself, enter <code>${s.addresses.map(a => esc(a + ":" + s.port)).join("</code> or <code>")}</code>.`
       : "";
+    // iPhones run the phone app in Safari (mobile/web/web.js), set up once from /mobile/iphone
+    const inst = s.tls_install || {};
+    $("iphone").innerHTML = !s.tls_ok
+      ? (inst.state === "failed"
+          ? `The iPhone version needs one more Python package, and installing it didn't work:<br><code>${esc(inst.error || "")}</code>
+             <div class="muted">Check the PC is online, then close the app and start it again; it tries again by itself. If it keeps failing, open Command Prompt and type <code>py -m pip install --user cryptography</code>.</div>`
+          : `Getting one more piece the iPhone version needs… (about a minute, the first time only)`)
+      : !s.tls_port ? `Starting…`
+      : `<div>No App Store needed. On the iPhone, open <b>Safari</b> on the same Wi-Fi and go to
+           ${s.addresses.map(a => `<code>${esc("http://" + a + ":" + s.port + "/mobile/iphone")}</code>`).join(" or ")}</div>
+         <div class="muted">That page walks through a one-time set-up (about two minutes): install this PC's certificate, then add Otome Lite to the Home Screen and connect with the code above. Saved CDs then play with no PC and no internet.</div>`;
     $("reviews").innerHTML = s.reviews.length ? s.reviews.map(r => {
       const rec = r.record, [cls, label] = LABEL[r.compare.status] || ["", r.compare.status];
       return `<div class="row">${rec.cover_url ? `<img src="${esc(rec.cover_url)}" alt="">` : `<div class="ph"></div>`}

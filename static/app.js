@@ -486,23 +486,36 @@ function listenHTML(cd) {
       <option value="unheard"${ov === "unheard" ? " selected" : ""}>Mark unheard</option>
     </select></div>`;
 }
-// Continue listening: CDs in progress, the most recent first; a click opens the Player at the saved spot
+// Continue listening: CDs in progress, the most recent first; a click opens the Player at the saved spot.
+// A CD stays until it's finished or taken off with its ✕ (playing it again brings it back).
 function renderCont() {
   const box = $("#contRow");
   const list = (state.cont || []).map(id => state.cds.find(c => c.id === id))
-    .filter(cd => cd && listenStatus(cd) === "progress" && cd.audio_dir).slice(0, 8);
+    .filter(cd => cd && listenStatus(cd) === "progress" && cd.audio_dir && !(cd.listen && cd.listen.cont_hidden));
   box.hidden = !list.length;
   if (!list.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<h3>Continue listening</h3><div class="cont-row">${list.map(cd => {
     const src = coverThumb(cd, 320), l = cd.listen, pct = l.total ? Math.round(l.heard / l.total * 100) : 0;
-    return `<button class="cont-item" data-cont="${cd.id}" title="Carry on with ${esc(cd.title)}">
+    return `<div class="cont-wrap"><button class="cont-item" data-cont="${cd.id}" title="Carry on with ${esc(cd.title)}">
       <span class="cont-cover">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}<span class="cont-play">▶</span></span>
       <span class="cont-t">${esc(cd.title)}</span>
       <span class="cont-s">${l.total ? `${l.heard}/${l.total} heard` : "In progress"}${l.last_at ? ` · ${esc(ago(l.last_at))}` : ""}</span>
-      <span class="cont-bar"><i style="width:${pct}%"></i></span></button>`;
+      <span class="cont-bar"><i style="width:${pct}%"></i></span></button>
+      <button class="cont-x" data-cont-x="${cd.id}" title="Remove from Continue listening (it comes back if you play it again)" aria-label="Remove ${esc(cd.title)} from Continue listening">✕</button></div>`;
   }).join("")}</div>`;
 }
-$("#contRow").addEventListener("click", e => {
+$("#contRow").addEventListener("click", async e => {
+  const x = e.target.closest("[data-cont-x]");
+  if (x) {
+    const id = +x.dataset.contX;
+    try {
+      const { listen } = await api("/api/listening/hide-continue", { method: "POST", body: { id } });
+      const cd = state.cds.find(c => c.id === id);
+      if (cd) cd.listen = listen;        // renderCont leaves it out once the PC says it's off (a newer listen keeps it)
+      renderCont();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const b = e.target.closest("[data-cont]");
   if (b) showView("player", { cd: +b.dataset.cont, resume: true });
 });
@@ -2082,6 +2095,7 @@ $("#list").addEventListener("click", e => {
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
+  if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
   // a label/series chip on a card filters the library to it
   const ch = e.target.closest("[data-chip]");
   if (ch && !state.sel.size && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -2095,7 +2109,6 @@ $("#list").addEventListener("click", e => {
   if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
 });
 $("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
-  if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
 $("#list").addEventListener("keydown", e => {
   if (e.key !== "Enter" || !e.target.matches(".card")) return;
   if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);

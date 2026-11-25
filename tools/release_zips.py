@@ -1,6 +1,7 @@
 """Build the two GitHub release zips.
 
     python tools/release_zips.py [version] [out_dir]
+    python tools/release_zips.py --patch <earlier Otome-CD-Collection-*.zip> [version] [out_dir]
 
   Otome-CD-Collection-<version>.zip     the app as it is in this working folder (committed AND
                                         uncommitted files), without the database builds, the
@@ -10,6 +11,10 @@
                                         (every public source, never your own import), the otomex + pokedora covers, the VA
                                         name directory and the REJET lists. Unzip it over the app
                                         folder (same "Otome CD Collection/" folder inside).
+
+  --patch: Otome-CD-Collection-<version>-update.zip with only the files that are new or changed
+  since that earlier app zip, from what's COMMITTED here (unfinished edits stay out). Unzip it over
+  the app folder. It leaves version.json alone, so update.bat still knows which release it came from.
 
 Neither holds collection.db, transcripts, subtitles, audio or covers of your library.
 The friend's Rejet list has its per-series ownership "status" removed, as in package_release.py.
@@ -28,8 +33,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = "Otome CD Collection/"
 
 # --- app zip: left out of what git knows about --------------------------------------------
+# mobile/web/ ships: the PC serves those screens to iPhones (the iPhone version)
 APP_EXCLUDE_DIRS = (".claude/", ".impeccable/", "docs/", "tests/", "mobile/android/", "mobile/dev/",
-                    "mobile/web/", "bats/scrape/", "bats/metadata/", "bats/tests/", "JSONS/spotify/")
+                    "bats/scrape/", "bats/metadata/", "bats/tests/", "JSONS/spotify/")
 APP_EXCLUDE_FILES = {
     ".gitignore", "mobile/README.md", "mobile/build_release.py", "mobile/build_shared_python.py",
     "mobile/shared_python.txt", "mobile/version.txt", "DESIGN.md", "PRODUCT.md",
@@ -147,7 +153,70 @@ def build_catalogs(out_zip):
     return kept
 
 
+def _excluded(rel):
+    return rel in APP_EXCLUDE_FILES or rel in CATALOG_JSONS or rel.startswith(APP_EXCLUDE_DIRS)
+
+
+CRLF, LF = b"\r\n", b"\n"
+
+
+def committed(rel):
+    """A file as committed at HEAD, with the line endings this checkout uses for it (Windows .bat files
+    need CRLF): the file on disk when it has no uncommitted changes, else HEAD's copy."""
+    full = os.path.join(ROOT, rel)
+    clean = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", rel], cwd=ROOT).returncode == 0
+    if clean and os.path.isfile(full):
+        with open(full, "rb") as f:
+            return f.read()
+    data = git("show", f"HEAD:{rel}")
+    if os.path.isfile(full):
+        with open(full, "rb") as f:
+            crlf_here = CRLF in f.read()
+        if crlf_here and CRLF not in data:
+            data = data.replace(LF, CRLF)
+    return data
+
+
+def build_patch(old_zip, out_zip):
+    """The files new or changed since an earlier app zip (see the module notes). Returns (changed, gone)."""
+    def same(a, b):
+        return a.replace(CRLF, LF) == b.replace(CRLF, LF)
+    with zipfile.ZipFile(old_zip) as z:
+        old = {n[len(PREFIX):]: z.read(n) for n in z.namelist()
+               if n.startswith(PREFIX) and not n.endswith("/") and n != PREFIX + "version.json"}
+    listed = git("ls-tree", "-r", "-z", "--name-only", "HEAD").decode("utf-8").split(chr(0))
+    now = [r for r in listed if r and not _excluded(r)]
+    changed = []
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel in now:
+            data = committed(rel)
+            if rel in old and same(old[rel], data):
+                continue
+            z.writestr(PREFIX + rel, data)
+            changed.append(rel)
+        gone = sorted(set(old) - set(now))
+        head = git("log", "-1", "--format=%h %cs", "HEAD").decode().split()
+        lines = [f"Otome CD Collection update ({head[1]}, {head[0]}), for {os.path.basename(old_zip)}.", "",
+                 "Close the app, then unzip this over your Otome CD Collection folder and say Yes to replacing",
+                 "files. Your library (the data folder) isn't touched. Start the app again with run.bat.", "",
+                 f"New or changed ({len(changed)}):", *[f"  {r}" for r in changed]]
+        if gone:
+            lines += ["", "No longer used (safe to delete, harmless to keep):", *[f"  {r}" for r in gone]]
+        z.writestr(PREFIX + "UPDATE-README.txt", "\r\n".join(lines) + "\r\n")
+    return changed, gone
+
+
 def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--patch":
+        old_zip = sys.argv[2]
+        version = sys.argv[3] if len(sys.argv) > 3 else date.today().strftime("%Y.%m.%d")
+        out_dir = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, "dist", "release")
+        os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, f"Otome-CD-Collection-{version}-update.zip")
+        changed, gone = build_patch(old_zip, out)
+        print(f"{out}  {len(changed)} new or changed files, {os.path.getsize(out) / 1e6:.1f} MB"
+              + (f"; {len(gone)} no longer used" if gone else ""))
+        return
     version = sys.argv[1] if len(sys.argv) > 1 else date.today().strftime("%Y.%m.%d")
     out_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "dist", "release")
     os.makedirs(out_dir, exist_ok=True)

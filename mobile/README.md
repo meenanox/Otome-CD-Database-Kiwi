@@ -24,6 +24,16 @@ this PC. Windows may ask whether Python may use the network: allow **private net
    what lets the app reach your PC on Wi-Fi.
 3. The pill turns green (**Home**) and the library arrives. From then on it syncs by itself.
 
+## iPhone and iPad (no App Store)
+
+iPhones run the same screens in Safari, served by the PC (`mobile/web/web.js` stands in for the
+Android app's Python). With Pair mobile on, open `http://<PC address>:8779/mobile/iphone` in Safari
+on the iPhone (the Phone page shows the address) and follow the steps: install this PC's certificate
+once, open the app, add it to the Home Screen, connect with the code. Saved CDs then play with no PC
+and no internet; listening syncs back at home, or with **Resync** on the Connect screen. The PC needs
+the `cryptography` Python package for this. No Add tab, Diary or Anki mining on iPhone.
+Design: `docs/specs/2026-11-25-iphone-web-version-design.md`.
+
 ## Anki mining (AnkiDroid)
 
 In the Player, **hold a subtitle line**: it opens as words. Tap one (hold another to join it), then

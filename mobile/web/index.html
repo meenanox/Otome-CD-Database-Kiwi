@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Otome Lite</title>
+<!-- iPhone version (web.js): added to the Home Screen it opens full-screen, like an app -->
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Otome">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -35,6 +42,7 @@
 <!-- one player for the whole app, outside the panes, so playback carries on while you browse -->
 <audio id="audio" preload="none"></audio>
 <div class="toast" id="toast" role="status"></div>
+<script src="web.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -3,3 +3,4 @@ beautifulsoup4>=4.11
 Pillow>=9            # cover fingerprints for Scan for duplicates (optional)
 mutagen>=1.45        # reads audio tags for Scan folder to add (optional)
 playwright>=1.40     # reads Mercari in a background browser (optional; then: python -m playwright install chromium)
+cryptography>=41    # the iPhone version's secure address (optional; Android phones don't need it)

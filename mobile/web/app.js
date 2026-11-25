@@ -9,6 +9,10 @@ const app = $("#app"), list = $("#list"), detail = $("#detail");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const wide = () => matchMedia("(min-width: 600px)").matches;
 const yen = n => n == null ? "" : "¥" + Number(n).toLocaleString("ja-JP");
+/* The iPhone version: these screens in Safari, with web.js standing in for the Android app's Python.
+   No Add tab, Diary, Anki mining or price alerts there; Resync on the Connect screen. */
+const WEB = !!window.OtomeWeb;
+if (WEB) document.documentElement.classList.add("web");
 
 /* ---------------- bridge */
 const waiting = {};
@@ -37,10 +41,15 @@ try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { sa
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
   src: saved.src || "rukoji", learn: saved.learn === true,
-  lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player query: "", q: "", sel: null, sources: [], results: null,
+  lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player
+  query: "", q: "", sel: null, sources: [], results: null,
   pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
+if (WEB) {
+  if (["add", "diary"].includes(state.tab)) state.tab = "library";
+  state.learn = false;
+}
 function persist() {
   try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src, learn: state.learn, lang: state.lang})); } catch (e) { /* storage off */ }
 }
@@ -220,12 +229,12 @@ async function libraryList() {
   const bar = (waitingN ? `<div class="row" data-act="openReview"><div class="cover">✓</div><div class="grow">
       <div class="t">${waitingN} CD${waitingN > 1 ? "s" : ""} you added ${waitingN > 1 ? "are" : "is"} waiting for review</div>
       <div class="s">Decide here or on the PC's Phone page</div></div></div>` : "")
-    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ["added", "Added here"]])
+    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ...(WEB ? [] : [["added", "Added here"]])])
     + contHtml(cont);
   if (!rows.length) {
     return bar + (state.query || state.libShow !== "all"
       ? `<div class="empty"><b>Nothing matches</b>Try another search or filter.</div>`
-      : `<div class="empty"><b>Your library shows up here</b>It comes from your PC when the phone syncs at home. CDs you add on the phone appear here straight away.</div>`);
+      : `<div class="empty"><b>Your library shows up here</b>${WEB ? "It comes from your PC: tap Connect (top right) at home and type the code from the PC's Phone page." : "It comes from your PC when the phone syncs at home. CDs you add on the phone appear here straight away."}</div>`);
   }
   return bar + rows.map(c => `
     <div class="row" data-kind="cd" data-id="${c.id}">${cover(c)}
@@ -361,7 +370,7 @@ function priceBar(data) {
   const hint = prices.busy ? `Checking prices… ${prices.done} of ${prices.total}`
     : data.items.length ? `Prices older than ${data.stale_hours || 12} hours are checked when you open this.` : "";
   const off = state.alerts && window.Py && Py.canNotify && !Py.canNotify();
-  const bell = `<button class="btn ${state.alerts ? "main" : ""}" data-act="alerts" title="${state.alerts ? "Turn price alerts off" : "Get a notification for sales, prices at or under yours, and sales about to end"}">${state.alerts ? "🔔 Alerts on" : "🔕 Price alerts"}</button>`;
+  const bell = WEB ? "" : `<button class="btn ${state.alerts ? "main" : ""}" data-act="alerts" title="${state.alerts ? "Turn price alerts off" : "Get a notification for sales, prices at or under yours, and sales about to end"}">${state.alerts ? "🔔 Alerts on" : "🔕 Price alerts"}</button>`;
   return `<div class="bar"><button class="btn" data-act="checkPrices">↻ Refresh prices</button>${bell}<span class="s">${off ? "Notifications are off for Otome Lite in Android's settings." : hint}</span></div>`;
 }
 
@@ -399,7 +408,7 @@ function secondList() {
   const s = state.second || {};
   const form = `<form class="searchrow" data-act="second"><input class="field" id="shq" type="search" value="${esc(s.query || "")}" placeholder="Title (add cv.name to help matching)" aria-label="Search second-hand for">
     <button class="btn main">Search</button>
-    <label class="s check"><input type="checkbox" id="shm" ${s.mercari ? "checked" : ""}> Include Mercari (slower)</label></form>`;
+    ${WEB ? `<input type="hidden" id="shm">` : `<label class="s check"><input type="checkbox" id="shm" ${s.mercari ? "checked" : ""}> Include Mercari (slower)</label>`}</form>`;
   if (!s.query && !s.loading) return form + `<div class="empty"><b>Look for a used copy</b>Searches Surugaya, Book-Off, Yahoo Auctions and Rakuten when you press Search. Nothing runs by itself.</div>`;
   if (s.loading) return form + `<div class="empty">Searching${s.mercari ? " (Mercari takes a few seconds)" : ""}…</div>`;
   if (s.error) return form + `<div class="empty"><b>Search didn't work</b>${esc(s.error)}</div>`;
@@ -494,7 +503,7 @@ async function playerList() {
 function playerBar(st) {
   const chipsHtml = state.pc.online
     ? chips("playShow", state.playShow || "all", [["all", `On ${state.pc.pc_name}`], ["downloaded", "Downloaded"]]) : "";
-  const used = st.bytes ? `Downloads use ${mb(st.bytes)} in Downloads › OtomePlayer.` : "";
+  const used = st.bytes ? (WEB ? `Saved CDs use ${mb(st.bytes)} on this iPhone.` : `Downloads use ${mb(st.bytes)} in Downloads › OtomePlayer.`) : "";
   const later = state.laterCount && state.pc.online
     ? `<div class="bar"><button class="btn main" data-act="mineLater">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""} to mine</button></div>`
     : state.laterCount ? `<div class="bar s">⛏ ${state.laterCount} saved line${state.laterCount > 1 ? "s" : ""}: they open here at home.</div>` : "";
@@ -564,7 +573,7 @@ async function runDownloads() {
 
 /* files deleted in Files (or unreadable after a reinstall) stop counting as downloaded */
 async function checkSavedFiles() {
-  if (!window.Py || !Py.missingFiles) return;
+  if (WEB || !window.Py || !Py.missingFiles) return;     // iPhone: Resync checks the saved tracks
   try {
     const uris = await call("dl_saved");
     const gone = JSON.parse(Py.missingFiles(JSON.stringify(uris)));
@@ -582,9 +591,9 @@ async function dlDetail(id) {
       <span><b>${label}</b> · ${mb(size)}<br><span class="s">${note}</span></span></label>`;
   const onPhone = p.tracks.filter(t => t.on_phone === "done");
   return `<div class="dtitle">Download to phone</div>
-    <div class="s">${esc(p.title)} → Downloads › OtomePlayer. Subtitles come along with their tracks.</div>
+    <div class="s">${esc(p.title)} → ${WEB ? "kept in this app on your iPhone, to play with no PC or internet. Read-along lines come along with their tracks." : "Downloads › OtomePlayer. Subtitles come along with their tracks."}</div>
     ${todo.length ? `<div class="sect">How</div>
-      ${choice("phone", "Phone copy", sum("size_phone"), p.ffmpeg ? "Opus 96 kbps: small, sounds the same for drama. Made on the PC as it copies." : "Needs FFmpeg on the PC (Maintenance › Tools & catalogs there).")}
+      ${choice("phone", "Phone copy", sum("size_phone"), p.ffmpeg ? (WEB && !window.OtomeWeb.canOgg ? "AAC 96 kbps (.m4a, for this iPhone's iOS): small, sounds the same for drama. Made on the PC as it copies." : "Opus 96 kbps: small, sounds the same for drama. Made on the PC as it copies.") : "Needs FFmpeg on the PC (Maintenance › Tools & catalogs there).")}
       ${choice("original", "Original", sum("size_original"), "The files exactly as they are on the PC. Formats the phone can't play still come as phone copies.")}
       <div class="sect">Tracks</div>
       ${p.tracks.map(t => `<label class="ptrack" style="cursor:pointer"><span><input type="checkbox" class="dlpick" value="${esc(t.path)}" ${t.on_phone === "done" ? "disabled" : "checked"}>
@@ -857,8 +866,8 @@ async function playDetail(id) {
     : shown.map(s => `<div class="line" data-act="line" data-t="${s.start}">${esc(s.text)}</div>`).join("");     // English only: nothing to mine
   const langs = n.segEn.length && n.segments.length
     ? chips("lang", state.lang, [["ja", "日本語"], ["both", "JP + EN"], ["en", "English"]]) : "";
-  const modes = chips("learn", state.learn ? "1" : "0", [["0", "Read along"], ["1", "Learning"]]) + langs;
-  const hint = !state.learn ? "Hold a line to mine a word into AnkiDroid."
+  const modes = WEB ? langs : chips("learn", state.learn ? "1" : "0", [["0", "Read along"], ["1", "Learning"]]) + langs;
+  const hint = WEB ? "Tap a line to jump to it." : !state.learn ? "Hold a line to mine a word into AnkiDroid."
     : state.pc.online ? "Tap a word to look it up and mine it into AnkiDroid."
     : "Words are looked up on your PC: Learning works at home. Hold a line to save it for later.";
   return `<div class="pbar"><div class="pnow">${cur ? esc(cur.name) : esc(n.title)}</div>
@@ -889,7 +898,7 @@ document.addEventListener("pointerdown", ev => {
     return;
   }
   const ln = ev.target.closest(".line[data-k]");
-  if (!ln || !state.now) return;
+  if (!ln || !state.now || WEB) return;
   hold.x = ev.clientX; hold.y = ev.clientY; hold.el = ln;
   ln.classList.add("holding");
   const w = ev.target.closest(".lw");
@@ -1169,6 +1178,7 @@ async function reviewDetail() {
 const appVersion = (() => { try { return JSON.parse(Py.appVersion()); } catch (e) { return {name: "?", code: 0}; } })();
 
 async function pcDetail() {
+  if (WEB) return webPcDetail();
   const p = state.pc;
   let update = "";
   if (p.online) {
@@ -1198,6 +1208,32 @@ async function pcDetail() {
       <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8779" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
       <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Pairing code" style="flex:0 0 7.5em">
       <button class="btn main">Connect</button></form>`;
+}
+
+/* iPhone: the PC is the address this app was opened from, so only the code is asked for. Resync sends
+   and fetches everything and checks the saved tracks are whole (Safari only runs this app while it's open). */
+async function webPcDetail() {
+  const p = state.pc;
+  let info = {};
+  try { info = await call("web_storage"); } catch (e) { /* unknown */ }
+  const size = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : mb(n);
+  const storage = info.usage != null ? `<div class="s">Saved on this iPhone: ${size(info.usage)}${info.quota ? ` of about ${size(info.quota)} the app may use` : ""}.</div>` : "";
+  const install = info.standalone ? "" : `<div class="bar s web-tip"><b>Add it to your Home Screen:</b> tap Share, then <b>Add to Home Screen</b>. It then opens like an app, and works offline.</div>`;
+  if (p.paired) {
+    return `<div class="dtitle">${esc(p.pc_name)}</div>
+      <div class="s">${p.online ? "Connected on this Wi-Fi." : p.unpaired ? "The PC doesn't know this iPhone any more. Unpair, then connect again with a new code." : "Not reachable right now. Saved CDs still play. At home, with Pair mobile on in the PC's Maintenance tab, it reconnects by itself."}</div>
+      <div class="actions">${p.online ? `<button class="btn main" data-act="webResync">${state.resyncing ? "Resyncing…" : "⟳ Resync"}</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
+        <button class="btn" data-act="pcForget">Unpair</button></div>
+      <div class="s">Resync sends your listening progress and changes to the PC, brings the library and lists back, re-copies any saved track that's missing, and updates read-along lines changed on the PC.</div>
+      ${state.lastResync ? `<div class="s"><b>Last resync:</b> ${esc(state.lastResync)}</div>` : ""}
+      ${storage}${install}
+      <div class="s">Otome Lite for iPhone (${esc(info.version || "web")})${info.canOgg === false ? " · this iOS can't play Ogg, so saved tracks come as .m4a" : ""}</div>`;
+  }
+  return `<div class="dtitle">Connect to your PC</div>
+    <div class="s">On the PC, open the <b>Phone page</b> (Maintenance › Pair mobile) for a 6-digit code.</div>
+    <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
+      <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" aria-label="Pairing code">
+      <button class="btn main">Connect</button></form>${install}`;
 }
 
 async function cdDetail(id) {
@@ -1364,6 +1400,21 @@ async function act(el, ev) {
       return renderDetail();
     }
     case "pcForget": await call("pc_forget"); await checkPc(false); return renderDetail();
+    case "webResync": {
+      if (state.resyncing) return;
+      state.resyncing = true; renderDetail();
+      try {
+        const r = await call("web_resync");
+        const bits = [`${r.listens} listen${r.listens === 1 ? "" : "s"} sent`, `${r.cds} CDs in the library`];
+        if (r.requeued) bits.push(`${r.requeued} saved track${r.requeued > 1 ? "s" : ""} to copy again`);
+        if (r.lines) bits.push(`${r.lines} read-along update${r.lines > 1 ? "s" : ""}`);
+        state.lastResync = `${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})} · ${bits.join(" · ")}`;
+        toast("Resynced with your PC");
+        if (r.requeued) runDownloads();
+        renderList(true);
+      } finally { state.resyncing = false; renderDetail(); }
+      return;
+    }
     case "playCd": state.tab = "player"; persist(); render(); return openItem("play", el.dataset.id);
     case "track": return playTrack(+el.dataset.i);
     case "pp": if (!state.now) return; if (state.now.idx < 0) return playTrack(state.now.tracks.findIndex(t => t.src));
@@ -1673,6 +1724,7 @@ document.addEventListener("focusout", ev => {
 
 /* the CD page's Diary section */
 async function cdDiaryHtml(id) {
+  if (WEB) return "";
   let r;
   try { r = await call("diary_cd", {id}); } catch (e) { return ""; }
   const entries = r.entries.filter(e => e.kind === "cd");
@@ -1708,7 +1760,7 @@ document.addEventListener("submit", async ev => {
     return runSecondhand({query, mercari: $("#shm").checked});
   }
   if (ev.target.dataset.act === "pcConnect") {
-    const address = $("#pcAddr").value.trim(), code = $("#pcCode").value.trim();
+    const address = WEB ? location.host : $("#pcAddr").value.trim(), code = $("#pcCode").value.trim();
     state.pcAddr = address;
     if (!address || !/^\d{6}$/.test(code)) return toast("Type the PC's address and the 6-digit code");
     if (!(await localNetwork())) return toast(NO_LAN);

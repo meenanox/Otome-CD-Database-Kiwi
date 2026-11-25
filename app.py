@@ -336,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
                 from core import mobile_tls
                 return {**ms.pairing_code(), "on": MOBILE["on"], "addresses": ms.lan_addresses(), "port": MOBILE["port"],
                         "tls_port": MOBILE.get("tls_port"), "tls_ok": mobile_tls.available(),
+                        "tls_install": mobile_tls.INSTALL,
                         "devices": ms.devices(), "reviews": ms.reviews()}
             if path == "/mobile/pc/on" and method == "POST":
                 mobile_on()
@@ -369,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/mobile/ca.crt", "/mobile/iphone.crt") and method == "GET":
             from core import mobile_tls
             if not mobile_tls.available():
-                raise ApiError("The PC needs one more piece for iPhones: close the app and start it again with run.bat, which installs it", 503)
+                raise ApiError("The PC is still getting a piece it needs for iPhones: try again in a minute", 503)
             data = mobile_tls.ca_pem()
             self.send_response(200)
             self.send_header("Content-Type", "application/x-x509-ca-cert")
@@ -1726,7 +1727,14 @@ def _start_tls():
     note, when the 'cryptography' package is missing; Android phones don't need it."""
     from core import mobile_sync, mobile_tls
     if not mobile_tls.available():
-        print("  iPhone version: off. Close this window and start the app with run.bat: it installs the missing piece.")
+        # nobody should have to type pip: get the missing piece in the background, then open the address
+        def get_then_start():
+            print("  iPhone version: getting one more piece it needs (a minute or so)...")
+            if mobile_tls.install() and MOBILE["on"] and not SERVER["tls"]:
+                _start_tls()
+            elif not mobile_tls.available():
+                print(f"  iPhone version: off. Couldn't install the 'cryptography' package: {mobile_tls.INSTALL['error']}")
+        threading.Thread(target=get_then_start, daemon=True, name="mobile-tls-install").start()
         return
     try:
         ctx = mobile_tls.context(mobile_sync.lan_addresses())

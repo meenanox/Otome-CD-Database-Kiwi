@@ -134,3 +134,28 @@ def test_web_files_are_in_the_phone_bundle_too():
     assert "if (window.Py) return;" in web
     html = open(os.path.join(ROOT, "mobile", "web", "index.html"), encoding="utf-8").read()
     assert html.index("web.js") < html.index("app.js")
+
+
+def test_missing_package_installs_itself(monkeypatch):
+    """Friends never type pip: the app installs 'cryptography' itself, per user when Windows says no."""
+    import subprocess
+    calls, have = [], {"it": False}
+
+    class Done:
+        def __init__(self, code):
+            self.returncode, self.stderr, self.stdout = code, "Access is denied" if code else "", ""
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if "--user" in cmd:
+            have["it"] = True
+            return Done(0)
+        return Done(1)                      # the main install folder isn't writable
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(mobile_tls, "available", lambda: have["it"])
+    assert mobile_tls.install() is True
+    assert [("--user" in c) for c in calls] == [False, True] and mobile_tls.INSTALL["state"] == "done"
+    have["it"] = False
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: Done(1))
+    assert mobile_tls.install() is False
+    assert mobile_tls.INSTALL == {"state": "failed", "error": "Access is denied"}

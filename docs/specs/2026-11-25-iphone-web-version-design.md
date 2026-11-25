@@ -37,6 +37,9 @@ The alternative, at-home only, missed the point of offline listening.
 
 ## How it's built
 
+- Nobody types pip: when Pair mobile turns on without the `cryptography` package, the app installs it
+  in the background with its own Python (`--user` if the main folder isn't writable), then opens the
+  https address; the Phone page shows progress or the pip error **[my call]**.
 - `core/mobile_tls.py`: a local authority (10 years) and a server certificate (397 days, Apple's
   limit) for the PC's addresses and its `<hostname>.local` name; made again from the same authority
   when an address changes (checked every 10 minutes) or it nears its end. Kept in `data/mobile_tls/`.

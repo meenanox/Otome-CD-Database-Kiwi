@@ -31,7 +31,8 @@ Android app's Python). With Pair mobile on, open `http://<PC address>:8779/mobil
 on the iPhone (the Phone page shows the address) and follow the steps: install this PC's certificate
 once, open the app, add it to the Home Screen, connect with the code. Saved CDs then play with no PC
 and no internet; listening syncs back at home, or with **Resync** on the Connect screen. The PC needs
-the `cryptography` Python package for this. No Add tab, Diary or Anki mining on iPhone.
+the `cryptography` Python package for this; the app installs it by itself the first time Pair mobile
+is on (the Phone page shows if that failed, and why). No Add tab, Diary or Anki mining on iPhone.
 Design: `docs/specs/2026-11-25-iphone-web-version-design.md`.
 
 ## Anki mining (AnkiDroid)

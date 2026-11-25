@@ -55,7 +55,7 @@
 <script>
 fetch("/mobile/where").then(r => r.json()).then(w => {
   if (!w.tls_port) {
-    document.getElementById("where").textContent = "This PC hasn't turned on the iPhone version yet. On the PC, close the app and start it again with run.bat: it installs the missing piece by itself.";
+    document.getElementById("where").textContent = "The PC is still getting the iPhone version ready (the first time takes about a minute). Reload this page in a moment.";
     document.getElementById("open").style.display = "none";
     return;
   }

@@ -73,8 +73,12 @@
       ? `If the phone doesn't find this PC by itself, enter <code>${s.addresses.map(a => esc(a + ":" + s.port)).join("</code> or <code>")}</code>.`
       : "";
     // iPhones run the phone app in Safari (mobile/web/web.js), set up once from /mobile/iphone
+    const inst = s.tls_install || {};
     $("iphone").innerHTML = !s.tls_ok
-      ? `The iPhone version needs one more piece on this PC. Close the app and start it again with <b>run.bat</b>: it installs it by itself. (Or type <code>python -m pip install cryptography</code> in a Command Prompt, then restart the app.)`
+      ? (inst.state === "failed"
+          ? `The iPhone version needs one more Python package, and installing it didn't work:<br><code>${esc(inst.error || "")}</code>
+             <div class="muted">Check the PC is online, then close the app and start it again; it tries again by itself. If it keeps failing, open Command Prompt and type <code>py -m pip install --user cryptography</code>.</div>`
+          : `Getting one more piece the iPhone version needs… (about a minute, the first time only)`)
       : !s.tls_port ? `Starting…`
       : `<div>No App Store needed. On the iPhone, open <b>Safari</b> on the same Wi-Fi and go to
            ${s.addresses.map(a => `<code>${esc("http://" + a + ":" + s.port + "/mobile/iphone")}</code>`).join(" or ")}</div>

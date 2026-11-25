@@ -27,12 +27,46 @@ RENEW_DAYS = 30
 _lock = threading.Lock()
 
 
+INSTALL = {"state": None, "error": None}     # None | "installing" | "done" | "failed"
+
+
 def available():
     try:
         import cryptography  # noqa: F401
         return True
     except ImportError:
         return False
+
+
+def install():
+    """Get the 'cryptography' package by itself, so nobody has to type pip: the app's own Python installs
+    it (into the user's folder when Windows won't allow the main one). True when it's there afterwards."""
+    if available():
+        return True
+    import importlib
+    import subprocess
+    import sys
+    INSTALL.update(state="installing", error=None)
+    base = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "cryptography>=41"]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    err = ""
+    for extra in ([], ["--user"]):
+        try:
+            r = subprocess.run(base + extra, capture_output=True, text=True, timeout=600, creationflags=flags)
+        except (OSError, subprocess.SubprocessError) as e:
+            err = str(e)
+            continue
+        if r.returncode == 0:
+            importlib.invalidate_caches()
+            if extra:                     # a --user install lands in a folder this Python may not have looked in yet
+                import site
+                site.addsitedir(site.getusersitepackages())
+            if available():
+                INSTALL.update(state="done", error=None)
+                return True
+        err = (r.stderr or r.stdout or "").strip()[-400:]
+    INSTALL.update(state="failed", error=err or "pip didn't finish")
+    return False
 
 
 def _now():

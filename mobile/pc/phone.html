@@ -74,7 +74,7 @@
       : "";
     // iPhones run the phone app in Safari (mobile/web/web.js), set up once from /mobile/iphone
     $("iphone").innerHTML = !s.tls_ok
-      ? `The iPhone version needs one more Python package on this PC: run <code>pip install cryptography</code>, then restart the app.`
+      ? `The iPhone version needs one more piece on this PC. Close the app and start it again with <b>run.bat</b>: it installs it by itself. (Or type <code>python -m pip install cryptography</code> in a Command Prompt, then restart the app.)`
       : !s.tls_port ? `Starting…`
       : `<div>No App Store needed. On the iPhone, open <b>Safari</b> on the same Wi-Fi and go to
            ${s.addresses.map(a => `<code>${esc("http://" + a + ":" + s.port + "/mobile/iphone")}</code>`).join(" or ")}</div>

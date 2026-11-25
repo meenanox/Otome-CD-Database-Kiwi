@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/mobile/ca.crt", "/mobile/iphone.crt") and method == "GET":
             from core import mobile_tls
             if not mobile_tls.available():
-                raise ApiError("The PC needs the 'cryptography' package for iPhones (pip install cryptography)", 503)
+                raise ApiError("The PC needs one more piece for iPhones: close the app and start it again with run.bat, which installs it", 503)
             data = mobile_tls.ca_pem()
             self.send_response(200)
             self.send_header("Content-Type", "application/x-x509-ca-cert")
@@ -1726,7 +1726,7 @@ def _start_tls():
     note, when the 'cryptography' package is missing; Android phones don't need it."""
     from core import mobile_sync, mobile_tls
     if not mobile_tls.available():
-        print("  iPhone version: off (pip install cryptography to turn it on).")
+        print("  iPhone version: off. Close this window and start the app with run.bat: it installs the missing piece.")
         return
     try:
         ctx = mobile_tls.context(mobile_sync.lan_addresses())

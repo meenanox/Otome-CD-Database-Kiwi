@@ -273,6 +273,7 @@ function renderFacets() {
   $("#fDiff").classList.toggle("active", !!f.diff);
   $("#fFav").classList.toggle("active", !!f.fav);
   $("#fData").classList.toggle("active", !!f.data);
+  $("#fTr").classList.toggle("active", !!f.tr);
   state.tagList = tagIndex();
   if (f.tag && !state.tagList.some(t => t.id === f.tag)) f.tag = 0;   // a tag nothing uses any more
   const picked = state.tagList.find(t => t.id === f.tag);
@@ -280,7 +281,7 @@ function renderFacets() {
   $("#fTag").classList.toggle("active", !!picked);
   if (!$("#tagPop").hidden) renderTagPop();
   // "Filters" button: how many of the tucked-away filters are on
-  const n = [f.series, f.va, f.type, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data].filter(Boolean).length;
+  const n = [f.series, f.va, f.type, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
   $("#moreN").textContent = n; $("#moreN").hidden = !n;
   $("#moreBtn").classList.toggle("active", n > 0);
   renderActiveChips();
@@ -300,6 +301,7 @@ function renderActiveChips() {
   if (f.diff && state.jiten && state.jiten.enabled) add("diff", "Difficulty: " + sel("#fDiff"), "");
   if (f.fav) add("fav", f.fav === "1" ? "♥ Favorites" : "Not favorites", "");
   if (f.data) add("data", f.data === "1" ? "Data matched" : "Data unmatched", "");
+  if (f.tr) add("tr", f.tr === "1" ? "Has transcription" : "No transcription", "");
   if (f.group) add("group", "Grouped by " + sel("#group").toLowerCase(), "");
   const box = $("#activeChips");
   box.hidden = !chips.length;
@@ -360,6 +362,7 @@ function matches(cd) {
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
   if (f.data && String(+!isUnmatched(cd)) !== f.data) return false;
   if (f.listen && listenStatus(cd) !== f.listen) return false;
+  if (f.tr) { const ov = state.overview[cd.id]; if (String(+!!(ov && ov.done > 0)) !== f.tr) return false; }
   if (f.diff && state.jiten.enabled && (diffOf(cd) ? diffOf(cd).label : "none") !== f.diff) return false;
   if (f.q && !cdMatches(cd, f.q)) return false;
   return true;
@@ -884,6 +887,7 @@ async function loadOverview() {
   try { state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds; }
   catch { /* folders on a drive that's offline; the tabs report it themselves */ }
   document.dispatchEvent(new CustomEvent("otome:overview"));
+  if (state.f && state.f.tr && typeof renderList === "function") renderList();
   if (current) renderAudioBox();
 }
 const ARCHIVE_RE = /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i;
@@ -2034,13 +2038,13 @@ $("#manualForm").addEventListener("submit", async e => {
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
 function syncControls() {
-  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fDiff").value = state.f.diff || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || "";
+  $("#q").value = state.f.q; $("#sort").value = state.f.sort; $("#group").value = state.f.group; $("#fOwned").value = state.f.owned; $("#fListen").value = state.f.listen || ""; $("#fDiff").value = state.f.diff || ""; $("#fFav").value = state.f.fav || ""; $("#fData").value = state.f.data || ""; $("#fTr").value = state.f.tr || "";
   $$("#viewSeg button").forEach(b => b.classList.toggle("on", b.dataset.view === state.view));
   $$("#langSeg button").forEach(b => { b.classList.toggle("on", b.dataset.lang === state.metaLang); b.setAttribute("aria-pressed", String(b.dataset.lang === state.metaLang)); });
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data"); bind("#fTr", "tr");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $("#viewSeg").addEventListener("click", e => {
@@ -2070,7 +2074,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "", diff: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "", diff: "", tr: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);

@@ -11,7 +11,7 @@ const Z = { cd: null, sources: [], timer: 0, planTimer: 0, plan: null, job: null
   s: Object.assign({ scheme: "catalog", tag: "", out_dir: "", encryption: "aes256" }, store.get(KEY, {})) };
 const ARCHIVE_RE = /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i;
 const size = b => b < 1e6 ? Math.max(0, Math.round(b / 1e3)) + " KB" : fmtSize(b);
-const save = () => store.set(KEY, { scheme: Z.s.scheme, tag: Z.s.tag, out_dir: Z.s.out_dir, encryption: Z.s.encryption });
+const save = () => store.set(KEY, { scheme: Z.s.scheme, tag: Z.s.tag, out_dir: Z.s.out_dir, encryption: Z.s.encryption, subs: Z.s.subs });
 
 const ov = document.createElement("div");
 ov.className = "overlay"; ov.hidden = true; ov.id = "zipOv";
@@ -95,6 +95,11 @@ function form() {
         ARCHIVE_RE.test(p) ? `<br><span class="conv-sub">An archive: its unpacked copy is zipped, the archive stays as it is.</span>` : "")).join("")}
       ${srcs.length ? "" : `<p class="hint">This CD has no folder linked yet — choose one.</p>`}
       <div class="m-btns" style="margin-top:6px"><button type="button" class="btn" data-zip="pick">Choose another folder…</button></div></div>
+    <div class="conv-row"><b>What to include</b>
+      ${radio("subs", "", !s.subs, "Everything in the folder")}
+      ${radio("subs", "jp_en", s.subs === "jp_en", "Subtitles only: Japanese + English", ` <span class="conv-sub">transcripts and translations (.srt / .vtt / .lrc / .ass), keeping the track folders</span>`)}
+      ${radio("subs", "jp", s.subs === "jp", "Subtitles only: Japanese")}
+      ${radio("subs", "en", s.subs === "en", "Subtitles only: English")}</div>
     <div class="conv-row"><b>Name</b>
       ${radio("scheme", "catalog", s.scheme === "catalog", "Catalogue number", cd.catalog_no ? ` <span class="conv-sub">${esc(cd.catalog_no)}</span>` : ` <span class="conv-sub">(this CD has none)</span>`, !cd.catalog_no)}
       ${radio("scheme", "title_date", s.scheme === "title_date", "Title + date", ` <span class="conv-sub">${esc(dateTitle)}</span>`)}
@@ -126,7 +131,7 @@ function values() {
   if (Z.many) return { cd_ids: Z.many, name: f.zipName.value, inner: Z.s.inner, out_dir: f.out_dir.value.trim(),
     password: f.password.value, encryption: Z.s.encryption };
   return { cd_id: Z.cd.id, source: Z.s.source, scheme: Z.s.scheme, tag: f.tag.value, custom: f.custom.value,
-    out_dir: f.out_dir.value.trim(), password: f.password.value, encryption: Z.s.encryption };
+    out_dir: f.out_dir.value.trim(), password: f.password.value, encryption: Z.s.encryption, subs: Z.s.subs || null };
 }
 
 function syncEnc() {

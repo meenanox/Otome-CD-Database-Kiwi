@@ -110,8 +110,12 @@ def default_out_dir(source):
     return os.path.dirname(os.path.normpath(source)) if source else ""
 
 
-def list_files(folder):
-    """[(full path, path inside the zip, size)] for every file under folder, sorted."""
+def list_files(folder, subs=None):
+    """[(full path, path inside the zip, size)] for every file under folder, sorted.
+    subs: None = everything; "jp", "en" or "jp_en" = just those subtitle files (.srt .vtt .lrc .ass .ssa), the
+    ones beside the audio plus the transcripts the app keeps in data/transcripts when a folder wasn't writable."""
+    if subs:
+        return _subtitle_files(folder, subs)
     out = []
     for dirpath, dirs, files in os.walk(folder):
         dirs.sort()
@@ -121,6 +125,57 @@ def list_files(folder):
             full = os.path.join(dirpath, f)
             out.append((full, os.path.relpath(full, folder).replace("\\", "/"), os.path.getsize(full)))
     return out
+
+
+SUBS_CHOICES = {"jp": {"JP"}, "en": {"EN"}, "jp_en": {"JP", "EN"}}
+
+
+def _sub_code(name):
+    """JP for 01.srt / 01.wav.srt, EN for 01.en.srt, ZH ... for other languages."""
+    from audio import transcribe
+    base = os.path.splitext(name)[0].lower()
+    while os.path.splitext(base)[1] in transcribe.AUDIO_EXTS:
+        base = os.path.splitext(base)[0]
+    label = os.path.splitext(base)[1][1:]
+    key = label.split("-")[0].split("_")[0]
+    return transcribe.LANG_CODES.get(key, "JP")
+
+
+def _subtitle_files(folder, subs):
+    from audio import transcribe
+    want = SUBS_CHOICES[subs]
+    out, seen = [], set()
+    roots = [folder, os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(folder))]
+    for root in roots:
+        for dirpath, dirs, files in os.walk(root):
+            dirs.sort()
+            for f in sorted(files):
+                if os.path.splitext(f)[1].lower() not in transcribe.SUB_EXTS or _sub_code(f) not in want:
+                    continue
+                full = os.path.join(dirpath, f)
+                arc = os.path.relpath(full, root).replace("\\", "/")
+                if arc not in seen:         # a transcript beside the audio wins over a stored one
+                    seen.add(arc)
+                    out.append((full, arc, os.path.getsize(full)))
+    return sorted(out, key=lambda x: x[1])
+
+
+def _stage(files):
+    """Copy the (small) subtitle files into a temp folder laid out as they'll be in the zip, so the same
+    zipping code (and 7-Zip with a password) works on one folder."""
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="otome-subs-")
+    for full, arc, _ in files:
+        dest = os.path.join(tmp, *arc.split("/"))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copy2(full, dest)
+    return tmp
+
+
+def _check_subs(subs):
+    if subs and subs not in SUBS_CHOICES:
+        raise ZipExportError("Choose which subtitles to include.")
 
 
 def _inside(path, folder):
@@ -133,12 +188,16 @@ def seven_zip():
     return t[1] if t and t[0] == "7z" else None
 
 
-def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None):
+def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, subs=None):
     check_password(password)
+    subs = subs or None
+    _check_subs(subs)
     cd = db.get_cd(int(cd_id or 0))
     if not cd:
         raise ZipExportError("No such CD.")
     name = base_name(cd, scheme, tag, custom)
+    if subs:
+        name += " (subtitles " + subs.replace("_", "+").upper() + ")"
     out_dir = os.path.normpath(out_dir) if out_dir else default_out_dir(source)
     if not out_dir or not os.path.isdir(out_dir):
         raise ZipExportError("The folder to save the zip in isn't there.")
@@ -152,14 +211,14 @@ def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=No
             raise
     if folder and _inside(out_dir, folder):
         raise ZipExportError("Save the zip outside the folder being zipped.")
-    files = list_files(folder) if folder else []
+    files = list_files(folder, subs) if folder else []
     if folder and not files:
-        raise ZipExportError("That folder is empty.")
+        raise ZipExportError("No subtitles of that kind found for this CD yet." if subs else "That folder is empty.")
     path = free_path(out_dir, name)
     return {"cd_id": cd["id"], "source": os.path.normpath(source), "folder": folder, "is_archive": archives.is_archive(source),
             "name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != name + ".zip",
             "files": len(files), "bytes": sum(f[2] for f in files), "sample": [f[1] for f in files[:12]],
-            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+            "subs": subs, "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
 
 
 # ---------------------------------------------------------------- writing
@@ -259,7 +318,7 @@ def cancel():
     return {"ok": True}
 
 
-def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256"):
+def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256", subs=None):
     if active_job():
         raise ZipExportError("A zip is already being made — wait for it or stop it first.")
     password = password or None
@@ -269,7 +328,8 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
     exe = seven_zip()
     if password and not exe:
         raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
-    pl = plan(cd_id, source, scheme, tag, custom, out_dir, password)
+    subs = subs or None
+    pl = plan(cd_id, source, scheme, tag, custom, out_dir, password, subs)
     job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cd_id": pl["cd_id"],
            "source": pl["source"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
            "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
@@ -279,13 +339,17 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
 
     def run():
         tmp = job["path"] + ".tmp"
+        staged = None
         try:
             folder = source_folder(pl["source"], unpack=True)
             if _inside(pl["out_dir"], folder):
                 raise ZipExportError("Save the zip outside the folder being zipped.")
-            files = list_files(folder)
+            files = list_files(folder, subs)
             if not files:
-                raise ZipExportError("That folder is empty.")
+                raise ZipExportError("No subtitles of that kind found for this CD yet." if subs else "That folder is empty.")
+            if subs:
+                staged = folder = _stage(files)
+                files = list_files(staged)
             job.update(files=len(files), bytes=sum(f[2] for f in files), phase="zipping")
             if exe:
                 _zip_7z(job, exe, folder, tmp, password, encryption)
@@ -301,6 +365,9 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
         except Exception as e:      # shown in the dialog
             job["state"], job["error"] = "error", str(e)
         finally:
+            if staged:
+                import shutil
+                shutil.rmtree(staged, ignore_errors=True)
             if os.path.exists(tmp):
                 try:
                     os.remove(tmp)      # only ever our own half-written zip

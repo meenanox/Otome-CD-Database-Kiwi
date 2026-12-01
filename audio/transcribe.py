@@ -72,6 +72,8 @@ DEVICES = ("auto", "cpu")
 
 _jobs = {}
 _queue_lock = threading.Lock()
+JOBS_PATH = os.path.join(db.DATA_DIR, "transcribe_jobs.json")   # unfinished jobs, so a restart can pick them up
+_persist_lock = threading.Lock()
 
 
 class _Slots:
@@ -1074,6 +1076,56 @@ def latest_job(cd_id):
 
 
 def get_job(job_id):
+def _persist(job_id, entry=None):
+    """Save (entry) or forget (None) one unfinished job. Written atomically, so a crash mid-write
+    can't corrupt the list."""
+    with _persist_lock:
+        try:
+            with open(JOBS_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        if entry is None:
+            if data.pop(job_id, None) is None:
+                return
+        else:
+            data[job_id] = entry
+        try:
+            os.makedirs(db.DATA_DIR, exist_ok=True)
+            tmp = JOBS_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, JOBS_PATH)
+        except OSError:
+            pass
+
+
+def resume_interrupted():
+    """Call once at start-up: re-queue every job that was queued or running when the app stopped.
+    Tracks finished before the stop already have their transcript and are skipped; the track that
+    was mid-decode starts again from its beginning (a partial decode can't be continued)."""
+    try:
+        with open(JOBS_PATH, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return []
+    resumed = []
+    for old_id, e in saved.items():
+        _persist(old_id, None)
+        try:
+            cd = db.get_cd(e["cd_id"])
+            if not cd or not cd.get("audio_dir"):
+                continue
+            audio_dir = archives.folder(cd["audio_dir"], unpack=True)
+            have = {t["path"] for t in scan(audio_dir, get_settings()) if t["transcript"]}
+            remaining = [p for p in e["remaining"] if p not in have]
+            if remaining:
+                resumed.append(start(cd, remaining, e.get("settings"), e.get("prompt")))
+        except Exception as ex:
+            print(f"  Couldn't resume transcription of {e.get('title')}: {ex}")
+    return resumed
+
+
     return _jobs.get(job_id)
 
 
@@ -1144,6 +1196,12 @@ def start(cd, paths=None, overrides=None, prompt=None):
         def show():
             first = next(iter(active), None)
             job.update(track=first, track_progress=active.get(first, 0))
+    job["_remaining"] = list(todo)
+
+    def save():
+        _persist(job["id"], {"cd_id": cd["id"], "title": cd["title"], "remaining": list(job["_remaining"]),
+                             "settings": settings, "prompt": prompt})
+    save()
 
         def worker():
             while not job["cancel"]:
@@ -1187,6 +1245,9 @@ def start(cd, paths=None, overrides=None, prompt=None):
             job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
             _get_model(settings["model"], settings["device"], settings["concurrency"])
             job["phase"] = None
+                        if rel in job["_remaining"]:
+                            job["_remaining"].remove(rel)
+                    save()
             # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
             threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]
             for t in threads:
@@ -1211,6 +1272,7 @@ def start(cd, paths=None, overrides=None, prompt=None):
 # ---------------------------------------------------------------- install
 
 def _install_menu(argv):
+            _persist(job["id"], None)       # finished, failed or cancelled on purpose: nothing to resume
     """python -m audio.transcribe                  ask about each model (default: no)
     python -m audio.transcribe large-v2 kotoba-v2  download just these
     python -m audio.transcribe --list              show what's installed"""

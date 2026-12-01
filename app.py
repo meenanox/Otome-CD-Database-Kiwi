@@ -1064,8 +1064,9 @@ class Handler(BaseHTTPRequestHandler):
                     data.get("out_dir") or None)
             try:
                 if path.endswith("/plan"):
-                    return zip_export.plan(*args, password=data.get("password"))
-                return zip_export.start(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
+                    return zip_export.plan(*args, password=data.get("password"), subs=data.get("subs"))
+                return zip_export.start(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256",
+                                        subs=data.get("subs"))
             except zip_export.ZipExportError as e:
                 raise ApiError(str(e))
         if path in ("/api/zip-export/plan-many", "/api/zip-export/start-many"):
@@ -1791,6 +1792,7 @@ def main():
     httpd = ThreadingHTTPServer((host, port), Handler)
     SERVER.update(host=host, port=port)
     activity.start()
+    threading.Thread(target=transcribe.resume_interrupted, daemon=True).start()   # jobs the last run didn't finish
     backup.start()          # the day's backup, a few seconds after start-up, to another drive
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     from core import mobile_sync

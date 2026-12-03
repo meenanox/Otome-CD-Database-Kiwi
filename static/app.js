@@ -263,7 +263,7 @@ function fillSelect(sel, allLabel, entries, value, extra = []) {
 function renderFacets() {
   const f = state.f;
   fillSelect($("#fLabel"), "All labels", facetCounts(c => [c.label]), f.label);
-  fillSelect($("#fSeries"), "All series", facetCounts(c => [c.series]), f.series,
+  fillSelect($("#fSeries"), "All series", facetCounts(c => [seriesFamily(c)]), f.series,
     [[NO_SERIES, "No series", state.cds.filter(c => !c.series).length]]);
   fillSelect($("#fVa"), "All voice actors", facetCounts(c => (c.voice_actors || []).map(v => v.name)), f.va);
   if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
@@ -354,7 +354,7 @@ function matches(cd) {
   const f = state.f;
   if (state.hideTokuten && isTokuten(cd)) return false;
   if (f.label && cd.label !== f.label) return false;
-  if (f.series && (f.series === NO_SERIES ? !!cd.series : cd.series !== f.series)) return false;
+  if (f.series && (f.series === NO_SERIES ? !!cd.series : seriesFamily(cd) !== f.series)) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
   if (f.type && !(cd.tags || []).includes(f.type)) return false;
   if (f.tag && !(cd.tag_items || []).some(t => t.id === f.tag)) return false;
@@ -398,9 +398,46 @@ function sorted(list) {
   }[s] || ((a, b) => cmpStr(a.title, b.title));
   return l.sort(by);
 }
+// The series a CD belongs to, at its widest: "DIABOLIK LOVERS MORE,BLOOD" and "…VERSUS II" are DIABOLIK LOVERS.
+// A name that starts with another series' name (at a word boundary) joins it, and so does a series that is
+// the Japanese/romaji spelling of one. Used by the series filter, the chips and Group → Series.
+let famCache = { cds: null, n: -1, map: null };
+const famKey = x => (x || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+function seriesFamilies() {
+  if (famCache.cds === state.cds && famCache.n === state.cds.length) return famCache.map;
+  const names = new Map();                           // key -> {name, n}
+  const jp = new Map();                              // series_jp key -> series names that carry it
+  for (const c of state.cds) {
+    if (!c.series) continue;
+    const k = famKey(c.series);
+    (names.get(k) || names.set(k, { name: c.series, n: 0 }).get(k)).n++;
+    if (c.series_jp) { const j = famKey(c.series_jp); if (!jp.has(j)) jp.set(j, new Set()); jp.get(j).add(k); }
+  }
+  const keys = [...names.keys()].sort((a, b) => a.length - b.length);
+  const map = new Map();                             // series key -> family name
+  const parentOf = k => {
+    for (const p of keys) {
+      if (p === k) break;
+      const min = /[぀-ヿ一-鿿]/.test(p) ? 3 : 5;
+      const nx = k[p.length], word = /[a-z0-9]/;
+      if (p.length >= min && k.startsWith(p) && (nx === undefined || !word.test(nx) || !word.test(p[p.length - 1]))) return p;
+    }
+    return null;
+  };
+  for (const k of keys) { const p = parentOf(k); map.set(k, p ? map.get(p) || names.get(p).name : names.get(k).name); }
+  // a series written in Japanese on some CDs and romaji on others: the one with more CDs names the family
+  for (const set of jp.values()) {
+    if (set.size < 2) continue;
+    const best = [...set].sort((a, b) => names.get(b).n - names.get(a).n)[0];
+    for (const k of set) map.set(k, map.get(best));
+  }
+  famCache = { cds: state.cds, n: state.cds.length, map };
+  return map;
+}
+const seriesFamily = cd => cd.series ? seriesFamilies().get(famKey(cd.series)) || cd.series : "";
 function groupKeys(cd) {
   switch (state.f.group) {
-    case "series": return [cd.series || "No series"];
+    case "series": return [seriesFamily(cd) || "No series"];
     case "label": return [cd.label || "No label"];
     case "va": return (cd.voice_actors || []).length ? cd.voice_actors.map(v => v.name) : ["Unknown"];
     case "year": return [(cd.release_date || "").slice(0, 4) || "Unknown"];
@@ -552,7 +589,7 @@ function cardHTML(cd) {
       ${vaNames(cd) ? `<div class="card-va">${esc(vaNames(cd))}</div>` : ""}
       <div class="chips">
         ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(labelShown(cd))}</button>` : ""}
-        ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(cd.series)}" title="Show only ${esc(cd.series)}">${esc(seriesShown(cd))}</button>` : ""}
+        ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(seriesShown(cd))}</button>` : ""}
       </div>
       ${diffCard(cd)}
     </div></article>`;
@@ -615,7 +652,20 @@ function renderList() {
     const jp = state.f.group === "series" ? (items[0].series_jp || "") :
       state.f.group === "va" ? ((items[0].voice_actors || []).find(v => v.name === k)?.name_jp || "") : "";
     if (budget <= 0) return "";
-    return `<div class="group-h"><h3>${esc(k)}</h3>${jp ? `<span class="jp">${esc(jp)}</span>` : ""}<span class="muted">${items.length}</span></div>${render(items)}`;
+    let body = render(items);
+    // a series with several seasons gets a block per season; one with only volumes stays a single block
+    if (state.f.group === "series" && k !== "No series" && items.length >= 2) {
+      const { arcs } = sgSplit(items, seriesBase(items[0]));
+      if (arcs.size > 1) {
+        body = [...arcs.entries()].sort((x, y) => cmpStr(sgDate(x[1][0]), sgDate(y[1][0]))).map(([name, xs]) => {
+          if (budget <= 0) return "";
+          const ys = [...new Set(xs.map(c => (c.release_date || "").slice(0, 4)).filter(Boolean))];
+          const yr = ys.length ? (ys.length > 1 ? `${ys[0]}–${ys[ys.length - 1]}` : ys[0]) : "";
+          return `<div class="group-sub"><h4>${esc(name)}</h4><span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
+        }).join("");
+      }
+    }
+    return `<div class="group-h"><h3>${esc(k)}</h3>${jp ? `<span class="jp">${esc(jp)}</span>` : ""}<span class="muted">${items.length}</span></div>${body}`;
   }).join("") + more();
   watch();
 }
@@ -646,6 +696,133 @@ function closeDetail() {
   if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
   detailOpener = null;
 }
+
+
+// ------------------------------------------------------------ series grid (detail drawer)
+// For big series (Diabolik Lovers, Yuugen Romantica...): every CD of the series laid out by arc ("season"),
+// in release order, click to jump; plus previous / next for the same lead voice actor (the same character).
+// The arc is read from the title (the words left once the series name, "CD", Vol./第N and the cast are removed).
+const SG_MIN = 4;
+const SG_NOISE = /超密着！取り憑かれCD|ドS吸血CD|Do-S Kyuuketsu(?: CD)?|[「」“”"『』]|\bCD\b/gi;
+// the series' short name: its own name, or the first word inside 「」 when the series field holds a whole title
+function seriesBase(cd) {
+  const raw = (cd.series || cd.series_jp || "").trim();
+  const i = raw.search(/[「『“"]/);
+  // a name before the brackets (明治吸血奇譚「月夜叉」) is the series; otherwise the first word inside them
+  const pre = i > 0 ? raw.slice(0, i).replace(SG_NOISE, " ").trim() : "";
+  if (pre) return pre;
+  const m = raw.match(/[「『“"]\s*([^\s」』”"]+)/);
+  return (m ? m[1] : raw).trim();
+}
+const inSeries = (c, base) => !!base && ((c.series || "").includes(base) || (c.series_jp || "").includes(base) || (c.title || "").includes(base)
+  || (c.series || "").toLowerCase() === base.toLowerCase());
+// where a CD's own volume marker starts: Vol.3, 第三の謎, 第弐巻, 壱番星, エントリーNo.2, #4 ...
+const SG_CUT = /\s*(Vol\.?\s*\d+|第[^\s」]{1,3}(?:の[謎噂]|巻|夜|幕|計|話|章|日目?|封印)|[^\s」]{1,4}の巻|[零壱弐参四伍六七八九十]番星|エントリーNo\.?\s*\d+|チャンネル\d+|secret\.?\s*\d+|\d(?:st|nd|rd|th)\s+Night|#\d+)/i;
+const sgTrim = s => s.replace(/\s+/g, " ").replace(/^[\s\-–—・]+|[\s\-–—・]+$/g, "");
+const sgBracket = t => t.match(/[「『“"]([^」』”"]*)[」』”"]/);
+const sgHead = cd => (cd.title || "").replace(/\s*(cv|CV)[.:：].*$/, "").replace(/\s*声[:：].*$/, "");
+const sgIsBonus = cd => /tokuten|特典/i.test((cd.cd_type || "") + " " + (cd.title || ""));
+// the series' own name as written inside the brackets: the prefix every CD's 「…」 shares (「Criminale!F」 + 「Criminale! X」 -> Criminale!)
+function sgBracketName(sibs) {
+  const xs = sibs.filter(c => !sgIsBonus(c)).map(c => { const t = sgHead(c); const i = t.search(SG_CUT); const m = sgBracket(i >= 0 ? t.slice(0, i) : t); return m ? m[1].trim() : null; }).filter(Boolean);
+  if (xs.length < 2) return "";
+  let p = xs[0];
+  for (const x of xs) { while (p && !x.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1); }
+  return p.trim().length >= 2 ? p.trim() : "";
+}
+const SG_ROMAN = ["", "I", "II", "III", "IV", "V"];
+function arcOf(cd, bases) {
+  if (sgIsBonus(cd)) return "Bonus drama";
+  let t = sgHead(cd);
+  const cut = t.search(SG_CUT);
+  if (cut >= 0) t = t.slice(0, cut);
+  const names = [...bases, cd.series_jp, cd.series].filter(Boolean);
+  // the season sits on the series name inside the brackets: 「Criminale!F」 -> F, 「幽幻ロマンチカ 有頂天」 -> 有頂天
+  const bm = sgBracket(t);
+  if (bm) {
+    for (const b of bases.filter(Boolean)) {
+      const at = bm[1].toLowerCase().indexOf(b.toLowerCase());
+      if (at < 0) continue;
+      const rest = sgTrim(bm[1].slice(0, at) + " " + bm[1].slice(at + b.length));
+      if (rest) return rest;
+      if (!t.slice(bm.index + bm[0].length).trim()) return "Original";
+      break;
+    }
+    // a bracket with none of the known names and nothing after it is the series' title in another script (romaji): the first arc
+    if (!t.slice(bm.index + bm[0].length).trim()) return "Original";
+  }
+  for (const n of names) t = t.split(n).join(" ");
+  t = sgTrim(t.replace(SG_NOISE, " "));
+  const vs = t.match(/VERSUS\s*(Ⅰ|Ⅱ|Ⅲ|Ⅳ|IV|I{1,3}|V|\d)?/i);
+  if (vs) { const v = vs[1] || ""; const n = "ⅠⅡⅢⅣ".indexOf(v); return "VERSUS" + (v ? " " + (n >= 0 ? SG_ROMAN[n + 1] : /\d/.test(v) ? SG_ROMAN[+v] : v.toUpperCase()) : ""); }
+  if (!t) return "Original";
+  return t.length > 26 ? "Other" : t;
+}
+function volOf(cd, i) {
+  const t = cd.title || "";
+  const m = t.match(/Vol\.?\s*0*(\d+)/i) || t.match(/第([^\s」]{1,3})(?:の[謎噂]|巻|夜|幕|計|話|章|日目?|封印)/) || t.match(/([^\s」]{1,4})の巻/)
+    || t.match(/([壱弐参四伍六七八九十])番星/) || t.match(/エントリーNo\.?\s*(\d+)/) || t.match(/チャンネル(\d+)/) || t.match(/secret\.?\s*0*(\d+)/i) || t.match(/(\d)(?:st|nd|rd|th)\s+Night/i) || t.match(/#0*(\d+)/);
+  if (m) return m[1];
+  // no volume number in the title: just count along the row (series_order is often a sort key like 101, 102)
+  return String(i + 1);
+}
+const sgDate = cd => cd.release_date || "9999";
+// split a series' CDs into seasons ("arcs"): [[name, [cds]]] in release order, plus the bases used to name them
+const sgBy = (a, b) => cmpStr(sgDate(a), sgDate(b)) || ((a.series_order ?? 1e9) - (b.series_order ?? 1e9)) || cmpStr(a.title, b.title);
+function sgSplit(sibs, base) {
+  const bases = [base, sgBracketName(sibs)];
+  const arcs = new Map();
+  for (const c of [...sibs].sort(sgBy)) { const k = arcOf(c, bases); if (!arcs.has(k)) arcs.set(k, []); arcs.get(k).push(c); }
+  // episodic series (every CD has its own subtitle) have no real arcs: don't draw one row per CD
+  const real = [...arcs.keys()].filter(k => k !== "Bonus drama");
+  if (real.length >= 3 && real.filter(k => arcs.get(k).length === 1).length * 2 > real.length) {
+    const all = [];
+    for (const k of real) { all.push(...arcs.get(k)); arcs.delete(k); }
+    arcs.set("Volumes", all.sort(sgBy));
+  }
+  // one-off CDs with their own long subtitle are specials, not seasons
+  const keep = [...arcs.keys()].filter(k => k !== "Bonus drama");
+  if (keep.filter(k => arcs.get(k).length > 1).length >= 2) {
+    const odd = keep.filter(k => arcs.get(k).length === 1 && (k === "Other" || k.length > 12));
+    if (odd.length) { const sp = []; for (const k of odd) { sp.push(...arcs.get(k)); arcs.delete(k); } arcs.set("Specials", sp.sort(sgBy)); }
+  }
+  return { arcs, bases };
+}
+function seriesGrid(cd) {
+  if (!cd.series) return "";
+  const base = seriesBase(cd);
+  const sibs = state.cds.filter(c => c.series === cd.series || inSeries(c, base));
+  if (sibs.length < SG_MIN) return "";
+  const by = sgBy;
+  const { arcs, bases } = sgSplit(sibs, base);
+  const rows = [...arcs.entries()].sort((a, b) => cmpStr(sgDate(a[1][0]), sgDate(b[1][0])));
+  const lead = c => (c.voice_actors || [])[0] || null;
+  const me = lead(cd);
+  // the same character: same lead voice actor, or the character's name in the title (アラハギ ...)
+  const myVas = new Set((cd.voice_actors || []).map(v => v.name));
+  const same = c => !!me && (((c.voice_actors || []).some(v => myVas.has(v.name))) || (me.character && (c.title || "").includes(me.character)));
+  const line = me ? sibs.filter(same).sort(by) : [];
+  const at = line.findIndex(c => c.id === cd.id);
+  const prev = at > 0 ? line[at - 1] : null, next = at >= 0 && at < line.length - 1 ? line[at + 1] : null;
+  const yr = c => (c.release_date || "").slice(0, 4);
+  const owned = sibs.filter(c => c.owned).length;
+  const chip = (c, i) => `<button type="button" class="sg-cd${c.id === cd.id ? " here" : ""}${c.owned ? " own" : ""}${same(c) ? " line" : ""}"
+      data-sg="${c.id}" ${c.id === cd.id ? 'aria-current="true"' : ""} title="${esc(c.title)}${c.release_date ? " · " + esc(c.release_date) : ""}${c.owned ? " · owned" : ""}">${esc(volOf(c, i))}</button>`;
+  const hop = (c, dir) => c ? `<button type="button" class="btn sg-hop" data-sg="${c.id}" title="${esc(c.title)}">${dir < 0 ? "← Previous" : "Next →"}
+      <span class="muted">${esc(arcOf(c, bases))} · ${esc(yr(c))}</span></button>` : "";
+  const who = me ? (me.character || vaShown(me)) : "";
+  return `<div class="sec">Series</div><div class="sgrid">
+    <p class="hint sg-sum">${esc(base || seriesShown(cd))} · ${sibs.length} CDs in ${arcs.size} arc${arcs.size === 1 ? "" : "s"} · ${owned} owned</p>
+    ${rows.map(([k, list]) => { const ys = [...new Set(list.map(yr).filter(Boolean))]; return `<div class="sg-row${list.some(c => c.id === cd.id) ? " cur" : ""}">
+      <div class="sg-arc"><b>${esc(k)}</b><span class="muted">${esc(ys.length > 1 ? ys[0] + "–" + ys[ys.length - 1] : ys[0] || "")}</span></div>
+      <div class="sg-cds">${list.map(chip).join("")}</div></div>`; }).join("")}
+    ${prev || next ? `<div class="sg-line"><span class="muted">${esc(who)} in this series</span>${hop(prev, -1)}${hop(next, 1)}</div>` : ""}
+    <p class="hint sg-key"><span class="sg-cd own">1</span> owned · <span class="sg-cd line">1</span> same character · numbers are volumes</p></div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-sg]");
+  if (b && current) openDetail(+b.dataset.sg);
+});
 
 // the Diary fills its section of the panel (diary.js) after every render
 function renderDetail() {
@@ -714,7 +891,7 @@ function renderDetailBody() {
       ${fact("Release", esc(fmtDate(cd.release_date)))}
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
       ${fact("Label", filterLink("label", cd.label))}
-      ${fact("Series", filterLink("series", cd.series))}
+      ${fact("Series", cd.series ? `<a data-filter="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(cd.series)}</a>` : "")}
       ${fact("Runtime", esc(cd.runtime || ""))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
       ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
@@ -738,7 +915,7 @@ function renderDetailBody() {
   let right;
   if (!tabs) {
     right = `<section class="d-right">${head}${facts}${tagsHTML(cd, "notes")}
-      <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>${vas}${trackList}${bonuses}${story}${chars}${diff}${audioSec}</section>`;
+      <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>${seriesGrid(cd)}${vas}${trackList}${bonuses}${story}${chars}${diff}${audioSec}</section>`;
   } else {
     const tab = ["details", "story", "tags", "notes", "more"].includes(state.detailTab) ? state.detailTab : "details";
     const nTags = (cd.tag_items || []).length;
@@ -746,7 +923,7 @@ function renderDetailBody() {
     const pane = (k, html) => `<div class="d-pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${html}</div>`;
     right = `<section class="d-right">${head}
       <div class="d-tabbar" role="tablist">${defs.map(([k, l]) => `<button role="tab" data-act="dtab" data-tab="${k}" data-dtab-btn aria-selected="${k === tab}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
-      ${pane("details", facts + (links.length ? `<div class="d-links">${links.join("")}</div>` : ""))}
+      ${pane("details", facts + seriesGrid(cd) + (links.length ? `<div class="d-links">${links.join("")}</div>` : ""))}
       ${pane("story", (story + chars + vas) || `<p class="hint">No story or cast listed yet.</p>`)}
       ${pane("tags", tagsHTML(cd, state.tagPlace))}
       ${pane("notes", `<div class="sec">Notes</div><textarea class="notes" data-act="notes" rows="3" placeholder="Add a note…">${esc(cd.notes || "")}</textarea><div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>`)}

@@ -2165,3 +2165,30 @@ body[data-group="listen"] #mainNav { display: none; }
 
 /* narrow windows: the owned/in-library counts are repeated under the list title, so the header can spare them */
 @media (max-width: 1000px) { #headStats { display: none; } }
+
+.tx-vndb { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.tx-vndb summary { cursor: pointer; }
+.vn-story { max-height: 9em; overflow: auto; }
+.vn-chars { width: 100%; border-collapse: collapse; font-size: 13px; }
+.vn-chars th, .vn-chars td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line-strong); }
+
+/* series grid in the detail drawer */
+.sgrid { display: grid; gap: 8px; }
+.sg-sum, .sg-key { margin: 0; }
+.sg-row { display: grid; grid-template-columns: minmax(110px, 30%) 1fr; gap: 10px; align-items: start; padding: 6px 8px; border-radius: 10px; }
+.sg-row.cur { background: var(--cream); }
+.sg-arc { display: grid; font-size: 14px; line-height: 1.3; }
+.sg-cds { display: flex; flex-wrap: wrap; gap: 6px; }
+.sg-cd { min-width: 34px; padding: 3px 8px; border-radius: var(--r-pill); border: 1px dashed var(--line-strong); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; text-align: center; cursor: pointer; }
+.sg-cd.own { border-style: solid; background: var(--rose-soft); color: var(--rose-ink); }
+.sg-cd.line { box-shadow: 0 0 0 2px var(--line-strong); }
+.sg-cd.here { background: var(--rose-ink); color: #fff; border-color: var(--rose-ink); cursor: default; }
+.sg-cd:hover:not(.here) { border-color: var(--rose-ink); }
+.sg-key .sg-cd { cursor: default; min-width: 0; padding: 0 7px; }
+.sg-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sg-hop { display: inline-flex; gap: 8px; align-items: baseline; }
+
+/* season blocks inside a series group in the library */
+.group-sub { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 10px 2px; padding-left: 10px; border-left: 3px solid var(--rose-soft); }
+.group-sub h4 { margin: 0; font: 700 15px var(--serif); color: var(--rose-ink); }
+.group-sub .muted { font-size: 13px; }

@@ -415,14 +415,53 @@ def _label(cd):
     return (cd.get("title") or cd.get("title_jp") or cd.get("catalog_no") or f"CD {cd['id']}").strip()
 
 
-def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None):
+NAME_SCHEMES = ("custom", "series", "catalogs")
+
+
+def _series_of(cd):
+    return (cd.get("series") or cd.get("series_jp") or "").strip()
+
+
+def common_series(cds):
+    """The series every CD belongs to, or "" when they differ (or one has none)."""
+    names = {_series_of(c) for c in cds}
+    return names.pop() if len(names) == 1 else ""
+
+
+def catalog_list(cds):
+    """Every CD's catalogue number, once each, in the order given."""
+    return list(dict.fromkeys((c.get("catalog_no") or "").strip() for c in cds if (c.get("catalog_no") or "").strip()))
+
+
+def many_name(cds, scheme, name, tag):
+    if scheme == "series":
+        raw = common_series(cds)
+        if not raw:
+            raise ZipExportError("These CDs aren't all in the same series — pick another name.")
+    elif scheme == "catalogs":
+        raw = ", ".join(catalog_list(cds))
+        if not raw:
+            raise ZipExportError("None of these CDs has a catalogue number — pick another name.")
+    elif scheme == "custom":
+        raw = (name or "").strip()
+        if not raw:
+            raise ZipExportError("Type a name for the zip.")
+    else:
+        raise ZipExportError("Choose how to name the zip.")
+    tag = (tag or "").strip()
+    out = clean_name(f"[{tag}] {raw}" if tag else raw)
+    if not out:
+        raise ZipExportError("That name has no usable characters.")
+    return out
+
+
+def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None, subs=None, name_scheme="custom", tag=None):
     check_password(password)
+    subs = subs or None
+    _check_subs(subs)
     if inner not in INNER:
         raise ZipExportError("Choose how to name the folders inside the zip.")
-    zname = clean_name(name)
-    if not zname:
-        raise ZipExportError("Type a name for the zip.")
-    items, skipped, seen_src, used = [], [], {}, set()
+    items, skipped, seen_src, used, cds = [], [], {}, set(), []
     for cid in dict.fromkeys(int(i) for i in (cd_ids or []) if str(i).strip().isdigit()):
         cd = db.get_cd(cid)
         if not cd:
@@ -442,11 +481,13 @@ def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None):
                 skipped.append({"cd_id": cid, "title": _label(cd), "why": str(e)})
                 continue
             folder = None                 # unpacked when the zip is made
-        files = list_files(folder) if folder else []
+        files = list_files(folder, subs) if folder else []
         if folder and not files:
-            skipped.append({"cd_id": cid, "title": _label(cd), "why": "its folder is empty"})
+            skipped.append({"cd_id": cid, "title": _label(cd),
+                            "why": "no subtitles of that kind yet" if subs else "its folder is empty"})
             continue
         seen_src[key] = _label(cd)
+        cds.append(cd)
         sub, n = inner_name(cd, src, inner), 2
         base = sub
         while sub.casefold() in used:
@@ -456,6 +497,9 @@ def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None):
                       "is_archive": archives.is_archive(src), "files": len(files), "bytes": sum(f[2] for f in files)})
     if not items:
         raise ZipExportError("None of the selected CDs has a folder to zip (link one on the CD first).")
+    zname = many_name(cds, name_scheme, name, tag)
+    if subs:
+        zname += " (subtitles " + subs.replace("_", "+").upper() + ")"
     if not out_dir:             # the folder all the CDs' folders share, else beside the first one
         try:
             out_dir = os.path.commonpath([default_out_dir(i["source"]) for i in items])
@@ -471,7 +515,7 @@ def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None):
     return {"name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != zname + ".zip",
             "items": items, "skipped": skipped, "files": sum(i["files"] for i in items),
             "bytes": sum(i["bytes"] for i in items), "pending": sum(1 for i in items if not i["folder"]),
-            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+            "subs": subs, "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
 
 
 def _link_dir(link, target):
@@ -515,7 +559,8 @@ def _zip_7z_many(job, exe, items, tmp, password, encryption):
             pass
 
 
-def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryption="aes256"):
+def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryption="aes256", subs=None,
+               name_scheme="custom", tag=None):
     if active_job():
         raise ZipExportError("A zip is already being made — wait for it or stop it first.")
     password = password or None
@@ -525,7 +570,8 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
     exe = seven_zip()
     if password and not exe:
         raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
-    pl = plan_many(cd_ids, name, inner, out_dir, password)
+    subs = subs or None
+    pl = plan_many(cd_ids, name, inner, out_dir, password, subs, name_scheme, tag)
     items = pl["items"]
     job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cds": len(items),
            "skipped": pl["skipped"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
@@ -535,6 +581,7 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
 
     def run():
         tmp = job["path"] + ".tmp"
+        staged = []
         try:
             files = []
             for it in items:
@@ -545,7 +592,12 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
                 it["folder"] = source_folder(it["source"], unpack=True)
                 if _inside(pl["out_dir"], it["folder"]):
                     raise ZipExportError(f"Save the zip outside the folders being zipped (it's inside {it['title']}).")
-                files += [(full, it["inner"] + "/" + arc, size) for full, arc, size in list_files(it["folder"])]
+                found = list_files(it["folder"], subs)
+                if subs and found:      # each CD's subtitles, copied to a scratch folder laid out as in the zip
+                    it["folder"] = _stage(found)
+                    staged.append(it["folder"])
+                    found = list_files(it["folder"])
+                files += [(full, it["inner"] + "/" + arc, size) for full, arc, size in found]
             if not job["cancel"]:
                 if not files:
                     raise ZipExportError("The folders are empty.")
@@ -564,6 +616,9 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
         except Exception as e:      # shown in the dialog
             job["state"], job["error"] = "error", str(e)
         finally:
+            import shutil
+            for d in staged:
+                shutil.rmtree(d, ignore_errors=True)
             if os.path.exists(tmp):
                 try:
                     os.remove(tmp)      # only ever our own half-written zip

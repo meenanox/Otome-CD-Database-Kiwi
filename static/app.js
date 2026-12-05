@@ -151,7 +151,7 @@ function tagsHTML(cd, where) {
 // Found by tag_suggest.py; nothing is saved until a suggestion is accepted. Turned-down ones aren't offered again.
 const tagSug = { cdId: null, busy: false, items: [], note: "", sources: [], edit: {} };
 const SUG_KIND = { genre: "DLsite genre", tag: "Your tag", new: "New tag" };
-const SUG_SOURCE = { title: "title", story: "story", cast: "cast", tracks: "track titles", characters: "character profiles", notes: "tone notes",
+const SUG_SOURCE = { title: "title", story: "story", cast: "cast", tracks: "track titles", characters: "character profiles", notes: "voice notes",
   summaries: "track summaries", transcript: "transcripts" };
 const sugLabel = it => tagLabel({ name: it.name || it.name_en || it.name_jp, name_en: it.name_en, name_jp: it.name_jp });
 function tagSugHTML() {
@@ -661,7 +661,7 @@ function renderList() {
           if (budget <= 0) return "";
           const ys = [...new Set(xs.map(c => (c.release_date || "").slice(0, 4)).filter(Boolean))];
           const yr = ys.length ? (ys.length > 1 ? `${ys[0]}–${ys[ys.length - 1]}` : ys[0]) : "";
-          return `<div class="group-sub"><h4>${esc(name)}</h4><span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
+          return `<div class="group-sub" data-ids="${xs.map(c => c.id).join(",")}"><h4 title="Double-click to rename this season">${esc(name)}</h4><span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
         }).join("");
       }
     }
@@ -732,6 +732,7 @@ function sgBracketName(sibs) {
 }
 const SG_ROMAN = ["", "I", "II", "III", "IV", "V"];
 function arcOf(cd, bases) {
+  if ((cd.subseries || "").trim()) return cd.subseries.trim();      // a season name typed by the user wins
   if (sgIsBonus(cd)) return "Bonus drama";
   let t = sgHead(cd);
   const cut = t.search(SG_CUT);
@@ -754,17 +755,30 @@ function arcOf(cd, bases) {
   for (const n of names) t = t.split(n).join(" ");
   t = sgTrim(t.replace(SG_NOISE, " "));
   const vs = t.match(/VERSUS\s*(Ⅰ|Ⅱ|Ⅲ|Ⅳ|IV|I{1,3}|V|\d)?/i);
-  if (vs) { const v = vs[1] || ""; const n = "ⅠⅡⅢⅣ".indexOf(v); return "VERSUS" + (v ? " " + (n >= 0 ? SG_ROMAN[n + 1] : /\d/.test(v) ? SG_ROMAN[+v] : v.toUpperCase()) : ""); }
+  if (vs) { const v = vs[1] || ""; const n = "ⅠⅡⅢⅣ".indexOf(v); return "VERSUS" + (v ? " " + (n >= 0 ? SG_ROMAN[n + 1] : /\d/.test(v) ? "I" : v.toUpperCase()) : ""); }
   if (!t) return "Original";
   return t.length > 26 ? "Other" : t;
 }
+function sgVolText(t) {
+  const m = t.match(/Vol\.?\s*0*(\d+)/i) || t.match(/VERSUS\s*(\d+)/i) || t.match(/第([^\s」]{1,3})(?:の[謎噂]|巻|夜|幕|計|話|章|日目?|封印)/) || t.match(/([^\s」]{1,4})の巻/)
+    || t.match(/([零壱弐参四伍六七八九十])番星/) || t.match(/エントリーNo\.?\s*(\d+)/) || t.match(/チャンネル(\d+)/) || t.match(/secret\.?\s*0*(\d+)/i) || t.match(/(\d)(?:st|nd|rd|th)\s+Night/i) || t.match(/#0*(\d+)/);
+  return m ? m[1] : null;
+}
 function volOf(cd, i) {
-  const t = cd.title || "";
-  const m = t.match(/Vol\.?\s*0*(\d+)/i) || t.match(/第([^\s」]{1,3})(?:の[謎噂]|巻|夜|幕|計|話|章|日目?|封印)/) || t.match(/([^\s」]{1,4})の巻/)
-    || t.match(/([壱弐参四伍六七八九十])番星/) || t.match(/エントリーNo\.?\s*(\d+)/) || t.match(/チャンネル(\d+)/) || t.match(/secret\.?\s*0*(\d+)/i) || t.match(/(\d)(?:st|nd|rd|th)\s+Night/i) || t.match(/#0*(\d+)/);
-  if (m) return m[1];
+  const n = sgVolNum(cd);                       // 第壱の謎 -> 1, 第零の謎 -> 0
+  if (n != null) return String(n);
+  const v = sgVolText(cd.title || "");
+  if (v) return v;
   // no volume number in the title: just count along the row (series_order is often a sort key like 101, 102)
   return String(i + 1);
+}
+const SG_KANJI = { "零": 0, "〇": 0, "一": 1, "壱": 1, "二": 2, "弐": 2, "三": 3, "参": 3, "四": 4, "五": 5, "伍": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10 };
+// the volume as a number, or null when the title doesn't give one (月の名 like 神無月, a name, nothing)
+function sgVolNum(cd) {
+  const v = sgVolText(cd.title || "");
+  if (v == null) return null;
+  if (/^\d+$/.test(v)) return +v;
+  return v in SG_KANJI ? SG_KANJI[v] : null;
 }
 const sgDate = cd => cd.release_date || "9999";
 // split a series' CDs into seasons ("arcs"): [[name, [cds]]] in release order, plus the bases used to name them
@@ -774,14 +788,21 @@ function sgSplit(sibs, base) {
   const arcs = new Map();
   for (const c of [...sibs].sort(sgBy)) { const k = arcOf(c, bases); if (!arcs.has(k)) arcs.set(k, []); arcs.get(k).push(c); }
   // episodic series (every CD has its own subtitle) have no real arcs: don't draw one row per CD
-  const real = [...arcs.keys()].filter(k => k !== "Bonus drama");
+  const typed = k => arcs.get(k).some(c => (c.subseries || "").trim());       // renamed by hand: leave alone
+  const real = [...arcs.keys()].filter(k => k !== "Bonus drama" && !typed(k));
   if (real.length >= 3 && real.filter(k => arcs.get(k).length === 1).length * 2 > real.length) {
     const all = [];
     for (const k of real) { all.push(...arcs.get(k)); arcs.delete(k); }
     arcs.set("Volumes", all.sort(sgBy));
   }
+  // volumes in order: when every CD in a season has a volume number, that number decides (a re-release or a late date doesn't)
+  for (const [k, xs] of arcs) {
+    if (k === "Bonus drama" || xs.length < 2) continue;
+    const ns = xs.map(sgVolNum);
+    if (ns.every(n => n != null)) arcs.set(k, xs.map((c, i) => [c, ns[i]]).sort((x, y) => x[1] - y[1] || sgBy(x[0], y[0])).map(x => x[0]));
+  }
   // one-off CDs with their own long subtitle are specials, not seasons
-  const keep = [...arcs.keys()].filter(k => k !== "Bonus drama");
+  const keep = [...arcs.keys()].filter(k => k !== "Bonus drama" && !typed(k));
   if (keep.filter(k => arcs.get(k).length > 1).length >= 2) {
     const odd = keep.filter(k => arcs.get(k).length === 1 && (k === "Other" || k.length > 12));
     if (odd.length) { const sp = []; for (const k of odd) { sp.push(...arcs.get(k)); arcs.delete(k); } arcs.set("Specials", sp.sort(sgBy)); }
@@ -814,11 +835,35 @@ function seriesGrid(cd) {
   return `<div class="sec">Series</div><div class="sgrid">
     <p class="hint sg-sum">${esc(base || seriesShown(cd))} · ${sibs.length} CDs in ${arcs.size} arc${arcs.size === 1 ? "" : "s"} · ${owned} owned</p>
     ${rows.map(([k, list]) => { const ys = [...new Set(list.map(yr).filter(Boolean))]; return `<div class="sg-row${list.some(c => c.id === cd.id) ? " cur" : ""}">
-      <div class="sg-arc"><b>${esc(k)}</b><span class="muted">${esc(ys.length > 1 ? ys[0] + "–" + ys[ys.length - 1] : ys[0] || "")}</span></div>
+      <div class="sg-arc" data-ids="${list.map(c => c.id).join(",")}"><b title="Double-click to rename this season">${esc(k)}</b><span class="muted">${esc(ys.length > 1 ? ys[0] + "–" + ys[ys.length - 1] : ys[0] || "")}</span></div>
       <div class="sg-cds">${list.map(chip).join("")}</div></div>`; }).join("")}
     ${prev || next ? `<div class="sg-line"><span class="muted">${esc(who)} in this series</span>${hop(prev, -1)}${hop(next, 1)}</div>` : ""}
     <p class="hint sg-key"><span class="sg-cd own">1</span> owned · <span class="sg-cd line">1</span> same character · numbers are volumes</p></div>`;
 }
+// double-click a season name (series grid or library block) to rename it for every CD in it; blank goes back to the title's own
+document.addEventListener("dblclick", e => {
+  const h = e.target.closest(".sg-arc b, .group-sub h4");
+  if (!h || h.querySelector("input")) return;
+  const box = h.closest("[data-ids]"), ids = box.dataset.ids.split(",").map(Number), old = h.textContent;
+  const input = document.createElement("input");
+  input.type = "text"; input.value = old; input.className = "sg-edit"; input.setAttribute("aria-label", "Season name");
+  h.textContent = ""; h.appendChild(input); input.focus(); input.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    const name = input.value.trim();
+    if (!save || name === old) { h.textContent = old; return; }
+    try {
+      for (const id of ids) patchLocal(await api(`/api/cds/${id}`, { method: "PATCH", body: { subseries: name } }));
+      if (current) current = state.cds.find(c => c.id === current.id) || current;
+      if (current) renderDetail();
+      toast(name ? `Season renamed to ${name}` : "Season name reset to the one read from the titles");
+    } catch (err) { h.textContent = old; toast(err.message, true); }
+  };
+  input.addEventListener("keydown", ev => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); ev.stopPropagation(); });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", ev => ev.stopPropagation());
+});
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-sg]");
   if (b && current) openDetail(+b.dataset.sg);
@@ -848,23 +893,20 @@ function renderDetailBody() {
       ${cd.source_url ? `<button data-act="check">Compare with source</button>` : ""}
       ${cd.local_path ? `<button data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
       ${cd.local_path || cd.audio_dir ? `<button data-act="zip-export" title="Make a .zip of this CD's folder, optionally with a password">🗜 Zip and Export…</button>` : ""}
-      <button data-act="wish" aria-pressed="${wished}" title="Watch this CD's price in the Wishlist tab">${wished ? "🛍️ Remove from wishlist" : "🛍️ Add to wishlist"}</button>
-      <button data-mode="${translated ? "original" : "translate"}">🌐 ${translated ? "Show original" : "Translate"}</button>
-      <button data-act="tr-open">⚙ Translation options</button>
+      <button data-mode="${translated ? "original" : "translate"}" title="${translated ? "Back to the original text" : "Translate this CD, or show its saved translation. Engine and options are in the panel that opens"}">🌐 ${translated ? "Show original" : "Translate…"}</button>
       <button class="danger" data-act="delete">Delete</button></div></details>`;
   const left = `<aside class="d-left">
     <div class="d-cover">${src ? `<img src="${esc(src)}" alt="">` : NOTE_SVG}
       <div class="cover-edit ${src ? "" : "show"}">
         <button class="btn" data-act="cover-find">🔍 Find online</button>
         <label class="btn">${src ? "Change" : "Upload"}<input type="file" accept="image/*" hidden data-act="cover"></label></div></div>
+    <button type="button" class="btn wish-btn${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
+      title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Watch this CD's price in the Wishlist tab"}">${wished ? "🛍️ On my wishlist ✓" : "🛍️ Add to wishlist"}</button>
     <div class="badges">
       ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
       ${cd.favorite ? `<span class="badge fav">♥ Favorite</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
       ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
-      ${!cd.owned || wished ? `<button type="button" class="badge wish${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
-        title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Add to wishlist: watch this CD's price in the Wishlist tab"}"
-        aria-label="${wished ? "Remove from wishlist" : "Add to wishlist"}">${wished ? "🛍️✓" : "+🛍️"}</button>` : ""}
     </div>
     <div class="collect">
       <span class="lbl">In my collection</span>
@@ -1023,12 +1065,16 @@ async function loadModels(force = false) {
   trUi.models = null; trUi.modelsErr = "";
   const box = () => $("#detail .tr-models");
   if (box()) box().innerHTML = trModelsHtml();
-  let models = [], err = "";
-  try { models = (await api(`/api/translate/models?url=${encodeURIComponent(url)}`, { timeout: 15000 })).models; }
+  let models = [], err = "", suggested = "";
+  try {
+    const r = await api(`/api/translate/models?url=${encodeURIComponent(url)}`, { timeout: 15000 });
+    models = r.models || []; suggested = r.suggested || "";
+  }
   catch (e) { err = e.message; }
   if (trUi.modelsFor !== url) return;   // the address changed while we were asking
   trUi.models = models; trUi.modelsErr = err;
-  if (models.length && !models.includes(trCfg.model)) { trCfg.model = models[0]; saveTr(); }
+  // no model remembered yet, or the remembered one is gone: start on the one best at subtitles
+  if (models.length && !models.includes(trCfg.model)) { trCfg.model = suggested || models[0]; saveTr(); }
   if (box()) box().innerHTML = trModelsHtml();
 }
 async function openTr() {
@@ -2315,7 +2361,8 @@ document.addEventListener("keydown", e => {
   else if (!$("#metaOv").hidden) closeMeta();
   else if (!$("#coverOv").hidden) closeCoverFind();
   else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
-  else if (!$("#bulkOv").hidden) closeBulk(); else if (state.sel.size) clearSel();
+  else if (!$("#bulkOv").hidden) closeBulk(); else if (!$("#retxOv").hidden) closeRetx();
+  else if (state.sel.size) clearSel();
 });
 
 // ------------------------------------------------------------ multi-select + bulk edit
@@ -2330,27 +2377,75 @@ function toggleSel(id) {
   renderSelBar();
 }
 // Transcribe selected: queue every track without subtitles in each selected CD (same as the Transcription tab's
-// "Transcribe missing in N CDs"); CDs with no audio folder linked are skipped and named
+// "Transcribe missing in N CDs"); CDs with no audio folder linked are skipped and named.
+// When some selected CDs already have subtitles, ask first: fill the gaps only, or re-transcribe all of them
+// (a re-run replaces their .srt files, keeping the old ones under Variants when the model has changed).
+const retx = { btn: null, linked: [], nofolder: 0 };    // what the dialog will run on if confirmed
 async function transcribeSelected(btn) {
   const cds = state.cds.filter(c => state.sel.has(c.id));
   const linked = cds.filter(c => c.audio_dir), nofolder = cds.length - linked.length;
   if (!linked.length) return toast("None of the selected CDs has an audio folder linked — link one in the Transcription tab first.", true);
+  // the library-wide scan can still be running after startup: ask about just these CDs, so the question below is right
+  const unknown = linked.filter(c => !state.overview[c.id]).map(c => c.id);
+  if (unknown.length) {
+    btn.disabled = true;
+    try {
+      const ov = (await api(`/api/transcription/overview?ids=${unknown.join(",")}`, { timeout: 120000 })).cds;
+      Object.assign(state.overview, ov);
+    } catch { /* decide with what is already known */ }
+    finally { btn.disabled = false; }
+  }
+  const done = linked.filter(c => (state.overview[c.id] || {}).done > 0);
+  if (!done.length) return runTranscribeSelected(btn, linked, nofolder);
+  openRetx(btn, linked, done, nofolder);
+}
+function openRetx(btn, linked, done, nofolder) {
+  const tracks = done.reduce((n, c) => n + (state.overview[c.id].done || 0), 0);
+  const n = linked.length, d = done.length, none = n - d;
+  // a CD whose job is already running would only come back "already being transcribed": say so and leave it out
+  const busy = typeof J !== "undefined" && typeof live === "function"
+    ? new Set(J.jobs.filter(live).map(j => j.cd_id)) : new Set();
+  const idle = linked.filter(c => !busy.has(c.id)), skipped = n - idle.length;
+  $("#retxInfo").textContent = [
+    n === 1 ? `This CD already has ${tracks} track${tracks === 1 ? "" : "s"} of subtitles.`
+      : `${d} of the ${n} selected CDs already have subtitles (${tracks} track${tracks === 1 ? "" : "s"} among them).${none ? ` ${none} ${none === 1 ? "has" : "have"} none yet.` : ""}`,
+    nofolder ? ` ${nofolder} more selected CD${nofolder === 1 ? " has" : "s have"} no audio folder linked and will be skipped.` : "",
+    skipped ? ` ${skipped} CD${skipped === 1 ? " is" : "s are"} already transcribing and will be skipped.` : "",
+  ].join("");
+  retx.btn = btn; retx.linked = idle; retx.nofolder = nofolder;
+  $("#retxOv").hidden = false;
+  document.body.style.overflow = "hidden";
+  $('#retxOv [data-retx="no"]').focus();      // Enter must not overwrite anything by accident
+}
+function closeRetx() { $("#retxOv").hidden = true; document.body.style.overflow = ""; }
+async function runTranscribeSelected(btn, linked, nofolder = 0, force = false) {
+  if (!linked.length) return toast("Nothing to transcribe.", true);
   btn.disabled = true;
-  let started = 0, complete = 0; const errs = [];
+  let started = 0, complete = 0, busy = 0; const errs = [];
   for (const cd of linked) {
-    try { await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: {} }); started++; }
+    try { await api(`/api/cds/${cd.id}/transcribe`, { method: "POST", body: force ? { force: true } : {} }); started++; }
     catch (err) {
-      if (/already has a transcript|Every track/i.test(err.message)) complete++;
+      if (/already being transcribed/i.test(err.message)) busy++;
+      else if (/already has a transcript|Every track/i.test(err.message)) complete++;
       else errs.push(`${cd.title}: ${err.message}`);
     }
   }
   btn.disabled = false;
   if (errs.length) console.warn("Transcribe selected", errs);
-  toast([started && `Queued ${started} CD${started === 1 ? "" : "s"} for transcription`, complete && `${complete} already subtitled`,
+  toast([started && `Queued ${started} CD${started === 1 ? "" : "s"} for ${force ? "re-" : ""}transcription`,
+    complete && `${complete} already subtitled`, busy && `${busy} already transcribing`,
     nofolder && `${nofolder} with no audio folder`, errs.length && `${errs.length} failed (${errs[0]})`]
     .filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
   if (started && typeof pollJobs === "function") { pollJobs(); loadOverview(); }   // Transcription tab's queue and progress
 }
+$("#retxOv").addEventListener("mousedown", e => { if (e.target.id === "retxOv") closeRetx(); });   // a click beside the dialog cancels
+$("#retxOv").addEventListener("click", e => {
+  const ans = e.target.closest("[data-retx]")?.dataset.retx;
+  if (!ans) return;
+  const { btn, linked, nofolder } = retx;
+  closeRetx();
+  if (ans !== "no") runTranscribeSelected(btn, linked, nofolder, ans === "all");
+});
 async function markFinishedSelected() {
   const ids = [...state.sel];
   if (!ids.length) return;
@@ -2369,6 +2464,8 @@ $("#selBar").addEventListener("click", e => {
   }
   if (act === "meta") openMeta([...state.sel]);
   if (act === "transcribe") transcribeSelected(e.target.closest("[data-sel]"));
+  if (act === "llm") window.OtomeBulkLlm?.run(state.cds.filter(c => state.sel.has(c.id)), e.target.closest("[data-sel]"));
+  if (act === "llm-cog") window.OtomeBulkLlm?.openCog();
   if (act === "heard") markFinishedSelected();
   if (act === "zip") window.OtomeZip.openMany(state.cds.filter(c => state.sel.has(c.id)));
   if (act === "edit") openBulk();

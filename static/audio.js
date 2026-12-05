@@ -12,8 +12,9 @@ const fmtClock = s => {
 const live = j => !!j && (j.state === "running" || j.state === "queued");
 const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
 const LANG_TITLE = { JP: "Japanese", EN: "English", ZH: "Chinese", KO: "Korean" };
-const srtTags = (t, short) => (t.langs || (t.transcript ? ["JP"] : [])).map(c =>
-  `<span class="pill ready srt-${esc(c.toLowerCase())}" title="${esc(LANG_TITLE[c] || c)} subtitles (SRT-${esc(c)})">${short ? "S" : "SRT-"}${esc(c)}</span>`).join(" ");
+// one pill per language a track has — JP, EN, ZH … (its colour comes from the srt-<lang> class)
+const srtTags = t => (t.langs || (t.transcript ? ["JP"] : [])).map(c =>
+  `<span class="pill ready srt-${esc(c.toLowerCase())}" title="${esc(LANG_TITLE[c] || c)} subtitles">${esc(c)}</span>`).join(" ");
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target.type !== "range";
 
 // ------------------------------------------------------------ shared: audio element, track data, jobs
@@ -59,7 +60,7 @@ async function pollJobs() {
 const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines: [], starts: [], twins: [], ja: [], en: [],
   idx: -1, follow: true, mode: "read", lang: "both", size: 30, userScroll: 0, seeking: false, token: 0, raf: 0, resume: null,
   saved: 0 };
-// the vocabulary the translator is given: this CD's glossary + tone notes (mined by the LLM, editable) and a global glossary
+// the vocabulary the translator is given: this CD's glossary + voice notes (mined by the LLM, editable) and a global glossary
 const S = { job: null, timer: 0 };      // track summaries (summarize.py), started from the English subtitles section
 const V = { job: null, timer: 0, global: null, globalOpen: false, learn: store.get("otome.learnNames", true) !== false };
 
@@ -82,6 +83,7 @@ function buildPlayer() {
             <button id="plModeRead" data-mode="read" title="The whole transcript, following the audio">Read along</button>
           </span>
           <button id="plLearnBtn" class="pl-learn-btn" title="Open this track in 📖 Learning: every word clickable, to look it up and mine it. The audio keeps playing.">📖 Learn</button>
+          <button id="plToTx" class="pl-learn-btn" title="Open this CD in Transcription (Study)">📝 Transcribe</button>
           <button id="plLang" class="pl-lang-btn" title="Subtitle language: click to switch" hidden></button>
           <button id="plMine" class="pl-mine" title="Added a card with Yomitan? This puts the current line on it (M): its audio, the cover and the source">⛏ Fill Yomitan card</button>
           <span class="pl-aa">
@@ -140,6 +142,7 @@ function buildPlayer() {
     grip.addEventListener("dblclick", () => { apply(0); store.set(KEY, 0); });
   }
   q("#plCd").addEventListener("change", e => openPlayerCd(+e.target.value));
+  q("#plToTx").addEventListener("click", () => showView("transcribe", { cd: P.cdId, path: P.path }));
   q("#plTracks").addEventListener("click", e => {
     const li = e.target.closest("li[data-path]");
     if (li) playTrack(li.dataset.path);
@@ -572,9 +575,12 @@ function renderPlayerEmpty() {
 }
 P.root.addEventListener("click", e => { if (e.target.closest("[data-nav-go]")) showView("library"); });
 
+// the CD most recently picked in either the Player or Transcription, so the two tabs open on the same one
+var lastCd = null;
 async function openPlayerCd(cdId) {
   const cd = cdById(cdId);
   if (!cd) return;
+  lastCd = cdId;
   if (P.cdId !== cdId) {
     audio.pause(); audio.removeAttribute("src");
     P.cdId = cdId; P.path = null; P.lines = []; P.starts = []; P.ja = []; P.en = []; P.twins = []; P.idx = -1; P.token++;
@@ -964,7 +970,7 @@ function renderTr() {
     : s.models.map(m => `<option value="${esc(m)}" ${m === c.model ? "selected" : ""}>${esc(m)}</option>`).join("");
   const bad = j && j.results.filter(r => !r.ok);
   const status = !j ? "" : running
-    ? `<span class="pl-pulse"></span><span>${j.state === "queued" ? esc(j.phase || "Queued…") : j.phase ? `Collecting glossary and tone · ${esc(j.phase)}` : `Translating ${esc(j.track || "")} · ${Math.round(100 * (j.track_progress || 0))}% · track ${Math.min(j.done + 1, j.total)}/${j.total}`}</span>`
+    ? `<span class="pl-pulse"></span><span>${j.state === "queued" ? esc(j.phase || "Queued…") : j.phase ? `Collecting glossary and voice notes · ${esc(j.phase)}` : `Translating ${esc(j.track || "")} · ${Math.round(100 * (j.track_progress || 0))}% · track ${Math.min(j.done + 1, j.total)}/${j.total}`}</span>`
     : j.state === "error" ? `<span class="tr-err">${esc(j.error)}</span>`
     : `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.results.length - bad.length} translated${bad.length ? ` · ${bad.length} skipped (${esc(bad[0].error)})` : ""}${minedNote(j)}</span>`;
   box.innerHTML = `
@@ -1001,12 +1007,16 @@ function renderTr() {
   renderVoc();
 }
 
-// ---- vocabulary: glossary + tone notes for the translator
+// ---- vocabulary: glossary + voice notes for the translator
+// a mined rule whose English side only spells the Japanese sound translates nothing, so the server drops it
+const soundNote = j => (j && j.glossary_skipped ? ` <span class="muted" title="A rule whose English side only spells the Japanese sound (神隠し=Kamikakushi) translates nothing, so it was dropped: without it the model writes 'spirited away'.">· ${j.glossary_skipped} sound-only rule${j.glossary_skipped === 1 ? "" : "s"} dropped${j.skipped_rules && j.skipped_rules.length ? ` (${esc(j.skipped_rules[0])})` : ""}</span>` : "")
+  + (j && j.tone_skipped ? ` <span class="muted" title="A voice note that describes the work instead of a speaker — the mood, the audience, one line per track title, a voice actor's tone — tells the translator nothing to follow, so it was dropped instead of saved.">· ${j.tone_skipped} voice note${j.tone_skipped === 1 ? "" : "s"} dropped${j.skipped_notes && j.skipped_notes.length ? ` (${esc(j.skipped_notes[0])})` : ""}</span>` : "");
 function vocStatus(j) {
   if (!j) return "";
   if (live(j)) return `<span class="pl-pulse"></span><span>${j.state === "queued" ? "Queued…" : esc(j.phase || "Working…")} · step ${Math.min(j.done + 1, j.total)}/${j.total}</span>`;
   if (j.state === "error") return `<span class="tr-err">${esc(j.error)}</span>`;
-  return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}</span>`
+  return `<span>${j.state === "cancelled" ? "Stopped" : "Done"}: ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} voice note${j.tone_added === 1 ? "" : "s"}</span>`
+    + soundNote(j)
     + (j.vndb_error ? ` <span class="tr-err">VNDB characters skipped: ${esc(j.vndb_error)}</span>` : "");
 }
 function renderVoc() {
@@ -1033,10 +1043,10 @@ function renderVoc() {
   }
   box.innerHTML = `
     <div class="pl-voc-grid">
-      <label>Glossary <small>日本語=English, one per line. Names and terms the translator must keep; mined for you, yours to edit.</small>
+      <label>Glossary <small>日本語=English, one per line. Names and terms the translator must keep, with the meaning on the English side (神隠し=spirited away, never Kamikakushi); mined for you, yours to edit.</small>
         <textarea data-voc="glossary" rows="6" spellcheck="false" placeholder="例:  ヒロ=Hiro">${esc(cd.glossary || "")}</textarea></label>
-      <label>Tone and theme <small>Who speaks, how they talk to you, the mood. Mined from the details and script.</small>
-        <textarea data-voc="tone_notes" rows="6" spellcheck="false" placeholder="e.g. Hiro, your teasing older neighbour, speaks casually; warm, slow-burn romance.">${esc(cd.tone_notes || "")}</textarea></label>
+      <label>Voice notes <small>How each person talks: register, the words they use for themselves and for you, their laugh. One line per speaker — the translator follows them literally. Made from the script; the catalogue entry only gives the names.</small>
+        <textarea data-voc="tone_notes" rows="6" spellcheck="false" placeholder="ヒフミ (Hifumi): arrogant, teasing crow tengu — 俺 for himself, あんた／人間 for you, 〜ぜ／〜ねえ endings, laughs ふっふ; never sincere, never polite.">${esc(cd.tone_notes || "")}</textarea></label>
     </div>
     <div class="pl-tr-row">
       ${running ? `<button class="btn ghost" data-act="voc-stop">Stop</button>` : `<button class="btn" data-act="voc-mine" title="Reads this CD's catalogue details and its transcripts with the model chosen above">✦ Mine details + script</button>`}
@@ -1045,7 +1055,7 @@ function renderVoc() {
     </div>
     <details ${V.globalOpen ? "open" : ""}><summary>Global glossary <small>for every CD, ahead of this one's</small></summary>
       <textarea data-voc="global" rows="4" spellcheck="false" placeholder="ロマーナ=Romana">${esc(V.global || "")}</textarea></details>
-    <p class="pl-tr-note">Sent to the local LLM with each batch of lines (only the rules that appear in them). The web services can't use it. What you type is never overwritten by mining.</p>`;
+    <p class="pl-tr-note">Sent to the local LLM with each batch of lines: only the glossary rules whose term appears in them, and the voice notes with every batch. The web services can't use it. What you type is never overwritten by mining.</p>`;
 }
 async function loadGlobalGlossary() {
   V.global = "";
@@ -1081,7 +1091,7 @@ async function mineVoc() {
   } catch (err) { toast(err.message, true); }
   renderVoc();
 }
-// pull the CD's saved glossary / tone back from the server (mining and name-learning change them behind the page)
+// pull the CD's saved glossary / voice notes back from the server (mining and name-learning change them behind the page)
 async function refreshVocCd() {
   const cdId = T.enCd;
   try {
@@ -1197,9 +1207,9 @@ function pollSum() {
     else toast(j.state === "error" ? j.error : `Summaries: ${j.results.filter(r => r.ok).length} track${j.results.filter(r => r.ok).length === 1 ? "" : "s"} done`, j.state === "error");
   }, 1500);
 }
-// what was learned before translating (Translate selection mines glossary + tone first)
+// what was learned before translating (Translate selection mines glossary + voice notes first)
 const minedNote = j => (j.tx_error ? ` · ${esc(j.tx_error)}` : "") + (!j.mine ? "" : j.vocab_error ? ` · glossary not collected (${esc(j.vocab_error)})`
-  : ` · ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} tone note${j.tone_added === 1 ? "" : "s"}`);
+  : ` · ${j.glossary_added} new glossary line${j.glossary_added === 1 ? "" : "s"}, ${j.tone_added} voice note${j.tone_added === 1 ? "" : "s"}` + soundNote(j));
 // the request for /subtranslate from the saved Translate options; null (after a toast) when no model is picked
 function trBody(mine) {
   const s = T.tr, c = trCfg;
@@ -1215,7 +1225,7 @@ function trBody(mine) {
 // the app was started before Translate selection could transcribe: its server still turns unscripted tracks away
 // (the page itself is read fresh from disk, so it can be newer than the server)
 const STALE_TR = "Restart the app so Translate can transcribe CDs without subtitles first (it was started before this update).";
-// quick = Translate selection: the ticked tracks, with glossary + tone collected first
+// quick = Translate selection: the ticked tracks, with glossary + voice notes collected first
 async function startTr(quick = false) {
   const s = T.tr, body = trBody(quick);
   if (!body) return;
@@ -1245,7 +1255,7 @@ function pollTr() {
     s.job = j;
     const seen = new Set(before.results.filter(r => r.ok).map(r => r.path));
     const mine = P.cdId === cdId && j.results.some(r => r.ok && r.path === P.path && !seen.has(r.path));
-    // the glossary / tone mining that runs before translating fills the boxes step by step
+    // the glossary / voice-note mining that runs before translating fills the boxes step by step
     const newTrack = j.results.length !== before.results.length || !live(j);
     if (newTrack || j.phase !== before.phase || j.done !== before.done) refreshVocCd();      // also names learned from the track just translated
     if (newTrack) {
@@ -1315,7 +1325,7 @@ views.player = {
     // Continue listening (Library) opens a CD at its saved spot
     const spot = id => { const l = (cdById(id) || {}).listen; return l && l.resume ? { cd: id, path: l.resume.track, t: l.resume.t } : null; };
     if (cdId && opts.resume) resume = spot(cdId);
-    if (!cdId && !P.cdId) {
+    if (!cdId && !P.cdId && !(lastCd && linked.some(c => c.id === lastCd))) {
       // the newest spot from any device (listening history), else the one this browser kept from before it
       let last = null;
       try { last = (await api("/api/listening/last", { timeout: 15000 })).last; } catch { /* use the local one */ }
@@ -1324,6 +1334,7 @@ views.player = {
       }
     }
     P.resume = null;
+    if (!cdId && !resume && lastCd && lastCd !== P.cdId && linked.some(c => c.id === lastCd)) cdId = lastCd;   // picked in Transcription
     if (!cdId) cdId = P.cdId && linked.some(c => c.id === P.cdId) ? P.cdId : linked[0].id;
     if (!linked.some(c => c.id === cdId)) { toast("That CD has no audio folder linked yet.", true); cdId = linked[0].id; }
     await openPlayerCd(cdId);
@@ -1393,7 +1404,7 @@ function buildTranscribe() {
       </div>
       <div class="tx-list" id="txList"></div>
       <div class="tx-batch" id="txBatchBar" hidden>
-        <button class="btn translate" id="txTrBatch" disabled title="Translate every track without English in the ticked CDs: tracks without Japanese subtitles are transcribed first, and each CD's glossary and tone are collected just before its turn">Translate selection</button>
+        <button class="btn translate" id="txTrBatch" disabled title="Translate every track without English in the ticked CDs: tracks without Japanese subtitles are transcribed first, and each CD's glossary and voice notes are collected just before its turn">Translate selection</button>
         <span class="tx-batch-st" id="txTrBatchSt" hidden></span>
         <button class="btn primary" id="txBatch" disabled>Transcribe missing…</button>
         <button class="link-btn" id="txClear" hidden>Clear</button>
@@ -1403,6 +1414,7 @@ function buildTranscribe() {
       <div class="tx-bar" id="txBar"></div>
       <div id="txOpts"></div>
       <div class="tx-work" id="txWork"></div>
+      <section class="tx-vndb" id="txVndb"></section>
       <section class="tx-en" id="txEn" hidden>
         <div class="tx-en-h"><h3>🌐 Subtitle Translation</h3><span class="muted" id="txEnSum"></span>
           <button class="btn" id="txTrBtn">Translate…</button></div>
@@ -1444,6 +1456,10 @@ function buildTranscribe() {
     else if (e.target.closest("[data-tour-open]") && T.opts) { T.opts = false; renderTxBar(); }   // the how-to points at the Options button
   };
   q("#txBar").addEventListener("click", toggleOpts);
+  q("#txBar").addEventListener("click", e => {      // Model → Download (the bar is redrawn every poll, so delegate)
+    const b = e.target.closest("[data-winstall]");
+    if (b && !b.disabled) startInstall(b.dataset.winstall);
+  });
   document.addEventListener("click", e => { for (const d of $$("details.tx-menu[open]", T.root)) if (!d.contains(e.target)) d.open = false; });
   q("#txOpts").addEventListener("click", toggleOpts);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T.opts && view() === "transcribe") { T.opts = false; renderTxBar(); } });
@@ -1472,6 +1488,7 @@ function buildTranscribe() {
   q("#txTrBtn").addEventListener("click", () => { T.tr.open = !T.tr.open; renderTr(); if (T.tr.open) loadTrModels(); });
   q("#txTr").addEventListener("click", onTrClick);
   q("#txTr").addEventListener("change", onTrChange);
+  q("#txVndb").addEventListener("click", onVndbClick);
   q("#txVoc").addEventListener("change", onVocChange);
   q("#txVoc").addEventListener("click", onVocClick);
   q("#txVoc").addEventListener("toggle", e => { if (e.target.matches("details")) V.globalOpen = e.target.open; }, true);
@@ -1562,7 +1579,7 @@ function renderTxBatch() {
 }
 
 // ---- Translate selection (Library side): every track without English in each ticked CD. The server runs one
-// translation at a time, and each job collects its CD's glossary + tone right before translating it.
+// translation at a time, and each job collects its CD's glossary + voice notes right before translating it.
 const TB = { jobs: [], timer: 0 };
 function renderTrBatchSt() {
   const box = $("#txTrBatchSt", T.root);
@@ -1572,7 +1589,7 @@ function renderTrBatchSt() {
   if (!jobs.length) return;
   const fin = jobs.filter(j => !live(j)).length;
   box.innerHTML = jobs.some(live)
-    ? `<span class="pl-pulse"></span><span>CD ${Math.min(fin + 1, jobs.length)}/${jobs.length} · ${cur ? `${esc(cur.title)} · ${cur.phase ? `${cur.state === "queued" ? "" : "glossary + tone: "}${esc(cur.phase)}` : `track ${Math.min(cur.done + 1, cur.total)}/${cur.total}`}` : "Queued…"}</span>
+    ? `<span class="pl-pulse"></span><span>CD ${Math.min(fin + 1, jobs.length)}/${jobs.length} · ${cur ? `${esc(cur.title)} · ${cur.phase ? `${cur.state === "queued" ? "" : "glossary + voice: "}${esc(cur.phase)}` : `track ${Math.min(cur.done + 1, cur.total)}/${cur.total}`}` : "Queued…"}</span>
        <button class="link-btn" data-trb-stop>Stop</button>`
     : `<span>Translated ${jobs.reduce((n, j) => n + j.results.filter(r => r.ok).length, 0)} tracks in ${jobs.length} CD${jobs.length === 1 ? "" : "s"}</span>`;
 }
@@ -1634,6 +1651,7 @@ async function runBatch() {
 }
 
 async function selectTxCd(id, preselect) {
+  lastCd = id;
   T.cdId = id; T.data = null; T.sel = new Set();
   renderTxList(); renderTxWork();
   await loadTxData(preselect);
@@ -1679,28 +1697,84 @@ function renderTxBar() {
   const bar = $("#txBar", T.root), w = J.whisper;
   if (!bar) return;
   if (!w) { bar.innerHTML = `<span class="hint" style="margin:0">Checking Whisper…</span>`; $("#txOpts", T.root).innerHTML = ""; return; }
-  const ws = w.status, st = w.settings, models = ws.models, rd = whisperReady();
+  const ws = w.status, st = w.settings, models = ws.models;
   const busy = J.jobs.some(live);
   if (!ws.installed) {
     bar.innerHTML = `<div class="err" style="margin:0;width:100%">faster-whisper isn't installed${ws.error ? ` (${esc(ws.error)})` : ""}. Run <b>install-whisper.bat</b> once, then restart the app.</div>`;
     $("#txOpts", T.root).innerHTML = ""; return;
   }
   const cur = models.find(m => m.key === st.model);
+  const inst = ws.install || { state: "idle" };
+  const liveI = inst.state === "downloading" || inst.state === "converting";
+  const mine = liveI && inst.key === st.model;
+  const pct = mine && inst.total ? Math.min(100, Math.round(1000 * inst.done / inst.total) / 10) : 0;
+  const converting = mine && /convert/i.test(inst.phase || "");
+  let download = "";
+  if (mine) {          // the model in the dropdown is the one being fetched: show it here, not in a corner
+    download = `<div style="margin:0;width:100%"><p class="hint" style="margin:0 0 4px">${esc(inst.phase || "Downloading…")}
+        ${inst.done ? fmtSize(inst.done) : ""}${inst.total ? ` / ${fmtSize(inst.total)}` : ""}${converting ? "" : inst.total ? ` · ${pct}%` : ""}</p>
+      <div class="progress"><div style="width:${converting || !inst.total ? 100 : pct}%"></div></div></div>`;
+  } else if (liveI) {   // another model is downloading; this one can still be picked
+    const other = models.find(m => m.key === inst.key);
+    download = `<p class="hint" style="margin:0;width:100%">Downloading ${esc(other ? other.name : inst.key)}…</p>`;
+  } else if (inst.state === "error" && inst.key === st.model) {
+    download = `<div class="err" style="margin:0;width:100%">Download failed: ${esc(inst.error)}
+      <button class="btn" data-winstall="${esc(st.model)}">Try again</button></div>`;
+  } else if (cur && !cur.downloaded) {
+    download = `<div style="margin:0;width:100%"><p class="hint" style="margin:0 0 4px">${esc(cur.name)} isn't installed.
+      Download it once and the app keeps it.</p>
+      <button class="btn" data-winstall="${esc(cur.key)}">Download ${esc(cur.size)}</button></div>`;
+  } else if (!models.some(m => m.downloaded)) {
+    download = `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet — pick one above and press Download.</div>`;
+  }
   bar.innerHTML = `<label class="field"><span>Model</span><select data-wopt="model" ${busy ? "disabled" : ""}>${models.map(m =>
-      `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""} ${m.downloaded || m.key === st.model ? "" : "disabled"}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
+      `<option value="${esc(m.key)}" ${m.key === st.model ? "selected" : ""}>${esc(m.name)}${m.downloaded ? "" : " (not installed)"}</option>`).join("")}</select></label>
     <p class="tx-note" title="${esc(cur ? cur.note : "")}">Runs on ${ws.device === "cuda" && st.device !== "cpu" ? "your GPU" : "the CPU (slow)"} · Japanese → Japanese · <b>.srt ${st.next_to_audio ? "next to the audio" : "in the app's data folder"}</b></p>
     <button class="btn opts-btn ${T.opts ? "on" : ""}" data-opts aria-expanded="${!!T.opts}">⚙ Options</button>
     <button class="btn help-btn" data-tour-open="transcribe" title="How to make subtitles, step by step" aria-label="How to make subtitles">?</button>
-    ${!rd.ok && rd.why === "nomodel" ? `<div class="err" style="margin:0;width:100%">No Whisper model is installed yet. Run <b>install-whisper.bat</b> again and pick one, then restart the app.</div>` : ""}
-    ${!rd.ok && rd.why === "pick" ? `<div class="err" style="margin:0;width:100%">${esc(cur ? cur.name : st.model)} isn't installed. Pick another model, or add it with <b>install-whisper.bat</b>.</div>` : ""}`;
+    ${download}`;
   // progress polls redraw the bar every second while a job runs; rebuilding an unchanged panel would close an
   // open dropdown (Run on) and drop focus, so only replace it when its contents actually change
   const box = $("#txOpts", T.root), html = T.opts ? optionsHTML(st) : "";
   const key = html.replace("a-opts slide", "a-opts ");   // the slide-in class alone isn't a change
   if (key !== T.optsHtml || !box.firstChild !== !html) { box.innerHTML = html; T.optsHtml = key; }
 }
+async function startInstall(key) {
+  try {
+    const r = await api("/api/whisper/install", { method: "POST", body: { key } });
+    if (r.status) J.whisper = { ...(J.whisper || {}), status: r.status };
+    renderTxBar();
+    watchInstall(key);
+  } catch (e) { toast(e.message, true); }
+}
+// one poll a second until the download ends, then pick the model that was just installed
+function watchInstall(key) {
+  clearInterval(T.instTimer);
+  T.instTimer = setInterval(async () => {
+    let r;
+    try { r = await api("/api/whisper", { timeout: 30000 }); }
+    catch (e) { clearInterval(T.instTimer); T.instTimer = 0; toast(e.message, true); return; }
+    J.whisper = { ...(J.whisper || {}), status: r.status, settings: r.settings };
+    const inst = r.status.install || {};
+    renderTxBar();
+    if (inst.state === "downloading" || inst.state === "converting") return;
+    clearInterval(T.instTimer); T.instTimer = 0;
+    if (inst.state === "done") {
+      try {
+        const s = await api("/api/whisper/settings", { method: "POST", body: { model: key } });
+        J.whisper.settings = s.settings;
+      } catch { /* installed but not selected: the dropdown still offers it */ }
+      toast("Model installed — it's selected now.");
+    } else if (inst.state === "error") toast(inst.error || "Download failed.", true);
+    renderTxBar(); renderTxWork();
+  }, 1000);
+}
+
 function optionsHTML(st) {
-  const chk = (k, label, note) => `<label class="a-opt"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""}>
+  const have = ((J.whisper || {}).status || {}).models || [];
+  const mine = have.find(m => m.key === st.model);
+  const words = !mine || mine.words !== false;      // a distilled model can't align words at all
+  const chk = (k, label, note, off) => `<label class="a-opt${off ? " off" : ""}"><input type="checkbox" data-wopt="${k}" ${st[k] ? "checked" : ""} ${off ? "disabled" : ""}>
     <span><b>${label}</b><small>${note}</small></span></label>`;
   const anim = T.optsAnim; T.optsAnim = false;   // slide in only when just opened, not on every setting change
   return `<div class="a-scrim" data-opts></div>
@@ -1712,18 +1786,21 @@ function optionsHTML(st) {
       <span><small>CPU only leaves the graphics card to other apps (LM Studio, games) while you transcribe, but is several times slower.</small></span></label>
     ${chk("free_gpu", "Free the GPU when done", "Unloads the Whisper model once nothing is left to transcribe, so other apps get the video memory back. The next job takes a few seconds longer to start.")}
     ${chk("next_to_audio", "Save .srt next to the audio (recommended)", "Writes <i>track.srt</i> beside <i>track.mp3</i> in the CD's own folder. Off keeps them in the app's data\\transcripts folder instead.")}
-    ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift.")}
-    ${chk("word_timestamps", "Word-level timestamps", "Aligns every word, so lines start and end on the speech itself. A little slower.")}
-    ${chk("guards", "Hallucination guards", "Re-checks lines Whisper may have invented: text over long silences, YouTube-style credits (ご視聴ありがとうございました) and lines it was barely sure of. Unsure lines are marked in Compare SRTs. Turns on word timings while transcribing.")}
+    ${chk("vad_filter", "Skip silence (VAD filter)", "Cuts pauses, breathing and music before decoding. Fewer made-up lines and less timestamp drift, but on a drama CD whose music runs under the dialogue it also clips that dialogue (measured: 87% of a track's script kept, against 96% with this off and the guards on).")}
+    ${chk("word_timestamps", "Word-level timestamps", words ? "Aligns every word, so lines start and end on the speech itself. A little slower." : "Not available with this model: it's a distilled one with no alignment heads, so lines fall on Whisper's own segmentation.", !words)}
+    ${chk("guards", "Check for invented lines", "Whisper sometimes writes text over silence or music: YouTube-style credits (ご視聴ありがとうございました), copies of the prompt, and lines it was barely sure of. Credits and prompt copies are removed; a barely-heard line is kept and marked as unsure in Compare SRTs, so a quiet passage shows up as a line to check, not a gap. Turns on word timings while transcribing.")}
     ${chk("condition_on_previous_text", "Condition on previous text", "Uses earlier lines as context. Smoother, but mistakes snowball and timings drift on long tracks. kotoba recommends off.")}
     <label class="a-opt"><span class="a-num"><b>Beam size: ${st.beam_size}</b><input type="range" min="1" max="10" data-wopt="beam_size" value="${st.beam_size}"></span>
       <span><small>Higher can be more accurate but slower. Use 1–3 if output repeats itself. Default 5.</small></span></label>
-    <label class="a-opt"><span class="a-num"><b>Batch size</b><input type="number" min="0" max="32" data-wopt="batch_size" value="${st.batch_size}"></span>
-      <span><small>8–16 decodes several pieces at once (much faster on a GPU). Needs “Skip silence”. 0 = off.</small></span></label>
+    <label class="a-opt ${st.vad_filter ? "" : "off"}"><span class="a-num"><b>Batch size</b><input type="number" min="0" max="32" data-wopt="batch_size" value="${st.batch_size}" ${st.vad_filter ? "" : "disabled"}></span>
+      <span><small>8–16 decodes several pieces at once (much faster on a GPU), but on a drama CD it skips any dialogue running under music: 68% of a track's script kept, against 96% at 0. ${st.vad_filter ? "Needs “Skip silence”." : "<b>Turn on “Skip silence” to use this</b> — it is ignored while that is off."} 0 = off.</small></span></label>
     <label class="a-opt"><span class="a-num"><b>Concurrent tracks</b><input type="number" min="1" max="5" data-wopt="concurrency" value="${st.concurrency}"></span>
       <span><small>Tracks transcribed at the same time, 1–5. Default 1; raise it only on a strong GPU with plenty of VRAM / RAM, since each extra track costs memory.</small></span></label>
-    ${chk("hotwords", "Hint names from this CD", "Shows Whisper a short line of the CD's character names, terms and pronouns (its <i>Whisper prompt</i>) before every 30 s, so it writes 龍司 rather than りゅうじ.")}
-    ${chk("ask_prompt", "Review the prompt before each run", "Pressing Transcribe first shows the prompt, with <b>Search metadata</b> to draft it from the title, cast, character profiles, synopsis, glossary and VNDB. Off uses the saved prompt (or a fresh draft) straight away.")}
+    ${chk("hotwords", "Hint names from this CD", "Shows Whisper a short line of the CD's character names, terms and pronouns (its <i>Whisper prompt</i>) before every 30 s, so it writes 龍司 rather than りゅうじ. Only names the catalogue itself spells: a kanji term that only the transcript has may be a mishearing, and hinting it would keep it.")}
+    <label class="a-opt ${st.hotwords ? "" : "off"}"><input type="checkbox" data-wopt="ask_prompt" ${st.ask_prompt ? "checked" : ""} ${st.hotwords ? "" : "disabled"}>
+      <span><b>Review the prompt before each run</b><small>${st.hotwords
+        ? "Pressing Transcribe first shows the prompt, with <b>Search metadata</b> to draft it from the title, cast, character profiles, synopsis, glossary and VNDB. Off uses the saved prompt (or a fresh draft) straight away."
+        : "Needs “Hint names from this CD” — there is no prompt to review while hinting is off."}</small></span></label>
     ${chk("prefer_nosfx", "Prefer the no-SFX mix", "When a track exists with and without sound effects, transcribe the voice-only copy.")}
   </aside>`;
 }
@@ -1738,6 +1815,7 @@ function renderTxWork() {
     box.innerHTML = `<div class="empty"><h3>Choose a CD</h3><p>Pick one from your library on the left to see its tracks, link its audio folder and create <b>.srt</b> subtitles.</p></div>`;
     return;
   }
+  renderVndb(cd);
   const src = coverSrc(cd), folder = cd.audio_dir, d = T.data;
   const hideEn = () => { const sec = $("#txEn", T.root); if (sec) sec.hidden = true; T.enKey = ""; };
   const head = `<div class="tx-head">
@@ -1797,7 +1875,7 @@ function renderTxActions() {
     !n ? (missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : "") :
     `<div class="tx-selbar"><b>${n} selected</b>
       <button class="btn primary" data-act="run" ${rd.ok ? "" : "disabled"}>Transcribe</button>
-      <button class="btn translate" data-act="tr-sel" ${live(T.tr.job) ? "disabled" : ""} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and tone are collected">${live(T.tr.job) ? "Translating…" : "Translate"}</button>
+      <button class="btn translate" data-act="tr-sel" ${live(T.tr.job) ? "disabled" : ""} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and voice notes are collected">${live(T.tr.job) ? "Translating…" : "Translate"}</button>
       ${missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : ""}
       <button class="link-btn" data-act="sel-none">Clear</button></div>`;
   const cb = $("input[data-all]", T.root);
@@ -1844,6 +1922,8 @@ async function onWorkClick(e) {
       return transcribePaths(cd, paths);
     }
     case "pr-search": return searchPrompt(cd);
+    case "pr-vndb": return pullVndb(cd);
+    case "pr-vndb-copy": return copyVndbPrimer(cd);
     case "pr-cancel": T.pr = null; return renderTxActions();
     case "pr-run": case "pr-none": {
       const pr = T.pr, none = b.dataset.act === "pr-none", text = pr.text.trim();
@@ -1882,7 +1962,7 @@ function trackMenu(btn) {
   if (!menu.hidden && menu.dataset.path === t.path) return closeTrackMenu();
   menu.dataset.path = t.path;
   const busy = !!liveJobFor(T.cdId), own = t.transcript && !t.format_of;
-  menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare SRTs${t.transcript ? "" : "<small>No subtitles yet</small>"}</button>
+  menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare / switch subtitles${t.transcript ? "<small>Every kept run, by model</small>" : "<small>No subtitles yet</small>"}</button>
     <button data-menu="redo" ${busy ? "disabled" : ""}>↻ ${t.transcript ? "Re-transcribe" : "Transcribe"}${busy ? "<small>Wait for this CD's transcription to finish</small>" : t.transcript ? "<small>Writes a new .srt over this one</small>" : ""}</button>
     <button data-menu="delete" class="danger" ${own && !busy ? "" : "disabled"}>✕ Delete transcript${!t.transcript ? "<small>No subtitles yet</small>" : t.format_of ? "<small>Shared with another format of this track</small>" : ""}</button>`;
   menu.hidden = false;
@@ -1896,17 +1976,47 @@ async function openCompare(path) {
   const t = ((T.data || {}).tracks || []).find(x => x.path === path);
   if (!t || !t.transcript) return;
   Object.assign(C, { open: true, cdId: T.cdId, path, t, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true,
-    review: [], onlyUnsure: false });
+    review: [], onlyUnsure: false, variants: [], side: { ja: t.transcript, en: t.translation || null } });
   renderCompare();
-  const get = p => api(`/api/cds/${C.cdId}/transcript?path=${encodeURIComponent(p)}`).then(r => r.segments);
-  try {
-    const [ja, en, rv] = await Promise.all([get(t.transcript), t.translation ? get(t.translation).catch(() => []) : [],
-      api(`/api/cds/${C.cdId}/review?path=${encodeURIComponent(path)}`).then(r => r.lines).catch(() => [])]);
+  try {          // the kept runs: keeper first, so "what the app uses" is the default on both sides
+    const r = await api(`/api/cds/${C.cdId}/variants?path=${encodeURIComponent(path)}`);
     if (C.path !== path) return;
-    Object.assign(C, { ja, en, rows: pairCues(ja, en), review: rv });
+    C.variants = r.variants || [];
+    const keeperJp = C.variants.find(v => v.primary && v.kind === "jp");
+    const keeperEn = C.variants.find(v => v.primary && v.kind === "en");
+    C.side.ja = keeperJp ? keeperJp.file : t.transcript;
+    C.side.en = keeperEn ? keeperEn.file : null;
+  } catch { /* no variants (older subtitles, or an unreadable folder): the keeper alone still compares */ }
+  await loadSides();
+}
+// load the two chosen files, keeping them paired by time
+async function loadSides() {
+  const cdId = C.cdId, path = C.path, ja = C.side.ja, en = C.side.en;
+  C.busy = true; renderCompare();
+  const get = p => api(`/api/cds/${cdId}/transcript?path=${encodeURIComponent(p)}`).then(r => r.segments);
+  try {
+    const [segsJa, segsEn, rv] = await Promise.all([
+      ja ? get(ja) : [], en ? get(en).catch(() => []) : [],
+      api(`/api/cds/${cdId}/review?path=${encodeURIComponent(path)}`).then(r => r.lines).catch(() => [])]);
+    if (C.path !== path || C.side.ja !== ja || C.side.en !== en) return;   // a new choice was made meanwhile
+    Object.assign(C, { ja: segsJa, en: segsEn, rows: pairCues(segsJa, segsEn), review: rv });
   } catch (err) { toast(err.message, true); }
   C.busy = false;
   renderCompare();
+}
+// after Use/Delete the kept list changed: reload it and fall back to the keeper for anything that vanished
+async function refreshVariants(reload = true) {
+  try {
+    const r = await api(`/api/cds/${C.cdId}/variants?path=${encodeURIComponent(C.path)}`);
+    C.variants = r.variants || [];
+  } catch { return; }
+  const keeper = kind => (C.variants.find(v => v.primary && v.kind === kind) || {}).file || null;
+  let moved = false;
+  for (const kind of ["ja", "en"]) {
+    const stillThere = C.variants.some(v => v.file === C.side[kind]);
+    if (!stillThere) { C.side[kind] = keeper(kind); moved = true; }
+  }
+  if (reload && moved) await loadSides(); else renderCompare();
 }
 function closeCompare(force) {
   if (!C.open) return;
@@ -1923,18 +2033,44 @@ function cmpSaveLabel() {
   const r = $("#txCmp [data-cmp=revert]", T.root);
   if (r) r.disabled = !n || C.busy;
 }
+const variantOf = (kind, file) => ((C.variants || []).find(v => v.kind === kind && v.file === file)) || null;
+function sideOptions(kind, sel) {
+  return (C.variants || []).filter(v => v.kind === kind).map(v =>
+    `<option value="${esc(v.file)}" ${v.file === sel ? "selected" : ""}>${esc(v.model || "unknown")}${v.primary ? " ★ keeper" : ""}${v.stale ? " · from older JP" : ""}${v.at ? ` · ${esc(String(v.at).slice(0, 10))}` : ""}</option>`).join("");
+}
+function sideLabel(kind) {
+  const v = variantOf(kind, C.side[kind]);
+  if (v) return `${esc(v.model || "unknown")}${v.primary ? " ★" : ""}`;
+  return C.side[kind] ? esc(String(C.side[kind]).split(/[\\/]/).pop()) : "— none —";
+}
+function cmpSourceBar() {
+  const group = kind => {
+    const cur = variantOf(kind, C.side[kind]);
+    const list = (C.variants || []).filter(v => v.kind === kind);
+    if (!list.length) return "";
+    return `<label class="cmp-src-l">${kind === "ja" ? "Japanese" : "English"}
+        <select data-cmp="side" data-kind="${kind}" ${C.busy ? "disabled" : ""}>${kind === "en" ? `<option value="" ${C.side.en ? "" : "selected"}>— none —</option>` : ""}${sideOptions(kind, C.side[kind])}</select></label>
+      ${cur && !cur.primary ? `<button class="link-btn" data-cmp="use" data-kind="${kind}" title="Use this run as the one the app shows, rates and mines">★ Use</button>` : ""}
+      ${cur && !cur.primary ? `<button class="link-btn" data-cmp="drop" data-kind="${kind}" title="Throw this kept run away">✕</button>` : ""}`;
+  };
+  const ja = group("ja"), en = group("en");
+  if (!ja && !en) return "";
+  return `<div class="cmp-src">${ja}${ja && en ? `<span class="cmp-src-sep"></span>` : ""}${en}</div>`;
+}
 function renderCompare() {
   const box = $("#txCmp", T.root);
   if (!box) return;
   if (!C.open) { box.innerHTML = ""; return; }
-  const t = C.t, hasEn = !!t.translation, anim = C.slide; C.slide = false;
-  const ro = { ja: !editable(t.transcript), en: !editable(t.translation) };
+  const t = C.t, hasEn = !!C.side.en, anim = C.slide; C.slide = false;
+  const ro = { ja: !editable(C.side.ja), en: !editable(C.side.en) };
   const q = C.q.toLowerCase();
   const unsure = unsureCue();
   const cell = (side, i) => {
     if (i == null) return `<div class="cmp-gap">—</div>`;
     const c = C[side][i], u = side === "ja" && unsure(c);
-    return `<textarea data-side="${side}" data-i="${i}" rows="1" spellcheck="false" ${ro[side] ? "readonly" : ""} ${u ? `class="unsure" title="Whisper was unsure of this line (${Math.round(u.p * 100)}% sure): listen and check it"` : ""}>${esc(c.text)}</textarea>`;
+    const why = !u ? "" : u.why === "quiet" ? "kept, not dropped — a barely-heard line alone between pauses"
+                                            : "Whisper was unsure of this line";
+    return `<textarea data-side="${side}" data-i="${i}" rows="1" spellcheck="false" ${ro[side] ? "readonly" : ""} ${u ? `class="unsure" title="${why} (${Math.round(u.p * 100)}% sure) — listen and check it"` : ""}>${esc(c.text)}</textarea>`;
   };
   const nUnsure = C.ja.filter(c => unsure(c)).length;
   const rows = C.rows.filter(r => (!q || [r.j != null && C.ja[r.j].text, r.e != null && C.en[r.e].text].some(x => x && x.toLowerCase().includes(q)))
@@ -1943,14 +2079,15 @@ function renderCompare() {
   <aside class="a-opts srt-cmp ${anim ? "slide" : ""}" role="dialog" aria-label="Compare subtitles">
     <div class="a-opts-h"><b>Compare SRTs</b><button class="icon-btn" data-cmp="close" aria-label="Close">✕</button></div>
     <p class="cmp-track" title="${esc(t.path)}">${esc(t.name)}</p>
+    ${cmpSourceBar()}
     <div class="cmp-bar">
       <input type="search" data-cmp="q" placeholder="Find in either language…" value="${esc(C.q)}" autocomplete="off">
       <span class="muted">${C.busy && !C.ja.length ? "Loading…" : `${C.ja.length} JP cue${C.ja.length === 1 ? "" : "s"}${hasEn ? ` · ${C.en.length} EN` : ""}${q || C.onlyUnsure ? ` · ${rows.length} shown` : ""}`}</span>
       ${nUnsure ? `<label class="cmp-unsure" title="Lines Whisper was barely sure of in its last run"><input type="checkbox" data-cmp="unsure" ${C.onlyUnsure ? "checked" : ""}> Only ${nUnsure} unsure</label>` : ""}
     </div>
     <div class="cmp-grid ${hasEn ? "" : "solo"}">
-      <div class="cmp-h"></div><div class="cmp-h">Japanese <small>${esc(t.transcript)}</small></div>
-      ${hasEn ? `<div class="cmp-h">English <small>${esc(t.translation)}</small></div>` : ""}
+      <div class="cmp-h"></div><div class="cmp-h">Japanese <small>${sideLabel("ja")}</small></div>
+      ${hasEn ? `<div class="cmp-h">English <small>${sideLabel("en")}</small></div>` : ""}
       ${rows.map(r => {
         const c = r.j != null ? C.ja[r.j] : C.en[r.e];
         return `<button class="cmp-t" data-cmp="play" data-s="${c.start ?? ""}" data-e="${c.end ?? ""}" title="Play this line" ${c.start == null ? "disabled" : ""}>▶ ${cueTime(c.start)}</button>
@@ -1996,8 +2133,8 @@ async function saveCompare() {
   const cdId = C.cdId, path = C.path;
   try {
     for (const side of ["ja", "en"]) {
-      if (!C.dirty[side]) continue;
-      const file = side === "ja" ? C.t.transcript : C.t.translation;
+      if (!C.dirty[side] || !C.side[side]) continue;
+      const file = C.side[side];          // the file being shown, keeper or kept run
       const r = await api(`/api/cds/${cdId}/transcript/save`, { method: "POST", body: { path: file, segments: C[side] } });
       if (C.path !== path) return;
       C[side] = r.segments; C.dirty[side] = false;
@@ -2018,6 +2155,38 @@ function onCmpClick(e) {
   else if (a === "save") saveCompare();
   else if (a === "unsure") { C.onlyUnsure = b.checked; renderCompare(); }
   else if (a === "revert" && confirm("Undo every unsaved edit?")) openCompare(C.path);
+  else if (a === "use") useSide(b.dataset.kind);
+  else if (a === "drop") dropSide(b.dataset.kind);
+}
+// "★ Use": make the run on screen the keeper — what the player, Jiten, mining and the phone read
+async function useSide(kind) {
+  const v = variantOf(kind, C.side[kind]);
+  if (!v || v.primary) return;
+  if ((C.dirty.ja || C.dirty.en) && !confirm("Switch the kept subtitle without saving your edits first?")) return;
+  C.busy = true; renderCompare();
+  try {
+    await api(`/api/cds/${C.cdId}/variants/promote`, { method: "POST", body: { path: C.path, file: v.name } });
+    const r = await api(`/api/cds/${C.cdId}/variants?path=${encodeURIComponent(C.path)}`);
+    C.variants = r.variants || [];
+    const keeper = C.variants.find(x => x.primary && x.kind === kind);
+    if (keeper) C.side[kind] = keeper.file;
+    C.dirty[kind] = false;
+    toast(kind === "ja" ? "This Japanese subtitle is the one the app uses now." : "This English subtitle is the one the app uses now.");
+    loadTxData();                       // the track's "has SRT" and the player's lines follow the keeper
+  } catch (e) { toast(e.message, true); }
+  C.busy = false;
+  await loadSides();
+}
+async function dropSide(kind) {
+  const v = variantOf(kind, C.side[kind]);
+  if (!v || v.primary) return;
+  if (!confirm(`Throw away the ${v.model || "kept"} ${kind === "ja" ? "Japanese" : "English"} subtitle?`)) return;
+  try {
+    await api(`/api/cds/${C.cdId}/variants/delete`, { method: "POST", body: { path: C.path, file: v.name } });
+    toast("Kept subtitle deleted.");
+    await refreshVariants();            // falls back to the keeper if the chosen run was the one removed
+    loadTxData();
+  } catch (e) { toast(e.message, true); }
 }
 function onCmpInput(e) {
   const t = e.target;
@@ -2025,6 +2194,14 @@ function onCmpInput(e) {
     C.q = t.value.trim();
     clearTimeout(C.qt);
     C.qt = setTimeout(() => { renderCompare(); const i = $("#txCmp [data-cmp=q]", T.root); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200);
+    return;
+  }
+  if (t.dataset.cmp === "side") {           // comparing another kept run
+    const kind = t.dataset.kind;
+    if (C.dirty[kind] && !confirm("Load another subtitle without saving your edits to this one?")) { renderCompare(); return; }
+    C.side[kind] = t.value || null;
+    C.dirty[kind] = false;
+    loadSides();
     return;
   }
   if (!t.dataset.side) return;
@@ -2040,7 +2217,7 @@ function transcribePaths(cd, paths) {
   if (st.hotwords && st.ask_prompt) {
     T.pr = { cd: cd.id, paths, text: cd.whisper_prompt || "", names: null, keep: true, busy: false };
     renderTxActions();
-    if (!cd.whisper_prompt) searchPrompt(cd);     // nothing saved yet: draft one straight away
+    searchPrompt(cd, !!cd.whisper_prompt);        // nothing saved yet: draft one straight away (else just learn if it has a VNDB game)
     return;
   }
   return runTranscribe(cd, paths, {});
@@ -2067,14 +2244,101 @@ async function runTranscribe(cd, paths, extra) {
 }
 const PR_SOURCES = { title: "title", "title-cv": "title (CV)", cast: "cast list", characters: "character profile",
   glossary: "glossary", VNDB: "VNDB", synopsis: "synopsis", recurring: "recurring word", "voice actor": "voice actor" };
-async function searchPrompt(cd) {
+// ---- the VNDB game panel under the track list: always there, shows what's saved, pulls on demand
+const VN = { cd: null, data: null, id: "", open: false, busy: false, msg: "" };
+async function renderVndb(cd) {
+  const box = $("#txVndb", T.root);
+  if (!box) return;
+  if (VN.cd !== cd.id) {
+    Object.assign(VN, { cd: cd.id, data: null, id: store.get("otome.vndb." + cd.id, "") || "", msg: "", busy: false });
+    drawVndb(cd);
+    try { VN.data = await api(`/api/cds/${cd.id}/vndb-view`, { method: "POST", body: { vndb_id: VN.id } }); } catch { VN.data = null; }
+    if (VN.cd !== cd.id) return;
+    // a tokuten already linked to a VNDB game: read it straight away, no searching (once per CD per visit)
+    if (VN.data?.linked && !VN.id && (VN.data.games || []).some(g => !g.pulled)) return pullVndbPanel(cd, true);
+  }
+  drawVndb(cd);
+}
+function drawVndb(cd) {
+  const box = $("#txVndb", T.root);
+  if (!box || VN.cd !== cd.id) return;
+  if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;   // never rebuild under typing
+  const games = VN.data?.games || [], linked = VN.data?.linked;
+  const gameHtml = games.map(g => {
+    const s = g.story || {}, cs = g.characters || [];
+    if (!g.pulled) return `<p class="hint">${esc(g.vndb_id)}: nothing pulled yet. Press <b>Pull from VNDB</b>.</p>`;
+    return `<div class="vn-game"><h4>${esc([s.title_jp, s.title].filter(Boolean).join(" / ") || g.vndb_id)} <small class="muted">${esc(g.vndb_id)}</small></h4>
+      ${s.description ? `<p class="vn-story" style="white-space:pre-wrap">${esc(s.description)}</p>` : `<p class="hint">VNDB has no story text for this game.</p>`}
+      ${(s.tags || []).length ? `<p class="hint">Tags: ${esc(s.tags.join(", "))}</p>` : ""}
+      <table class="vn-chars"><thead><tr><th>Japanese</th><th>Romaji</th><th>Gender</th><th>Role</th><th>Voice</th></tr></thead><tbody>
+      ${cs.map(c => `<tr><td>${esc(c.original)}</td><td>${esc(c.name)}</td><td>${esc(c.gender)}</td><td>${esc(c.role)}</td><td>${esc((c.voices || []).map(v => v.original || v.name).join("、"))}</td></tr>`).join("")}
+      </tbody></table></div>`;
+  }).join("");
+  box.innerHTML = `<details open><summary><b>🎮 VNDB game</b> <small class="muted">story, character names and vocab for the transcript and translator${linked ? " · linked tokuten" : ""}</small></summary>
+    <div class="pl-tr-row">
+      <input data-vn="id" value="${esc(VN.id)}" placeholder="${linked ? "using the linked game " + (VN.data?.ids || []).join(", ") + " · or type another VNDB id / link" : "VNDB id or link, e.g. v1234 or https://vndb.org/v1234"}" size="42" spellcheck="false">
+      <button class="btn primary" data-vn-act="pull" ${VN.busy ? "disabled" : ""}>${VN.busy ? "Pulling…" : "⬇ Pull from VNDB"}</button>
+      <button class="btn ghost" data-vn-act="copy" ${VN.busy ? "disabled" : ""} title="Copy the story and 'X is called Y.' lines as plain text">📋 Copy as text</button>
+      <span class="pl-tr-status">${esc(VN.msg)}</span>
+    </div>
+    ${gameHtml}
+    <p class="pl-tr-note">Pulling saves the character names (Japanese spellings, genders, voice actors) to this CD's glossary and the story to its voice notes, and the transcription prompt uses them too. Spoilers are left out.</p></details>`;
+}
+async function onVndbClick(e) {
+  const b = e.target.closest("[data-vn-act]"), cd = cdById(T.cdId);
+  if (!b || !cd || VN.busy) return;
+  const input = $("[data-vn=id]", $("#txVndb", T.root));
+  VN.id = (input?.value || "").trim();
+  store.set("otome.vndb." + cd.id, VN.id);
+  if (b.dataset.vnAct === "copy") {
+    try {
+      const r = await api(`/api/cds/${cd.id}/vndb-primer`, { method: "POST", body: { vndb_id: VN.id }, timeout: 60000 });
+      await navigator.clipboard.writeText(r.text);
+      VN.msg = "Copied.";
+    } catch (err) { VN.msg = err.message; }
+    return drawVndb(cd);
+  }
+  return pullVndbPanel(cd, false);
+}
+async function pullVndbPanel(cd, auto) {
+  VN.busy = true; VN.msg = auto ? "Reading the linked game from VNDB…" : ""; drawVndb(cd);
+  try {
+    const r = await api(`/api/cds/${cd.id}/vndb-pull`, { method: "POST", body: { vndb_id: VN.id }, timeout: 90000 });
+    if (VN.cd !== cd.id) return;
+    VN.data = r;
+    VN.msg = `${r.characters} characters${r.story ? " and the story" : ""} read · ${r.glossary_added} glossary rule(s), ${r.tone_added} voice note(s) added.`;
+    try { const fresh = await api(`/api/cds/${cd.id}`); Object.assign(cd, { glossary: fresh.glossary, tone_notes: fresh.tone_notes }); } catch { /* keep */ }
+    if (T.enCd === cd.id) renderVoc();
+  } catch (err) { VN.msg = err.message; }
+  if (VN.cd === cd.id) { VN.busy = false; drawVndb(cd); }
+}
+async function copyVndbPrimer(cd) {
+  try {
+    const r = await api(`/api/cds/${cd.id}/vndb-primer`, { method: "POST", body: {}, timeout: 60000 });
+    await navigator.clipboard.writeText(r.text);
+    toast("VNDB story and characters copied as text.");
+  } catch (err) { toast(err.message, true); }
+}
+async function pullVndb(cd) {
+  const pr = T.pr;
+  if (!pr || pr.busy) return;
+  pr.busy = true; renderTxActions();
+  try {
+    const r = await api(`/api/cds/${cd.id}/vndb-pull`, { method: "POST", body: {}, timeout: 60000 });
+    toast(`VNDB: ${r.characters} character${r.characters === 1 ? "" : "s"}${r.story ? " and the story" : ""} read · ${r.glossary_added} glossary rule${r.glossary_added === 1 ? "" : "s"} and ${r.tone_added} voice note${r.tone_added === 1 ? "" : "s"} added.`);
+  } catch (err) { toast(err.message, true); pr.busy = false; if (T.pr === pr) renderTxActions(); return; }
+  pr.busy = false;
+  return searchPrompt(cd);      // redraft the prompt from the fresh VNDB names and story
+}
+async function searchPrompt(cd, keepText) {
   const pr = T.pr;
   if (!pr || pr.busy) return;
   pr.busy = true; renderTxActions();
   try {
     const r = await api(`/api/cds/${cd.id}/whisper-prompt`, { method: "POST", body: {}, timeout: 30000 });
     if (T.pr !== pr) return;
-    Object.assign(pr, { text: r.prompt, names: r.names, thin: r.thin });
+    Object.assign(pr, { names: r.names, thin: r.thin, vndb: r.vndb });
+    if (!keepText) pr.text = r.prompt;
   } catch (err) { toast(err.message, true); }
   finally { pr.busy = false; if (T.pr === pr) renderTxActions(); }
 }
@@ -2091,6 +2355,8 @@ function promptPanel(cd) {
     <div class="pr-btns">
       <button class="btn primary" data-act="pr-run" ${pr.busy ? "disabled" : ""}>Transcribe ${n} track${n === 1 ? "" : "s"}</button>
       <button class="btn" data-act="pr-search" ${pr.busy ? "disabled" : ""}>${pr.busy ? "Searching…" : "Search metadata"}</button>
+      ${pr.vndb ? `<button class="btn" data-act="pr-vndb" ${pr.busy ? "disabled" : ""} title="Reads this game's story, character names (Japanese spellings, genders) and voice actors from VNDB, saves them to this CD's glossary and notes, then redrafts the prompt">⬇ Pull from VNDB</button>
+      <button class="btn ghost" data-act="pr-vndb-copy" title="Copies the game's story and 'X is called Y. Z is male.' lines as plain text, to paste into another translator">📋 Copy as text</button>` : ""}
       <label class="pr-keep"><input type="checkbox" data-pr-keep ${pr.keep ? "checked" : ""}> Remember for this CD</label>
       <span style="flex:1"></span>
       <button class="link-btn" data-act="pr-none" ${pr.busy ? "disabled" : ""} title="Transcribe without any prompt">Run without a prompt</button>
@@ -2146,7 +2412,9 @@ views.transcribe = {
     renderTxBar();
     if (opts.cd && !cdById(opts.cd)) T.pending = opts;
     const first = state.cds.find(c => c.audio_dir);
-    const cdId = opts.cd && cdById(opts.cd) ? opts.cd : T.cdId || (P.cdId && cdById(P.cdId) ? P.cdId : first && first.id);
+    const cdId = opts.cd && cdById(opts.cd) ? opts.cd
+      : lastCd && cdById(lastCd) && cdById(lastCd).audio_dir ? lastCd
+      : T.cdId || (P.cdId && cdById(P.cdId) ? P.cdId : first && first.id);
     if (cdId) await selectTxCd(cdId, opts.path); else renderTxWork();
     await Promise.all([loadWhisper(), pollJobs()]);
     renderTxBar(); renderTxQueue(); renderTxList(); renderTxWork();

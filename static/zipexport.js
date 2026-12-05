@@ -33,7 +33,10 @@ function openMany(cds) {
   if (Z.job && Z.job.state === "running") { ov.hidden = false; return showJob(Z.job); }
   Z.many = cds.map(c => c.id); Z.cd = null; Z.plan = null; Z.job = null;
   const series = [...new Set(cds.map(c => (c.series || c.series_jp || "").trim()))];
-  Z.s.zipName = series.length === 1 && series[0] ? series[0] : "";
+  Z.series = series.length === 1 ? series[0] : "";       // the one series they all share, if any
+  Z.catalogs = [...new Set(cds.map(c => (c.catalog_no || "").trim()).filter(Boolean))];
+  Z.s.zipName = Z.series;
+  Z.s.nameScheme = Z.series ? "series" : "custom";
   Z.s.inner = Z.s.inner || "folder";
   $("#zipTitle", ov).textContent = `Zip ${cds.length} CD${cds.length === 1 ? "" : "s"} together`;
   ov.hidden = false;
@@ -45,7 +48,16 @@ function formMany() {
   body.innerHTML = `<form id="zipForm" autocomplete="off">
     <p class="hint">Makes one .zip holding every selected CD, each in its own folder inside it. The CDs' folders are only read — nothing is moved or deleted.</p>
     <div class="conv-row"><b>Name of the zip</b>
-      <div class="m-form"><input name="zipName" value="${esc(s.zipName || "")}" placeholder="e.g. UNDER:DOLL" maxlength="150"></div></div>
+      ${radio("nameScheme", "series", s.nameScheme === "series", "Series name", Z.series ? ` <span class="conv-sub">${esc(Z.series)}</span>` : ` <span class="conv-sub">(these CDs aren't all in one series)</span>`, !Z.series)}
+      ${radio("nameScheme", "catalogs", s.nameScheme === "catalogs", "All catalogue numbers", Z.catalogs.length ? ` <span class="conv-sub">${esc(Z.catalogs.join(", "))}</span>` : ` <span class="conv-sub">(none of these CDs has one)</span>`, !Z.catalogs.length)}
+      ${radio("nameScheme", "custom", s.nameScheme === "custom", "Custom name")}
+      <div class="m-form conv-indent"><input name="zipName" value="${esc(s.zipName || "")}" placeholder="e.g. UNDER:DOLL" maxlength="150"></div>
+      <div class="m-form" style="margin-top:6px"><input name="tag" value="${esc(s.tag)}" placeholder="Prefix / tag (optional), e.g. your name or group" maxlength="60"></div></div>
+    <div class="conv-row"><b>What to include</b>
+      ${radio("subs", "", !s.subs, "Everything in each folder")}
+      ${radio("subs", "jp_en", s.subs === "jp_en", "Subtitles only: Japanese + English", ` <span class="conv-sub">each CD's subtitles in its own folder, keeping the track folders</span>`)}
+      ${radio("subs", "jp", s.subs === "jp", "Subtitles only: Japanese")}
+      ${radio("subs", "en", s.subs === "en", "Subtitles only: English")}</div>
     <div class="conv-row"><b>Folders inside the zip</b>
       ${radio("inner", "folder", s.inner === "folder", "Each CD's own folder name")}
       ${radio("inner", "title_date", s.inner === "title_date", "Title + date", ` <span class="conv-sub">Title (2024-01-31)</span>`)}
@@ -128,8 +140,8 @@ function form() {
 
 function values() {
   const f = $("#zipForm", body);
-  if (Z.many) return { cd_ids: Z.many, name: f.zipName.value, inner: Z.s.inner, out_dir: f.out_dir.value.trim(),
-    password: f.password.value, encryption: Z.s.encryption };
+  if (Z.many) return { cd_ids: Z.many, name: f.zipName.value, name_scheme: Z.s.nameScheme, tag: f.tag.value, inner: Z.s.inner,
+    out_dir: f.out_dir.value.trim(), password: f.password.value, encryption: Z.s.encryption, subs: Z.s.subs || null };
   return { cd_id: Z.cd.id, source: Z.s.source, scheme: Z.s.scheme, tag: f.tag.value, custom: f.custom.value,
     out_dir: f.out_dir.value.trim(), password: f.password.value, encryption: Z.s.encryption, subs: Z.s.subs || null };
 }
@@ -228,7 +240,11 @@ ov.addEventListener("input", e => {
   if (!f || !e.target.name) return;
   const n = e.target.name;
   if (n === "password") { syncEnc(); return replan(); }
-  if (n === "tag" || n === "custom") {
+  if (Z.many && n === "zipName" && Z.s.nameScheme !== "custom") {
+    Z.s.nameScheme = "custom"; f.querySelector("input[name=nameScheme][value=custom]").checked = true;
+  }
+  if (Z.many && n === "tag") { Z.s.tag = e.target.value; save(); }
+  else if (n === "tag" || n === "custom") {
     Z.s[n] = e.target.value;
     if (Z.s.scheme !== n) { Z.s.scheme = n; f.querySelector(`input[name=scheme][value=${n}]`).checked = true; }
     if (n === "tag") save();

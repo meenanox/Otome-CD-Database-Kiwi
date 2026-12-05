@@ -10,6 +10,8 @@ come with pre-orders and limited editions, so for a chosen game this returns:
 It also lists a game's characters (names, spellings, genders, voice actors) for the
 translator's vocabulary, see characters().
 """
+import json
+import os
 import re
 
 import requests
@@ -185,3 +187,73 @@ def characters(vndb_id):
                     "voices": cast.get(c["id"], [])})
     out.sort(key=lambda c: ROLE_ORDER.get(c["role"], 9))
     return out
+
+
+SPOILER_BLOCK = re.compile(r"\[spoiler\].*?\[/spoiler\]", re.I | re.S)
+
+
+def story(vndb_id):
+    """The game's story as VNDB tells it: {title, title_jp, description, tags}. Spoiler blocks are cut out of the
+    description, and only tags VNDB doesn't mark as spoilers are kept (best-rated first)."""
+    m = ID_RE.match(vndb_id or "")
+    if not m:
+        raise VndbError("That isn't a VNDB game id (like v1234).")
+    vid = m.group(1).lower()
+    rows = _post("vn", {"filters": ["id", "=", vid], "results": 1,
+                        "fields": "id,title,alttitle,description,tags.name,tags.rating,tags.spoiler"})
+    if not rows:
+        raise VndbError(f"VNDB has no game {vid}.")
+    vn = rows[0]
+    desc = clean_notes(SPOILER_BLOCK.sub("", vn.get("description") or ""))
+    desc = re.sub(r"\n?\[From [^\]]*\]\s*$", "", desc, flags=re.I).strip()
+    tags = sorted((t for t in vn.get("tags") or [] if not t.get("spoiler") and t.get("name")),
+                  key=lambda t: -(t.get("rating") or 0))
+    return {"title": vn.get("title") or "", "title_jp": vn.get("alttitle") or "", "description": desc,
+            "tags": [t["name"] for t in tags[:15]]}
+
+
+def _cache_path(vid):
+    from core import db
+    return os.path.join(db.DATA_DIR, "vndb", f"{vid}.json")
+
+
+def parse_id(text):
+    """'v17', '17' or a vndb.org link -> 'v17'; '' when it isn't one."""
+    text = (text or "").strip()
+    if re.fullmatch(r"\d+", text):
+        text = "v" + text
+    m = ID_RE.match(text)
+    return m.group(1).lower() if m else ""
+
+
+def cached(vndb_id):
+    """The saved info for a game, or None when it hasn't been pulled yet (never touches the network)."""
+    try:
+        with open(_cache_path(vndb_id), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def info(vndb_id, refresh=False):
+    """{story, characters} for a game, kept on disk so transcribing and vocab mining work offline after the first
+    lookup. Raises VndbError when it isn't cached and VNDB can't be reached."""
+    m = ID_RE.match(vndb_id or "")
+    if not m:
+        raise VndbError("That isn't a VNDB game id (like v1234).")
+    vid = m.group(1).lower()
+    path = _cache_path(vid)
+    if not refresh:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            pass
+    data = {"story": story(vid), "characters": characters(vid)}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return data

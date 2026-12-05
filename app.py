@@ -757,7 +757,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"servers": translate.detect_servers()}
         if path == "/api/translate/models":
             try:
-                return {"models": translate.list_models(q.get("url"))}
+                models = translate.list_models(q.get("url"))
+                return {"models": models, "suggested": translate.suggest_model(models)}
             except translate.TranslateError as e:
                 raise ApiError(str(e), 502)
         if path == "/api/sources/check":
@@ -862,7 +863,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/transcribe/jobs":
             return {"jobs": transcribe.jobs()}
         if path == "/api/transcription/overview":
-            return {"cds": transcribe.overview(db.list_cds())}
+            # ?ids=1,2,3 asks about just those CDs (the Library's re-transcribe check, when the full scan
+            # hasn't finished yet); no ids keeps the whole library, which is what the tabs read.
+            ids = {int(x) for x in (q.get("ids") or "").split(",") if x.strip().isdigit()}
+            cds = db.list_cds()
+            if ids:
+                cds = [c for c in cds if c["id"] in ids]
+            return {"cds": transcribe.overview(cds)}
         m = re.fullmatch(r"/api/cds/(\d+)/audio", path)
         if m:
             cd = self.cd(m.group(1))
@@ -885,6 +892,18 @@ class Handler(BaseHTTPRequestHandler):
                     out["error"] = str(e)
             out["listen"] = listening.summary(cd["id"])
             return out
+        m = re.fullmatch(r"/api/cds/(\d+)/variants", path)
+        if m:       # the keeper plus every kept run of one track, with the model that made each
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            track = q.get("path") or ""
+            if not track:
+                raise ApiError("Which track?")
+            try:
+                return {"path": track, "variants": transcribe.variants(cd["audio_dir"], track)}
+            except (OSError, ValueError) as e:
+                raise ApiError(str(e))
         m = re.fullmatch(r"/api/cds/(\d+)/transcript", path)
         if m:
             cd = self.cd(m.group(1))
@@ -1072,10 +1091,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/zip-export/plan-many", "/api/zip-export/start-many"):
             # Library > select CDs > Zip selected: several CDs' folders into one zip, one top folder per CD
             args = (data.get("cd_ids") or [], data.get("name"), data.get("inner") or "folder", data.get("out_dir") or None)
+            extra = dict(subs=data.get("subs"), name_scheme=data.get("name_scheme") or "custom", tag=data.get("tag"))
             try:
                 if path.endswith("/plan-many"):
-                    return zip_export.plan_many(*args, password=data.get("password"))
-                return zip_export.start_many(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256")
+                    return zip_export.plan_many(*args, password=data.get("password"), **extra)
+                return zip_export.start_many(*args, password=data.get("password"),
+                                             encryption=data.get("encryption") or "aes256", **extra)
             except zip_export.ZipExportError as e:
                 raise ApiError(str(e))
         if path.startswith("/api/post/"):
@@ -1328,6 +1349,11 @@ class Handler(BaseHTTPRequestHandler):
             cd = db.get_cd(db.insert_cd(rec))
             activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
             return cd
+        if path == "/api/whisper/install":     # Transcription → Model → Download
+            try:
+                return {"install": transcribe.install(data.get("key") or ""), "status": transcribe.status()}
+            except (ValueError, RuntimeError) as e:
+                raise ApiError(str(e))
         if path == "/api/whisper/settings":
             try:
                 return {"settings": transcribe.save_settings(data)}
@@ -1391,13 +1417,32 @@ class Handler(BaseHTTPRequestHandler):
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
             try:
-                return transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"))
+                return transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"),
+                                        force=bool(data.get("force")))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except ValueError as e:
                 raise ApiError(str(e))
             except RuntimeError as e:
                 raise ApiError(str(e), 409)
+        m = re.fullmatch(r"/api/cds/(\d+)/variants/(promote|delete)", path)
+        if m:       # "Use" / "Delete" in the track's Subtitles list
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            if transcribe.active_job(cd["id"]):
+                raise ApiError("Wait for this CD's transcription to finish first.", 409)
+            track, name = data.get("path") or "", data.get("file") or ""
+            try:
+                if m.group(2) == "promote":
+                    keeper = transcribe.promote_variant(cd["audio_dir"], track, name)
+                    return {"keeper": keeper, "variants": transcribe.variants(cd["audio_dir"], track)}
+                gone = transcribe.delete_variant(cd["audio_dir"], track, name)
+                return {"deleted": gone, "variants": transcribe.variants(cd["audio_dir"], track)}
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (OSError, ValueError) as e:
+                raise ApiError(str(e))
         m = re.fullmatch(r"/api/cds/(\d+)/transcript/save", path)
         if m:       # Compare SRTs: hand edits to a track's Japanese or English .srt
             cd = self.cd(m.group(1))
@@ -1426,6 +1471,27 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/cds/(\d+)/whisper-prompt", path)
         if m:      # "Search metadata": draft the names / pronouns prompt (not saved until the user keeps it)
             return transcribe.draft_prompt(self.cd(m.group(1)))
+        m = re.fullmatch(r"/api/cds/(\d+)/vndb-view", path)
+        if m:      # what's saved from VNDB for this CD (no network)
+            return vocab.vndb_view(self.cd(m.group(1)), data.get("vndb_id"))
+        m = re.fullmatch(r"/api/cds/(\d+)/vndb-primer", path)
+        if m:      # the VNDB story + characters as plain text to copy
+            try:
+                return {"text": vocab.primer(self.cd(m.group(1)), data.get("vndb_id"))}
+            except ValueError as e:
+                raise ApiError(str(e))
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
+        m = re.fullmatch(r"/api/cds/(\d+)/vndb-pull", path)
+        if m:      # "Pull from VNDB": the game's story + characters into the CD's glossary / voice notes
+            try:
+                cd = self.cd(m.group(1))
+                done = vocab.pull_vndb(cd, data.get("vndb_id"))
+                return dict(done, **vocab.vndb_view(cd, data.get("vndb_id")))
+            except ValueError as e:
+                raise ApiError(str(e))
+            except vndb.VndbError as e:
+                raise ApiError(str(e), 502)
         m = re.fullmatch(r"/api/transcribe/(\w+)/cancel", path)
         if m:
             job = transcribe.get_job(m.group(1))
@@ -1438,10 +1504,11 @@ class Handler(BaseHTTPRequestHandler):
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
             opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
+            mine_opts = {"base_url": data.get("mine_base_url") or opts.get("base_url"), "model": data.get("mine_model")}                 if data.get("mine_model") else None          # a separate LLM for the mining step
             try:
                 return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
                                       data.get("learn") is not False, bool(data.get("mine")),
-                                      bool(data.get("transcribe")))
+                                      bool(data.get("transcribe")), mine_opts)
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except (ValueError, translate.TranslateError) as e:

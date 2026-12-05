@@ -313,7 +313,8 @@ setUiZoom(uiSize() * UI_BASE);</script>
   <button class="link-btn" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, and import-file rows and scanned-folder CDs with no entry found yet">Select unmatched</button>
   <button class="link-btn" data-sel="clear">Clear</button>
   <button class="btn" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
-  <button class="btn translate" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. They queue on the Transcription tab and run one after another.">Transcribe selected</button>
+  <button class="btn translate" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. If they already have subtitles it asks first: re-transcribe all of them with the current settings, or only fill the gaps. They queue on the Transcription tab and run one after another.">Transcribe selected</button>
+  <span class="btn-split"><button class="btn translate" data-sel="llm" title="Mine glossary + voice notes, then translate to English, for the selected CDs that have Japanese subtitles.">✦ Mine + Translate</button><button class="btn translate cog" data-sel="llm-cog" title="Choose which LLM mines and which translates" aria-label="Choose the language models">⚙</button></span>
   <button class="btn" data-sel="zip" title="Pack every selected CD's folder into one .zip, each CD in its own folder inside it (optionally with a password). The folders themselves are only read.">🗜 Zip selected</button>
   <button class="btn" data-sel="heard"title="Mark the selected CDs as finished: for CDs you heard before the app kept a listening history">✓ Mark finished</button>
   <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
@@ -328,6 +329,21 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <div class="actions">
         <button type="button" class="btn" data-del="no">No</button>
         <button type="button" class="btn primary del" data-del="yes">Yes</button>
+      </div>
+    </div>
+  </section>
+</div>
+<!-- re-transcribe the selected CDs that already have subtitles -->
+<div class="overlay" id="retxOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="retxTitle">
+    <div class="mbody">
+      <h2 id="retxTitle">Re-transcribe with the current settings?</h2>
+      <p id="retxInfo"></p>
+      <p class="hint">Re-transcribing replaces the .srt files those CDs have now. With a different model the run they have is kept under Variants; with the same model it is replaced.</p>
+      <div class="actions">
+        <button type="button" class="btn" data-retx="no">Cancel</button>
+        <button type="button" class="btn" data-retx="unfinished">Only the unfinished</button>
+        <button type="button" class="btn primary" data-retx="all">Re-transcribe all</button>
       </div>
     </div>
   </section>
@@ -432,6 +448,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
 <script src="/static/convert.js"></script>
 <script src="/static/uploads.js"></script>
 <script src="/static/zipexport.js"></script>
+<script src="/static/bulkllm.js"></script>
 <script src="/static/forumpost.js"></script>
 <script src="/static/tour.js"></script>
 </body>

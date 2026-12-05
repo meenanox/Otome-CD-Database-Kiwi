@@ -35,8 +35,27 @@ SUBTITLE_PROMPT = (
     "You translate Japanese drama CD dialogue subtitles into natural, speakable English. "
     "Each string is one subtitle line, in order; the lines belong to one scene, so use the neighbouring lines to "
     "resolve who is speaking and what is left unsaid. Keep the speaker's tone, keep honorifics like -kun/-san, "
-    "keep character names in romaji, and keep breaths, laughs and sound cues short, e.g. (laughs). "
-    "Never merge, split, skip or add lines. Reply with the translation only — no notes or explanations.")
+    "keep character names in romaji, and keep breaths, laughs and sound cues short, e.g. (laughs). Everything that "
+    "is not a name is written in English, not spelled out in Latin letters: 神隠し is “spirited away”, never "
+    "“kamikakushi”. "
+    "Never merge, split, skip or add lines. A line cut off in the Japanese must stay cut off in English: carry the "
+    "sentence on into the next line instead of rounding it off a line early. Some lines are a narrator telling the "
+    "story rather than a character speaking — keep those in neutral third-person narration, without adding “I”, "
+    "“you” or an interjection. Keep the English short enough to read in its cue (about 42 characters a line, two "
+    "lines at most). Reply with the translation only — no notes or explanations.")
+
+# Lines the transcript reads as narration rather than speech are named in the prompt, so the model doesn't give a
+# storyteller's line a character's voice — the usual failure when a subtitle is a sentence fragment.
+NARRATION_PROMPT = (
+    "Line {lines} of this batch {is_are} the narrator telling the story, not a character speaking: use neutral "
+    "third-person narration in the past tense, with no “I”, “we” or “you” and no interjections. This only changes "
+    "the voice of {those} lines — each is still translated on its own and keeps its place in the array. If the lines "
+    "around it make it clear a character really is speaking, keep that character's voice instead.")
+
+# Models worth preselecting for subtitles: a dedicated JP→EN translation model reads fragmented ASR cues most
+# faithfully and fastest, then a bilingual chat model; a general chat model that re-words lines freely tends to fold
+# one cue into the next. Only a starting suggestion — any model the server offers can be picked.
+GOOD_MODELS = ("hy-mt", "qwen", "gemma", "mistral", "llama")
 
 
 class TranslateError(Exception):
@@ -53,6 +72,9 @@ def translate(texts, engine="google", **opts):
     out = list(texts)
     if not todo:
         return out
+    if opts.get("narration"):        # 1-based line numbers; drop the lines that aren't sent, and renumber
+        keep = {old: new + 1 for new, old in enumerate(todo)}
+        opts["narration"] = [keep[i - 1] for i in opts["narration"] if i - 1 in keep]
     fn = {"auto": _auto, "google": _google, "mymemory": _mymemory, "deepl": _deepl, "llm": _llm}.get(engine)
     if not fn:
         raise TranslateError(f"Unknown translation engine “{engine}”.")
@@ -63,6 +85,15 @@ def translate(texts, engine="google", **opts):
     for i, t in zip(todo, done):
         out[i] = t
     return out
+
+
+def suggest_model(models):
+    """The model to preselect from a server's list: the best known one, else the first it offers."""
+    for hint in GOOD_MODELS:
+        for m in models or []:
+            if hint in (m or "").lower():
+                return m
+    return (models or [""])[0]
 
 
 def engine_name(engine, opts=None):
@@ -235,7 +266,9 @@ def _parse_list(reply, n):
 
 
 def _brief(glossary, tone, texts):
-    """The CD's vocabulary as prompt text: only the rules whose Japanese term is in these lines, then the tone notes."""
+    """The CD's vocabulary as prompt text: the rules whose Japanese term is in these lines, then the voice notes.
+    Voice notes are instructions (how each speaker sounds), so they go under a heading that tells the model to keep
+    every voice the same; the few lines that are background about the work rather than about a voice are kept apart."""
     blob = "\n".join(texts)
     rules = []
     for line in (glossary or "").splitlines():
@@ -245,18 +278,50 @@ def _brief(glossary, tone, texts):
     parts = []
     if rules:
         parts.append("Glossary: always translate these terms exactly as given.\n" + "\n".join(rules))
-    if (tone or "").strip():
-        parts.append("Notes on the cast, tone and theme, for register and word choice (never output them):\n" + tone.strip())
+    voice, background = [], []
+    for line in (tone or "").splitlines():
+        line = line.strip()
+        if line:
+            story = line.lower().startswith(("story of the game", "game:", "game tags:"))
+            (background if story else voice).append(line)
+    if voice:
+        parts.append("Voice notes — how each person talks. Keep every speaker's voice the same in every line, and "
+                     "follow the Japanese markers given here (never output these notes):\n" + "\n".join(voice)
+                     + "\nThese notes describe how each person speaks; they are not lines to translate. Never copy "
+                       "their Japanese, their laughs or their wording into the output.")
+    if background:
+        parts.append("Background of the work, for context only (never output it):\n" + "\n".join(background))
     return "\n\n".join(parts)
 
 
-def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=None, tone=None, **_):
+def _ranges(nums):
+    """[3, 4, 5, 8] → "3–5, 8"."""
+    nums = sorted(set(int(n) for n in nums))
+    runs, start = [], None
+    for n in nums + [None]:
+        if start is None:
+            start, prev = n, n
+        elif n is not None and n == prev + 1:
+            prev = n
+        else:
+            runs.append(str(start) if start == prev else f"{start}–{prev}")
+            start = prev = n
+    return ", ".join(r for r in runs)
+
+
+def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=None, tone=None, narration=None, **_):
     """style="subtitles" switches to the dialogue prompt; context is the lines just before texts (not translated).
-    glossary ("日本語=English" lines) and tone (free notes) are the CD's vocabulary, added to the system prompt."""
+    glossary ("日本語=English" lines) and tone (voice notes: how each speaker talks) are the CD's vocabulary, added to
+    the system prompt.
+    narration lists the 1-based lines of this batch that read as the narrator, not a character speaking."""
     base = clean_base(base_url)
     if not model:
         raise TranslateError("Pick a model for the local LLM first.")
     system = SUBTITLE_PROMPT if style == "subtitles" else SYSTEM_PROMPT
+    if narration:
+        system += "\n\n" + NARRATION_PROMPT.format(lines=_ranges(narration),
+                                                   is_are="is" if len(narration) == 1 else "are",
+                                                   those="that line" if len(narration) == 1 else "those lines")
     brief = _brief(glossary, tone, list(texts) + list(context or []))
     if brief:
         system += "\n\n" + brief
@@ -266,9 +331,12 @@ def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=No
     done = {}
     # Titles and track names go in one request; small models sometimes miscount, so fall back to one at a time.
     if len(short) > 1:
-        reply = _chat(base, model, ctx + "Translate each string in this JSON array into English. "
-                                         "Reply with only a JSON array of the same length, in the same order.\n"
-                      + json.dumps(short, ensure_ascii=False), system=system)
+        ask = ("Translate each string in this JSON array into English. "
+               "Reply with only a JSON array of the same length, in the same order.")
+        if style == "subtitles":
+            ask += (" Item 3 is the translation of line 3 and nothing else: never fold two lines into one, and never "
+                    "move part of a line into its neighbour, even when a line is unfinished.")
+        reply = _chat(base, model, ctx + ask + "\n" + json.dumps(short, ensure_ascii=False), system=system)
         items = _parse_list(reply, len(short))
         if items:
             done = dict(zip(short, items))

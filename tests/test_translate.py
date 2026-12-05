@@ -121,6 +121,33 @@ def test_llm_models_and_address():
         restore()
 
 
+def test_suggested_model_prefers_a_translation_model():
+    assert T.suggest_model(["qwen/qwen3-14b", "hy-mt2-7b", "sugoi-14b"]) == "hy-mt2-7b"
+    assert T.suggest_model(["sugoi-14b", "qwen/qwen3-14b"]) == "qwen/qwen3-14b"
+    assert T.suggest_model(["some-unknown-model"]) == "some-unknown-model"
+    assert T.suggest_model([]) == ""
+
+
+def test_narration_lines_are_numbered_within_the_batch_sent():
+    sent = []
+    def post(url, **kw):
+        sent.append((kw["json"]["messages"][0]["content"], kw["json"]["messages"][1]["content"]))
+        user = kw["json"]["messages"][1]["content"]
+        last = user.split("\n")[-1]
+        if "JSON array" in user:
+            return Resp({"choices": [{"message": {"content": json.dumps(["E"] * len(json.loads(last)) or [], ensure_ascii=False)}}]})
+        return Resp({"choices": [{"message": {"content": "E"}}]})
+    fake(post=post)
+    try:
+        # line 2 isn't Japanese, so it's never sent: narration of line 3 becomes line 2 of the request
+        out = T.translate(["あ", "(laughs)", "い"], "llm", base_url="http://x", model="m",
+                          style="subtitles", narration=[1, 3])
+        assert out == ["E", "(laughs)", "E"]
+        assert "Line 1–2 of this batch are the narrator" in sent[0][0]
+    finally:
+        restore()
+
+
 def test_llm_batch_then_single_fallback():
     replies = []
     def post(url, **kw):

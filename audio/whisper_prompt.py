@@ -26,6 +26,7 @@ MAX_NAMES = 16
 
 KANJI = "一-鿿々〆ヵヶ"
 KATA = "ァ-ヴー・＝="
+KANA_ONLY = re.compile(r"^[ぁ-ゖァ-ヺー・\s]+$")      # a name written without kanji can't be a kanji homophone
 JP_NAME = f"[{KANJI}{KATA}]"
 # 片桐　龍司（かたぎり　りゅうじ）   レミ・バリエ（Rémi Barrier）
 WITH_READING = re.compile(rf"({JP_NAME}{{1,14}}(?:[ 　]{JP_NAME}{{1,8}})?)[ 　]*[（(]([ぁ-んa-zA-ZÀ-ÿ 　・]+)[）)]")
@@ -96,7 +97,13 @@ def title_names(title):
     return out
 
 
-def gather(cd, vndb_cast=None):
+def story_terms(text):
+    """Recurring katakana words of a game's story (VNDB description): its invented terms and places."""
+    kata = Counter(KATA_WORD.findall(str(text or "")))
+    return [w for w, n in kata.most_common() if n >= 2 and w not in COMMON_KATA][:8]
+
+
+def gather(cd, vndb_cast=None, vndb_terms=None):
     """Every name / term found for this CD: [(term, source)], most certain first."""
     names = _Names()
     for title in (cd.get("title_jp"), cd.get("title")):
@@ -115,12 +122,23 @@ def gather(cd, vndb_cast=None):
         line = _clean(line)
         if line and re.fullmatch(rf"{JP_NAME}{{1,8}}(?: {JP_NAME}{{1,8}})?", line):
             names.add(line, "characters")
+    # A mined glossary rule is the app's own guess at the script, so showing it to Whisper as a prompt teaches the
+    # model its own mistake: with 急行車 (the mishearing of 旧校舎) in the prompt, large-v2 wrote it six times in one
+    # track, and without it, none. A kana-only term can't be that kind of trap — a kanji homophone can — so a kanji
+    # term joins the prompt only once the catalogue itself spells it.
+    catalogue = " ".join(str(x or "") for x in (
+        cd.get("title"), cd.get("title_jp"), cd.get("title_en"), cd.get("series"), cd.get("series_jp"),
+        cd.get("characters"), cd.get("synopsis"), cd.get("original_work"),
+        *(t.get("title") for t in (cd.get("tracks") or []) if isinstance(t, dict))))
     for rule in (cd.get("glossary") or "").splitlines():
         left = rule.replace("＝", "=").partition("=")[0].strip()
         if "=" in rule.replace("＝", "=") and _jp(left) and len(left) <= 12:
-            names.add(left, "glossary")
+            if KANA_ONLY.match(left) or left in catalogue:
+                names.add(left, "glossary")
     for n in vndb_cast or []:
         names.add(n, "VNDB")
+    for w in vndb_terms or []:
+        names.add(w, "recurring")
     text = "\n".join(str(x or "") for x in (blurb, cd.get("synopsis")))
     for m in HONORIFIC.finditer(text):
         if m.group(1) not in GENERIC_NAMES:
@@ -182,9 +200,9 @@ def compose(work, names, words, terms=(), limit=MAX_CHARS):
     return out if len(out) <= limit else text(picked, picked_terms)[:limit]
 
 
-def draft(cd, vndb_cast=None):
+def draft(cd, vndb_cast=None, vndb_terms=None):
     """{prompt, names: [{name, source}], pronouns, thin} — `thin` when the metadata named nobody."""
-    found = gather(cd, vndb_cast)
+    found = gather(cd, vndb_cast, vndb_terms)
     words = pronouns(cd)
     return {"prompt": compose(_work(cd), [n for n, src in found if src not in TERM_SOURCES], words,
                               [n for n, src in found if src in TERM_SOURCES]),

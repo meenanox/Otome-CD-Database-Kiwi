@@ -22,18 +22,82 @@ from audio import vocab
 CHUNK = 20          # cues per request: small enough for a local model to keep count, big enough to share context
 CONTEXT = 4         # cues before a chunk shown to the model so pronouns and omitted subjects carry over
 FALLBACK_LENGTH = 4.0   # seconds a last .lrc line is shown when the file gives no end
+LINE = 42           # characters one subtitle line shows at the player's default size
+LINES = 2           # lines one cue may use
+NARRATION_RUN = 3   # a run of this many speechless cue lines in a row reads as the storyteller narrating
 _jobs = {}
 _lock = threading.Lock()
 _run_lock = threading.Lock()
 
 
 SPEAKER_TAG = re.compile(r"^\s*\[[^\]\n]{1,40}\]\s*:?\s*")     # "[SPEAKER_00]:" from diarized transcripts
+_QUOTED = re.compile(r"[「」『』]")
+_SPOKEN_END = re.compile(r"(?:[ねよなかさぞぜわ]|です|ます|ました|でしょう|だろう|ください|ません)"
+                         r"[。、…!?！？」』]*$")             # a line that ends the way speech does
 
 
 def _line(seg):
     """One line of text for the translator: speaker tag dropped, line breaks joined."""
     text = re.sub(r"\s*\n\s*", " ", seg["text"]).strip()
     return SPEAKER_TAG.sub("", text, count=1) or text
+
+
+def _narrates(seg):
+    """True for a line that reads as the narrator telling the story, not a character speaking: no quotes, no
+    question or exclamation, and it doesn't end the way a spoken line does."""
+    text = (seg.get("text") or "").strip()
+    if not text or SPEAKER_TAG.match(text) or _QUOTED.search(text) or re.search(r"[?!？！]", text):
+        return False
+    return text[-1] in "、。，…" and not _SPOKEN_END.search(text)
+
+
+def narration_flags(cues):
+    """Per cue: is it part of a run of narration? One storyteller line among dialogue is too weak a signal, so only
+    runs of NARRATION_RUN or more are flagged."""
+    flags = [_narrates(c) for c in cues]
+    out = [False] * len(flags)
+    i = 0
+    while i < len(flags):
+        j = i
+        while j < len(flags) and flags[j]:
+            j += 1
+        if flags[i] and j - i >= NARRATION_RUN:
+            out[i:j] = [True] * (j - i)
+        i = max(j, i + 1)
+    return out
+
+
+def fit_lines(text, width=LINE, max_lines=LINES):
+    """Break a translated cue into at most `max_lines` lines of about `width` characters, never dropping a word.
+    A cue that already fits stays on one line; one too long for the lines allowed keeps the words and runs over.
+    Among the ways to split it, a break after punctuation beats one inside a phrase, and running a little over the
+    width beats cutting a name or a sentence in half."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if not text or len(text) <= width or max_lines < 2:
+        return text
+    words = text.split(" ")
+    if len(words) == 1:
+        return text
+    best = None
+
+    def walk(start, left, lines):
+        nonlocal best
+        if left == 1:
+            lines = lines + [" ".join(words[start:])]
+            over = sum(max(0, len(l) - width) for l in lines)
+            # a break is clean after sentence or clause punctuation, tolerable after a comma, else cuts a phrase
+            hard = sum(1 for l in lines[:-1] if not re.search(r"[.,!?…—:;)\]”’]$", l.rstrip()))
+            soft = sum(1 for l in lines[:-1] if re.search(r",$", l.rstrip()))
+            score = over * 3 + hard * 10 + soft * 3 + max(len(l) for l in lines) * 0.05
+            if best is None or score < best[0]:
+                best = (score, lines)
+            return
+        for end in range(start + 1, len(words) - left + 2):
+            walk(end, left - 1, lines + [" ".join(words[start:end])])
+
+    for parts in range(2, min(max_lines, len(words)) + 1):
+        walk(0, parts, [])
+    return "\n".join(best[1]) if best else text
 
 
 def timed_cues(segments):
@@ -50,14 +114,19 @@ def timed_cues(segments):
 def translate_cues(cues, engine, opts, on_progress=lambda f: None, should_stop=lambda: False):
     """Cues → English cues with the same timing. A line the translator leaves empty keeps its original text."""
     lines = [_line(c) for c in cues]
+    narrates = narration_flags(cues)
     out = []
     for at in range(0, len(lines), CHUNK):
         if should_stop():
             raise InterruptedError
         chunk = lines[at:at + CHUNK]
+        # the narrator's lines, numbered within this request, so the model doesn't give them a character's voice
+        narr = [i - at + 1 for i in range(at, at + len(chunk)) if narrates[i]]
         got = translate.translate(chunk, engine, style="subtitles",
-                                  context=lines[max(0, at - CONTEXT):at] or None, **opts)
-        out += [(g or "").strip() or orig for g, orig in zip(got, chunk)]
+                                  context=lines[max(0, at - CONTEXT):at] or None, narration=narr or None, **opts)
+        for g, orig in zip(got, chunk):
+            text = (g or "").strip()
+            out.append(fit_lines(text) if text else orig)
         on_progress(len(out) / len(lines))
     return [{"start": c["start"], "end": c["end"], "text": t} for c, t in zip(cues, out)]
 
@@ -75,17 +144,12 @@ def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, 
     on_pairs([(_line(c), e["text"]) for c, e in zip(cues, english)])
     srt = transcribe.to_srt(english)
     audio = os.path.join(audio_dir, track["path"])
-    for target in transcribe._transcript_paths(audio, audio_dir, transcribe.TRANSLATION_EXT):
-        try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            tmp = target + ".part"
-            with open(tmp, "w", encoding="utf-8") as f:     # never leave half a file for the player to find
-                f.write(srt)
-            os.replace(tmp, target)
-            return {"cues": len(cues), "file": target}
-        except OSError:
-            continue
-    raise OSError("Couldn't write the English subtitles anywhere")
+    # the run becomes the keeper .en.srt; the translation it replaces is kept, and the index remembers which
+    # Japanese variant this one came from, so promoting another JP can mark it stale
+    target = transcribe.save_run(audio_dir, track["path"], "en", opts.get("model") or engine,
+                                 transcribe._transcript_paths(audio, audio_dir, transcribe.TRANSLATION_EXT),
+                                 text=srt)
+    return {"cues": len(cues), "file": target}
 
 
 def active_job(cd_id=None):
@@ -109,17 +173,22 @@ def _wanted(audio_dir, paths):
     return tracks
 
 
-def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, transcribe_first=False):
+def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, transcribe_first=False, mine_opts=None):
     """Translate the given tracks (relative paths), or every track that has a transcript but no English yet.
     With a local LLM, `learn` has it note the names it used after each track, for the CD's glossary, and `mine`
     first reads the CD's details and whole script for glossary + tone (once the job's turn comes, not when queued).
-    `transcribe_first` makes Japanese subtitles for the tracks that have none, waits for them, then goes on."""
+    `transcribe_first` makes Japanese subtitles for the tracks that have none, waits for them, then goes on.
+    `mine_opts` ({base_url, model}) is a different LLM for the mining step; without it mining uses the translator's."""
     learn = learn and engine == "llm"
     mine = mine and engine == "llm"
     if engine == "llm":
         translate.clean_base(opts.get("base_url"))
         if not opts.get("model"):
             raise ValueError("Pick a model for the local LLM first.")
+    if mine and mine_opts:
+        translate.clean_base(mine_opts.get("base_url"))
+        if not mine_opts.get("model"):
+            raise ValueError("Pick a model for mining first.")
     audio_dir = archives.folder(cd["audio_dir"], unpack=True)
     wanted = _wanted(audio_dir, paths)
     # a WAV/MP3 copy of a track ("format_of") is subtitled through the original, not on its own
@@ -179,7 +248,7 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
             job["state"] = "running"
             try:
                 if mine:
-                    vocab.mine_now(db.get_cd(cd["id"]) or cd, opts, job)     # failure isn't fatal: translate anyway
+                    vocab.mine_now(db.get_cd(cd["id"]) or cd, mine_opts or opts, job)     # failure isn't fatal: translate anyway
                 for rel in todo:
                     if job["cancel"]:
                         break

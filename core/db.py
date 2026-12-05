@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS cds (
     series          TEXT,
     series_jp       TEXT,
     series_order    REAL,
+    subseries       TEXT,                   -- season / arc name typed by the user; blank = read from the title
     cd_type         TEXT,                   -- Situation CD, Drama CD, BLCD...
     scenario        TEXT,
     illustrator     TEXT,
@@ -61,7 +62,7 @@ CREATE TABLE IF NOT EXISTS cds (
     local_path      TEXT,                   -- folder (or file) on this PC, from Scan folder to add
     audio_dir       TEXT,                   -- folder with this CD's audio files
     glossary        TEXT,                   -- translator vocabulary, one 日本語=English per line
-    tone_notes      TEXT,                   -- cast, tone and theme notes for the translator
+    tone_notes      TEXT,                   -- voice notes: how each speaker talks (one line per speaker)
     whisper_prompt  TEXT,                   -- names / pronouns line Whisper is shown before each window
     source         TEXT,                   -- importer key, e.g. rukoji
     source_id       TEXT,
@@ -128,7 +129,7 @@ ADDED_COLUMNS = (("cds", "title_romaji", "TEXT"), ("cds", "runtime", "TEXT"), ("
                  ("tags", "key", "TEXT"), ("tags", "name_jp", "TEXT"), ("tags", "name_en", "TEXT"),
                  ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
                  ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"),
-                 ("cds", "edited", "TEXT DEFAULT '[]'"), ("cds", "whisper_prompt", "TEXT"),
+                 ("cds", "edited", "TEXT DEFAULT '[]'"), ("cds", "whisper_prompt", "TEXT"), ("cds", "subseries", "TEXT"),
                  ("listen_state", "cont_hidden", "TEXT"))
 # tags that mark what a CD is rather than describe it; the Type filter and importers use them
 SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
@@ -143,7 +144,7 @@ SOURCE_FIELDS = (
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
 USER_FIELDS = ("owned", "favorite", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
-               "glossary", "tone_notes", "whisper_prompt")      # glossary: 日本語=English lines; tone_notes: cast / tone / theme for the translator
+               "glossary", "tone_notes", "whisper_prompt", "subseries")      # glossary: 日本語=English lines; tone_notes: voice notes, how each speaker talks
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
 _lock = threading.RLock()

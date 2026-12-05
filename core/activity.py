@@ -131,7 +131,7 @@ def describe(job):
         return kind, f"{'Translating' if live else 'Translated'} subtitles: {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('engine', '')}"
     if kind == "vocab":
         return kind, f"{'Building' if live else 'Built'} vocabulary: {job.get('title', '')}", \
-            f"{plural(job.get('glossary_added', 0), 'name')} · {plural(job.get('tone_added', 0), 'tone note')}"
+            f"{plural(job.get('glossary_added', 0), 'name')} · {plural(job.get('tone_added', 0), 'voice note')}"
     if kind == "jiten-rate":
         done = job.get("done", 0)
         if n == 1 and job.get("title"):

@@ -1,5 +1,5 @@
 """Audio folder scanning, subtitle reading and .srt writing (no model needed)."""
-import os, sys, tempfile
+import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import db
 d = tempfile.mkdtemp()
@@ -107,6 +107,88 @@ def test_model_not_installed():
     assert transcribe._install_menu(["tiny"]) == 2
 
 
+def test_install_refuses_unknown_and_double():
+    real = transcribe._is_downloaded
+    transcribe._is_downloaded = lambda repo: False
+    transcribe._INSTALL.update({"key": None, "state": "idle"})
+    try:
+        try:
+            transcribe.install("tiny")
+            assert False, "an unknown model key was accepted"
+        except ValueError:
+            pass
+        transcribe._INSTALL.update({"key": "large-v3", "state": "downloading"})
+        try:
+            transcribe.install("large-v2")
+            assert False, "a second install was accepted while one was running"
+        except RuntimeError:
+            pass
+    finally:
+        transcribe._is_downloaded = real
+        transcribe._INSTALL.update({"key": None, "state": "idle"})
+
+
+def test_install_reaches_done():
+    # no network here: the download and the size look-up are stubbed, so what's tested is the state machine
+    real = (transcribe._is_downloaded, transcribe.download, transcribe._remote_size)
+    transcribe._is_downloaded = lambda repo: False
+    transcribe.download = lambda key: None
+    transcribe._remote_size = lambda repo, patterns=None: 0
+    transcribe._INSTALL.update({"key": None, "state": "idle", "done": 0, "total": 0, "error": ""})
+    try:
+        transcribe.install("large-v3")
+        for _ in range(300):                       # the worker thread, started by install()
+            if transcribe.install_view()["state"] not in transcribe.LIVE_INSTALL:
+                break
+            time.sleep(0.01)
+        view = transcribe.install_view()
+        assert view["state"] == "done" and view["key"] == "large-v3" and not view["error"], view
+        assert transcribe.status()["install"]["state"] == "done"
+    finally:
+        transcribe._is_downloaded, transcribe.download, transcribe._remote_size = real
+        transcribe._INSTALL.update({"key": None, "state": "idle"})
+
+
+def test_stopped_early():
+    class Info:
+        duration = 100.0
+    assert transcribe._stopped_early([{"end": 7.0}], Info())          # one line of a 100 s track
+    assert not transcribe._stopped_early([{"end": 95.0}], Info())     # a normal ending
+    assert not transcribe._stopped_early([], Info())                  # nothing decoded: not "truncated", just empty
+    assert not transcribe._stopped_early([{"end": 7.0}], None)
+
+
+def test_a_cut_short_decode_is_retried_without_the_prompt():
+    """A prompt the model swallows ends the decode after the first window; the run must not keep that one line."""
+    real = (transcribe._decode, transcribe.load_audio, transcribe.save_run, transcribe._recheck, transcribe.fit_prompt,
+            transcribe._get_model)
+    calls, saved = [], {}
+
+    class Info:
+        duration = 190.0
+
+    def fake_decode(model, audio, settings, hot, on_progress, should_stop):
+        calls.append(hot)
+        if hot:                       # only the first window comes back
+            return [{"start": 0.0, "end": 7.6, "text": "ひとつ"}], Info()
+        return [{"start": 0.0, "end": 180.0, "text": "ぜんぶ"}], Info()
+
+    transcribe._decode = fake_decode
+    transcribe._get_model = lambda key, *a, **k: ("fake-model", "cpu")
+    transcribe.load_audio = lambda p: [0.0] * 16000
+    transcribe._recheck = lambda model, audio, settings, segs, sources, stop: segs
+    transcribe.fit_prompt = lambda model, text: text or None
+    transcribe.save_run = lambda audio_dir, rel, kind, model, candidates, text=None, src=None: saved.setdefault("text", text) or "x.srt"
+    try:
+        res = transcribe.transcribe_file({"id": 1, "title": "x"}, os.path.join(AUDIO, "01 憑かれた男.mp3"), AUDIO,
+                                         dict(transcribe.get_settings(), model="large-v2"), prompt="長いプロンプト")
+    finally:
+        (transcribe._decode, transcribe.load_audio, transcribe.save_run, transcribe._recheck, transcribe.fit_prompt,
+         transcribe._get_model) = real
+    assert len(calls) >= 2 and calls[-1] is None, calls      # ended on the no-prompt attempt
+    assert "ぜんぶ" in saved["text"] and res["warning"] is None
+
+
 def test_overview_and_jobs():
     cds = [{"id": 1, "audio_dir": AUDIO}, {"id": 2, "audio_dir": None}, {"id": 3, "audio_dir": AUDIO + "-gone"}]
     ov = transcribe.overview(cds)
@@ -120,7 +202,9 @@ def test_overview_and_jobs():
 
 
 if __name__ == "__main__":
-    test_scan(); test_subtitles_and_paths(); test_settings(); test_unload_if_idle(); test_model_not_installed(); test_overview_and_jobs()
+    test_scan(); test_subtitles_and_paths(); test_settings(); test_unload_if_idle(); test_model_not_installed()
+    test_install_refuses_unknown_and_double(); test_install_reaches_done(); test_overview_and_jobs()
+    test_stopped_early(); test_a_cut_short_decode_is_retried_without_the_prompt()
     print("ok")
 
 
@@ -220,6 +304,26 @@ def test_same_track_in_two_formats_is_transcribed_once(tmp_path, monkeypatch):
     transcribe._jobs.clear()
 
 
+def test_force_requeues_a_transcribed_track(tmp_path, monkeypatch):
+    folder = tmp_path / "cd"
+    (folder / "Disc1").mkdir(parents=True)
+    for rel in ["Disc1/01 Track.mp3", "Disc1/02 Talk.mp3"]:
+        (folder / rel).write_bytes(b"x")
+    (folder / "Disc1" / "01 Track.srt").write_text("", encoding="utf-8")        # already subtitled
+    monkeypatch.setattr(transcribe, "is_installed", lambda k: True)
+    monkeypatch.setattr(transcribe.threading, "Thread", lambda **kw: type("T", (), {"start": lambda s: None})())
+    cd = {"id": 98, "title": "x", "audio_dir": str(folder)}
+    # without force: only the track with no subtitles is queued
+    job = transcribe.start(cd)
+    assert job["total"] == 1 and job["_remaining"] == [os.path.join("Disc1", "02 Talk.mp3")]
+    transcribe._jobs.clear()
+    # force (the Library's "Re-transcribe all"): every track again, subtitled or not
+    job = transcribe.start(cd, force=True)
+    assert job["total"] == 2
+    assert sorted(job["_remaining"]) == [os.path.join("Disc1", "01 Track.mp3"), os.path.join("Disc1", "02 Talk.mp3")]
+    transcribe._jobs.clear()
+
+
 def test_format_folder_names():
     f = transcribe._format_free_folder
     assert f(os.path.join("Disc1", "WAV")) == f(os.path.join("Disc1", "[MP3 320k]")) == f("Disc1") == "disc1"
@@ -294,3 +398,47 @@ def test_suspect_lines():
     assert transcribe._suspect({"text": "ああもう", "words": words(0.36)}, srcs) is None
     assert transcribe._suspect({"text": "ありがとう、ソナタ", "words": words(0.9)}, srcs) is None
     assert transcribe._suspect({"text": "どうして？", "words": words(0.05)}, srcs, guards=False) is None
+
+
+def test_a_quiet_line_is_marked_not_thrown_away():
+    """The class the old silence guard deleted: whispered, alone between two pauses."""
+    words = lambda p: [{"w": "あ", "s": 0, "e": 1, "p": p}]
+    segs = [{"start": 0.0, "end": 5.0, "text": "前の台詞", "words": words(0.9)},
+            {"start": 13.0, "end": 20.0, "text": "何キョロキョロしてんだ", "words": words(0.1)},   # 8 s before, 3 s after
+            {"start": 23.0, "end": 26.0, "text": "そっちを見たって", "words": words(0.9)},
+            {"start": 27.0, "end": 30.0, "text": "つぎの台詞", "words": words(0.1)},             # no pause around it
+            {"start": 31.0, "end": 34.0, "text": "また台詞", "words": words(0.9)}]
+    flags = {f["text"]: f for f in transcribe._flags(segs)}
+    assert flags["何キョロキョロしてんだ"]["why"] == "quiet" and flags["何キョロキョロしてんだ"]["p"] == 0.1
+    assert flags["つぎの台詞"]["why"] == "doubt"
+    assert "前の台詞" not in flags and "そっちを見たって" not in flags
+
+
+def test_the_decoder_is_never_told_to_skip_a_line():
+    """hallucination_silence_threshold drops a segment before the app can see it."""
+    class Seg:
+        start, end, text, words = 5.0, 7.0, "こんばんは", None
+
+    class Model:
+        def transcribe(self, audio, **kw):
+            self.kw = kw
+            return iter([Seg()]), type("Info", (), {"duration": 10.0})()
+
+    m = Model()
+    settings = dict(transcribe.DEFAULTS, batch_size=0, vad_filter=False, word_timestamps=False)
+    segs, _ = transcribe._decode(m, b"\0" * 16000, settings, None, lambda f: None, lambda: False)
+    assert "hallucination_silence_threshold" not in m.kw
+    assert [s["text"] for s in segs] == ["こんばんは"]
+
+
+def test_a_line_the_second_pass_cannot_hear_is_kept_not_deleted():
+    class Model:
+        def transcribe(self, audio, **kw):
+            return iter([]), None            # hears nothing at all
+
+    words = lambda p: [{"w": "あ", "s": 0, "e": 1, "p": p}]
+    speech = {"start": 20.0, "end": 27.0, "text": "何キョロキョロしてんだ", "words": words(0.05)}
+    credit = {"start": 40.0, "end": 42.0, "text": "ご視聴ありがとうございました", "words": words(0.9)}
+    settings = dict(transcribe.DEFAULTS, batch_size=0, vad_filter=False, word_timestamps=True, guards=True)
+    kept = transcribe._recheck(Model(), b"\0" * 16000 * 60, settings, [speech, credit], [], lambda: False)
+    assert [s["text"] for s in kept] == ["何キョロキョロしてんだ"], kept

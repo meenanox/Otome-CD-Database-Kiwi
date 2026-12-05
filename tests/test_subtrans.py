@@ -87,3 +87,41 @@ def test_plain_script_without_timing_is_refused():
     except ValueError as e:
         assert "timing" in str(e)
     assert subtrans.timed_cues([{"start": 5, "end": None, "text": "あ"}])[0]["end"] == 5 + subtrans.FALLBACK_LENGTH
+
+
+def test_fit_lines_splits_without_losing_words():
+    text = "People who vanished turned up deep in the mountains with no memory"
+    out = subtrans.fit_lines(text)
+    lines = out.split("\n")
+    assert len(lines) == 2
+    assert " ".join(lines) == text                       # nothing dropped, nothing added
+    assert max(len(l) for l in lines) <= subtrans.LINE
+    assert abs(len(lines[0]) - len(lines[1])) < 15       # balanced, not one word on the second line
+    # a cue that already fits is left exactly as it was
+    assert subtrans.fit_lines("See? You can feel my grip clearly.") == "See? You can feel my grip clearly."
+    # the model's own line break is re-flowed, not kept
+    assert subtrans.fit_lines("Odd.\nThen how about this?") == "Odd. Then how about this?"
+    # too long for two lines: the words still all survive
+    long = " ".join(["word"] * 40)
+    assert " ".join(subtrans.fit_lines(long).split("\n")) == long
+
+
+def test_narration_runs_are_flagged_and_hinted_to_the_model():
+    cues = [{"start": 0, "end": 1, "text": "昔、旧校舎の建っている場所には天狗の塚があったんだ。"},
+            {"start": 1, "end": 2, "text": "校舎を建てるときに邪魔になるからって理由で、"},
+            {"start": 2, "end": 3, "text": "その塚をよそへ動かした。"},
+            {"start": 3, "end": 4, "text": "[SPEAKER_00]: なあ、知ってるか?"},
+            {"start": 4, "end": 5, "text": "夜、一人で校舎に残っていると、神隠しにあっちまうんだよ。"}]
+    assert subtrans.narration_flags(cues) == [True, True, True, False, False]
+
+    sent = []
+    fake(post=llm_post(sent))
+    try:
+        subtrans.translate_cues(cues, "llm", {"base_url": "http://x", "model": "m"})
+        assert "narrator telling the story" in sent[0][0]
+        assert "Line 1–3 of this batch" in sent[0][0]
+        # a lone speechless line among dialogue is not called narration
+        lone = [{"start": 0, "end": 1, "text": "行った。"}, {"start": 1, "end": 2, "text": "そうだね。"}]
+        assert subtrans.narration_flags(lone) == [False, False]
+    finally:
+        restore()

@@ -99,6 +99,8 @@ a { color: inherit; }
 .modal.confirm { width: min(440px, 100%); }
 .modal.confirm h2 { margin: 0 0 8px; font-size: 19px; }
 .modal.confirm .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+#retxOv .modal { width: min(560px, 100%); }      /* three choices, so wider than a yes/no confirm */
+#retxOv .actions { flex-wrap: wrap; }
 .link-btn { background: none; border: 0; color: var(--muted); padding: 8px 12px; }
 .link-btn:hover { color: var(--rose); }
 
@@ -865,6 +867,7 @@ body.has-player .selbar, body.has-player #toasts { bottom: 104px; }
 .a-opt input[type=checkbox] { margin-top: 4px; accent-color: var(--rose); }
 .a-opt b { display: block; font-size: 14.5px; }
 .a-opt small { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.a-opt.off { opacity: .6; }            /* a setting the run ignores until the one above it is on */
 .a-num { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
 .a-num input[type=range] { accent-color: var(--rose); }
 .a-num input[type=number] { width: 80px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 5px 8px; }
@@ -1046,6 +1049,10 @@ body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: c
 .a-opts.srt-cmp { width: min(980px, calc(96vw / var(--z, 1))); display: flex; flex-direction: column; padding-bottom: 0; }
 .cmp-track { margin: 10px 0 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .cmp-bar { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+.cmp-src { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; font-size: 13px; }
+.cmp-src-l { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.cmp-src-l select { max-width: 260px; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--field); color: var(--ink); font-size: 13px; }
+.cmp-src-sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
 .cmp-unsure { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; color: #b9770e; }
 .srt-cmp textarea.unsure { border-color: #e0a526; box-shadow: inset 3px 0 0 #e0a526; }
 .cmp-bar input { flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--field); color: var(--ink); }
@@ -2192,3 +2199,18 @@ body[data-group="listen"] #mainNav { display: none; }
 .group-sub { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 10px 2px; padding-left: 10px; border-left: 3px solid var(--rose-soft); }
 .group-sub h4 { margin: 0; font: 700 15px var(--serif); color: var(--rose-ink); }
 .group-sub .muted { font-size: 13px; }
+
+/* renaming a season in place */
+.sg-edit { font: inherit; font-weight: 700; width: 100%; max-width: 220px; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--cream); color: inherit; }
+.sg-arc b, .group-sub h4 { cursor: text; }
+
+/* wishlist button right under the cover */
+.wish-btn { width: 100%; justify-content: center; margin: 12px 0 0; }
+.wish-btn.on { background: var(--rose-soft, #fbe4ea); color: var(--rose-ink); border-color: transparent; }
+
+/* Mine + Translate with its cog on the selection bar */
+.btn-split { display: inline-flex; }
+.btn-split .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.btn-split .btn.cog { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-left: 10px; padding-right: 10px; }
+.bll-task { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.bll-task h3 { margin: 0 0 4px; font: 700 16px var(--serif); }

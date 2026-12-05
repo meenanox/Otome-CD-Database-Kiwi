@@ -16,6 +16,18 @@ scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
 
 Options: `python app.py --port 8770 --no-browser`
 
+### "The publisher could not be verified" when starting
+
+If double-clicking **run.bat** brings up a Windows box saying *The publisher could not be
+verified. Are you sure that you want to run this software?* with **Publisher: Unknown
+Publisher**, Windows is treating the file as downloaded — it does that to anything unpacked
+from a zip or saved by a browser, and it has nothing to do with this app's code. While the
+mark is there, Windows asks every single time.
+
+**run.bat now clears that mark itself**, so pressing **Run** once is the end of it. To clear it
+by hand instead: right-click `run.bat` → **Properties** → tick **Unblock** → **OK** (PowerShell:
+`Unblock-File .\run.bat`). **Make shortcut.bat** clears it too when it rebuilds the desktop icon.
+
 ## Updating
 
 Close the app and double-click **update.bat** (or `python update.py`; `--check` only
@@ -274,6 +286,12 @@ transcribes Japanese speech into Japanese subtitles with
   `.lrc`, `.ass` or script `.txt` with the same name exists anywhere in the
   folder (`01 Track.srt`, `01 Track.wav.vtt`, `Script Track.wav.txt`).
   **Transcribe** / **Redo** on a row does a single track.
+- **From the Library**, Ctrl/Shift+click several CDs and press **Transcribe
+  selected**: their tracks without a subtitle file are made as usual. If any of
+  the chosen CDs already have subtitles, it asks first — **Re-transcribe all**
+  redoes every track of those CDs with the current model and settings (the run
+  each track had is kept under Variants when the model changed; with the same
+  model it is replaced), **Only the unfinished** just fills the gaps.
 - **Options** (timing and decoding):
   - *Skip silence (VAD filter)* — removes pauses, breathing and music first;
     fewer made-up lines and less timestamp drift.
@@ -285,6 +303,11 @@ transcribes Japanese speech into Japanese subtitles with
   - *Batch size* — 8–16 decodes several chunks at once on a GPU (needs VAD).
   - *Hint names from this CD* — gives Whisper the Japanese title, series and
     character names so it spells them right.
+  - *Check for invented lines* — catches Whisper writing text over silence:
+    YouTube-style credits, copies of the prompt, and lines it was barely sure
+    of. Credits and prompt copies are removed; a whispered line is kept and
+    marked unsure in Compare SRTs, so a quiet passage shows up as a line to
+    check instead of a gap in the subtitles.
   - *Prefer the no-SFX mix* — when a track exists with and without sound
     effects (`SEなし`, `no SE`, `no SFX` in the file or folder name), only
     the preferred copy is transcribed.
@@ -596,8 +619,70 @@ for every source automatically.
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
 
-## Track summaries (local LLM)
+## English subtitles (web service or local LLM)
 
+**🌐 English subs** in the Player (or **🌐 Subtitle Translation → Translate…** on the
+Transcription tab) translates each transcribed track cue by cue into
+`track.en.srt` beside the audio; the Player then shows the English under the
+Japanese, or instead of it. Timings are never touched: every English cue keeps the
+start and end of the Japanese cue it came from. The CD's glossary and tone notes
+are sent with every request (see **Glossary & tone**), and a track summary, when
+there is one, tells the model what the scene is.
+
+Cues that Whisper cut in the middle of a sentence are trimmed to fit: a long line
+is broken into at most two lines of about 42 characters (breaks at punctuation
+first), and never loses a word. Lines that read as the narrator rather than a
+character — a run of speechless lines with no quotes or question marks — are
+marked as narration in the request, so the model doesn't give them a character's
+"I" or "you". With a **local LLM** the model box preselects one that suits
+dialogue: `hy-mt` translation models first, then a bilingual chat model; any model
+the server offers can be picked instead. Code: `audio/subtrans.py`,
+`audio/translate.py`.
+
+### Glossary & voice notes
+
+Two boxes under the Translate options hold what the translator is told about this
+CD, and both are mined for you by **✦ Mine details + script** (local LLM):
+
+- **Glossary** — one `日本語=English` per line. The English side is what an English
+  subtitle would say, so it is the *meaning* of the term: `神隠し=spirited away`,
+  `七不思議=Seven Mysteries`, `旧校舎=old school building`. Romaji belongs on
+  people's names and the work's own title only (`ヒフミ=Hifumi`,
+  `幽幻ロマンチカ=Yuugen Romantica`). A rule that only spells the word's sound
+  (`神隠し=Kamikakushi`, `授業=Jugyou`) translates nothing, and the translator
+  obeys a rule literally — so mining drops those and says how many it dropped
+  next to the button. Typed rules are never touched.
+- **Voice notes** — one line per speaker, written as an instruction rather than a
+  description: the pronoun they use for themselves, what they call the listener,
+  their sentence endings, their laugh, and what they must never sound like. Mined
+  lines look like
+  `ヒフミ (Hifumi): arrogant, teasing crow tengu — 俺 for himself, あんた／人間 for you, 〜ぜ／〜ねえ endings, laughs ふっふ; never sincere`. Add a `Listener:` line when the
+  work speaks to "you", and a `Narrator:` line when someone narrates. A
+  `Story of the game …` line (from **Pull from VNDB**) is passed as background
+  instead.
+
+  This shape is measured, not stylistic: a dedicated translation model
+  (`hy-mt2-7b`) keeps a speaker's bluntness when the note spells out the Japanese
+  markers, and ignores prose about mood, genre or theme completely — "the series
+  name suggests a blend of eerie and romantic tones" changed nothing, while
+  "calls her 人間, never sincere" changed the line. Words like *warm*, *slow-burn*
+  or *melancholy* are for you, not for the model. The Japanese in a note is there
+  to be read, not said: it is sent with "never copy their Japanese, their laughs
+  or their wording into the output", because without that the model wrote おほほ,
+  ふっふ and 人間 straight into the English lines.
+
+Mining reads the CD's catalogue entry first (names, series, the work's terms) and
+then its transcripts, a few minutes of dialogue at a time, keeping only terms that
+come back in the script. The catalogue entry is never asked about voices — it quotes
+nobody, and a model asked anyway invents them (`sugoi` gave ヒフミ 君 / 〜だよ /
+わはは where the script has あんた / 〜ぜ / ふっふ); voice notes come from the
+transcripts. `qwen3-14b` mines most thoroughly (a couple of minutes);
+`sugoi-14b-ultra` is a few seconds and more selective. The glossary is also
+editable by hand, and **Learn names as it translates** adds the spellings a
+finished translation actually used. Code: `audio/vocab.py`,
+`api/cds/<id>/vocab/mine`.
+
+## Track summaries (local LLM)
 On the Transcription tab, open **🌐 Subtitle Translation → Translate…** (or press **🌐 English subs**
 in the Player), choose **Local LLM** and press
 **Summarize**: the model reads each transcribed track and writes a short English

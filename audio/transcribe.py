@@ -31,7 +31,7 @@ AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".ogg", ".opus", 
               ".ape", ".wv", ".tta", ".dsf"}     # the last four play through FFmpeg (optional_tools.converted)
 SUB_EXTS = {".srt", ".vtt", ".lrc", ".ass", ".ssa"}
 TRANSLATION_EXT = ".en.srt"     # English subtitles made by subtrans.py, kept beside the Japanese ones
-# the language part of "track.<lang>.srt" → the code shown on the tags (SRT-JP, SRT-EN, SRT-ZH …)
+# the language part of "track.<lang>.srt" → the code shown on the tags (JP, EN, ZH …)
 LANG_CODES = {"ja": "JP", "jp": "JP", "jpn": "JP", "japanese": "JP", "日本語": "JP",
               "en": "EN", "eng": "EN", "english": "EN",
               "zh": "ZH", "chi": "ZH", "zho": "ZH", "chs": "ZH", "cht": "ZH", "sc": "ZH", "tc": "ZH",
@@ -46,7 +46,10 @@ MODELS = {
     "kotoba-v2": {"name": "kotoba-whisper v2.2", "repo": os.path.join(db.DATA_DIR, "models", "kotoba-whisper-v2.2-ct2"),
                   "source": "kotoba-tech/kotoba-whisper-v2.2",   # transformers format; converted at install
                   "size": "~1.5 GB",
-                  "note": "Japanese-trained distillation of large-v3, about 6x faster.",
+                  "note": "Japanese-trained distillation of large-v3, about 6x faster. No word timings.",
+                  # a distilled model has 4 decoder layers and no alignment heads: asking faster-whisper for
+                  # word timestamps crashes the process (access violation) instead of raising
+                  "words": False,
                   # what kotoba-tech recommends for this model in faster-whisper
                   "chunk_length": 15},
 }
@@ -58,7 +61,7 @@ DEFAULTS = {
     "condition_on_previous_text": False,
     "word_timestamps": False,        # align every word; snaps line edges to speech
     "batch_size": 0,                 # >1 = batched decoding (needs VAD)
-    "guards": True,                  # silence guard, YouTube-credit lines and low-confidence lines re-checked
+    "guards": True,                  # check inventable lines: credits / prompt echoes dropped, a barely-heard line kept and flagged
     "hotwords": True,                # show Whisper the CD's names / pronouns (its Whisper prompt) before each window
     "ask_prompt": True,              # review that prompt before each run ("Search metadata" drafts it)
     "prefer_nosfx": False,           # when SE-less copies exist, transcribe those
@@ -189,7 +192,8 @@ def status():
         out["error"] = f"{type(e).__name__}: {e}"
     for key, m in MODELS.items():
         out["models"].append({"key": key, "name": m["name"], "size": m["size"], "note": m["note"],
-                              "downloaded": _is_downloaded(m["repo"])})
+                              "words": supports_words(key), "downloaded": _is_downloaded(m["repo"])})
+    out["install"] = install_view()     # a model being fetched from the Transcription tab, if any
     return out
 
 
@@ -209,6 +213,22 @@ def is_installed(key):
     return key in MODELS and _is_downloaded(MODELS[key]["repo"])
 
 
+CACHE_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+
+
+def _remote_size(repo, patterns=None):
+    """Bytes a download will write, for the progress bar; 0 when Hugging Face can't say."""
+    try:
+        import fnmatch
+        import huggingface_hub
+        files = huggingface_hub.HfApi().model_info(repo, files_metadata=True).siblings
+        if patterns:
+            files = [s for s in files if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns)]
+        return sum(s.size or 0 for s in files)
+    except Exception:
+        return 0
+
+
 def download(key):
     """Fetch a model into the Hugging Face cache (install-time only)."""
     m = MODELS[key]
@@ -218,7 +238,6 @@ def download(key):
     # (only "Fetching 4 files"), and its Xet downloads write model.bin in one go at the end, so Xet is
     # turned off and the bar is drawn from the bytes the plain download has written so far.
     os.environ["HF_HUB_DISABLE_XET"] = "1"
-    import fnmatch
     import warnings
     import huggingface_hub
     from huggingface_hub import constants
@@ -229,13 +248,10 @@ def download(key):
     huggingface_hub.logging.set_verbosity_error()   # the "set a HF_TOKEN" warning: public models need none
     warnings.filterwarnings("ignore", module="huggingface_hub")     # "symlinks on Windows" warning
     repo = _MODELS.get(m["repo"], m["repo"])
-    patterns = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
-    try:
-        info = huggingface_hub.HfApi().model_info(repo, files_metadata=True)
-        total = sum(s.size or 0 for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns))
-    except Exception:
-        total = 0
+    patterns = CACHE_FILES
+    total = _remote_size(repo, patterns)
     # files download into blobs/; without symlinks (most Windows PCs) they are then moved to snapshots/
+    _phase("Downloading…")
     folder = os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
     done = threading.Event()
     thread = threading.Thread(target=_show_progress, args=(folder, total, done), daemon=True)
@@ -278,14 +294,20 @@ def _convert(source, out_dir):
     """Download a transformers-format Whisper and convert it to CTranslate2."""
     import subprocess
     import sys
-    try:
-        import torch  # noqa: F401
-        import transformers  # noqa: F401
-    except ImportError:
-        print("Installing the converter (transformers + torch, one-time)...", flush=True)
-        subprocess.run([sys.executable, "-m", "pip", "install", "transformers", "torch"], check=True)
+    # Only what's missing: asking pip for a package that's already installed makes its resolver walk that
+    # package's whole dependency tree (minutes at best, ten and counting on a machine with CUDA torch).
+    missing = []
+    for mod in ("torch", "transformers"):
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(mod)
+    if missing:
+        print(f"Installing the converter ({', '.join(missing)}, one-time)...", flush=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", *missing], check=True)
     os.makedirs(os.path.dirname(out_dir), exist_ok=True)
     tmp = out_dir + ".partial"
+    _phase("Converting to CTranslate2…")
     subprocess.run([sys.executable, "-c", "from ctranslate2.converters.transformers import main; main()",
                     "--model", source, "--output_dir", tmp, "--quantization", "float16",
                     "--copy_files", "tokenizer.json", "preprocessor_config.json", "--force"], check=True)
@@ -294,6 +316,97 @@ def _convert(source, out_dir):
         shutil.rmtree(out_dir)
     os.replace(tmp, out_dir)
     return out_dir
+
+
+# ---------------------------------------------------------------- install from the app
+# The app is otherwise a reader: a model that isn't on disk is refused by start(). This is the one place it
+# fetches one, and only because the user pressed Download beside the Model list in the Transcription tab.
+_INSTALL = {"key": None, "state": "idle", "phase": "", "done": 0, "total": 0, "error": ""}
+_install_lock = threading.Lock()
+LIVE_INSTALL = ("downloading", "converting")
+
+
+def install_view():
+    with _install_lock:
+        return dict(_INSTALL)
+
+
+def install(key):
+    """Start downloading a model and return the state at once; the caller polls status()["install"].
+    Unknown key → ValueError; an install already running → RuntimeError."""
+    if key not in MODELS:
+        raise ValueError("Unknown model")
+    with _install_lock:
+        if _INSTALL["state"] in LIVE_INSTALL:
+            raise RuntimeError("A model is already being downloaded — wait for that one to finish.")
+        if _is_downloaded(MODELS[key]["repo"]):
+            return dict(_INSTALL)          # already on disk: nothing to do, and no thread to start
+        _INSTALL.update({"key": key, "state": "downloading", "phase": "Preparing…", "done": 0,
+                         "total": 0, "error": ""})
+    threading.Thread(target=_install_worker, args=(key,), daemon=True).start()
+    return install_view()
+
+
+def _phase(text):
+    """Progress text for the UI while an install runs. A no-op for the CLI, which has its own bar."""
+    with _install_lock:
+        if _INSTALL["state"] in LIVE_INSTALL:
+            _INSTALL["phase"] = text
+
+
+def _install_worker(key):
+    m = MODELS[key]
+    with _install_lock:
+        if _INSTALL["key"] == key:
+            _INSTALL["total"] = _remote_size(m.get("source") or m["repo"], None if m.get("source") else CACHE_FILES)
+    stop = threading.Event()
+    sampler = threading.Thread(target=_sample_install, args=(key, stop), daemon=True)
+    sampler.start()
+    try:
+        download(key)
+        state, err = "done", ""
+    except Exception as e:
+        state, err = "error", f"{type(e).__name__}: {e}"
+    finally:
+        stop.set()
+        sampler.join()
+    with _install_lock:
+        _INSTALL.update({"state": state, "error": err, "phase": ""})
+        if state == "done" and _INSTALL["total"]:
+            _INSTALL["done"] = _INSTALL["total"]
+
+
+def _install_dirs(m):
+    """The Hugging Face folders a running install downloads into, for reading its progress off the disk.
+    The converted copy under data/models isn't counted: its size has nothing to do with the download's."""
+    from huggingface_hub import constants
+    dirs = []
+    repo = m["repo"]
+    if not os.path.isabs(repo):
+        dirs.append(os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--")))
+    if m.get("source"):
+        dirs.append(os.path.join(constants.HF_HUB_CACHE, "models--" + m["source"].replace("/", "--")))
+    return [d for d in dirs if os.path.isdir(d)]
+
+
+def _sample_install(key, stop):
+    """Add up the bytes on disk until the download ends (the CLI's _show_progress prints; this one is for the UI)."""
+    m = MODELS[key]
+    while not stop.wait(0.6):
+        have = 0
+        for folder in _install_dirs(m):
+            for root, _, files in os.walk(folder):
+                for f in files:
+                    path = os.path.join(root, f)
+                    try:
+                        if not os.path.islink(path):
+                            have += os.path.getsize(path)
+                    except OSError:
+                        pass
+        with _install_lock:
+            if _INSTALL["state"] not in LIVE_INSTALL or _INSTALL["key"] != key:
+                return
+            _INSTALL["done"] = have
 
 
 _model_lock = threading.Lock()
@@ -593,6 +706,224 @@ def resolve(audio_dir, rel):
     return None
 
 
+# ---------------------------------------------------------------- subtitle variants
+# A track keeps one keeper — 01 Track.srt / 01 Track.en.srt — and that is what everything else reads (player,
+# Jiten, mining, Anki, the phone, ZIP export). Every run is also kept in the store, under
+# data/transcripts/<key>/<rel>/variants/<stem>/, named after the model that made it:
+#     kotoba-v2.srt   large-v3.srt   kotoba-v2.en.srt   Qwen3.5-9B.en.srt
+# Promoting a variant writes it over the keeper and demotes the keeper it replaces, so no run is ever lost.
+# The filename is the model name in full, so a name with a dot in it survives untouched.
+INDEX_NAME = "index.json"
+
+
+def _vdir(audio_dir, track_rel):
+    """The folder holding this track's kept runs (always in the store, never beside the audio)."""
+    audio = os.path.join(archives.effective(audio_dir), track_rel)
+    return os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir), os.path.dirname(track_rel), "variants",
+                        os.path.splitext(os.path.basename(audio))[0])
+
+
+def _sub_rel(path, audio_dir):
+    """A subtitle path as scan()/resolve() expect it: relative to the audio folder, or "[app data]/…"."""
+    store = os.path.abspath(os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir)))
+    if os.path.abspath(path).startswith(store + os.sep):
+        return _stored_rel(path, audio_dir)
+    return os.path.relpath(path, archives.effective(audio_dir))
+
+
+def _read_index(vdir):
+    try:
+        with open(os.path.join(vdir, INDEX_NAME), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_index(vdir, data):
+    """Best effort: the index carries dates and the EN→JP link, never anything a subtitle needs to be read."""
+    try:
+        os.makedirs(vdir, exist_ok=True)
+        tmp = os.path.join(vdir, INDEX_NAME + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, os.path.join(vdir, INDEX_NAME))
+    except OSError:
+        pass
+
+
+def _variant_kind(name):
+    return "en" if str(name).lower().endswith(".en.srt") else "jp"
+
+
+def _variant_model(name):
+    from_name = str(name)
+    return from_name[:-len(".en.srt")] if _variant_kind(from_name) == "en" else from_name[:-len(".srt")]
+
+
+def _run_name(model, kind):
+    """The name a run gets in the variants folder — the same name once the keeper is demoted."""
+    return f"{model}.en.srt" if kind == "en" else f"{model}.srt"
+
+
+def _atomic_write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _atomic_copy(src, path):
+    """Copy a kept run over the keeper as-is: bytes, so an older non-UTF-8 subtitle survives promotion too."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(src, "rb") as r, open(tmp, "wb") as w:
+        w.write(r.read())
+    os.replace(tmp, path)
+
+
+def _stamp():
+    import datetime
+    return datetime.datetime.now().replace(microsecond=0).isoformat()
+
+
+def _mtime_iso(path):
+    import datetime
+    try:
+        return datetime.datetime.fromtimestamp(os.path.getmtime(path)).replace(microsecond=0).isoformat()
+    except OSError:
+        return None
+
+
+def _demote(audio_dir, track_rel, kind, incoming_model=None):
+    """Keep the keeper that is about to be replaced: copy it into the variants folder under its model.
+    A keeper made by the same model as the run replacing it is not kept — the two would share one file name."""
+    import shutil
+    ext = TRANSLATION_EXT if kind == "en" else ".srt"
+    audio = os.path.join(archives.effective(audio_dir), track_rel)
+    keeper = next((p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)), None)
+    if not keeper:
+        return None
+    vdir = _vdir(audio_dir, track_rel)
+    index = _read_index(vdir)
+    model = ((index.get("primary_en" if kind == "en" else "primary_jp") or {}).get("model")) or "unknown"
+    if incoming_model and model == incoming_model:
+        return None
+    os.makedirs(vdir, exist_ok=True)
+    name = _run_name(model, kind)
+    dest = os.path.join(vdir, name)
+    try:
+        shutil.copy2(keeper, dest)
+    except OSError:
+        return None
+    runs = index.setdefault("runs", {})
+    if name not in runs:
+        runs[name] = {"at": _mtime_iso(keeper)}
+    _write_index(vdir, index)
+    return dest
+
+
+def save_run(audio_dir, track_rel, kind, model, candidates, text=None, src=None):
+    """Save one run as the track's keeper, keeping the one it replaces. `candidates` are the keeper's possible
+    paths, best first (beside the audio, then the store); the first writable one wins. Returns that path.
+    Pass `text` for a fresh run, or `src` to promote a kept file byte for byte."""
+    _demote(audio_dir, track_rel, kind, model)
+    target = None
+    for path in candidates:
+        try:
+            if src:
+                _atomic_copy(src, path)
+            else:
+                _atomic_write(path, text)
+            target = path
+            break
+        except OSError:
+            continue
+    if not target:
+        raise OSError("Couldn't write the subtitles anywhere")
+    vdir = _vdir(audio_dir, track_rel)
+    index = _read_index(vdir)
+    runs = index.setdefault("runs", {})
+    entry = {"at": _stamp()}
+    if kind == "en":
+        entry["source"] = (index.get("primary_jp") or {}).get("model")
+    runs[_run_name(model, kind)] = entry
+    index["primary_en" if kind == "en" else "primary_jp"] = dict(entry, model=model)
+    _write_index(vdir, index)
+    return target
+
+
+def variants(audio_dir, track_rel):
+    """The keeper plus every kept run, newest first: {file, name, model, kind, at, primary, source, stale}.
+    `file` is what resolve() accepts; `stale` marks an English run whose Japanese source is no longer the keeper."""
+    base = archives.effective(audio_dir)
+    audio = os.path.join(base, track_rel)
+    vdir = _vdir(audio_dir, track_rel)
+    index = _read_index(vdir)
+    runs = index.get("runs") or {}
+    keeper_jp = index.get("primary_jp") or {}
+    out = []
+    keepers = {}
+    for kind, ext, key in (("jp", ".srt", "primary_jp"), ("en", TRANSLATION_EXT, "primary_en")):
+        keeper = next((p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)), None)
+        if keeper:
+            meta = index.get(key) or {}
+            source = meta.get("source")
+            keepers[kind] = meta.get("model")
+            out.append({"file": _sub_rel(keeper, audio_dir), "name": os.path.basename(keeper),
+                        "model": meta.get("model"), "kind": kind, "at": meta.get("at") or _mtime_iso(keeper),
+                        "primary": True, "source": source,
+                        "stale": bool(kind == "en" and source and keeper_jp.get("model") and source != keeper_jp["model"])})
+    try:
+        names = sorted(os.listdir(vdir))
+    except OSError:
+        names = []
+    for name in names:
+        full = os.path.join(vdir, name)
+        if not name.lower().endswith(".srt") or not os.path.isfile(full):
+            continue
+        kind = _variant_kind(name)
+        if keepers.get(kind) == _variant_model(name):
+            continue          # this same model's earlier run: the keeper is it, and one file per model is kept
+        meta = runs.get(name) or {}
+        source = meta.get("source")
+        out.append({"file": _sub_rel(full, audio_dir), "name": name, "model": _variant_model(name), "kind": kind,
+                    "at": meta.get("at") or _mtime_iso(full), "primary": False, "source": source,
+                    "stale": bool(kind == "en" and source and keeper_jp.get("model") and source != keeper_jp["model"])})
+    # keeper first, then Japanese before English, then newest first
+    out.sort(key=lambda v: (not v["primary"], v["kind"] != "jp", -(len(v.get("at") or ""))))
+    return out
+
+
+def promote_variant(audio_dir, track_rel, name):
+    """Make a kept run the keeper; the keeper it replaces is kept in turn. Returns the keeper path."""
+    vdir = _vdir(audio_dir, track_rel)
+    src = os.path.join(vdir, os.path.basename(name))
+    if not os.path.isfile(src):
+        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
+    kind, model = _variant_kind(src), _variant_model(os.path.basename(src))
+    audio = os.path.join(archives.effective(audio_dir), track_rel)
+    candidates = _transcript_paths(audio, audio_dir, TRANSLATION_EXT if kind == "en" else ".srt")
+    keeper = next((p for p in candidates if os.path.isfile(p)), None)
+    if keeper and os.path.abspath(keeper) == os.path.abspath(candidates[0]):
+        candidates = [keeper]          # keep it where the keeper already lives, not somewhere new
+    return save_run(audio_dir, track_rel, kind, model, candidates, src=src)
+
+
+def delete_variant(audio_dir, track_rel, name):
+    """Remove one kept run (never the keeper). Returns its file name."""
+    vdir = _vdir(audio_dir, track_rel)
+    path = os.path.join(vdir, os.path.basename(name))
+    if not os.path.isfile(path):
+        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
+    os.remove(path)
+    index = _read_index(vdir)
+    (index.get("runs") or {}).pop(os.path.basename(name), None)
+    _write_index(vdir, index)
+    return os.path.basename(name)
+
+
 # ---------------------------------------------------------------- subtitles
 
 def _ts(sec, sep=","):
@@ -630,6 +961,11 @@ def delete_transcript(audio_dir, track_rel):
     files += [p for p in (*(f + ".bak" for f in files), os.path.splitext(stored)[0] + ".words.json",
                                          os.path.splitext(stored)[0] + ".review.json")
               if os.path.isfile(p)]
+    # the kept runs go with it, or they'd be left behind with no keeper and no way to reach them
+    vdir = _vdir(audio_dir, os.path.relpath(audio, base))
+    if os.path.isdir(vdir):
+        files += [os.path.join(vdir, n) for n in sorted(os.listdir(vdir))
+                  if os.path.isfile(os.path.join(vdir, n))]
     from core.collection import _to_recycle_bin
     if not _to_recycle_bin(files):
         for p in files:                 # not Windows (or the Recycle Bin refused): delete outright
@@ -757,17 +1093,26 @@ PROMPT_TOKENS = 120     # of the 223 a prompt may use: leaves the decoder room f
 def draft_prompt(cd, online=True):
     """Search the CD's metadata (and VNDB, for a game tokuten) for names → {prompt, names, pronouns, thin}."""
     from audio import whisper_prompt
-    cast = []
+    cast, terms = [], []
     if online:
         try:
             from meta import tokuten, vndb
             for vid in tokuten.vndb_ids_for_cd(cd["id"]):
-                for c in vndb.characters(vid):
+                got = vndb.info(vid)
+                for c in got["characters"]:
                     cast.append(c.get("original") or "")
+                    cast += c.get("aliases") or []
                     cast += [v.get("original") or "" for v in c.get("voices") or []]
+                terms += whisper_prompt.story_terms((got.get("story") or {}).get("description"))
         except Exception:
             pass                 # offline / no tokuten: the library's own metadata still drafts a prompt
-    return whisper_prompt.draft(cd, cast)
+    out = whisper_prompt.draft(cd, cast, terms)
+    try:
+        from meta import tokuten
+        out["vndb"] = bool(tokuten.vndb_ids_for_cd(cd["id"]))
+    except Exception:
+        out["vndb"] = False
+    return out
 
 
 def prompt_for(cd, override=None):
@@ -775,7 +1120,8 @@ def prompt_for(cd, override=None):
     for p in (override, cd.get("whisper_prompt")):
         if p is not None and str(p).strip():
             return str(p).strip()
-    return draft_prompt(cd, online=False)["prompt"] or None
+    # a game tokuten's VNDB cast and story: from the disk cache, or fetched once (a failed lookup just skips it)
+    return draft_prompt(cd, online=True)["prompt"] or None
 
 
 def fit_prompt(model, text, limit=PROMPT_TOKENS):
@@ -854,7 +1200,7 @@ def _norm(text):
     return re.sub(r"[^\w぀-ヿ一-鿿]", "", text).lower()
 
 
-SILENCE_GAP = 2.0       # silence guard: a pause this long (s) around a doubtful line is checked for invented text
+SILENCE_GAP = 2.0       # a pause this long (s) on both sides makes a doubtfully-heard line "quiet", so it is marked as such
 DOUBT_P = 0.2           # a line whose words average below this is a hallucination (a prompt echo scores ~0.03)
 REVIEW_P = 0.5          # …below this it is kept but marked for review (mumbled real lines score 0.35-0.5)
 # what Whisper writes on quiet audio because it learned Japanese from YouTube subtitles
@@ -862,8 +1208,17 @@ JUNK = re.compile(r"ご視聴(いただき|頂き)?(まして)?(ありがとう|
                   r"(提供|翻訳|作成)\s*[:：]|amara\.org|^[\s♪～〜・…\-()（）音楽]*$", re.I)
 
 
+def supports_words(key):
+    """Can this model align words? A distilled model (kotoba) can't: it has no alignment heads, and asking
+    faster-whisper for word timestamps takes the whole process down with an access violation."""
+    return bool(MODELS.get(key, {}).get("words", True))
+
+
 def _wants_words(settings):
-    """Word timings: asked for, or needed by the silence guard and the confidence check."""
+    """Word timings: asked for, or needed by the silence guard and the confidence check — never on a model
+    that can't do them."""
+    if not supports_words(settings.get("model")):
+        return False
     return settings["word_timestamps"] or settings.get("guards", True)
 
 
@@ -887,8 +1242,9 @@ def _decode(model, audio, settings, hotwords, on_progress, should_stop):
     kw = dict(language="ja", task="transcribe", beam_size=settings["beam_size"],
               vad_filter=settings["vad_filter"], word_timestamps=_wants_words(settings),
               condition_on_previous_text=settings["condition_on_previous_text"], hotwords=hotwords)
-    if settings.get("guards", True):
-        kw["hallucination_silence_threshold"] = SILENCE_GAP
+    # no hallucination_silence_threshold: it skips a segment before we can see it, and a quiet line
+    # flanked by pauses reads exactly like an invented one (measured: it deleted a real line at 5:07
+    # of 幽幻ロマンチカ 01). The guards run over the decoded lines instead, where they can flag.
     if m.get("chunk_length"):
         kw["chunk_length"] = m["chunk_length"]
     if settings["batch_size"] > 1 and settings["vad_filter"]:
@@ -908,6 +1264,15 @@ def _decode(model, audio, settings, hotwords, on_progress, should_stop):
         if info.duration:
             on_progress(min(s.end / info.duration, 0.99))
     return segs, info
+
+
+def _stopped_early(segs, info):
+    """Did the decode end long before the audio did? A prompt the model swallows can do that, and the result
+    looks like a finished transcript of one line. The last quarter is given up as outro music or silence."""
+    if not segs or info is None or not getattr(info, "duration", None):
+        return False
+    gap = info.duration - segs[-1]["end"]
+    return gap > max(30.0, info.duration * 0.25)
 
 
 def _echo_sources(cd, prompts):
@@ -942,15 +1307,40 @@ def _suspect(seg, sources, guards=True):
     return None
 
 
+def _keep(seg, why):
+    """What survives when the second pass cannot hear a suspect line. A doubtful line is real dialogue
+    the model was unsure of, so it stays (and gets marked); credits and prompt echoes are not speech."""
+    return [seg] if why == "doubt" else []
+
+
+def _flags(segs, gap=None):
+    """Lines worth a second look: [{start, end, text, p, why}], for Compare SRTs and the review file.
+    "quiet" is the class the old silence guard used to delete — a barely-heard line alone between two
+    pauses. It is kept and marked now, so a loss like that shows up as a question instead of a gap."""
+    gap = SILENCE_GAP if gap is None else gap
+    out = []
+    for i, seg in enumerate(segs):
+        p = _conf(seg)
+        if p is None or p >= REVIEW_P:
+            continue
+        before = seg["start"] - (segs[i - 1]["end"] if i else 0.0)
+        after = (segs[i + 1]["start"] if i + 1 < len(segs) else seg["end"] + gap + 1) - seg["end"]
+        out.append({"start": seg["start"], "end": seg["end"], "text": seg["text"], "p": round(p, 2),
+                    "why": "quiet" if before > gap and after > gap else "doubt"})
+    return out
+
+
 def _recheck(model, audio, settings, segs, sources, should_stop):
     """Transcribe each suspect line's span again with no prompt, so the real dialogue replaces it.
-    What still comes out as credits, catalogue text or near-zero confidence is dropped."""
+    What still comes out as credits or near-zero confidence is dropped; a line the second pass cannot
+    hear keeps its first text, because a whispered line is what a hallucination looks like too."""
     guards = settings.get("guards", True)
     if not any(_suspect(s, sources, guards) for s in segs):
         return segs
     sr, out = 16000, []
     for i, seg in enumerate(segs):
-        if not _suspect(seg, sources, guards):
+        why = _suspect(seg, sources, guards)
+        if not why:
             out.append(seg)
             continue
         if should_stop():
@@ -960,12 +1350,12 @@ def _recheck(model, audio, settings, segs, sources, should_stop):
         hi = min(seg["end"] + 0.3, segs[i + 1]["start"] if i + 1 < len(segs) else len(audio) / sr)
         clip = audio[int(lo * sr):int(hi * sr)]
         if len(clip) < sr // 4:
+            out.extend(_keep(seg, why))
             continue
         kw = dict(language="ja", task="transcribe", beam_size=settings["beam_size"], vad_filter=settings["vad_filter"],
                   word_timestamps=_wants_words(settings), condition_on_previous_text=False)
-        if guards:
-            kw["hallucination_silence_threshold"] = SILENCE_GAP
         gen, _ = model.transcribe(clip, **kw)
+        got = []
         for s in gen:
             new = _seg(s, settings, lo)
             # no prompt this time, so a title that comes out again was really said (free talks do)
@@ -973,7 +1363,8 @@ def _recheck(model, audio, settings, segs, sources, should_stop):
                 continue
             if guards and (JUNK.search(new["text"]) or (_conf(new) is not None and _conf(new) < DOUBT_P)):
                 continue
-            out.append(new)
+            got.append(new)
+        out.extend(got or _keep(seg, why))
     return out
 
 
@@ -1023,19 +1414,29 @@ def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: N
     hot = fit_prompt(model, prompt if prompt is not None else prompt_for(cd)) if settings["hotwords"] else None
     t0 = time.time()
     tries = [hot] + ([_hotwords(cd), None] if hot else [])
+    cut_short = False
+    segs = info = None
     for i, h in enumerate(tries):
         try:
             segs, info = _decode(model, audio, settings, h, on_progress, should_stop)
-            break
         except ValueError as e:
             # an over-long prompt can still eat the whole decode budget: fall back to the bare names, then none
             if i == len(tries) - 1 or "maximum decoding length" not in str(e).lower():
                 raise
+            continue
+        if _stopped_early(segs, info):
+            # A prompt the model swallows can end the decode after the first window (seen with kotoba-whisper
+            # and a drafted hotwords line: one cue at 7.6 s of a 3-minute track). Try the next prompt, and if
+            # even no prompt at all reads like this, say so instead of handing back a one-line transcript.
+            cut_short = True
+            continue
+        cut_short = False
+        break
     segs = _recheck(model, audio, settings, segs, _echo_sources(cd, [x for x in tries if x]), should_stop)
     segs = split_long(segs)
-    # lines Whisper was unsure of, for Compare SRTs to mark
-    review = [{"start": x["start"], "end": x["end"], "text": x["text"], "p": round(_conf(x), 2)}
-              for x in segs if _conf(x) is not None and _conf(x) < REVIEW_P]
+    # lines Whisper was unsure of, for Compare SRTs to mark ("quiet" = the barely-heard line the old
+    # silence guard used to drop)
+    review = _flags(segs)
     rpath = _review_path(audio_path, audio_dir)
     os.makedirs(os.path.dirname(rpath), exist_ok=True)
     with open(rpath, "w", encoding="utf-8") as f:
@@ -1044,38 +1445,22 @@ def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: N
     targets = _transcript_paths(audio_path, audio_dir)
     if not settings["next_to_audio"]:
         targets = targets[1:]
-    for target in targets:
-        try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "w", encoding="utf-8") as f:
-                f.write(srt)
-            break
-        except OSError:
-            continue
-    else:
-        raise OSError("Couldn't write the transcript anywhere")
-    if settings["word_timestamps"]:
+    # the run becomes the keeper and the one it replaces is kept, so two models can be compared afterwards
+    target = save_run(audio_dir, os.path.relpath(audio_path, audio_dir), "jp", settings["model"], targets, text=srt)
+    if settings["word_timestamps"] and supports_words(settings["model"]):
         words = os.path.join(TRANSCRIPTS_DIR, _dir_key(audio_dir),
                              os.path.relpath(os.path.splitext(audio_path)[0], audio_dir) + ".words.json")
         os.makedirs(os.path.dirname(words), exist_ok=True)
         with open(words, "w", encoding="utf-8") as f:
             json.dump(segs, f, ensure_ascii=False)
     return {"segments": len(segs), "seconds": round(time.time() - t0, 1), "audio_seconds": round(info.duration, 1),
-            "device": device, "transcript": target}
+            "device": device, "transcript": target,
+            "warning": ("Whisper stopped after %.0f s of %.0f s even with no prompt — the track may be cut "
+                        "short, or mostly music." % (segs[-1]["end"], info.duration)) if cut_short else None}
 
 
 # ---------------------------------------------------------------- jobs
 
-def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
-
-
-def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
-
-
-def get_job(job_id):
 def _persist(job_id, entry=None):
     """Save (entry) or forget (None) one unfinished job. Written atomically, so a crash mid-write
     can't corrupt the list."""
@@ -1126,6 +1511,16 @@ def resume_interrupted():
     return resumed
 
 
+def active_job(cd_id=None):
+    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
+                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+
+
+def latest_job(cd_id):
+    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+
+
+def get_job(job_id):
     return _jobs.get(job_id)
 
 
@@ -1156,17 +1551,19 @@ def overview(cds):
     return out
 
 
-def start(cd, paths=None, overrides=None, prompt=None):
+def start(cd, paths=None, overrides=None, prompt=None, force=False):
     """Transcribe the given tracks (relative paths), or every track without a
-    transcript. Up to `concurrency` tracks decode at once (default 1), across all jobs."""
+    transcript. `force` queues every track again, transcript or not (the Library's
+    "Re-transcribe all"). Up to `concurrency` tracks decode at once (default 1), across all jobs."""
     audio_dir = archives.folder(cd.get("audio_dir"), unpack=True)
     settings = get_settings()
     settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})
     if settings["model"] not in MODELS:
         raise ValueError("Unknown model")
     if not is_installed(settings["model"]):
-        raise ValueError(f"{MODELS[settings['model']]['name']} isn't installed. "
-                         "Run install-whisper.bat (in the bats\\install folder) and pick it, then try again.")
+        raise ValueError(f"{MODELS[settings['model']]['name']} isn't installed. Press Download beside the "
+                         "Model list in the Transcription tab, then try again "
+                         "(or run install-whisper.bat in the bats\\install folder).")
     prompt = prompt_for(cd, prompt) if settings["hotwords"] else None
     tracks = scan(audio_dir, settings)
     if paths:
@@ -1174,7 +1571,7 @@ def start(cd, paths=None, overrides=None, prompt=None):
         # picking both the WAV and the MP3 of a track still transcribes it once
         todo = [t["path"] for t in tracks if t["path"] in wanted and t.get("format_of") not in wanted]
     else:
-        todo = [t["path"] for t in tracks if not t["transcript"] and not t["alt_mix"]]
+        todo = [t["path"] for t in tracks if (force or not t["transcript"]) and not t["alt_mix"]]
     if not todo:
         raise ValueError("Those tracks aren't in the folder any more — reopen the CD." if paths
                          else "Every track already has a transcript.")
@@ -1186,6 +1583,12 @@ def start(cd, paths=None, overrides=None, prompt=None):
                "track_progress": 0, "results": [], "error": None, "cancel": False, "started": time.time(),
                "prompt": prompt}
         _jobs[job["id"]] = job
+    job["_remaining"] = list(todo)
+
+    def save():
+        _persist(job["id"], {"cd_id": cd["id"], "title": cd["title"], "remaining": list(job["_remaining"]),
+                             "settings": settings, "prompt": prompt})
+    save()
 
     def run():
         # stays "queued" until a track gets a slot: with another CD decoding, the tab says it's waiting
@@ -1196,12 +1599,6 @@ def start(cd, paths=None, overrides=None, prompt=None):
         def show():
             first = next(iter(active), None)
             job.update(track=first, track_progress=active.get(first, 0))
-    job["_remaining"] = list(todo)
-
-    def save():
-        _persist(job["id"], {"cd_id": cd["id"], "title": cd["title"], "remaining": list(job["_remaining"]),
-                             "settings": settings, "prompt": prompt})
-    save()
 
         def worker():
             while not job["cancel"]:
@@ -1235,6 +1632,9 @@ def start(cd, paths=None, overrides=None, prompt=None):
                     with lock:
                         job["results"].append(result)
                         job["done"] += 1
+                        if rel in job["_remaining"]:
+                            job["_remaining"].remove(rel)
+                    save()
                 finally:
                     with lock:
                         active.pop(rel, None)
@@ -1245,9 +1645,6 @@ def start(cd, paths=None, overrides=None, prompt=None):
             job["phase"] = f"Loading {MODELS[settings['model']]['name']}…"
             _get_model(settings["model"], settings["device"], settings["concurrency"])
             job["phase"] = None
-                        if rel in job["_remaining"]:
-                            job["_remaining"].remove(rel)
-                    save()
             # as many workers as the cap allows at most; the shared slots keep the total across jobs in check
             threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(MAX_CONCURRENCY, len(todo)))]
             for t in threads:
@@ -1262,6 +1659,7 @@ def start(cd, paths=None, overrides=None, prompt=None):
             job.update(state="error", error=f"{type(e).__name__}: {e}")
         finally:
             job.update(track=None, phase=None, finished=time.time())
+            _persist(job["id"], None)       # finished, failed or cancelled on purpose: nothing to resume
             if get_settings()["free_gpu"]:
                 _unload_if_idle()
 
@@ -1272,7 +1670,6 @@ def start(cd, paths=None, overrides=None, prompt=None):
 # ---------------------------------------------------------------- install
 
 def _install_menu(argv):
-            _persist(job["id"], None)       # finished, failed or cancelled on purpose: nothing to resume
     """python -m audio.transcribe                  ask about each model (default: no)
     python -m audio.transcribe large-v2 kotoba-v2  download just these
     python -m audio.transcribe --list              show what's installed"""

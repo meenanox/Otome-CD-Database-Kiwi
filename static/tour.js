@@ -45,11 +45,11 @@ const TOURS = {
     { sel: "#viewTranscribe .tx-head", title: "2. Link its audio folder",
       body: "Whisper needs the CD's audio files. Press <b>Choose folder…</b> or paste the folder path. Already linked? The folder is shown here, and you can open or change it." },
     { sel: "#txBar .field", title: "3. Choose a model",
-      body: "Bigger models are more accurate but slower. The note beside it says whether it runs on your GPU (fast) or the CPU (slow). Only installed models can be picked — add more with <b>install-whisper.bat</b> (in the <b>bats\\install</b> folder)." },
+      body: "Bigger models are more accurate but slower. The note beside it says whether it runs on your GPU (fast) or the CPU (slow). Pick one that isn't installed yet and a <b>Download</b> button appears right under the list: the app fetches it, shows the progress, and selects it when it's done." },
     { sel: "#txBar [data-opts]", title: "Options (optional)",
       body: "The defaults work well. Keep <b>Save .srt next to the audio</b> on so other players find the subtitles too, and <b>Hint names from this CD</b> on so character names are spelled right." },
     { sel: "#viewTranscribe .tx-tracks", title: "4. Tick the tracks",
-      body: "Tracks marked <b>No SRT</b> are ticked for you. Tick or untick any track, or use <b>Select … without SRT</b>. Tracks marked <b>SRT</b> are already done." },
+      body: "Tracks marked <b>No SRT</b> are ticked for you. Tick or untick any track, or use <b>Select … without SRT</b>. A track's subtitles are shown as language tags: <b>JP</b> for Japanese subtitles, <b>EN</b> when it has English ones too." },
     { sel: "#txActions", title: "5. Transcribe",
       body: "Press <b>Transcribe … selected</b>. Each track shows its progress, and you can keep using the app meanwhile. <b>Stop</b> cancels; finished tracks keep their .srt." },
     { sel: "#txEn", title: "6. Subtitle Translation (optional)",
@@ -59,7 +59,7 @@ const TOURS = {
     { sel: "#viewTranscribe .tx-batch", title: "Lots of CDs at once",
       body: "Tick the boxes beside several CDs on the left, then press <b>Transcribe missing in … CDs</b>. They're queued and done one after another." },
     { title: "7. Listen with subtitles",
-      body: "When a track says <b>SRT</b>, press <b>▶ Play</b> to hear it in the Player with the transcript following along — in Japanese, English or both. The .srt also works in VLC and other media players." },
+      body: "When a track has a <b>JP</b> tag, press <b>▶ Play</b> to hear it in the Player with the transcript following along — in Japanese, English or both. The .srt also works in VLC and other media players." },
   ] },
   // ltab: the Learning sub-tab the step is on (switched to, then the tour waits for it to draw)
   learning: { view: "learning", steps: [

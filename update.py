@@ -9,9 +9,11 @@ Your library is never touched: data/, LOGS/ and JSONS/exports/ are skipped.
 Files that an update removed from the app are deleted (only ones an earlier
 install or update put there, listed in version.json).
 
-The repository is private, so a download needs a GitHub token with read access,
-taken from (first found): the OTOME_GITHUB_TOKEN or GITHUB_TOKEN environment
-variable, data/github_token.txt, or `gh auth token`.
+The repository is public, so no account or token is needed. A token is still
+used when one is found, because it lifts GitHub's limit of 60 requests an hour
+(unauthenticated) to 5,000 — taken from (first found): the OTOME_GITHUB_TOKEN or
+GITHUB_TOKEN environment variable, data/github_token.txt, or `gh auth token`.
+A token GitHub rejects is dropped and the update carries on without it.
 """
 import io
 import json
@@ -72,22 +74,28 @@ def session():
     return s
 
 
+def get(s, url, **kw):
+    """GET, dropping a token GitHub rejects: the repository is public, so it isn't needed."""
+    r = s.get(url, **kw)
+    if r.status_code == 401 and s.headers.get("Authorization"):
+        print(f"The token from {s.token_from} was rejected; the repository is public, so carrying on without it.")
+        s.headers.pop("Authorization", None)
+        s.token_from = None
+        r = s.get(url, **kw)
+    return r
+
+
 def fail(s, resp, what):
     code = resp.status_code
-    if code not in (401, 403, 404):
-        sys.exit(f"Couldn't {what} (HTTP {code}).")
-    if not s.token_from:
-        sys.exit(f"Couldn't {what}: the repository is private and no GitHub token was found.\n"
-                 f"Save a token with read access to {REPO} as\n  {TOKEN_FILE}\n"
-                 f"(one line, just the token) and run this again.")
-    if code == 401 or s.get("https://api.github.com/user", timeout=30).status_code == 401:
-        sys.exit(f"GitHub rejected the token from {s.token_from}: it is mistyped, expired or deleted.\n"
-                 f"Copy it again (or make a new one) and run this again.")
     if code == 403 and resp.headers.get("X-RateLimit-Remaining") == "0":
-        sys.exit("GitHub's request limit was reached. Try again in an hour.")
-    sys.exit(f"The token from {s.token_from} works, but it can't read {REPO} (HTTP {code}).\n"
-             f"When making the token, choose Resource owner: meenanox, Only select repositories:\n"
-             f"Otome-CD-Database-Kiwi, and Repository permissions > Contents: Read-only.")
+        sys.exit("GitHub's hourly request limit was reached (60 without a token).\n"
+                 "Try again later, or save a token from any GitHub account as\n"
+                 f"  {TOKEN_FILE}\n(one line, just the token) and run this again to raise the limit to 5,000.")
+    if code == 404:
+        sys.exit(f"Couldn't {what}: GitHub has no {REPO} branch {BRANCH} (HTTP 404).")
+    if code == 401:
+        sys.exit(f"Couldn't {what}: GitHub refused the request (HTTP 401).")
+    sys.exit(f"Couldn't {what} (HTTP {code}).")
 
 
 def installed():
@@ -99,7 +107,7 @@ def installed():
 
 
 def latest(s):
-    r = s.get(f"{API}/commits/{BRANCH}", timeout=30)
+    r = get(s, f"{API}/commits/{BRANCH}", timeout=30)
     if r.status_code != 200:
         fail(s, r, "check GitHub for the latest version")
     c = r.json()
@@ -112,14 +120,14 @@ def relation(s, have, sha):
         return None
     if have == sha:
         return "identical"
-    r = s.get(f"{API}/compare/{have}...{sha}", timeout=30)
+    r = get(s, f"{API}/compare/{have}...{sha}", timeout=30)
     if r.status_code != 200:
         return None
     return {"ahead": "behind", "behind": "ahead", "identical": "identical"}.get(r.json().get("status"))
 
 
 def changes(s, have, sha):
-    r = s.get(f"{API}/compare/{have}...{sha}", timeout=30)
+    r = get(s, f"{API}/compare/{have}...{sha}", timeout=30)
     if r.status_code != 200:
         return []
     return [c["commit"]["message"].splitlines()[0] for c in r.json().get("commits", [])]
@@ -216,7 +224,7 @@ def main():
     if check:
         return
     print("Downloading...")
-    r = s.get(f"{API}/zipball/{sha}", timeout=300)
+    r = get(s, f"{API}/zipball/{sha}", timeout=300)
     if r.status_code != 200:
         fail(s, r, "download the update")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:

@@ -22,7 +22,7 @@ Success is a complete, accurate personal library that never loses the user's own
 A local, private, source-aware catalogue built around drama-CD collecting workflows: it matches releases across rukoji, TEAM Entertainment, otomex, REJET, HIBIKI and DLsite Girls / がるまに, and connects collecting to archiving and language study in one tool.
 
 ## Operating Context
-- Runs on Windows via run.bat (Python 3.10+), served at 127.0.0.1 in the browser; updates through update.bat from a private GitHub repository.
+- Runs on Windows via run.bat (Python 3.10+), served at 127.0.0.1 in the browser; updates through update.bat from a public GitHub repository.
 - An Android "Lite" companion app (mobile/) with its own web UI syncs with the PC app and can mine to AnkiDroid.
 - Content is Japanese-heavy: titles in kanji, romaji and English, voice-actor pen names, catalogue numbers, covers.
 - Library data lives in `data/`, `LOGS/` and `JSONS/exports/` and is never touched by updates.

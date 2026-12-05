@@ -36,9 +36,12 @@ from GitHub and copies it over this folder. **Your library is never touched**: `
 `LOGS/` and `JSONS/exports/` are skipped. Files the new version no longer has are removed.
 A git checkout is updated with `git pull --ff-only` instead.
 
-The GitHub repository is private, so the download needs a GitHub token with read access
-to it: save it in `data\github_token.txt` (or set `OTOME_GITHUB_TOKEN`). If the GitHub CLI
-is installed and signed in, its token is used automatically.
+The GitHub repository is **public**, so the update needs no account or token. A token is
+optional: GitHub allows 60 anonymous requests an hour, so if you update a lot — or see
+"request limit was reached" — save a token from any GitHub account in
+`data\github_token.txt` (or set `OTOME_GITHUB_TOKEN`) to raise it to 5,000. If the GitHub
+CLI is installed and signed in, its token is used automatically. A token that is expired or
+wrong is now ignored instead of blocking the update.
 
 ## Adding CDs (+ Add CD)
 

@@ -132,6 +132,8 @@ if __name__ == "__main__":
     test_same_source_reimport_keeps_added_links_and_your_edits()
     test_merge_picks_count_as_your_edits()
     test_removed_cds_take_their_memories_with_them()
+    test_same_title_other_catalogue_no_is_another_cd()
+    test_a_shop_title_and_the_official_title_are_one_cd()
     print("ok")
 
 
@@ -141,6 +143,18 @@ def test_same_title_other_catalogue_no_is_another_cd():
     assert db.find_existing(rec) is None            # another volume/edition, not an update of the first
     assert db.find_existing(dict(rec, catalog_no="KDSD-00881~2")) == first     # the set's range is still one CD
     assert db.find_existing(dict(rec, catalog_no=None)) == first
+
+
+def test_a_shop_title_and_the_official_title_are_one_cd():
+    """Shops add "(CV：…)" and "★特典付" to the name. Pasting the label's own page must find the CD
+    the shop added, so its cast, story and catalogue no. fill it in instead of a duplicate appearing."""
+    shop = db.insert_cd({"title": "おとどけカレシ Cherish Vol.3 真田一虎(CV：寺島拓篤)★特典付",
+                         "source": "stellaworth", "source_id": "zsKBDLusuLB"})
+    official = {"source": "team-e", "source_id": "xfcd-0111", "catalog_no": "XFCD-0111",
+                "title": "おとどけカレシ Cherish Vol.3 真田一虎"}
+    assert db.find_existing(official) == shop
+    assert db.find_existing({"source": "team-e", "source_id": "xfcd-0112", "catalog_no": "XFCD-0112",
+                             "title": "おとどけカレシ Cherish Vol.4 成瀬 律"}) is None    # another volume
 
 
 def test_preview_keys_stay_unique():

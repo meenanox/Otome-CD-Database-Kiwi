@@ -13,6 +13,7 @@ from Hugging Face (~3 GB each for large, ~1.5 GB for kotoba). kotoba v2.2 has
 no faster-whisper build, so the installer converts the official weights to
 CTranslate2 into data/models/. The app only uses models that are already on disk.
 """
+from audio import containers
 from scanning import archives
 from scanning.folderparts import VIDEO_EXTS, tracks_in
 import json
@@ -229,6 +230,19 @@ def _remote_size(repo, patterns=None):
         return 0
 
 
+def _hf_repo(repo):
+    """The Hugging Face repo a model key downloads from. faster-whisper's table turns "large-v2" into
+    "Systran/faster-whisper-large-v2"; the cache folder is named after that full repo."""
+    repo = str(repo or "")
+    if not repo or os.path.isabs(repo) or "/" in repo:
+        return repo
+    try:
+        from faster_whisper.utils import _MODELS
+        return _MODELS.get(repo, repo)
+    except Exception:
+        return repo
+
+
 def download(key):
     """Fetch a model into the Hugging Face cache (install-time only)."""
     m = MODELS[key]
@@ -242,12 +256,11 @@ def download(key):
     import huggingface_hub
     from huggingface_hub import constants
     from huggingface_hub.utils import disable_progress_bars
-    from faster_whisper.utils import _MODELS
     constants.HF_HUB_DISABLE_XET = True
     disable_progress_bars()
     huggingface_hub.logging.set_verbosity_error()   # the "set a HF_TOKEN" warning: public models need none
     warnings.filterwarnings("ignore", module="huggingface_hub")     # "symlinks on Windows" warning
-    repo = _MODELS.get(m["repo"], m["repo"])
+    repo = _hf_repo(m["repo"])
     patterns = CACHE_FILES
     total = _remote_size(repo, patterns)
     # files download into blobs/; without symlinks (most Windows PCs) they are then moved to snapshots/
@@ -358,7 +371,8 @@ def _install_worker(key):
     m = MODELS[key]
     with _install_lock:
         if _INSTALL["key"] == key:
-            _INSTALL["total"] = _remote_size(m.get("source") or m["repo"], None if m.get("source") else CACHE_FILES)
+            _INSTALL["total"] = _remote_size(m.get("source") or _hf_repo(m["repo"]),
+                                            None if m.get("source") else CACHE_FILES)
     stop = threading.Event()
     sampler = threading.Thread(target=_sample_install, args=(key, stop), daemon=True)
     sampler.start()
@@ -381,7 +395,7 @@ def _install_dirs(m):
     The converted copy under data/models isn't counted: its size has nothing to do with the download's."""
     from huggingface_hub import constants
     dirs = []
-    repo = m["repo"]
+    repo = _hf_repo(m["repo"])
     if not os.path.isabs(repo):
         dirs.append(os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--")))
     if m.get("source"):
@@ -532,16 +546,13 @@ def scan(audio_dir, settings=None):
     tracks = []
     for path in audio:
         rel = os.path.relpath(path, audio_dir)
-        beside, stored = _transcript_paths(path, audio_dir)
         # a subtitle belongs to the track if it's in the track's folder or below it (Script\)
         here = os.path.dirname(path) + os.sep
         found = [p for p in subs.get(_base(os.path.basename(path)), []) if p.startswith(here)]
         # both exist after a re-transcribe with "Save next to the audio" switched off: the newer one wins
-        if os.path.isfile(beside) and not (os.path.isfile(stored)
-                                           and os.path.getmtime(stored) > os.path.getmtime(beside)):
-            transcript = os.path.relpath(beside, audio_dir)
-        elif os.path.isfile(stored):
-            transcript = _stored_rel(stored, audio_dir)
+        keeper = _keeper_path(path, audio_dir)
+        if keeper:
+            transcript = _sub_rel(keeper, audio_dir)
         else:
             transcript = os.path.relpath(found[0], audio_dir) if found else None
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -668,6 +679,7 @@ def add_lengths(audio_dir, tracks):
 def _transcript_paths(audio_path, audio_dir, ext=".srt"):
     """Where our .srt (or, with ext=TRANSLATION_EXT, the English .en.srt) for this audio file lives:
     beside it, or in data/transcripts."""
+    audio_dir = archives.effective(audio_dir)      # an archive-backed CD is read from its unpacked folder
     stem = os.path.splitext(os.path.basename(audio_path))[0]
     rel = os.path.relpath(os.path.dirname(audio_path), audio_dir)
     return [os.path.join(os.path.dirname(audio_path), stem + ext),
@@ -676,7 +688,31 @@ def _transcript_paths(audio_path, audio_dir, ext=".srt"):
 
 def _dir_key(audio_dir):
     import hashlib
+    # Key a CD by the folder its audio is really read from: transcriptions write to the unpacked folder of an
+    # archive, so keying on the .zip here would put the variants under a folder no transcription ever writes to.
+    audio_dir = archives.effective(audio_dir)
     return hashlib.sha1(os.path.normcase(os.path.abspath(audio_dir)).encode("utf-8")).hexdigest()[:12]
+
+
+def _keeper_path(audio, audio_dir, ext=".srt"):
+    """The file that is this track's keeper, or None. Both exist after a re-transcribe with "Save next to the
+    audio" switched off; scan() reads the newer copy, so everything else has to agree on that one."""
+    paths = [p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)]
+    return max(paths, key=os.path.getmtime) if paths else None
+
+
+def _track_rel(audio_dir, track_rel):
+    """A track path that really is inside the CD's audio folder, as the relative path scan() uses.
+    The variants API takes it from the browser, so an absolute path or '..' must not escape the folder."""
+    base = os.path.abspath(archives.effective(audio_dir))
+    full = os.path.abspath(os.path.join(base, str(track_rel or "")))
+    try:
+        inside = os.path.commonpath([full, base]) == base
+    except ValueError:      # another drive
+        inside = False
+    if not inside or full == base:
+        raise ValueError("That track isn't in this CD's audio folder.")
+    return os.path.relpath(full, base)
 
 
 STORE_TAG = "[app data]"      # a transcript path that starts with this folder name is in our store, not the CD's
@@ -802,7 +838,7 @@ def _demote(audio_dir, track_rel, kind, incoming_model=None):
     import shutil
     ext = TRANSLATION_EXT if kind == "en" else ".srt"
     audio = os.path.join(archives.effective(audio_dir), track_rel)
-    keeper = next((p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)), None)
+    keeper = _keeper_path(audio, audio_dir, ext)
     if not keeper:
         return None
     vdir = _vdir(audio_dir, track_rel)
@@ -857,6 +893,7 @@ def save_run(audio_dir, track_rel, kind, model, candidates, text=None, src=None)
 def variants(audio_dir, track_rel):
     """The keeper plus every kept run, newest first: {file, name, model, kind, at, primary, source, stale}.
     `file` is what resolve() accepts; `stale` marks an English run whose Japanese source is no longer the keeper."""
+    track_rel = _track_rel(audio_dir, track_rel)
     base = archives.effective(audio_dir)
     audio = os.path.join(base, track_rel)
     vdir = _vdir(audio_dir, track_rel)
@@ -866,7 +903,7 @@ def variants(audio_dir, track_rel):
     out = []
     keepers = {}
     for kind, ext, key in (("jp", ".srt", "primary_jp"), ("en", TRANSLATION_EXT, "primary_en")):
-        keeper = next((p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)), None)
+        keeper = _keeper_path(audio, audio_dir, ext)
         if keeper:
             meta = index.get(key) or {}
             source = meta.get("source")
@@ -891,21 +928,33 @@ def variants(audio_dir, track_rel):
         out.append({"file": _sub_rel(full, audio_dir), "name": name, "model": _variant_model(name), "kind": kind,
                     "at": meta.get("at") or _mtime_iso(full), "primary": False, "source": source,
                     "stale": bool(kind == "en" and source and keeper_jp.get("model") and source != keeper_jp["model"])})
-    # keeper first, then Japanese before English, then newest first
-    out.sort(key=lambda v: (not v["primary"], v["kind"] != "jp", -(len(v.get("at") or ""))))
+    # keeper first, then Japanese before English; within each group the newest run first (ISO dates sort as text)
+    out.sort(key=lambda v: v.get("at") or "", reverse=True)
+    out.sort(key=lambda v: (not v["primary"], v["kind"] != "jp"))
     return out
+
+
+def _run_path(vdir, name):
+    """(path, name) for one kept run in vdir. Only a subtitle run counts: index.json lives there too, and handing
+    it to promote would copy JSON over the keeper (or delete would take the run history with it)."""
+    name = os.path.basename(str(name or ""))
+    if not name.lower().endswith(".srt") or name == INDEX_NAME:
+        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
+    path = os.path.join(vdir, name)
+    if not os.path.isfile(path):
+        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
+    return path, name
 
 
 def promote_variant(audio_dir, track_rel, name):
     """Make a kept run the keeper; the keeper it replaces is kept in turn. Returns the keeper path."""
+    track_rel = _track_rel(audio_dir, track_rel)
     vdir = _vdir(audio_dir, track_rel)
-    src = os.path.join(vdir, os.path.basename(name))
-    if not os.path.isfile(src):
-        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
-    kind, model = _variant_kind(src), _variant_model(os.path.basename(src))
+    src, name = _run_path(vdir, name)
+    kind, model = _variant_kind(src), _variant_model(name)
     audio = os.path.join(archives.effective(audio_dir), track_rel)
     candidates = _transcript_paths(audio, audio_dir, TRANSLATION_EXT if kind == "en" else ".srt")
-    keeper = next((p for p in candidates if os.path.isfile(p)), None)
+    keeper = _keeper_path(audio, audio_dir, TRANSLATION_EXT if kind == "en" else ".srt")
     if keeper and os.path.abspath(keeper) == os.path.abspath(candidates[0]):
         candidates = [keeper]          # keep it where the keeper already lives, not somewhere new
     return save_run(audio_dir, track_rel, kind, model, candidates, src=src)
@@ -913,15 +962,14 @@ def promote_variant(audio_dir, track_rel, name):
 
 def delete_variant(audio_dir, track_rel, name):
     """Remove one kept run (never the keeper). Returns its file name."""
+    track_rel = _track_rel(audio_dir, track_rel)
     vdir = _vdir(audio_dir, track_rel)
-    path = os.path.join(vdir, os.path.basename(name))
-    if not os.path.isfile(path):
-        raise FileNotFoundError("That subtitle isn't kept for this track any more.")
+    path, name = _run_path(vdir, name)
     os.remove(path)
     index = _read_index(vdir)
-    (index.get("runs") or {}).pop(os.path.basename(name), None)
+    (index.get("runs") or {}).pop(name, None)
     _write_index(vdir, index)
-    return os.path.basename(name)
+    return name
 
 
 # ---------------------------------------------------------------- subtitles
@@ -961,11 +1009,20 @@ def delete_transcript(audio_dir, track_rel):
     files += [p for p in (*(f + ".bak" for f in files), os.path.splitext(stored)[0] + ".words.json",
                                          os.path.splitext(stored)[0] + ".review.json")
               if os.path.isfile(p)]
-    # the kept runs go with it, or they'd be left behind with no keeper and no way to reach them
+    # the kept Japanese runs go with it, or they'd be left behind with no keeper and no way to reach them.
+    # The English runs and the index stay: the translation is kept, and it still says which Japanese run it
+    # came from (the index would otherwise claim a primary_jp that no longer exists).
     vdir = _vdir(audio_dir, os.path.relpath(audio, base))
     if os.path.isdir(vdir):
         files += [os.path.join(vdir, n) for n in sorted(os.listdir(vdir))
-                  if os.path.isfile(os.path.join(vdir, n))]
+                  if os.path.isfile(os.path.join(vdir, n)) and n.lower().endswith(".srt")
+                  and not n.lower().endswith(TRANSLATION_EXT)]
+        index = _read_index(vdir)
+        runs = index.get("runs") or {}
+        if index.get("primary_jp") or any(_variant_kind(n) == "jp" for n in runs):
+            index.pop("primary_jp", None)
+            index["runs"] = {n: v for n, v in runs.items() if _variant_kind(n) != "jp"}
+            _write_index(vdir, index)
     from core.collection import _to_recycle_bin
     if not _to_recycle_bin(files):
         for p in files:                 # not Windows (or the Recycle Bin refused): delete outright
@@ -1388,7 +1445,22 @@ def load_audio(path):
 
     Done here rather than by faster-whisper: its loader passes an argument
     newer PyAV versions dropped, and an open file handle sidesteps problems
-    with Japanese file names."""
+    with Japanese file names. A file that hides another container behind an
+    ID3 tag (see audio.containers) is decoded from that instead."""
+    try:
+        return _pcm(path)
+    except ValueError as e:
+        with containers.unwrap(path) as src:
+            if src != path:
+                try:
+                    return _pcm(src)
+                except ValueError:
+                    pass
+        raise ValueError(f"Couldn't decode the audio in {os.path.basename(path)}: the file is damaged, or it "
+                         f"holds a format its name doesn't say.") from e
+
+
+def _pcm(path):
     import av
     import numpy as np
     chunks = []
@@ -1503,9 +1575,11 @@ def resume_interrupted():
                 continue
             audio_dir = archives.folder(cd["audio_dir"], unpack=True)
             have = {t["path"] for t in scan(audio_dir, get_settings()) if t["transcript"]}
-            remaining = [p for p in e["remaining"] if p not in have]
+            # a forced run ("Re-transcribe all") must redo tracks that already had an old transcript, so it
+            # resumes every remaining path; a gap-filling run skips the ones finished before the stop.
+            remaining = list(e["remaining"]) if e.get("force") else [p for p in e["remaining"] if p not in have]
             if remaining:
-                resumed.append(start(cd, remaining, e.get("settings"), e.get("prompt")))
+                resumed.append(start(cd, remaining, e.get("settings"), e.get("prompt"), force=bool(e.get("force"))))
         except Exception as ex:
             print(f"  Couldn't resume transcription of {e.get('title')}: {ex}")
     return resumed
@@ -1586,8 +1660,11 @@ def start(cd, paths=None, overrides=None, prompt=None, force=False):
     job["_remaining"] = list(todo)
 
     def save():
+        # "force" here means "redo even if a transcript exists": a forced all-tracks run, or an explicit
+        # re-transcribe of chosen tracks (paths). Without it a resumed job would skip the very tracks it was
+        # asked to redo, because they still have the old transcript.
         _persist(job["id"], {"cd_id": cd["id"], "title": cd["title"], "remaining": list(job["_remaining"]),
-                             "settings": settings, "prompt": prompt})
+                             "settings": settings, "prompt": prompt, "force": bool(force or paths)})
     save()
 
     def run():

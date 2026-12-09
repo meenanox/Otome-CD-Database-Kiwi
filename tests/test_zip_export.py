@@ -14,6 +14,12 @@ from core import db, zip_export as zx  # noqa: E402
 from scanning import archives  # noqa: E402
 
 tmp = tempfile.mkdtemp()
+# This module inserts CDs at import time, so give it its own library first: under pytest conftest.py does
+# that, but tests/_run_tests.py and ad-hoc runs don't, and this must never write the real data/collection.db.
+db.DATA_DIR = os.path.join(tmp, "data")
+db.DB_PATH = os.path.join(db.DATA_DIR, "collection.db")
+db.COVERS_DIR = os.path.join(db.DATA_DIR, "covers")
+db._con = None
 archives.ARCHIVES_DIR = os.path.join(tmp, "arch")
 SRC = os.path.join(tmp, "lib", "Corpse†Heart 3rd Night クー CV.豊永利行")
 os.makedirs(os.path.join(SRC, "scans"))
@@ -198,3 +204,21 @@ def test_many_includes_archive_cd():
     with zipfile.ZipFile(j["path"]) as z:
         names = {i.filename for i in z.infolist() if not i.is_dir()}
     assert "packed/t.mp3" in names and not any(n.endswith(archives.DONE) for n in names)
+
+
+def test_subtitles_only_skips_an_archive_that_has_none():
+    """An archive CD's audio only appears after unpacking, so plan_many can't drop it: the run must, or a
+    subtitles-only zip would (with 7-Zip) pack the whole audio folder and fail its own check."""
+    arc = os.path.join(tmp, "lib", "no-subs.zip")
+    with zipfile.ZipFile(arc, "w") as z:
+        z.writestr("t.mp3", b"zz" * 100)
+    a, b, ca, *_ = _many_setup()
+    with open(os.path.join(a, "bonus", "01.srt"), "w", encoding="utf-8") as f:
+        f.write("1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n")
+    cz = db.insert_cd({"title": "Packed no subs", "audio_dir": arc})
+    j = wait(zx.start_many([ca, cz], "subs-only", "folder", out_dir=OUT, subs="jp"))
+    assert j["state"] == "done", j
+    assert j["cds"] == 1 and any(k["cd_id"] == cz for k in j["skipped"])
+    with zipfile.ZipFile(j["path"]) as z:
+        names = {i.filename for i in z.infolist() if not i.is_dir()}
+    assert names == {"UNDER DOLL vol1/bonus/01.srt"}, names      # no audio from the archive

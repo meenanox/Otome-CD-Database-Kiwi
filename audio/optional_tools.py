@@ -15,6 +15,8 @@ import subprocess
 import sys
 import threading
 
+from audio import containers
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "tools", "bin")
 
@@ -111,15 +113,24 @@ def converted(path, cache_dir):
             os.makedirs(cache_dir, exist_ok=True)
             tmp = out + ".part" + ext
             codec = ["-c:a", "flac"] if lossless else ["-c:a", "libmp3lame", "-b:a", "256k"]
-            r = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", path, "-vn", "-map_metadata", "-1"]
-                               + codec + [tmp], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=1800, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            r = _encode(ffmpeg, path, codec, tmp)
+            if r.returncode or not os.path.exists(tmp):
+                # an .mp3 that is really another container behind an ID3 tag (audio.containers): convert that
+                with containers.unwrap(path) as src:
+                    if src != path:
+                        r = _encode(ffmpeg, src, codec, tmp)
             if r.returncode or not os.path.exists(tmp):
                 if os.path.exists(tmp):
                     os.remove(tmp)
                 raise RuntimeError(f"FFmpeg couldn't convert {os.path.basename(path)}: {r.stderr.strip()[-300:]}")
             os.replace(tmp, out)
     return out, mime
+
+
+def _encode(ffmpeg, src, codec, out):
+    return subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", src, "-vn", "-map_metadata", "-1"]
+                          + codec + [out], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=1800, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 # ---------------------------------------------------------------- installer (install_tools.bat)

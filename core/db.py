@@ -302,7 +302,9 @@ def stats():
 def find_existing(record):
     """Find the library CD matching an imported record.
 
-    Order: same source+id, then catalogue number, then Japanese/romaji title.
+    Order: same source+id, then catalogue number, then Japanese/romaji title. A title that
+    matches once the shop's decorations are stripped ("(CV：…)", "★特典付") counts too, so the
+    label's own page fills in a CD a shop added instead of adding a second copy.
     A title match with another catalogue number is another edition or volume, not this CD.
     """
     with _lock:
@@ -312,15 +314,33 @@ def find_existing(record):
                               (record["source"], str(record["source_id"]))).fetchone()
             if row:
                 return row[0]
-        by_catalog, by_title = _existing_index(con)
+        by_catalog, by_title, by_loose = _existing_index(con)
         cat = norm_catalog(record.get("catalog_no"))
         if cat and cat in by_catalog:
             return by_catalog[cat]
-        keys = {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k}
-        hits = [(pos, cd_id) for k in keys for pos, cd_id, theirs in by_title.get(k, ())
-                # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
-                if not (cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)))]
+        def _hits(index, keys):
+            return [(pos, cd_id) for k in keys for pos, cd_id, theirs in index.get(k, ())
+                    # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
+                    if not (cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)))]
+        hits = _hits(by_title, {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k})
+        if not hits:
+            hits = _hits(by_loose, {k for k in (shop_title_key(record.get("title_jp")),
+                                                shop_title_key(record.get("title"))) if k})
         return min(hits)[1] if hits else None
+
+
+_DECOR = re.compile(r"[★☆♪♫♡♥♦◆◇●○■□▲△▽▼※]")
+_CV_TAG = re.compile(r"[(（]?\bCV\s*[.:．：]\s*[^\s,、/)）]+[)）]?", re.I)
+
+
+def shop_title_key(title):
+    """A title as a shop writes it, without what shops add: "おとどけカレシ Cherish Vol.3
+    真田一虎(CV：寺島拓篤)★特典付" and the label's "…真田一虎" are the same CD."""
+    t = unicodedata.normalize("NFKC", title or "")
+    t = re.sub(r"【[^】]*】", " ", t)
+    t = re.sub(r"[★☆]\s*特典付?", " ", t)
+    t = _CV_TAG.sub(" ", t)
+    return norm(_DECOR.sub(" ", t))
 
 
 _existing = {"con": None, "stamp": None, "index": None}
@@ -333,7 +353,7 @@ def _existing_index(con):
     stamp = (con.total_changes, con.execute("PRAGMA data_version").fetchone()[0])
     if _existing["con"] is con and _existing["stamp"] == stamp:
         return _existing["index"]
-    by_catalog, by_title = {}, {}
+    by_catalog, by_title, by_loose = {}, {}, {}
     for cd_id, catalog_no in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL").fetchall():
         by_catalog.setdefault(norm_catalog(catalog_no), cd_id)
     for pos, (cd_id, title, title_jp, catalog_no) in enumerate(
@@ -341,7 +361,10 @@ def _existing_index(con):
         theirs = norm_catalog(catalog_no)
         for k in {norm(title), norm(title_jp)} - {""}:
             by_title.setdefault(k, []).append((pos, cd_id, theirs))
-    _existing.update(con=con, stamp=stamp, index=(by_catalog, by_title))
+        for k in {shop_title_key(title), shop_title_key(title_jp)} - {""}:
+            if len(k) >= 6:         # "ドラマCD" alone is too short to say two CDs are one
+                by_loose.setdefault(k, []).append((pos, cd_id, theirs))
+    _existing.update(con=con, stamp=stamp, index=(by_catalog, by_title, by_loose))
     return _existing["index"]
 
 

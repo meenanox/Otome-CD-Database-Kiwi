@@ -17,13 +17,15 @@ from importers.base import USER_AGENT
 COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
                   "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
+PROSE_FIELDS = ("synopsis", "characters")     # compared too, unless the caller asks for the short check
 FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
                 "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
                 "runtime": "Runtime", "genres": "Genre", "original_work": "Based on",
                 "original_author": "Original author", "dummy_head": "Dummy-head mic",
-                "credits": "Other credits", "title_en": "English title"}
+                "credits": "Other credits", "title_en": "English title",
+                "synopsis": "Story", "characters": "Characters"}
 
 JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
@@ -59,6 +61,8 @@ def _cmp_value(field, v):
         return sorted(((x.get("role") or "").lower(), (x.get("name") or "").strip()) for x in v or [])
     if field == "dummy_head":
         return bool(v)
+    if field in PROSE_FIELDS:      # a site's <br> vs newlines isn't a change, and long text is abbreviated
+        return re.sub(r"\s+", " ", str(v or "")).strip() or None
     return (str(v).strip() if v not in (None, "") else None)
 
 
@@ -73,11 +77,17 @@ def _show(field, v):
         return "; ".join(f"{x.get('role')}: {x.get('name')}" for x in v or []) or "—"
     if field == "dummy_head":
         return "Yes" if v else "—"
+    if field in PROSE_FIELDS:
+        text = re.sub(r"\s+", " ", str(v or "")).strip()
+        return (text[:120] + "…") if len(text) > 120 else (text or "—")
     return v if v not in (None, "") else "—"
 
 
-def compare(record):
-    """How does an online record relate to the library?"""
+def compare(record, prose=True):
+    """How does an online record relate to the library?
+
+    `prose` adds the story and the characters block to the comparison (an import can fill those in);
+    the phone's review asks only whether a CD is already here, so it leaves them out."""
     existing_id = db.find_existing(record)
     if not existing_id:
         # deleted with "don't bring back": shown, but left unticked
@@ -86,7 +96,7 @@ def compare(record):
     cross = is_cross_source(cd, record)
     mine = set(cd.get("edited") or [])
     diff = []
-    for f in COMPARE_FIELDS + ("voice_actors", "tags"):
+    for f in COMPARE_FIELDS + (PROSE_FIELDS if prose else ()) + ("voice_actors", "tags"):
         theirs = record.get(f)
         if theirs in (None, "", []):
             continue
@@ -313,6 +323,19 @@ def on_import(preview_id, fn):
             _previews[preview_id]["after_import"] = fn
 
 
+def refresh_record(record):
+    """Read a thin search hit's own page before it is saved: an all-source search asks the shops for
+    titles only, so the record it brings back can be no more than a title, a price and a picture."""
+    from importers import SOURCES        # late import: importing the sources pulls in core.db
+    src = SOURCES.get(record.get("source"))
+    if not src:
+        return record
+    try:
+        return src.refresh(record)
+    except Exception:
+        return record                    # a site that doesn't answer mustn't lose the CD
+
+
 def start_import(preview_id, keys=None, update_existing=True, owned=False):
     with _lock:
         prev = _previews.get(preview_id)
@@ -327,7 +350,7 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
     def run():
         console(f"[import  ] {len(items)} CDs")
         for item in items:
-            rec = item["record"]
+            rec = refresh_record(item["record"])
             job["current"] = rec["title"]
             name = f"「{rec['title']}」 ({rec.get('source')} #{rec.get('source_id')})"
             try:

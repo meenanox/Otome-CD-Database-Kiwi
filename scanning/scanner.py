@@ -278,14 +278,30 @@ def walk(root, should_stop=lambda: False, log=lambda n: None):
     return items
 
 
+DATE_TAG = re.compile(r"^\d{4}(?:-\d{2}(?:-\d{2})?)?$")
+SEASON_TAG = re.compile(r"(?:season|シーズン)\s*0*([0-9]{1,2})", re.I)
+
+
+def tag_date(text):
+    """A date tag as a date, or the season a tag names instead ("Under:Doll Season 2" -> "Season 2").
+    Rippers sometimes put the season in the date tag; it must never be read as a release date."""
+    text = (text or "").strip()
+    if not text:
+        return None, None
+    if DATE_TAG.match(text):
+        return text[:10], None
+    m = SEASON_TAG.search(text)
+    return None, (f"Season {m.group(1)}" if m else None)
+
+
 def read_tags(paths, limit=300):
     """Album, catalogue no., date, track titles and total length from the files' own tags (needs mutagen)."""
-    out = {"album": None, "catalog_no": None, "date": None, "titles": [], "duration": 0, "read": False}
+    out = {"album": None, "catalog_no": None, "date": None, "season": None, "titles": [], "duration": 0, "read": False}
     try:
         import mutagen
     except ImportError:
         return out
-    albums, catnos, dates = collections.Counter(), collections.Counter(), collections.Counter()
+    albums, catnos, dates, seasons = (collections.Counter() for _ in range(4))
     for p in paths[:limit]:
         try:
             f = mutagen.File(p, easy=True)
@@ -304,13 +320,18 @@ def read_tags(paths, limit=300):
             if get("catalognumber"):
                 catnos[str(get("catalognumber")).strip()] += 1
             if get("date"):
-                dates[str(get("date"))[:10]] += 1
+                day, season = tag_date(str(get("date")))
+                if day:
+                    dates[day] += 1
+                elif season:
+                    seasons[season] += 1
             out["titles"].append(str(get("title")).strip() if get("title") else None)
         except (ValueError, KeyError, TypeError):
             out["titles"].append(None)
     out["album"] = albums.most_common(1)[0][0] if albums else None
     out["catalog_no"] = catnos.most_common(1)[0][0] if catnos else None
     out["date"] = dates.most_common(1)[0][0] if dates else None
+    out["season"] = seasons.most_common(1)[0][0] if seasons else None
     if not any(out["titles"]):
         out["titles"] = []
     out["duration"] = int(out["duration"])
@@ -1079,6 +1100,7 @@ def created_record(scan, it):
     titles = info["tags"].get("titles") or []
     rec = {"title": info["tags"].get("album") or info["title"], "series": g.get("series") or None,
            "catalog_no": (info["catalog_nos"] or [None])[0], "release_date": info["tags"].get("date"),
+           "subseries": info["tags"].get("season"),
            "series_order": info["volume"], "voice_actors": [], "tags": [], "source": None,
            "tracks": [{"no": n + 1, "title": t, "duration": None} for n, t in enumerate(titles) if t] if titles else []}
     if info["tags"].get("duration"):

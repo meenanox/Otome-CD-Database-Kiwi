@@ -581,7 +581,7 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
 
     def run():
         tmp = job["path"] + ".tmp"
-        staged = []
+        staged, packed = [], []
         try:
             files = []
             for it in items:
@@ -593,17 +593,24 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
                 if _inside(pl["out_dir"], it["folder"]):
                     raise ZipExportError(f"Save the zip outside the folders being zipped (it's inside {it['title']}).")
                 found = list_files(it["folder"], subs)
-                if subs and found:      # each CD's subtitles, copied to a scratch folder laid out as in the zip
+                if subs:
+                    if not found:      # an archive that turned out to have none of that subtitle kind: nothing to add
+                        job["skipped"].append({"cd_id": it["cd_id"], "title": it["title"],
+                                               "why": "no subtitles of that kind yet"})
+                        continue
+                    # each CD's subtitles, copied to a scratch folder laid out as in the zip
                     it["folder"] = _stage(found)
                     staged.append(it["folder"])
                     found = list_files(it["folder"])
                 files += [(full, it["inner"] + "/" + arc, size) for full, arc, size in found]
+                packed.append(it)
+            job["cds"] = len(packed)
             if not job["cancel"]:
                 if not files:
                     raise ZipExportError("The folders are empty.")
                 job.update(files=len(files), bytes=sum(f[2] for f in files), phase="zipping", current="")
                 if exe:
-                    _zip_7z_many(job, exe, items, tmp, password, encryption)
+                    _zip_7z_many(job, exe, packed, tmp, password, encryption)
                 else:
                     _zip_stdlib(job, None, files, tmp)
             if not job["cancel"]:

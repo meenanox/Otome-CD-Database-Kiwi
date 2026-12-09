@@ -31,7 +31,8 @@ CHAR_HEAD = re.compile(r"キャラ|character|登場人物|プロフィール", r
 IMAGE_HERE = "[IMAGE HERE]"
 HOSTS = {"mega": "MEGA", "mediafire": "MediaFire", "pixeldrain": "Pixeldrain", "gofile": "Gofile",
          "terabox": "TeraBox", "drive": "Google Drive", "google": "Google Drive", "dropbox": "Dropbox",
-         "katfile": "Katfile", "rapidgator": "Rapidgator", "workupload": "Workupload", "send": "Send.Now"}
+         "katfile": "Katfile", "rapidgator": "Rapidgator", "workupload": "Workupload", "send": "Send.Now",
+         "vikingfile": "Vikingfile", "buzzheavier": "Buzzheavier", "1fichier": "1fichier"}
 
 DEFAULTS = {}
 DEFAULTS["one"] = """[CENTER][SIZE=7][B]{title}[/B][/SIZE][/CENTER]

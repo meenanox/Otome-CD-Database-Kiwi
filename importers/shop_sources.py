@@ -76,15 +76,23 @@ def to_record(key, label, meta):
         "catalog_no": meta.get("catalog_number") or ex.get("product_code"),
         "jan": meta.get("jan"), "label": meta.get("maker"), "series": meta.get("series"),
         "synopsis": meta.get("description"), "cover_url": meta.get("cover_url"),
+        "scenario": ex.get("scenario"), "illustrator": ex.get("illustrator"),
         "voice_actors": [], "tags": [], "links": [{"label": label, "url": meta.get("source_url"), "note": meta.get("price") or ""}],
     }
     romaji = ex.get("romaji") if isinstance(ex.get("romaji"), list) else None
+    # 【キャスト】 blocks say which character each actor plays; a plain list of names doesn't
+    roles = {str(c.get("name") or "").strip(): (c.get("character") or None)
+             for c in ex.get("cast") or [] if isinstance(c, dict)}
     for i, name in enumerate(meta.get("seiyuu") or []):
         name = str(name).strip()
         if not name:
             continue
         en = romaji[i] if romaji and i < len(romaji) and romaji[i] else None
-        rec["voice_actors"].append({"name": en or name, "name_jp": name if JAPANESE.search(name) else None})
+        rec["voice_actors"].append({"name": en or name, "name_jp": name if JAPANESE.search(name) else None,
+                                    "character": roles.get(name)})
+    if ex.get("credits"):
+        rec["credits"] = [{"role": str(c.get("role") or "").strip(), "name": str(c.get("name") or "").strip()}
+                          for c in ex["credits"] if isinstance(c, dict) and c.get("name")]
     if ex.get("tokuten"):
         rec["bonuses"] = [{"store": label, "items": _strs(ex["tokuten"])}]
     tracks = _strs(ex.get("tracks"))
@@ -124,6 +132,27 @@ class ShopSource(Source):
 
     def handles_url(self, url):
         return self.parser.matches_url(url)
+
+    def refresh(self, record):
+        """A shop's search results are little more than a title and a price (an all-source search
+        fetches no product pages), so read the record's own page before it is saved. A record that
+        already carries details — a hit fetched in full, or a series page — comes back unchanged."""
+        if record.get("synopsis") or record.get("tracks") or record.get("voice_actors") or record.get("bonuses"):
+            return record
+        url = record.get("source_url")
+        if not url or not self.parser.matches_url(url):
+            return record
+        try:
+            full = self._fetch(url)
+        except SourceError:
+            return record            # the thin hit is still better than nothing
+        merged = dict(record)
+        for k, v in full.items():
+            if v not in (None, "", [], {}):
+                merged[k] = v
+        if not merged.get("title"):
+            merged["title"] = record.get("title")
+        return merged
 
     def _fetch(self, url):
         try:

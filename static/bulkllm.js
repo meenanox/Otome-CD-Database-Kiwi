@@ -38,6 +38,14 @@ async function loadModels(url, force = false) {
   draw();
   try { M.models[url] = (await api(`/api/translate/models?url=${encodeURIComponent(url)}`, { timeout: 15000 })).models; }
   catch (e) { M.models[url] = []; M.err[url] = e.message; }
+  // the <select> shows the first model, but state would still hold "": seed it, or Run refuses with "Pick a model"
+  // even though the dialog visibly shows one (picking the displayed option fires no change event).
+  const list = M.models[url] || [];
+  for (const task of ["mine", "translate"]) {
+    const t = S[task];
+    if (t.own && t.base_url === url && !list.includes(t.model)) t.model = list[0] || "";
+  }
+  save();
   draw();
 }
 

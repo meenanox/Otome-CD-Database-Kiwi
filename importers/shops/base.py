@@ -55,10 +55,11 @@ def loose_match(query, *haystacks):
 
 
 def normalize_date(text):
-    """First YYYY/MM/DD-ish date in text -> YYYY-MM-DD."""
+    """First YYYY/MM/DD-ish date in text -> YYYY-MM-DD. Shops space the parts out
+    ("2019年 10月 23日"), so the separators may have whitespace around them."""
     if not text:
         return None
-    m = re.search(r"(\d{4})[/\-年.](\d{1,2})[/\-月.](\d{1,2})", text)
+    m = re.search(r"(\d{4})\s*[/\-年.]\s*(\d{1,2})\s*[/\-月.]\s*(\d{1,2})", text)
     return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
 
 

@@ -1,5 +1,5 @@
-/* ⬆ Upload a made zip to Gofile, Send.now, Buzzheavier or 1fichier, each into a new folder named after the item
-   (core/uploads.py). Two parts:
+/* ⬆ Upload a made zip to Gofile, Send.now, Buzzheavier, 1fichier, Pixeldrain or Vikingfile, each into a new folder
+   named after the item (core/uploads.py). Two parts:
      renderSettings(box)  Maintenance → Tools & catalogs → Upload hosts: the keys (only their last 4 characters
                           ever come back to the page)
      panel(el, opts)      the Upload row in Zip and Export (once the zip is made) and in Create post
@@ -24,7 +24,7 @@ async function renderSettings(box) {
   let list;
   try { list = await hosts(true); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   box.innerHTML = `<h3 class="tools-h">Upload hosts</h3>
-    <p class="hint">For <b>⬆ Upload</b> in Zip and Export and Create post: the zip goes into a new folder named after the CD on the host, and its link fills the post. Kept on this PC only (data/uploads.json); never sent to the phone.</p>
+    <p class="hint">For <b>⬆ Upload</b> in Zip and Export and Create post: the zip goes into a new folder named after the CD on the host (Pixeldrain: a list of that name), and its link fills the post. Kept on this PC only (data/uploads.json); never sent to the phone.</p>
     <table class="src-table"><tbody>${list.map(h => `<tr data-uphost="${h.id}"><td><b>${esc(h.name)}</b></td>
       <td><span class="pill ${h.has_key ? "ready" : "planned"}">${h.has_key ? `Set ${esc(h.key_hint)}` : "Not set"}</span></td>
       <td><input type="password" class="up-key" placeholder="${esc(h.label)}" autocomplete="off" spellcheck="false">
@@ -63,7 +63,8 @@ function drawPanel(el) {
   if (!list) { el.innerHTML = `<p class="hint">…</p>`; return; }
   const ready = list.filter(h => h.has_key);
   if (!ready.length) {
-    el.innerHTML = `<p class="hint up-hint">⬆ To upload from here, add a Gofile, Send.now, Buzzheavier or 1fichier key under
+    const names = list.map(h => esc(h.name)).join(", ").replace(/, ([^,]*)$/, " or $1");   // "A, B, C or D"
+    el.innerHTML = `<p class="hint up-hint">⬆ To upload from here, add a ${names} key under
       <button type="button" class="link-btn inline" data-goto-tools>Maintenance → Tools &amp; catalogs</button>.</p>`;
     return;
   }

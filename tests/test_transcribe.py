@@ -301,6 +301,10 @@ def test_same_track_in_two_formats_is_transcribed_once(tmp_path, monkeypatch):
     job = transcribe.start({"id": 99, "title": "x", "audio_dir": str(folder)},
                            paths=[j("Disc1", "WAV", "01 Track.wav"), j("Disc1", "MP3 320kbps", "01 Track.mp3")])
     assert job["total"] == 1
+    # an explicit re-transcribe is saved as "redo": resuming it must not skip the track for its old transcript
+    import json
+    with open(transcribe.JOBS_PATH, encoding="utf-8") as f:
+        assert json.load(f)[job["id"]]["force"] is True
     transcribe._jobs.clear()
 
 
@@ -321,6 +325,22 @@ def test_force_requeues_a_transcribed_track(tmp_path, monkeypatch):
     job = transcribe.start(cd, force=True)
     assert job["total"] == 2
     assert sorted(job["_remaining"]) == [os.path.join("Disc1", "01 Track.mp3"), os.path.join("Disc1", "02 Talk.mp3")]
+    # an interrupted forced run resumes every remaining track, including one that already had a transcript
+    import json
+    with open(transcribe.JOBS_PATH, encoding="utf-8") as f:
+        saved = json.load(f)
+    assert saved[job["id"]].get("force") is True
+    calls = []
+    def fake_start(cd_, paths=None, overrides=None, prompt=None, force=False):
+        calls.append((list(paths or []), force))
+        return {"id": "resumed", "cd_id": cd_["id"]}
+    real_start, real_get_cd = transcribe.start, transcribe.db.get_cd
+    try:
+        transcribe.start, transcribe.db.get_cd = fake_start, lambda cd_id: cd
+        transcribe.resume_interrupted()
+    finally:
+        transcribe.start, transcribe.db.get_cd = real_start, real_get_cd
+    assert any(os.path.join("Disc1", "01 Track.mp3") in paths and force for paths, force in calls), calls
     transcribe._jobs.clear()
 
 

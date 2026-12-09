@@ -55,7 +55,18 @@ def test_installed_model_starts_nothing_and_status_carries_the_install_state():
         httpd.shutdown()
 
 
+def test_model_keys_map_to_the_hugging_face_repo_they_download():
+    try:
+        from faster_whisper.utils import _MODELS
+    except ImportError:
+        return
+    assert transcribe._hf_repo("large-v2") == _MODELS["large-v2"]
+    assert transcribe._hf_repo("Systran/faster-whisper-large-v3") == "Systran/faster-whisper-large-v3"
+    assert transcribe._hf_repo(transcribe.MODELS["kotoba-v2"]["repo"]) == transcribe.MODELS["kotoba-v2"]["repo"]
+
+
 if __name__ == "__main__":
     test_unknown_model_is_refused_as_a_400()
     test_installed_model_starts_nothing_and_status_carries_the_install_state()
+    test_model_keys_map_to_the_hugging_face_repo_they_download()
     print("ok")

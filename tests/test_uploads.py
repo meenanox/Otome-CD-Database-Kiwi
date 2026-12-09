@@ -1,8 +1,10 @@
 """core/uploads.py: the host keys (kept here, shown only as …last4) and the streamed upload bodies."""
 import os
 import sys
+import time
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import uploads  # noqa: E402
@@ -29,6 +31,16 @@ def test_keys_are_saved_but_only_hinted(settings):
 def test_bad_key_refused(settings):
     with pytest.raises(uploads.UploadError):
         uploads.save_settings({"sendnow": "has spaces in it"})
+
+
+def test_every_host_has_its_own_key_and_a_way_in(settings):
+    out = uploads.save_settings({"pixeldrain": "5f45f184-64bb-4eaa-be19-4a5f0459db49"})
+    assert set(uploads.RUN) == set(uploads.HOSTS)          # no host is listed without a way to upload to it
+    assert {h["id"] for h in out} >= {"gofile", "sendnow", "buzzheavier", "1fichier", "pixeldrain", "vikingfile"}
+    assert all(h["name"] and h["label"] and h["where"].startswith("http") for h in out)
+    px = next(h for h in out if h["id"] == "pixeldrain")
+    assert px["has_key"] and px["key_hint"] == "…db49"
+    assert uploads.get_settings()["vikingfile_hash"] == ""  # a missing host is left alone
 
 
 def test_upload_needs_a_key(settings, tmp_path):
@@ -78,3 +90,48 @@ def test_cancel_stops_reading(tmp_path):
     job = {"sent": 0, "size": 10, "pct": 0, "cancel": True}
     with pytest.raises(uploads.Cancelled):
         uploads._Reader(job, str(f)).read()
+
+
+def _chained(inner):
+    """A requests.ConnectionError wrapping `inner`, the way urllib3 raises them."""
+    try:
+        raise inner
+    except Exception as cause:
+        try:
+            raise requests.ConnectionError("HTTPSConnectionPool(host='x', port=443): Max retries exceeded") from cause
+        except requests.ConnectionError as wrapped:
+            return wrapped
+
+
+def test_a_failed_connection_says_what_went_wrong():
+    """requests only says "ConnectionError"; the message should say what actually happened."""
+    import socket
+    assert "DNS isn't answering" in uploads._why(_chained(socket.gaierror(11001, "getaddrinfo failed")))
+    cut = _chained(ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host"))
+    assert "the connection was cut" in uploads._why(cut)
+    refused = _chained(ConnectionRefusedError(10061, "No connection could be made because the target machine "
+                                                      "actively refused it"))
+    assert "refused the connection" in uploads._why(refused)
+    plain = requests.ConnectionError("HTTPSConnectionPool(host='x', port=443): Max retries exceeded")
+    assert "Max retries" in uploads._why(plain)
+
+
+def test_an_upload_that_cannot_connect_explains_itself(settings, tmp_path, monkeypatch):
+    f = tmp_path / "a.zip"
+    f.write_bytes(b"x")
+    uploads.save_settings({"gofile": "abcdefghijklmnop1234"})
+
+    def boom(job, path, folder):
+        import socket
+        raise _chained(socket.gaierror(11001, "getaddrinfo failed"))
+
+    monkeypatch.setitem(uploads.RUN, "gofile", boom)
+    job = uploads.start("gofile", str(f))
+    for _ in range(200):
+        job = uploads.get_job(job["id"])
+        if job["state"] != "running":
+            break
+        time.sleep(0.02)
+    assert job["state"] == "error"
+    assert job["error"].startswith("Couldn't reach Gofile: the name didn't resolve")
+    assert "ConnectionError" not in job["error"]

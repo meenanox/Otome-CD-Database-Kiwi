@@ -659,7 +659,7 @@ function renderList() {
       if (arcs.size > 1) {
         body = [...arcs.entries()].sort((x, y) => cmpStr(sgDate(x[1][0]), sgDate(y[1][0]))).map(([name, xs]) => {
           if (budget <= 0) return "";
-          const ys = [...new Set(xs.map(c => (c.release_date || "").slice(0, 4)).filter(Boolean))];
+          const ys = [...new Set(xs.map(sgYear).filter(Boolean))];
           const yr = ys.length ? (ys.length > 1 ? `${ys[0]}–${ys[ys.length - 1]}` : ys[0]) : "";
           return `<div class="group-sub" data-ids="${xs.map(c => c.id).join(",")}"><h4 title="Double-click to rename this season">${esc(name)}</h4><span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
         }).join("");
@@ -781,6 +781,8 @@ function sgVolNum(cd) {
   return v in SG_KANJI ? SG_KANJI[v] : null;
 }
 const sgDate = cd => cd.release_date || "9999";
+// the year for a caption — only when the release date really is one (an import can leave a season there instead)
+const sgYear = cd => (/^\d{4}/.test(cd.release_date || "") ? cd.release_date.slice(0, 4) : "");
 // split a series' CDs into seasons ("arcs"): [[name, [cds]]] in release order, plus the bases used to name them
 const sgBy = (a, b) => cmpStr(sgDate(a), sgDate(b)) || ((a.series_order ?? 1e9) - (b.series_order ?? 1e9)) || cmpStr(a.title, b.title);
 function sgSplit(sibs, base) {
@@ -825,7 +827,7 @@ function seriesGrid(cd) {
   const line = me ? sibs.filter(same).sort(by) : [];
   const at = line.findIndex(c => c.id === cd.id);
   const prev = at > 0 ? line[at - 1] : null, next = at >= 0 && at < line.length - 1 ? line[at + 1] : null;
-  const yr = c => (c.release_date || "").slice(0, 4);
+  const yr = sgYear;
   const owned = sibs.filter(c => c.owned).length;
   const chip = (c, i) => `<button type="button" class="sg-cd${c.id === cd.id ? " here" : ""}${c.owned ? " own" : ""}${same(c) ? " line" : ""}"
       data-sg="${c.id}" ${c.id === cd.id ? 'aria-current="true"' : ""} title="${esc(c.title)}${c.release_date ? " · " + esc(c.release_date) : ""}${c.owned ? " · owned" : ""}">${esc(volOf(c, i))}</button>`;
@@ -891,6 +893,7 @@ function renderDetailBody() {
   const menu = `<details class="tx-menu d-menu"><summary class="btn ghost icon-btn" title="More actions" aria-label="More actions">⋯</summary><div class="tx-menu-pop">
       <button data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
       ${cd.source_url ? `<button data-act="check">Compare with source</button>` : ""}
+      ${cd.audio_dir ? `<button data-act="rescan" title="Look in the audio folder for files added since this CD was imported, add them to the tracklist, and compare with the source page">🔄 Rescan folder for files</button>` : ""}
       ${cd.local_path ? `<button data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
       ${cd.local_path || cd.audio_dir ? `<button data-act="zip-export" title="Make a .zip of this CD's folder, optionally with a password">🗜 Zip and Export…</button>` : ""}
       <button data-mode="${translated ? "original" : "translate"}" title="${translated ? "Back to the original text" : "Translate this CD, or show its saved translation. Engine and options are in the panel that opens"}">🌐 ${translated ? "Show original" : "Translate…"}</button>
@@ -934,6 +937,7 @@ function renderDetailBody() {
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
       ${fact("Label", filterLink("label", cd.label))}
       ${fact("Series", cd.series ? `<a data-filter="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(cd.series)}</a>` : "")}
+      ${fact("Sub-series", esc((cd.subseries || "").trim()))}
       ${fact("Runtime", esc(cd.runtime || ""))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
       ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
@@ -947,7 +951,7 @@ function renderDetailBody() {
   const vas = (cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
       `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
   const trackList = (cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
-      `<li>${esc(t.title)}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
+      `<li>${esc(t.title)}${t.from_folder ? ` <span class="pill planned" title="Added from the audio folder — the source page doesn't list it">file</span>` : ""}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
   const bonuses = (cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
       `${b.store ? `<h4>${esc(b.store)}</h4>` : ""}<ul>${(b.items || []).map(i => `<li><label class="m-check"><input type="checkbox" data-obtained data-store="${esc(b.store || "")}" data-item="${esc(i)}" ${obtained.has((b.store || "") + "\u0001" + i) ? "checked" : ""}> <span>${esc(i)}</span> <span class="muted">Obtained</span></label></li>`).join("")}</ul>`).join("")}</div>` : "";
   const story = cd.synopsis ? `<div class="sec">Story</div><p class="prose">${esc(translated && tr.synopsis ? tr.synopsis : cd.synopsis)}</p>` : "";
@@ -957,11 +961,11 @@ function renderDetailBody() {
   let right;
   if (!tabs) {
     right = `<section class="d-right">${head}${facts}${tagsHTML(cd, "notes")}
-      <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>${seriesGrid(cd)}${vas}${trackList}${bonuses}${story}${chars}${diff}${audioSec}</section>`;
+      <div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>${seriesGrid(cd)}${vas}${trackList}${bonuses}<div id="miscBox"></div>${story}${chars}${diff}${audioSec}</section>`;
   } else {
-    const tab = ["details", "story", "tags", "notes", "more"].includes(state.detailTab) ? state.detailTab : "details";
+    const tab = ["details", "story", "tags", "notes", "more", "misc"].includes(state.detailTab) ? state.detailTab : "details";
     const nTags = (cd.tag_items || []).length;
-    const defs = [["details", "Details"], ["story", "Story and cast"], ["tags", `Tags${nTags ? ` (${nTags})` : ""}`], ["notes", "Notes and diary"], ["more", "Tracks and audio"]];
+    const defs = [["details", "Details"], ["story", "Story and cast"], ["tags", `Tags${nTags ? ` (${nTags})` : ""}`], ["notes", "Notes and diary"], ["more", "Tracks and audio"], ["misc", "Misc Tokutens"]];
     const pane = (k, html) => `<div class="d-pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${html}</div>`;
     right = `<section class="d-right">${head}
       <div class="d-tabbar" role="tablist">${defs.map(([k, l]) => `<button role="tab" data-act="dtab" data-tab="${k}" data-dtab-btn aria-selected="${k === tab}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
@@ -970,6 +974,7 @@ function renderDetailBody() {
       ${pane("tags", tagsHTML(cd, state.tagPlace))}
       ${pane("notes", `<div class="sec">Notes</div><textarea class="notes" data-act="notes" rows="3" placeholder="Add a note…">${esc(cd.notes || "")}</textarea><div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>`)}
       ${pane("more", trackList + bonuses + diff + audioSec)}
+      ${pane("misc", `<div id="miscBox"></div>`)}
     </section>`;
   }
   $("#detail").innerHTML = left + right;
@@ -1160,6 +1165,29 @@ function renderAudioBox() {
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
       <button class="btn" data-aact="transcribe" ${ov && ov.error ? "disabled" : ""}>Transcribe…</button></div>${pasteForm}`;
 }
+// "Rescan folder for files": pick up audio files added to the folder since the import, and the tracks a
+// source page lists that the stored tracklist lacks. Never removes or reorders anything.
+async function rescanFolder(btn) {
+  if (!current) return;
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Scanning…"; }
+  toast(ARCHIVE_RE.test(current.audio_dir || "") ? "Unpacking the archive and scanning the folder…" : "Scanning the folder…");
+  try {
+    const r = await api(`/api/cds/${current.id}/rescan`, { method: "POST", body: {}, timeout: 300000 });
+    patchLocal(r.cd);
+    if (current && current.id === r.cd.id) current = r.cd;
+    renderDetail();
+    const bits = [];
+    if (r.added_files) bits.push(`${r.added_files} file${r.added_files === 1 ? "" : "s"}`);
+    if (r.added_page) bits.push(`${r.added_page} from ${sourceName(r.cd.source) || "the source page"}`);
+    let msg = bits.length ? `Added to the tracklist: ${bits.join(" · ")}`
+      : r.files ? `Nothing new — all ${r.files} file${r.files === 1 ? " was" : "s were"} already listed`
+      : "No audio files found in that folder";
+    if (r.page_error) msg += " (the source page couldn't be read, so only the folder was checked)";
+    toast(msg);
+  } catch (e) { toast(e.message, true); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
+}
 document.addEventListener("click", e => {
   for (const d of $$("details.d-menu[open]")) if (!d.contains(e.target) || e.target.closest(".tx-menu-pop button")) d.open = false;
 });
@@ -1289,6 +1317,7 @@ $("#detail").addEventListener("click", async e => {
       $("#linkQ").value = cd.source_url;
       return runLink(cd.source_url);
     }
+    case "rescan": return rescanFolder(t);
   }
 });
 // text boxes save as you type, without redrawing (a redraw would swallow a click on Translate)
@@ -2189,6 +2218,7 @@ function buildManual(cd = null) {
     <label>Romaji title<input name="title_romaji" value="${v("title_romaji")}"></label>
     <label>English title<input name="title_en" value="${v("title_en")}"></label>
     <label>Series<input name="series" list="dlSeries" value="${v("series")}"></label>
+    <label>Sub-series<input name="subseries" list="dlSeason" value="${v("subseries")}" placeholder="e.g. Season 2 — blank = read from the title"></label>
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
     <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
@@ -2210,6 +2240,7 @@ function buildManual(cd = null) {
     <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
       <button class="btn primary" type="submit">${cd ? "Save changes" : "Add CD"}</button></div>
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="dlSeason">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
 }
@@ -2217,7 +2248,7 @@ $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "subseries", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
                    "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
@@ -2403,8 +2434,7 @@ function openRetx(btn, linked, done, nofolder) {
   const tracks = done.reduce((n, c) => n + (state.overview[c.id].done || 0), 0);
   const n = linked.length, d = done.length, none = n - d;
   // a CD whose job is already running would only come back "already being transcribed": say so and leave it out
-  const busy = typeof J !== "undefined" && typeof live === "function"
-    ? new Set(J.jobs.filter(live).map(j => j.cd_id)) : new Set();
+  const busy = new Set(window.OtomeAudio?.liveCdIds?.() || []);
   const idle = linked.filter(c => !busy.has(c.id)), skipped = n - idle.length;
   $("#retxInfo").textContent = [
     n === 1 ? `This CD already has ${tracks} track${tracks === 1 ? "" : "s"} of subtitles.`
@@ -2436,7 +2466,7 @@ async function runTranscribeSelected(btn, linked, nofolder = 0, force = false) {
     complete && `${complete} already subtitled`, busy && `${busy} already transcribing`,
     nofolder && `${nofolder} with no audio folder`, errs.length && `${errs.length} failed (${errs[0]})`]
     .filter(Boolean).join(" · ") || "Nothing to do", !!errs.length);
-  if (started && typeof pollJobs === "function") { pollJobs(); loadOverview(); }   // Transcription tab's queue and progress
+  if (started && window.OtomeAudio?.pollJobs) { window.OtomeAudio.pollJobs(); loadOverview(); }   // Transcription tab's queue and progress
 }
 $("#retxOv").addEventListener("mousedown", e => { if (e.target.id === "retxOv") closeRetx(); });   // a click beside the dialog cancels
 $("#retxOv").addEventListener("click", e => {
@@ -2750,7 +2780,8 @@ async function applyMeta() {
   } catch (err) { toast(err.message, true); meta.applying = false; renderMeta(); }
 }
 
-const BULK_TEXT = [["series", "Series", "bdlSeries"], ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
+const BULK_TEXT = [["series", "Series", "bdlSeries"], ["subseries", "Sub-series", "bdlSubseries"],
+  ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
   ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],
   ["original_work", "Based on"], ["original_author", "Original author"]];
 const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, Music"], ["genres", "Genre", "Comedy, Romance"],
@@ -2789,6 +2820,7 @@ function openBulk() {
     <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
       <button class="btn primary" type="submit">Save ${cds.length} CD${cds.length === 1 ? "" : "s"}</button></div>
     <datalist id="bdlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+    <datalist id="bdlSubseries">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="bdlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
   $("#bulkOv").hidden = false;
@@ -3082,6 +3114,42 @@ $("#moreMenuBtn").addEventListener("click", () => moreMenu($("#moreMenu").hidden
 $("#moreMenu").addEventListener("click", () => moreMenu(false));
 document.addEventListener("click", e => { if (!$("#moreMenu").hidden && !e.target.closest("#moreMenuWrap")) moreMenu(false); });
 $("#moreMenuWrap").addEventListener("keydown", e => { if (e.key === "Escape" && !$("#moreMenu").hidden) { e.stopPropagation(); moreMenu(false); $("#moreMenuBtn").focus(); } });
+// ------------------------------------------------------------ restarting the app
+// The page can't load new Python by itself: the app is one process, so "restart" stops the server and
+// main() swaps in a fresh one. This asks, waits for the new process to answer, then reloads the page.
+async function restartApp() {
+  let before = null;
+  try { before = await api("/api/app/status", { timeout: 4000 }); } catch (e) { /* an older copy has no such call */ }
+  if (before === null) {
+    return toast("This copy is too old to restart itself — close its window and start it once by hand.", true);
+  }
+  const busy = before.busy ? `\n\n${before.busy} job${before.busy === 1 ? " is" : "s are"} still running, and will stop.` : "";
+  if (!confirm(`Restart the app now?${busy}\n\nThis page comes back by itself in a few seconds.`)) return;
+  moreMenu(false);
+  document.body.classList.add("restarting");
+  try { await api("/api/app/restart", { method: "POST", body: {}, timeout: 5000 }); } catch (e) { /* the connection drops */ }
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    try {
+      const s = await api("/api/app/status", { timeout: 2500 });
+      if (s.started !== before.started) { location.reload(); return; }
+    } catch (e) { /* still coming up */ }
+  }
+  document.body.classList.remove("restarting");
+  toast("The app didn't answer again — check its window, then reload this page.", true);
+}
+$("#restartBtn").addEventListener("click", () => restartApp().catch(e => toast(e.message, true)));
+// a dot on the menu entry when the running copy is older than the files on disk
+async function checkRestart() {
+  try {
+    const s = await api("/api/app/status", { timeout: 4000 });
+    const dot = $("#restartDot");
+    if (dot) dot.hidden = !s.code_changed;
+    return s;
+  } catch (e) { return null; }
+}
+setTimeout(checkRestart, 2000);
+setInterval(checkRestart, 60000);
 function routeFromHash() {
   const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
   showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
@@ -3284,6 +3352,13 @@ function openTools() { M.tab = "tools"; showView("maintenance"); }
 
 async function renderHealth() {
   const d = M.data = await api("/api/maintenance/integrity");
+  let app = null;
+  try { app = await checkRestart(); } catch (e) { /* an older copy has no /api/app/status */ }
+  const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const restartNote = app && app.code_changed
+    ? `<div class="banner"><span class="ico">⏻</span><span class="what">The Python files changed since this copy started
+        at ${clock(app.started)}<span class="found">restart to load them</span></span>
+        <button class="btn primary go" data-m="restart">Restart app</button></div>` : "";
   const btn = (act, label, cls = "", tip = "") => `<button class="btn ${cls}" data-m="${act}"${tip ? ` title="${esc(tip)}"` : ""}>${label}</button>`;
   const item = (act, label, tip = "") => `<button data-m="${act}"${tip ? ` title="${esc(tip)}"` : ""}>${label}</button>`;
   // each check, with the fix that clears it; only checks with something to fix get a row
@@ -3301,6 +3376,7 @@ async function renderHealth() {
   ];
   const bad = checks.filter(c => c[1]), ok = checks.filter(c => !c[1]);
   $("#maintOut").innerHTML = `
+    ${restartNote}
     <div class="h-top">
       <p class="h-sum"><b>${d.total}</b> CDs · <button class="link-btn" data-m="ignored" title="CDs deleted with “Don't bring these back”, and copies merged away in Duplicates">${plural(d.ignored, "CD")} kept out</button>
         ${d.offline_drives.length ? ` · <span class="muted">drives not connected (skipped): ${esc(d.offline_drives.map(o => o.root).join(" "))}</span>` : ""}</p>
@@ -3324,6 +3400,7 @@ async function renderHealth() {
 
 async function mAction(act) {
   if (act === "refresh") return renderHealth();
+  if (act === "restart") return restartApp();
   if (act === "tab-cv") return setMTab("cv");
   if (act === "ignored") return renderIgnored();
   if (act === "series") return fixSeries();

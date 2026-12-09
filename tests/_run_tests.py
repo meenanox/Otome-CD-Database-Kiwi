@@ -27,6 +27,9 @@ TMP = ROOT / "data" / "pytmp"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
 
+from core import catalogs as _catalogs  # noqa: E402
+from core import db as _db  # noqa: E402
+
 
 def _mkdtemp(*a, **k):
     """A fresh directory the sandbox will let us write in: created without mkdtemp's 0700 mode."""
@@ -36,6 +39,19 @@ def _mkdtemp(*a, **k):
 
 
 tempfile.mkdtemp = _mkdtemp
+
+
+def fresh_library():
+    """A throwaway library for the next module. pytest keeps each module's database to itself (conftest.py);
+    this runner has to do the same, or a module that expects that isolation writes test CDs into the real
+    data/collection.db."""
+    d = _mkdtemp()
+    _db.DATA_DIR, _db.COVERS_DIR = d, os.path.join(d, "covers")
+    _db.DB_PATH = os.path.join(d, "collection.db")
+    _db._con = None
+    _catalogs.CATALOG_DIR = os.path.join(d, "catalogs")
+    _catalogs._conn.update(path=None, db=None)
+    _catalogs._cache.clear()
 
 
 def tests_in(name):
@@ -56,6 +72,7 @@ def main():
     TMP.mkdir(parents=True, exist_ok=True)
     worst, ran, skipped = 0, 0, 0
     for name in names:
+        fresh_library()             # before the module is imported, so its own paths (if any) win afterwards
         for fn_name, fn in tests_in(name):
             if needs_fixture(fn):
                 skipped += 1
@@ -64,7 +81,13 @@ def main():
             try:
                 fn()
                 print(f"ok    {name}.{fn_name}")
-            except Exception:                       # noqa: BLE001 - a runner reports every failure
+            except BaseException as e:                  # noqa: BLE001 - a runner reports every failure
+                if isinstance(e, (KeyboardInterrupt, SystemExit)):
+                    raise
+                if e.__class__.__name__ in ("Skipped", "XFailed"):
+                    skipped += 1
+                    print(f"skip  {name}.{fn_name}")
+                    continue
                 worst = 1
                 print(f"FAIL  {name}.{fn_name}")
                 traceback.print_exc()

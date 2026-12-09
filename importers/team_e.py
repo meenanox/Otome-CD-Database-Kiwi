@@ -12,6 +12,12 @@ series links (h5 rel=tag), artists "キャラ（CV.声優）" linking to
 /artist/<romaji-slug>/, catalogue number, format icons (drama / character
 song / album), story & staff (.main_text_box), store bonuses and the
 tracklist (.cd_track_box).
+
+A search answers with the same .cd_box_inner items (title, date, price, thumbnail,
+cast, format icons), which is enough to recognise a CD — the catalogue number is
+the URL — so an all-source search, which is not allowed to fetch release pages,
+still gets one candidate per hit. refresh() reads the hit's own page before the
+record is saved, the same way a shop's thin hit is filled in.
 """
 import re
 import time
@@ -29,6 +35,7 @@ CV_RE = re.compile(r"^(.*?)[（(]\s*(?:CV|cv|ＣＶ)\s*[.:：．・\s]*\s*(.+?)\
 CATALOG_SLUG_RE = re.compile(r"^[a-z]{2,6}-?\d{3,6}[a-z]?$", re.I)
 NOT_RELEASE = {"titlelist", "artist", "release", "information", "title", "banner", "music-downloads",
                "mintlip", "otoreco", "sp", "digrock", "company", "contact", "privacy-policy", "team-e"}
+SEARCH_FETCH = 8        # release pages read in a single-site search; the rest stay as thin hits
 
 
 def romaji_from_slug(slug):
@@ -48,6 +55,20 @@ def kind_from_icons(el):
     if icons & {"format_album", "format_single", "format_download", "format_streaming"}:
         return "Music"
     return None
+
+
+def section_of(label):
+    """Which part of a release page a 【…】 block is: the story (【Story】/【あらすじ】), the staff,
+    the store bonuses, or something else."""
+    key = (label or "").strip()
+    low = key.lower()
+    if "あらすじ" in key or "ストーリー" in key or low in ("story", "stories", "prologue", "プロローグ", "あとがき"):
+        return "story"
+    if low in ("staff", "スタッフ", "クレジット"):
+        return "staff"
+    if "特典" in key:
+        return "bonus"
+    return "other"
 
 
 def parse_release(html_text, url, series_hint=None):
@@ -128,17 +149,10 @@ def parse_release(html_text, url, series_hint=None):
         group = None
         for line in lines:
             head = re.fullmatch(r"【(.+?)】", line)
-            is_section = head and (section != "bonus" or head.group(1) in ("あらすじ", "Staff", "STAFF", "スタッフ"))
-            if is_section:
-                key = head.group(1)
-                if "あらすじ" in key or "ストーリー" in key:
-                    section = "story"
-                elif key.lower() in ("staff", "スタッフ"):
-                    section = "staff"
-                elif "特典" in key:
-                    section = "bonus"
-                else:
-                    section = "other"
+            kind = section_of(head.group(1)) if head else None
+            # inside a bonus list 【店名】 is a store heading; a real section label still ends the list
+            if kind and (section != "bonus" or kind != "other"):
+                section = kind
                 continue
             if section == "bonus":
                 if head:
@@ -193,8 +207,10 @@ def parse_release(html_text, url, series_hint=None):
                 continue
             n += 1
             m = re.search(r"[（(](\d{1,3}:\d{2})[）)]\s*$", t)
-            rec["tracks"].append({"no": n, "title": t[:m.start()].strip() if m else t,
-                                  "duration": m.group(1) if m else None})
+            title = t[:m.start()].strip() if m else t
+            # some pages number the tracks in the text itself ("01.First day"); the number is in "no"
+            title = re.sub(r"^\s*0*\d{1,3}\s*[.．、:：\-−ー–―]\s*", "", title) or title
+            rec["tracks"].append({"no": n, "title": title, "duration": m.group(1) if m else None})
 
     # shop + official links
     seen = set()
@@ -250,7 +266,8 @@ def kanji_order(title):
 
 
 def parse_list_items(html_text):
-    """Release links from a series page or search results, with list-level kind."""
+    """Release links from a series page or search results, with what the list itself says:
+    title, kind, thumbnail, release date and the "ARTIST 役名（CV：声優）" line."""
     soup = BeautifulSoup(html_text, "html.parser")
     out = []
     for item in soup.select(".cd_box_inner"):
@@ -260,9 +277,50 @@ def parse_list_items(html_text):
         slug = urlparse(a["href"]).path.strip("/").split("/")[-1]
         if not slug or slug in NOT_RELEASE:
             continue
+        cast, date, cover = None, None, None
+        kind = kind_from_icons(item)     # before the icons are stripped out of the cast line below
+        h4 = item.select_one("h4")
+        if h4:
+            for junk in h4.select(".format_box, p"):     # icons and the 【第n弾】 blurb, not the cast
+                junk.extract()
+            for junk in h4.find_all("span"):             # the "ARTIST" label
+                junk.extract()
+            m = CV_RE.match(clean(h4.get_text()))
+            if m:
+                cast = {"character": m.group(1).strip() or None, "name_jp": m.group(2).strip()}
+        h5 = item.select_one("h5")
+        if h5:
+            m = re.search(r"(\d{4})[./年-](\d{1,2})[./月-](\d{1,2})", h5.get_text())
+            if m:
+                date = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        img = item.select_one("img")
+        if img and img.get("src"):
+            cover = urljoin(SITE, img["src"])
         out.append({"url": urljoin(SITE, a["href"]), "slug": slug.lower(), "title": clean(a.get_text()),
-                    "kind": kind_from_icons(item)})
+                    "kind": kind, "release_date": date, "cover_url": cover, "cast": cast})
     return out
+
+
+def record_from_item(item):
+    """A search hit as a record: title, catalogue number (the URL), date, cover and cast — enough to
+    recognise the CD and to fill those gaps in. Source.refresh() reads the rest off its page."""
+    rec = {"source": "team-e", "source_id": item["slug"], "source_url": item["url"], "label": LABEL,
+           "title": item["title"], "title_jp": item["title"], "voice_actors": [], "tags": [],
+           "links": [{"label": LABEL, "url": item["url"], "note": None}]}
+    if CATALOG_SLUG_RE.match(item["slug"]):
+        rec["catalog_no"] = item["slug"].upper()
+    if item.get("kind"):
+        rec["cd_type"] = item["kind"]
+    if item.get("release_date"):
+        rec["release_date"] = item["release_date"]
+    if item.get("cover_url"):
+        rec["cover_url"] = item["cover_url"]
+    cast = item.get("cast")
+    if cast:
+        # the list gives the Japanese name only; the release page adds the romaji slug
+        rec["voice_actors"].append({"name": cast["name_jp"], "name_jp": cast["name_jp"],
+                                    "character": cast["character"]})
+    return rec
 
 
 class TeamEntertainmentSource(Source):
@@ -327,10 +385,44 @@ class TeamEntertainmentSource(Source):
         q = db.norm(query)      # ～ = ~, dashes and spaces ignored
         series = [s for s in self.all_series()
                   if q and (q in db.norm(s["name"]) or q in db.norm(s["id"]))]
-        if not releases:
-            return {"series": series[:30], "releases": []}
-        items = [i for i in parse_list_items(self.page(f"/?s={quote_plus(query)}")) if i["kind"] != "Music"]
-        return {"series": series[:30], "releases": self._releases(items, limit=12)}
+        items, seen = [], set()
+        for it in parse_list_items(self.page(f"/?s={quote_plus(query)}")):
+            if it["kind"] == "Music" or it["slug"] in seen:
+                continue        # theme songs and soundtracks aren't the drama CD being looked for
+            seen.add(it["slug"])
+            items.append(it)
+        out = []
+        for n, it in enumerate(items):
+            rec = record_from_item(it)
+            if releases and n < SEARCH_FETCH:
+                try:
+                    rec = self.fetch_release(it["url"])     # the full page, for a single-site search
+                except SourceError:
+                    pass                                    # the hit itself is still useful
+            out.append(rec)
+        return {"series": series[:30], "releases": out}
+
+    def refresh(self, record):
+        """A hit from the site search carries only title, catalogue no., date, cover and cast: read
+        the CD's own page before the record is saved (an import, or Apply in Search for metadata).
+        A record that already has the details — read from that page, or from a series page — is
+        returned unchanged."""
+        if record.get("synopsis") or record.get("tracks") or record.get("bonuses"):
+            return record
+        url = record.get("source_url") or ""
+        if not url or not self.handles_url(url):
+            return record
+        try:
+            full = self.fetch_release(url)
+        except SourceError:
+            return record           # the thin hit is still better than nothing
+        merged = dict(record)
+        for k, v in full.items():
+            if v not in (None, "", [], {}):
+                merged[k] = v
+        if not merged.get("title"):
+            merged["title"] = record.get("title")
+        return merged
 
     def series_releases(self, series_id):
         slug = series_id

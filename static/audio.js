@@ -1,7 +1,7 @@
 /* Player and Transcription tabs. Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, $$, esc, api, toast, state, store, coverSrc, altTitle, NOTE_SVG, showView, views, linkFolder, pickAndLink, loadOverview, trCfg, saveTr } = window.OtomeApp;
+const { $, $$, esc, api, toast, state, store, coverSrc, altTitle, NOTE_SVG, showView, views, linkFolder, pickAndLink, loadOverview, trCfg, saveTr, fmtSize } = window.OtomeApp;
 
 const fmtClock = s => {
   if (s == null || !isFinite(s)) return "0:00";
@@ -1372,7 +1372,8 @@ views.player.show = function (opts = {}) {
   if (document.body.dataset.view === "player") leaveLearn();
   return playerShow.call(this, opts);
 };
-window.OtomeAudio = { enterLearn, leaveLearn, mountAnki, audio, cdById };
+window.OtomeAudio = { enterLearn, leaveLearn, mountAnki, audio, cdById, pollJobs,
+  liveCdIds: () => J.jobs.filter(live).map(j => j.cd_id) };
 const currentTrack_exists = path => ((trackCache[P.cdId] || {}).tracks || []).some(t => t.path === path);
 // state.cds can arrive after the tab was opened straight from the URL; in 📖 Learning → Learn the page then
 // still has to switch into Learning mode (clickable words, the pick card), not stay a plain Player
@@ -1811,6 +1812,7 @@ function renderTxWork() {
   const cd = cdById(T.cdId);
   if (!cd) {
     const sec = $("#txEn", T.root); if (sec) sec.hidden = true;
+    const vn = $("#txVndb", T.root); if (vn) vn.innerHTML = "";    // never leave the last CD's VNDB panel up
     T.enKey = "";
     box.innerHTML = `<div class="empty"><h3>Choose a CD</h3><p>Pick one from your library on the left to see its tracks, link its audio folder and create <b>.srt</b> subtitles.</p></div>`;
     return;
@@ -1989,14 +1991,16 @@ async function openCompare(path) {
   } catch { /* no variants (older subtitles, or an unreadable folder): the keeper alone still compares */ }
   await loadSides();
 }
-// load the two chosen files, keeping them paired by time
-async function loadSides() {
+// load the two chosen files, keeping them paired by time. `sides` limits which one is re-fetched, so switching
+// one side never throws away unsaved edits on the other.
+async function loadSides(sides = ["ja", "en"]) {
   const cdId = C.cdId, path = C.path, ja = C.side.ja, en = C.side.en;
   C.busy = true; renderCompare();
   const get = p => api(`/api/cds/${cdId}/transcript?path=${encodeURIComponent(p)}`).then(r => r.segments);
   try {
     const [segsJa, segsEn, rv] = await Promise.all([
-      ja ? get(ja) : [], en ? get(en).catch(() => []) : [],
+      sides.includes("ja") ? (ja ? get(ja) : []) : C.ja,
+      sides.includes("en") ? (en ? get(en).catch(() => []) : []) : C.en,
       api(`/api/cds/${cdId}/review?path=${encodeURIComponent(path)}`).then(r => r.lines).catch(() => [])]);
     if (C.path !== path || C.side.ja !== ja || C.side.en !== en) return;   // a new choice was made meanwhile
     Object.assign(C, { ja: segsJa, en: segsEn, rows: pairCues(segsJa, segsEn), review: rv });
@@ -2011,12 +2015,13 @@ async function refreshVariants(reload = true) {
     C.variants = r.variants || [];
   } catch { return; }
   const keeper = kind => (C.variants.find(v => v.primary && v.kind === kind) || {}).file || null;
-  let moved = false;
+  const moved = [];
   for (const kind of ["ja", "en"]) {
-    const stillThere = C.variants.some(v => v.file === C.side[kind]);
-    if (!stillThere) { C.side[kind] = keeper(kind); moved = true; }
+    // "— none —" is a choice, not a vanished file
+    const stillThere = C.side[kind] == null || C.variants.some(v => v.file === C.side[kind]);
+    if (!stillThere) { C.side[kind] = keeper(kind); moved.push(kind); }
   }
-  if (reload && moved) await loadSides(); else renderCompare();
+  if (reload && moved.length) await loadSides(moved); else renderCompare();
 }
 function closeCompare(force) {
   if (!C.open) return;
@@ -2201,7 +2206,7 @@ function onCmpInput(e) {
     if (C.dirty[kind] && !confirm("Load another subtitle without saving your edits to this one?")) { renderCompare(); return; }
     C.side[kind] = t.value || null;
     C.dirty[kind] = false;
-    loadSides();
+    loadSides([kind]);
     return;
   }
   if (!t.dataset.side) return;

@@ -36,6 +36,11 @@ class NormalizeDateTests(unittest.TestCase):
         self.assertIsNone(normalize_date("発売日未定"))
         self.assertIsNone(normalize_date(None))
 
+    def test_spaced_parts(self):
+        # Stellaworth's 発売日 cell is "2019年 10月 23日"; the spaces used to stop the date being read
+        self.assertEqual(normalize_date("2019年 10月 23日"), "2019-10-23")
+        self.assertEqual(normalize_date("2019 / 10 / 23"), "2019-10-23")
+
 
 class LooseMatchTests(unittest.TestCase):
     def test_normalize_text_folds_space_width_case_symbols(self):
@@ -224,6 +229,40 @@ class StellaworthParseTests(unittest.TestCase):
         self.assertIn("Moon Bear", first["category"])
         # an item with a real cover keeps its thumbnail
         self.assertTrue(any(h["thumbnail"] for h in hits))
+
+    def test_labelled_blocks_are_split(self):
+        """【Story】/■トラックリスト/■スタッフ/【キャスト】 are read as fields, not left in one blob."""
+        meta = self.source.parse_product(
+            fixture("stellaworth_cherish.html"),
+            "https://www.stellaworth.co.jp/shop/item.php?item_id=zsKBDLusuLB",
+        )
+        # the 商品名 row, not the h1's shop prefix
+        self.assertEqual(meta["title"], "おとどけカレシ Cherish Vol.3 真田一虎(CV：寺島拓篤)★特典付")
+        self.assertEqual(meta["release_date"], "2019-10-23")
+        self.assertEqual(meta["jan"], "4560372453256")
+        self.assertEqual(meta["maker"], "オトメイトレコード")
+        # story only: no tracklist, staff or cast text and no leading date line
+        self.assertTrue(meta["description"].startswith("大手の企業でキャリアウーマン"))
+        for left in ("■トラックリスト", "First day", "【キャスト】", "寺島拓篤", "2019/10/23"):
+            self.assertNotIn(left, meta["description"])
+        self.assertEqual(meta["seiyuu"], ["寺島拓篤"])
+        self.assertEqual(meta["extra"]["cast"], [{"character": "真田一虎", "name": "寺島拓篤"}])
+        self.assertEqual(len(meta["extra"]["tracks"]), 9)
+        self.assertEqual(meta["extra"]["tracks"][0], {"no": 1, "title": "First day", "duration": None})
+        self.assertIn("Brand New Days", meta["extra"]["tracks"][8]["title"])
+        self.assertEqual(meta["extra"]["illustrator"], "小島ちな")
+        self.assertEqual(meta["extra"]["scenario"], "晴日 青")
+        self.assertIn({"role": "歌唱", "name": "織田かおり"}, meta["extra"]["credits"])
+
+    def test_staff_named_in_a_sentence(self):
+        """Pages without a ■スタッフ block name the staff mid-sentence; that still fills the fields."""
+        html = ("<article class='itemDetailIntro'><h1>【CD】T</h1><table>"
+                "<tr><th>発売日</th><td>2020/01/02</td></tr></table>"
+                "<div class='txtNormal'>あらすじ。<br>イラストは人気の”小島ちな（おじま ちな）”が担当。"
+                "<br>シナリオは”晴日 青”が担当。</div></article>")
+        meta = self.source.parse_product(html, "https://www.stellaworth.co.jp/shop/item.php?item_id=x")
+        self.assertEqual(meta["extra"]["illustrator"], "小島ちな")
+        self.assertEqual(meta["extra"]["scenario"], "晴日 青")
 
 
 class AnimateParseTests(unittest.TestCase):
@@ -598,6 +637,37 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("BL", rec["tags"])
         self.assertTrue(rec["voice_actors"])
         self.assertTrue(all(v["name"] for v in rec["voice_actors"]))
+
+    def test_record_carries_cast_roles_and_staff(self):
+        """A 【キャスト】 block says who plays whom, and ■スタッフ who wrote and drew it."""
+        from importers.shop_sources import to_record
+        meta = StellaworthSource().parse_product(
+            fixture("stellaworth_cherish.html"),
+            "https://www.stellaworth.co.jp/shop/item.php?item_id=zsKBDLusuLB")
+        rec = to_record("stellaworth", "Stellaworth", meta)
+        self.assertEqual(rec["voice_actors"], [{"name": "寺島拓篤", "name_jp": "寺島拓篤", "character": "真田一虎"}])
+        self.assertEqual((rec["scenario"], rec["illustrator"]), ("晴日 青", "小島ちな"))
+        self.assertTrue(rec["synopsis"].startswith("大手の企業で"))
+        self.assertEqual(rec["release_date"], "2019-10-23")
+        self.assertEqual(len(rec["tracks"]), 9)
+        self.assertIn({"role": "歌唱", "name": "織田かおり"}, rec["credits"])
+
+    def test_refresh_reads_a_thin_hit(self):
+        """An all-source search brings back names and prices only; refresh reads the product page."""
+        from importers.shop_sources import ShopSource
+        src = ShopSource("stellaworth", StellaworthSource, "https://www.stellaworth.co.jp/", "test")
+        src.parser._get = lambda url, **kw: fixture("stellaworth_cherish.html")
+        url = "https://www.stellaworth.co.jp/shop/item.php?item_id=zsKBDLusuLB"
+        thin = {"source": "stellaworth", "source_id": "zsKBDLusuLB", "source_url": url,
+                "title": "おとどけカレシ Cherish Vol.3 真田一虎(CV：寺島拓篤)★特典付",
+                "voice_actors": [], "tags": [], "links": [{"label": "Stellaworth", "url": url, "note": "¥2,640"}]}
+        full = src.refresh(thin)
+        self.assertTrue(full["synopsis"].startswith("大手の企業で"))
+        self.assertEqual(full["release_date"], "2019-10-23")
+        self.assertEqual(full["voice_actors"][0]["character"], "真田一虎")
+        self.assertEqual(len(full["tracks"]), 9)
+        # a record that already has details is not fetched again
+        self.assertIs(src.refresh(full), full)
 
 
 if __name__ == "__main__":

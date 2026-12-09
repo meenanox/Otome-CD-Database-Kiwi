@@ -44,6 +44,23 @@ def test_sub_series_words():
     assert scanner.variant("Season 1", "CRIMINALE!") is None
 
 
+def test_a_date_tag_that_names_a_season_is_not_a_date():
+    assert scanner.tag_date("2025-04-24") == ("2025-04-24", None)
+    assert scanner.tag_date("2025-04") == ("2025-04", None)
+    assert scanner.tag_date("20250424") == (None, None)
+    assert scanner.tag_date("Under:Doll Season 1") == (None, "Season 1")      # rippers put the season here
+    assert scanner.tag_date("シーズン2") == (None, "Season 2")
+    assert scanner.tag_date("【UNDER：DOLL S2】アオイ") == (None, None)       # "S2" beside the name isn't a date tag
+    assert scanner.tag_date("") == (None, None)
+
+
+def test_created_record_keeps_a_tagged_season_and_drops_a_fake_date():
+    tags = {"album": "UNDER:DOLL S2", "date": None, "season": "Season 2", "titles": [], "duration": 0}
+    info = {"title": "RJ01666152 アオイ編", "volume": None, "catalog_nos": ["RJ01666152"], "tags": tags}
+    rec = scanner.created_record({"groups": {"g": {"series": "UNDER:DOLL"}}}, {"info": info, "group": "g"})
+    assert rec["subseries"] == "Season 2" and "release_date" not in rec
+
+
 def test_formats():
     assert scanner.audio_format([".wav"]) == "CD"
     assert scanner.audio_format([".flac", ".mp3"]) == "WEB RIP"

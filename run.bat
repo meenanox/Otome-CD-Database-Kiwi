@@ -21,5 +21,14 @@ if errorlevel 1 (
   echo Installing requirements...
   %PY% -m pip install -r requirements.txt
 )
+rem The app's "Restart" button stops it with exit code 75, and this starts it again in this same
+rem window (never a second window, and no "press any key" under the running app). Any other exit
+rem code falls through to pause, as before.
+set "OTOME_SUPERVISED=1"
+:otome_run
 %PY% app.py %*
+if not "%ERRORLEVEL%"=="75" goto otome_done
+set "OTOME_RESTARTED=1"
+goto otome_run
+:otome_done
 pause

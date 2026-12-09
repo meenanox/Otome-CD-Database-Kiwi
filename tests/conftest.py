@@ -21,10 +21,37 @@ from core import catalogs, db  # noqa: E402
 
 DB_ATTRS = ("ROOT", "DATA_DIR", "COVERS_DIR", "JSON_DIR", "SCRAPE_COVERS_DIR", "DB_PATH", "_con")
 _REAL_ROOT, _REAL_JSON_DIR = db.ROOT, db.JSON_DIR
+
+# Modules whose folder settings the test modules change at import time (e.g. TRANSCRIPTS_DIR, ARCHIVES_DIR).
+# pytest imports every module before running any test, so without this the last import would win and an earlier
+# module's tests would write into a later module's folder (or be judged against the wrong one).
+MODULE_GLOBALS = {
+    "audio.transcribe": ("TRANSCRIPTS_DIR", "SETTINGS_PATH"),
+    "scanning.archives": ("ARCHIVES_DIR",),
+    "core.activity": ("PATH",),
+    "importers.rejet": ("SCRAPE_FILE", "WORKS_FILE"),
+}
+_ORIGINALS = None
 _state = {}
 
 
+def _module_globals():
+    import importlib
+    out = {}
+    for name, attrs in MODULE_GLOBALS.items():
+        mod = importlib.import_module(name)
+        out[name] = (mod, {a: getattr(mod, a) for a in attrs if hasattr(mod, a)})
+    return out
+
+
+def _set_module_globals(snap):
+    for mod, values in snap.values():
+        for a, v in values.items():
+            setattr(mod, a, v)
+
+
 def _fresh():
+    global _ORIGINALS
     d = tempfile.mkdtemp()
     db.ROOT, db.JSON_DIR = _REAL_ROOT, _REAL_JSON_DIR
     db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, os.path.join(d, "covers"), os.path.join(d, "collection.db")
@@ -33,21 +60,26 @@ def _fresh():
     catalogs.CATALOG_DIR = os.path.join(d, "catalogs")
     catalogs._conn.update(path=None, db=None)
     catalogs._cache.clear()
+    if _ORIGINALS is None:
+        _ORIGINALS = _module_globals()          # a throwaway set of folders every module starts from
+    else:
+        _set_module_globals(_ORIGINALS)
 
 
 def _snapshot():
     return ({a: getattr(db, a) for a in DB_ATTRS},
-            catalogs.CATALOG_DIR, dict(catalogs._conn), dict(catalogs._cache))
+            catalogs.CATALOG_DIR, dict(catalogs._conn), dict(catalogs._cache), _module_globals())
 
 
 def _restore(snap):
-    attrs, cat_dir, conn, cache = snap
+    attrs, cat_dir, conn, cache, globals_snap = snap
     for a, v in attrs.items():
         setattr(db, a, v)
     catalogs.CATALOG_DIR = cat_dir
     catalogs._conn.update(conn)
     catalogs._cache.clear()
     catalogs._cache.update(cache)
+    _set_module_globals(globals_snap)
 
 
 @pytest.hookimpl(hookwrapper=True)

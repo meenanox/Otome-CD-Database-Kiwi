@@ -255,11 +255,13 @@ def search_manual(job_id, cd_id, query, online=True):
     if by_link:     # the user named the page, so it is a candidate whatever the title says
         ranked = [r if r[0] > 0 else [1, ["link you gave"], r[2]] for r in ranked]
     ranked = [r for r in ranked if r[0] > 0][:MAX_CANDIDATES]
-    store[cd["id"]] = [c["record"] for _, _, c in ranked]
+    records = _filled_records(ranked)
+    store[cd["id"]] = records
     # the user picked these by hand: show them as possible matches, never pre-ticked as "sure"
     row = {"cd_id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "cover_path": cd.get("cover_path"),
            "confidence": "maybe" if ranked else None, "manual": query, "in_library": in_library(taken),
-           "candidates": [_summary(cd, pts, why, c, False) for pts, why, c in ranked]}
+           "candidates": [_summary(cd, pts, why, dict(c, record=r), False)
+                          for (pts, why, c), r in zip(ranked, records)]}
     job["results"] = [row if r["cd_id"] == cd["id"] else r for r in job["results"]]
     if not any(r["cd_id"] == cd["id"] for r in job["results"]):
         job["results"].append(row)
@@ -350,6 +352,15 @@ def _summary(cd, pts, why, c, sure):
             "points": pts, "why": why, "sure": sure, "changes": plan(cd, rec)[1], "conflicts": conflicts(cd, rec)}
 
 
+def _filled_records(ranked):
+    """Each candidate's record, with the best one read in full when it is a shop hit: a shop's
+    search answers with titles and prices only, which would show as "nothing to add"."""
+    recs = [c["record"] for _, _, c in ranked]
+    if recs:
+        recs[0] = library.refresh_record(recs[0])
+    return recs
+
+
 def start_search(cd_ids, online=True):
     cd_ids = [int(i) for i in cd_ids]
     job = {"id": uuid.uuid4().hex[:12], "kind": "metadata", "state": "running", "total": len(cd_ids), "done": 0,
@@ -382,10 +393,11 @@ def start_search(cd_ids, online=True):
                     taken = set()
                     ranked, conf = candidates_for(cd, pool, online, job["notes"], taken)
                     row["in_library"] = in_library(taken)
-                    store[cd_id] = [c["record"] for _, _, c in ranked]
+                    records = _filled_records(ranked)
+                    store[cd_id] = records
                     row["confidence"] = conf
-                    row["candidates"] = [_summary(cd, pts, why, c, conf == "sure" and n == 0)
-                                         for n, (pts, why, c) in enumerate(ranked)]
+                    row["candidates"] = [_summary(cd, pts, why, dict(c, record=r), conf == "sure" and n == 0)
+                                         for n, ((pts, why, c), r) in enumerate(zip(ranked, records))]
                 except Exception as e:      # keep going; report per CD
                     row["error"] = str(e)
                 job["results"].append(row)
@@ -417,6 +429,7 @@ def apply_record(cd_id, rec, picks=None):
     cd = db.get_cd(cd_id)
     if not cd:
         raise KeyError("That CD was deleted.")
+    rec = library.refresh_record(rec)     # a shop's search hit is a title and a price: read its page
     data, changes = plan(cd, rec, picks)
     if cd.get("source") == "folder":        # a folder import is named after its folder: the official title replaces it
         for f in ("title", "title_jp"):

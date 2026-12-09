@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import socketserver
 
 
@@ -69,6 +69,8 @@ from meta import cover_search
 from core import db
 from scanning import dupes
 from core import library
+from core import rescan
+from core import restart
 from core import diary, listening
 from core import rukoji_updates
 from core import suggest
@@ -78,6 +80,7 @@ from core import pricewatch
 from core import secondhand
 from core import shopping
 from scanning import maintenance
+from scanning import misc_tokuten
 from scanning import fixnames
 from meta import metadata
 from meta import series_fill
@@ -174,6 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         # the page polls these every second while a job runs; the job prints its own progress
         polling = request.startswith("GET /api/jobs/") or request.startswith("GET /api/catalog ") \
             or request.startswith("GET /api/activity ") or request.startswith("GET /media/") \
+            or request.startswith("GET /misc/") or request.startswith("GET /misc-thumb/") \
             or request.startswith("GET /mobile/m/")     # the player streams in pieces; the phone's media keys stay out of the console
         ok = status.startswith(("2", "3"))
         if request.startswith("GET /covers/") and ok:      # cover thumbnails: dozens per page load, nothing to read in them
@@ -191,10 +195,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, cache=False):
+    def send_file(self, path, cache=False, ctype=None):
         if not os.path.isfile(path):
             return self.send_error(HTTPStatus.NOT_FOUND)
-        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         with open(path, "rb") as f:
@@ -206,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def send_range(self, path, ctype):
+    def send_range(self, path, ctype, headers=None):
         """Stream a file, honouring Range requests so the player can seek without loading it whole."""
         try:
             size = os.path.getsize(path)
@@ -233,6 +237,8 @@ class Handler(BaseHTTPRequestHandler):
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Cache-Control", "no-cache")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         left = end - start + 1
         try:
@@ -513,6 +519,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_file(full, cache=True)
         if path.startswith("/tokuten-cover/"):
             return self.send_file(os.path.join(tokuten.COVER_DIR, os.path.basename(path)), cache=True)
+        m = re.fullmatch(r"/misc/(\d+)", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = misc_tokuten.resolve(cd, q.get("path"))
+            if not full:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            if q.get("download"):       # anything, as a download: never rendered on the app's origin
+                name = quote(os.path.basename(full))
+                return self.send_range(full, "application/octet-stream",
+                                       {"Content-Disposition": f"attachment; filename*=UTF-8''{name}",
+                                        "X-Content-Type-Options": "nosniff"})
+            if not misc_tokuten.inline_ok(full):      # .html/.svg/… are download-only, never inline
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            return self.send_range(full, misc_tokuten.mime(full), {"X-Content-Type-Options": "nosniff"})
+        m = re.fullmatch(r"/misc-thumb/(\d+)", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            full = misc_tokuten.resolve(cd, q.get("path"))
+            out = misc_tokuten.thumb(full, q.get("w") or 480) if full else None
+            if not out:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            return self.send_file(out, cache=True, ctype="image/webp")
         m = re.fullmatch(r"/media/(\d+)", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -648,6 +678,11 @@ class Handler(BaseHTTPRequestHandler):
         raise ApiError("Not found", 404)
 
     def api_get(self, path, q):
+        if path == "/api/app/status":
+            # what the page needs to offer a restart: when this copy started, and whether the .py files
+            # have changed since (i.e. it is running old code)
+            running = activity.feed().get("running") or []
+            return restart.status(SERVER.get("port"), busy=len(running))
         if path.startswith("/api/diary/"):
             return self.diary_get(path, q)
         if path == "/api/cds":
@@ -657,6 +692,12 @@ class Handler(BaseHTTPRequestHandler):
             return backup.status()
         if path == "/api/listening/last":
             return {"last": listening.last_played()}
+        m = re.fullmatch(r"/api/cds/(\d+)/misc-tokuten", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            if not cd:
+                raise ApiError("No such CD", 404)
+            return misc_tokuten.listing(cd)
         m = re.fullmatch(r"/api/cds/(\d+)", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -938,6 +979,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_post(self, path, q):
         data = self.body()
+        if path == "/api/app/restart":
+            # the answer goes out first, then the server loop stops and main() replaces the process
+            if not getattr(self.server, "main_listener", False):
+                raise ApiError("Restart from the app's own window (the address it printed), not the phone's.", 409)
+            restart.request()
+            threading.Timer(restart.DELAY, self.server.shutdown).start()
+            return {"ok": True, "restarting": True}
         if path == "/api/listens":
             # one stretch of the Player playing a track (sent every ~30 s while it plays, and when it stops)
             try:
@@ -1129,7 +1177,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e))
             raise ApiError("No such post action.", 404)
         if path.startswith("/api/uploads/"):
-            # Zip and Export / Create post > ⬆ Upload: the zip into a new folder on Gofile, Send.now or Buzzheavier
+            # Zip and Export / Create post > ⬆ Upload: the zip into a new folder on one of the upload hosts
             try:
                 if path == "/api/uploads/settings":
                     return {"hosts": uploads.save_settings(data.get("keys") or {})}
@@ -1295,6 +1343,31 @@ class Handler(BaseHTTPRequestHandler):
                 return scanner.start_add(data["scan_id"], data.get("picks") or [], bool(data.get("set_format", True)))
             except KeyError as e:
                 raise ApiError(str(e).strip("'"), 410)
+        m = re.fullmatch(r"/api/cds/(\d+)/misc-(open|folder)", path)
+        if m:
+            cd = db.get_cd(int(m.group(1)))
+            if not cd:
+                raise ApiError("No such CD", 404)
+            if m.group(2) == "folder":
+                folder, state = misc_tokuten.root(cd)
+                if state != "ok":
+                    raise ApiError("This CD's folder isn't there to open." if state == "missing"
+                                   else "This CD has no folder of its own.", 404)
+                try:
+                    scanner.open_folder(folder)
+                except FileNotFoundError as e:
+                    raise ApiError(str(e), 404)
+                return {"ok": True}
+            full = misc_tokuten.resolve(cd, data.get("path") or "")
+            if not full:
+                raise ApiError("That file isn't there any more.", 404)
+            try:
+                misc_tokuten.open_file(full)
+            except ValueError as e:
+                raise ApiError(str(e), 400)
+            except OSError as e:
+                raise ApiError(f"Couldn't open that file: {e}", 400)
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/open-folder", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -1430,8 +1503,8 @@ class Handler(BaseHTTPRequestHandler):
             cd = self.cd(m.group(1))
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
-            if transcribe.active_job(cd["id"]):
-                raise ApiError("Wait for this CD's transcription to finish first.", 409)
+            if transcribe.active_job(cd["id"]) or subtrans.active_job(cd["id"]):
+                raise ApiError("Wait for this CD's transcription or translation to finish first.", 409)
             track, name = data.get("path") or "", data.get("file") or ""
             try:
                 if m.group(2) == "promote":
@@ -1460,8 +1533,8 @@ class Handler(BaseHTTPRequestHandler):
             cd = self.cd(m.group(1))
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
-            if transcribe.active_job(cd["id"]):
-                raise ApiError("Wait for this CD's transcription to finish first.", 409)
+            if transcribe.active_job(cd["id"]) or subtrans.active_job(cd["id"]):
+                raise ApiError("Wait for this CD's transcription or translation to finish first.", 409)
             try:
                 return {"deleted": transcribe.delete_transcript(cd["audio_dir"], data.get("path") or "")}
             except FileNotFoundError as e:
@@ -1604,6 +1677,15 @@ class Handler(BaseHTTPRequestHandler):
             if not cd or not cd.get("source_url"):
                 raise ApiError("This CD wasn't imported from an online source.")
             return self.preview_url(cd["source_url"])
+        m = re.fullmatch(r"/api/cds/(\d+)/rescan", path)
+        if m:       # "Rescan folder for files": add files (and page tracks) the tracklist is missing
+            cd = self.cd(m.group(1))
+            try:
+                return rescan.rescan(cd)
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (OSError, ValueError) as e:
+                raise ApiError(str(e))
         m = re.fullmatch(r"/api/cds/(\d+)/cover", path)
         if m:
             if data.get("cover_url"):     # picked from "Find cover online"
@@ -1857,6 +1939,7 @@ def main():
     port = free_port(args.port, host)
     url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"
     httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.main_listener = True          # /api/app/restart only restarts the app from this one
     SERVER.update(host=host, port=port)
     activity.start()
     threading.Thread(target=transcribe.resume_interrupted, daemon=True).start()   # jobs the last run didn't finish
@@ -1865,12 +1948,16 @@ def main():
     from core import mobile_sync
     if args.mobile or mobile_sync.network_remembered():
         mobile_on(remember=args.mobile)
-    if not args.no_browser:
+    if not args.no_browser and not os.environ.get(restart.RELAUNCH_ENV):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n  Stopped.")
+    httpd.server_close()
+    if restart.requested():             # Maintenance / the ⋯ menu: swap this process for a fresh one
+        print("\n  Restarting…")
+        restart.leave_way()             # exits (run.bat starts it again) or replaces the process
 
 
 if __name__ == "__main__":

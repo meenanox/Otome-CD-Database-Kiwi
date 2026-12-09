@@ -1,7 +1,13 @@
 @echo off
 rem  Creates "Otome CD Collection" shortcuts (rabbit icon) on your Desktop and in this folder.
 rem  Move or copy them anywhere; they keep working as long as this folder stays where it is.
+rem
+rem  The icon is copied to %LOCALAPPDATA%\Otome CD Collection\ and the shortcuts point at that
+rem  copy. Windows will not draw a shortcut icon that sits inside THIS folder: the .ico is fine
+rem  and the shortcut property is fine, but Explorer falls back to the blank "unknown file" page.
+rem  The same bytes anywhere else (even a folder named the same, on C:) draw normally. So: keep
+rem  editing rabbit.ico here, then re-run this file to reinstall it.
 cd /d "%~dp0"
-powershell -NoProfile -Command "$d=(Get-Location).Path; $w=New-Object -ComObject WScript.Shell; foreach($p in @([Environment]::GetFolderPath('Desktop'),$d)){ $s=$w.CreateShortcut((Join-Path $p 'Otome CD Collection.lnk')); $s.TargetPath=Join-Path $d 'run.bat'; $s.WorkingDirectory=$d; $s.IconLocation=(Join-Path $d 'rabbit.ico'); $s.Save() }"
+powershell -NoProfile -Command "$d=(Get-Location).Path; $dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Otome CD Collection'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; Copy-Item (Join-Path $d 'rabbit.ico') (Join-Path $dir 'rabbit.ico') -Force; $ico=(Join-Path $dir 'rabbit.ico')+',0'; $w=New-Object -ComObject WScript.Shell; foreach($p in @([Environment]::GetFolderPath('Desktop'),$d)){ $s=$w.CreateShortcut((Join-Path $p 'Otome CD Collection.lnk')); $s.TargetPath=Join-Path $d 'run.bat'; $s.WorkingDirectory=$d; $s.IconLocation=$ico; $s.Save() }"
 echo Shortcut made on your Desktop and in this folder.
 pause

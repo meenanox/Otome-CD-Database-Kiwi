@@ -8,3 +8,7 @@ JSONS/*_all_cds.json
 JSONS/exports/
 dist/
 version.json
+.pytmp/
+pytmp/
+*.lnk
+docs/screenshots/

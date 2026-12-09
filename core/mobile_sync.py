@@ -364,7 +364,7 @@ def phone_copy(full, fmt="opus"):
     """An Opus 96 kbps copy of one track for the phone (the desktop's "speech, drama CDs" preset),
     made once into data/cache/phone_copies and reused. The original is only read.
     fmt="aac": an AAC .m4a instead, for iPhones older than iOS 18.4 (they can't play Ogg/Opus)."""
-    from audio import convert, optional_tools
+    from audio import containers, convert, optional_tools
     ffmpeg = optional_tools.find("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg isn't installed on the PC (Maintenance › Tools & catalogs)")
@@ -380,11 +380,12 @@ def phone_copy(full, fmt="opus"):
             return out
         os.makedirs(folder, exist_ok=True)
         part = out + (".part.m4a" if aac else ".part.opus")
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", full, "-vn", "-map_metadata", "0",
-               *(AAC_ARGS if aac else convert.PRESETS["opus96"]["args"]), part]
-        import subprocess
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        codec = AAC_ARGS if aac else convert.PRESETS["opus96"]["args"]
+        r = _encode(ffmpeg, full, codec, part)
+        if r.returncode or not os.path.isfile(part) or os.path.getsize(part) < 1000:
+            with containers.unwrap(full) as src:        # an .mp3 whose ID3 tag hides another container
+                if src != full:
+                    r = _encode(ffmpeg, src, codec, part)
         if r.returncode or not os.path.isfile(part) or os.path.getsize(part) < 1000:
             try:
                 os.remove(part)
@@ -393,6 +394,13 @@ def phone_copy(full, fmt="opus"):
             raise RuntimeError(f"Couldn't make a phone copy: {(r.stderr or '').strip()[-200:]}")
         os.replace(part, out)
         return out
+
+
+def _encode(ffmpeg, src, codec, out):
+    import subprocess
+    return subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-map_metadata", "0",
+                           *codec, out], capture_output=True, text=True, timeout=1800,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def app_release():
@@ -657,7 +665,7 @@ def reviews(status="pending", device_id=None):
         out.append({"id": r["id"], "device": names.get(r["device"], "A phone"), "ref": r["ref"],
                     "record": record, "user": json.loads(r["user"]), "received_at": r["received_at"],
                     "status": r["status"], "cd_id": r["cd_id"],
-                    "compare": library.compare(record) if status == "pending" else None})
+                    "compare": library.compare(record, prose=False) if status == "pending" else None})
     return out
 
 

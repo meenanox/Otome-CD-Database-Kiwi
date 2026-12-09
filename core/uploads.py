@@ -1,7 +1,9 @@
-"""Upload a made zip to a file host from Zip and Export / Create post: Gofile, Send.now, Buzzheavier, 1fichier.
+"""Upload a made zip to a file host from Zip and Export / Create post: Gofile, Send.now, Buzzheavier, 1fichier,
+Pixeldrain, Vikingfile.
 
 Each upload makes a folder named after the item on the host and puts the file in it. The keys (Gofile account
-token, Send.now API key, Buzzheavier account ID, 1fichier API key) are set in Maintenance → Tools & catalogs and kept in
+token, Send.now API key, Buzzheavier account ID, 1fichier API key, Pixeldrain API key, Vikingfile account hash — the
+code vikingfile signs you in with, it has no e-mail/password) are set in Maintenance → Tools & catalogs and kept in
 data/uploads.json; they are never logged, never sent to the page (only their last 4 characters) and never sent
 to the phone. Big files are streamed from disk, never read into memory:
     Gofile        multipart POST to upload.gofile.io, into a new public folder under the account's root
@@ -9,6 +11,10 @@ to the phone. Big files are streamed from disk, never read into memory:
     Buzzheavier   raw PUT to w.buzzheavier.com/{folder}/{name}, into a new folder under the account's root
     1fichier      multipart POST to the upload node it names, into a new folder of the account (3 API calls a
                   second at most; repeated failed calls get the IP banned for a while, so nothing is retried)
+    Pixeldrain    raw PUT to pixeldrain.com/api/file/{name}, then a new list named after the item holding it
+                  (pixeldrain's filesystem folders need a paid plan; a list is the public page a free account gets)
+    Vikingfile    multipart POST to the upload server it names, with the item's name as the upload's folder path
+                  (vikingfile makes the folder from the path, and has no folder link to hand back)
 """
 import json
 import os
@@ -31,6 +37,10 @@ HOSTS = {
                     "where": "https://buzzheavier.com/settings"},
     "1fichier": {"name": "1fichier", "key": "1fichier_key", "label": "API key",
                  "where": "https://1fichier.com/console/params.pl"},
+    "pixeldrain": {"name": "Pixeldrain", "key": "pixeldrain_key", "label": "API key",
+                   "where": "https://pixeldrain.com/user/api_keys"},
+    "vikingfile": {"name": "Vikingfile", "key": "vikingfile_hash", "label": "Account hash",
+                   "where": "https://vikingfile.com/login"},
 }
 UA = "OtomeCDCollection/1.0"
 CHUNK = 50 * 1024 * 1024          # Send.now parts (its site uses up to 95 MB)
@@ -114,6 +124,36 @@ def _json(r, host):
         return r.json()
     except ValueError:
         raise UploadError(f"{HOSTS[host]['name']} answered with something that isn't JSON (HTTP {r.status_code}).")
+
+
+def _why(e):
+    """What actually went wrong, in words. requests calls every socket-level failure a
+    "ConnectionError"; the reason sits in the innermost error it wraps."""
+    inner, seen = e, {id(e)}
+    while True:
+        nxt = getattr(inner, "__cause__", None) or getattr(inner, "__context__", None)
+        if nxt is None or id(nxt) in seen:
+            break
+        seen.add(id(nxt))
+        inner = nxt
+    text = (str(inner) or str(e) or type(e).__name__).splitlines()[0].strip()
+    if ">: " in text:              # urllib3 hides the reason behind its connection object's repr
+        text = text.rsplit(">: ", 1)[1]
+    for needle, words, hint in (
+            ("getaddrinfo failed", "the name didn't resolve — DNS isn't answering",
+             "a VPN that is connecting or dropping does this"),
+            ("name or service not known", "the name didn't resolve — DNS isn't answering",
+             "a VPN that is connecting or dropping does this"),
+            ("connection refused", "the server refused the connection", ""),
+            ("actively refused", "the server refused the connection", ""),
+            ("forcibly closed", "the connection was cut", "a VPN that just dropped does this"),
+            ("reset by peer", "the connection was reset", ""),
+            ("timed out", "the connection timed out", "a VPN that is connecting does this"),
+            ("no route to host", "there is no route to that server", ""),
+            ("network is unreachable", "the network was unreachable", "")):
+        if needle in text.lower():
+            return words + (f" ({hint})" if hint else "")
+    return text[:120]
 
 
 # ---------------------------------------------------------------- streaming bodies with progress
@@ -314,7 +354,58 @@ def _1fichier(job, path, folder_name):
     return "", links[0]["download"]
 
 
-RUN = {"gofile": _gofile, "sendnow": _sendnow, "buzzheavier": _buzzheavier, "1fichier": _1fichier}
+def _pixeldrain(job, path, folder_name):
+    """The file into the account, then a new list named after the item holding it: that list is the public page
+    (pixeldrain's own folders live in its filesystem, which a free account can't use)."""
+    key, s = _key("pixeldrain"), _session()
+    s.headers["Authorization"] = f"Bearer {key}"
+    job["phase"] = "uploading"
+    name = requests.utils.quote(os.path.basename(path), safe="")
+    body = _Reader(job, path)
+    try:
+        r = s.put(f"https://pixeldrain.com/api/file/{name}", data=body, timeout=TIMEOUT,
+                  headers={"Content-Type": "application/octet-stream"})
+    finally:
+        body.close()
+    if r.status_code in (401, 403):
+        raise UploadError("Pixeldrain didn't accept the API key.")
+    d = _json(r, "pixeldrain")
+    if r.status_code >= 400 or not d.get("id"):
+        raise UploadError(f"Pixeldrain refused the upload ({d.get('message') or r.status_code}).")
+    url = f"https://pixeldrain.com/u/{d['id']}"
+    job["phase"] = "folder"
+    try:
+        li = _json(s.post("https://pixeldrain.com/api/list", timeout=TIMEOUT,
+                          json={"title": folder_name, "files": [{"id": d["id"]}]}), "pixeldrain")
+        if li.get("id"):
+            job["folder_url"] = f"https://pixeldrain.com/l/{li['id']}"
+    except UploadError:
+        pass                        # no list is a shame, not a failure: the file link works on its own
+    return job["folder_url"], url
+
+
+def _vikingfile(job, path, folder_name):
+    """One streamed multipart POST to the upload server it names, with the item's name as the folder path."""
+    key, s = _key("vikingfile"), _session()
+    job["phase"] = "folder"
+    srv = _json(s.get("https://vikingfile.com/api/get-server", timeout=TIMEOUT), "vikingfile").get("server")
+    if not srv:
+        raise UploadError("Vikingfile gave no upload server to use.")
+    job["phase"] = "uploading"
+    body, ctype = _multipart(job, path, "file", os.path.basename(path), {"user": key, "path": folder_name})
+    try:
+        r = s.post(srv, data=body, headers={"Content-Type": ctype}, timeout=TIMEOUT)
+    finally:
+        body.close()
+    d = _json(r, "vikingfile")
+    url = d.get("url") or ""
+    if r.status_code >= 400 or not url.startswith("http"):
+        raise UploadError(f"Vikingfile refused the upload ({d.get('error') or d.get('message') or r.status_code}).")
+    return "", url                 # vikingfile has no public folder link
+
+
+RUN = {"gofile": _gofile, "sendnow": _sendnow, "buzzheavier": _buzzheavier, "1fichier": _1fichier,
+       "pixeldrain": _pixeldrain, "vikingfile": _vikingfile}
 
 
 # ---------------------------------------------------------------- jobs
@@ -359,7 +450,7 @@ def start(host, path, name=None):
             job["state"], job["error"] = "error", str(e)
         except requests.RequestException as e:
             job["state"] = "error"
-            job["error"] = "cancelled" if job["cancel"] else f"Couldn't reach {HOSTS[host]['name']} ({type(e).__name__})."
+            job["error"] = "cancelled" if job["cancel"] else f"Couldn't reach {HOSTS[host]['name']}: {_why(e)}."
             if job["cancel"]:
                 job["state"] = "cancelled"
         except Exception as e:      # shown in the dialog

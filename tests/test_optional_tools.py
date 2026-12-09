@@ -52,3 +52,21 @@ def test_converted_copy_is_made_once():
     stamp = os.path.getmtime(out)
     assert tools.converted(src, cache) == (out, mime) and os.path.getmtime(out) == stamp     # cached
     assert os.listdir(cache) == [os.path.basename(out)]                                     # no .part left
+
+
+@pytest.mark.skipif(not tools.find("ffmpeg"), reason="FFmpeg isn't installed")
+def test_a_file_whose_tag_hides_an_mp4_is_still_converted():
+    """An .mp3 that is really AAC in MP4 (an ID3 tag glued on top) can't be read as MPEG, so the
+    copy is made from the container the tag hides."""
+    import subprocess
+    d = tempfile.mkdtemp()
+    real = os.path.join(d, "tone.m4a")
+    subprocess.run([tools.find("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1",
+                    "-c:a", "aac", real], check=True)
+    fake = os.path.join(d, "tone.mp3")
+    with open(real, "rb") as f:
+        payload = f.read()
+    with open(fake, "wb") as f:                 # ID3v2.3 header claiming a 1000-byte body, then the MP4
+        f.write(b"ID3\x03\x00\x00\x00\x00\x07\x68" + b"\x00" * 1000 + payload)
+    out, mime = tools.converted(fake, os.path.join(d, "cache"))
+    assert mime == "audio/mpeg" and out.endswith(".mp3") and os.path.getsize(out) > 0

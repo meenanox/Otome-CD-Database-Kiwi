@@ -28,6 +28,20 @@ mark is there, Windows asks every single time.
 by hand instead: right-click `run.bat` → **Properties** → tick **Unblock** → **OK** (PowerShell:
 `Unblock-File .\run.bat`). **Make shortcut.bat** clears it too when it rebuilds the desktop icon.
 
+### The shortcut shows a blank page instead of the rabbit
+
+Windows will not draw a shortcut icon whose file sits inside this folder: `rabbit.ico` is a
+valid icon, **Change Icon** accepts it and the shortcut stores the path correctly, but
+Explorer still falls back to the blank "unknown file" page with the shortcut arrow. The same
+bytes anywhere else draw normally — including a folder with the same name on `C:` — so it is
+the path, not the icon, and clearing the icon cache does not help.
+
+So that is why **Make shortcut.bat** copies `rabbit.ico` to
+`%LOCALAPPDATA%\Otome CD Collection\rabbit.ico` and points both shortcuts at that copy. Keep
+editing `rabbit.ico` here as the source of truth, then run **Make shortcut.bat** again to
+reinstall it. (If you ever point a shortcut back at the copy in this folder by hand with
+**Change Icon**, it will go blank again.)
+
 ## Updating
 
 Close the app and double-click **update.bat** (or `python update.py`; `--check` only
@@ -42,6 +56,19 @@ optional: GitHub allows 60 anonymous requests an hour, so if you update a lot �
 `data\github_token.txt` (or set `OTOME_GITHUB_TOKEN`) to raise it to 5,000. If the GitHub
 CLI is installed and signed in, its token is used automatically. A token that is expired or
 wrong is now ignored instead of blocking the update.
+
+### Restarting after an update (⏻ Restart app)
+
+The app reads its Python once, at start-up, so new code only takes effect after a restart. The whole app
+is restarted from the page instead of closing the window: **⏻ Restart app** in the **⋯** menu, and in
+**Maintenance → Health**, where it appears with a note when a `.py` file on disk is newer than the copy
+that is running. The server stops, starts itself again in the same console window, and the tab reloads
+by itself when the new process answers (about a second). Anything still running — a scan, an import, a
+transcription — stops, and the page warns before it does.
+
+`run.bat` drives the restart: it sets `OTOME_SUPERVISED=1` and starts the app again whenever it exits
+with code 75 (the "restart me" code), which keeps everything in one window with no extra prompts. Started
+some other way (`python app.py` in a console) the app replaces its own process with `os.execv` instead.
 
 ## Adding CDs (+ Add CD)
 
@@ -62,6 +89,11 @@ Every release in a preview gets a status:
   source fields only; **owned, formats, rating and notes are never overwritten.**
 
 Inside a CD, **Compare with source** re-checks that CD against its rukoji entry.
+
+**Rescan folder for files** (the CD's `⋯` menu) looks in the linked audio folder for files added since the
+import — a new bonus voice file, an extra track — and adds them to the tracklist. It also reads the CD's
+source page (DLsite etc.) and uses its titles where a file matches, but a file the page doesn't list is
+still added (marked **file** in the tracklist). Nothing is ever removed or reordered.
 
 **Maintenance → Check rukoji for updates** asks rukoji for every release posted or edited since
 the last check (the first check goes 30 days back; pick any date to look further). The usual
@@ -194,6 +226,10 @@ Transcription tab) plays in the **Player** tab; ▶ on a Library card opens it t
   [FFmpeg](#optional-tools) is installed: the first play converts the track to FLAC
   (MP3 for WMA), kept in `data\cache\converted`; your files aren't changed. Archives
   are unpacked the first time the CD is opened.
+- **Files whose name lies about them:** some rips are an `.mp3` that is really an
+  AAC-in-MP4 file with an MP3 tag glued on the front. The app looks past the tag and
+  plays / transcribes the real audio instead of failing (a genuinely damaged file says
+  so in plain words).
 
 ## Listening history
 
@@ -382,6 +418,16 @@ song albums etc.) are shown but left unticked.
 
 Voice actors are matched across sources by their Japanese name, so
 "Kimura Ryohei" (TEAM) and "Kimura Ryouhei" (rukoji) become one person.
+
+Searching works off the site's own search page (`/?s=…`), which lists the same
+`.cd_box_inner` items the series pages use: title, release date, price, thumbnail,
+the `役名（CV：声優）` line and the format icons. Every hit becomes a candidate, and
+the catalogue number is the page's URL (`/xfcd-0110/` → XFCD-0110), so a hit can be
+matched to a CD before its page is opened. An all-source search is not allowed to
+open product pages, so it stops at those hits; the page is read the moment the
+record is saved (import, or **Apply** in Search for metadata), filling in story,
+tracklist, staff and bonuses. Searching TEAM on its own reads the first few pages
+straight away.
 
 ## How the DLsite importer works
 
@@ -578,11 +624,14 @@ of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行
 - The zip is written as `<name>.zip.tmp`, every file is checked (sizes, CRC, and the password with 7-Zip), and
   only then renamed. Stopping or an error leaves nothing behind. Code: `core/zip_export.py`, `static/zipexport.js`.
 - **⬆ Upload** (once the zip is made, and in **📝 Create post…** opened from there): sends the zip to **Gofile**,
-  **Send.now**, **Buzzheavier** or **1fichier**, each into a new folder named after the CD (editable). The first
-  finished link fills the post's Download link; **Use in post** swaps in another. Uploads stream from disk with
-  progress and **Stop**, and keep going if the dialog is closed. Only zips the app made can be uploaded.
-  The keys go in **Maintenance → Tools & catalogs → Upload hosts** and are kept in `data/uploads.json` (only their
-  last 4 characters are ever shown; never sent to the phone). Code: `core/uploads.py`, `static/uploads.js`.
+  **Send.now**, **Buzzheavier**, **1fichier**, **Pixeldrain** or **Vikingfile**, each into a new folder named after
+  the CD (editable). Pixeldrain makes a *list* with that name instead of a folder (its filesystem folders need a paid
+  plan) and Vikingfile makes the folder from the upload's path (it has no folder link to hand back); both still give
+  the file's own link. The first finished link fills the post's Download link; **Use in post** swaps in another.
+  Uploads stream from disk with progress and **Stop**, and keep going if the dialog is closed. Only zips the app made
+  can be uploaded. The keys (a pixeldrain API key, a vikingfile account hash — the code it signs you in with) go in
+  **Maintenance → Tools & catalogs → Upload hosts** and are kept in `data/uploads.json` (only their last 4 characters
+  are ever shown; never sent to the phone). Code: `core/uploads.py`, `static/uploads.js`.
 
 ## Shop and database sources
 
@@ -593,6 +642,18 @@ product link into **From a link**, or search them in **+ Add CD** and **Search
 for metadata**. A search reads the full product page for the first 4 hits. Shop
 bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
 English titles and romaji CV names for DLsite RJ codes.
+
+A search from **+ Add CD** across *all* sources asks the shops for names only (a
+page fetch per hit would make it crawl). Importing one of those hits reads its
+product page first, so a CD added that way still gets its story, cast, tracklist
+and release date. **Compare with source** re-reads the page in full and offers
+what the CD is missing.
+
+Stellaworth product text is one blob with labelled blocks — 【Story】, ■トラックリスト,
+■スタッフ, 【キャスト】 — and those are split into Story, the tracklist, Scenario /
+Illustrator / other credits, and the cast with its character names ("真田一虎（CV：寺島拓篤）",
+"石川五右衛門：CV.八代拓", "・役名：声優" and plain name lists). The title comes from the
+商品名 row, without the shop's 【CD】 prefix.
 
 Lovecul (らぶカル, lovecul.dmm.co.jp) is DMM's women's doujin store. A search
 looks at voice works on both its TL / otome floor and its BL floor (BL works
@@ -715,6 +776,27 @@ tokuten in its title), link it from the row and **▶ Play** opens it in the Pla
 
 Store and DLsite / situation-CD bonuses are not on this tab: they stay on each
 CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
+
+## Misc Tokutens tab
+
+Each CD's page has a **Misc Tokutens** tab for the non-audio things a purchase came
+with: booklet and short-story PDFs, bromide and wallpaper images, video, the odd
+`.docx`, and any other file in the CD's own folder. It reads the whole folder, so a
+file at the root and one inside a 特典 / おまけ sub-folder both show; `.txt` files,
+subtitles, `desktop.ini` / `Thumbs.db`, archive markers and the cover the app
+already shows are left out. Images get thumbnails and open in a full-screen
+viewer (← / → between files, click to zoom); PDFs open in the browser's own PDF
+viewer (paging, zoom, search, print); video plays inline; `.docx`, `.zip` and
+other files open with one click. Audio whose name or folder says it is a tokuten
+(**500DL**, **ボーナス**, **お負け**, **おまけ**, **オマケ**, **特典** …) is
+listed under **Voice tokuten** with a player, and a track that exists as both
+`.mp3` and `.wav` appears once.
+
+It needs no setup and writes nothing: the tab reads the folder when a CD opens
+and keeps the result until you press **Refresh**, so clicking stars or tags
+doesn't re-read the disk. A CD whose audio is a single file, one whose folder is
+missing, and an archive that hasn't been unpacked yet each say so plainly. Code:
+`scanning/misc_tokuten.py` and `static/misc.js`.
 
 ## Maintenance tab
 

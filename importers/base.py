@@ -96,6 +96,11 @@ class Source:
         """Return {"kind": "release"|"series", "series": info|None, "releases": [record]}"""
         raise SourceError(f"{self.name} doesn't support URL import yet")
 
+    def refresh(self, record):
+        """Fill in a search hit before it is saved. Search results are always full records here, so
+        there is nothing to do; a shop that answers with titles only overrides this (shop_sources)."""
+        return record
+
     def check(self):
         """Quick reachability test for the Sources tab; return a short message or raise SourceError."""
         self.get(self.homepage, timeout=15)

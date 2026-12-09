@@ -31,8 +31,11 @@ def test_profiles_synopsis_and_listener():
 
 def test_cast_glossary_vndb_and_no_names():
     cd = {"title": "x", "voice_actors": [{"character": "片桐 龍司", "name_jp": "小野友樹"}],
-          "glossary": "流斗=Ryuto\nhello=world"}
-    assert names(cd, ["佐久間 海斗"]) == ["片桐龍司", "片桐", "龍司", "流斗", "佐久間海斗", "佐久間", "海斗", "小野友樹"]
+          "glossary": "流斗=Ryuto\nヒフミ=Hifumi\nhello=world"}
+    # 流斗 is kanji the catalogue never spells itself, so it is left out (it may be a mishearing);
+    # a kana-only glossary term can't be that kind of trap and is kept (see test_vocab's 急行車 case).
+    assert names(cd, ["佐久間 海斗"]) == ["片桐龍司", "片桐", "龍司", "ヒフミ", "佐久間海斗", "佐久間", "海斗", "小野友樹"]
+    assert "流斗" not in names(cd)
     d = wp.draft({"title": "Some CD"})
     assert d["thin"] and d["prompt"] == "ドラマCD『Some CD』。呼び方：俺、僕、お前、君、あなた。"
 

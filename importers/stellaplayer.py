@@ -36,7 +36,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonuses, unreachable
 from .dlsite import CV_RE
 from .rukoji import clean, series_order
 
@@ -175,7 +175,7 @@ def parse_product(p):
                      for n, t in enumerate(visible, 1)]
 
     bonus = sections(blocks(p, "bonus"))
-    items = [h for h, _ in bonus if h] or [ts[0].splitlines()[0] for _, ts in bonus if ts]
+    items = audio_bonuses([h for h, _ in bonus if h] or [ts[0].splitlines()[0] for _, ts in bonus if ts])
     if items:
         rec["bonuses"] = [{"store": "ステラプレイヤー", "items": items}]
 
@@ -241,9 +241,9 @@ class StellaPlayerSource(Source):
             r = self.http.post(API, json={"query": query, "variables": variables}, timeout=40,
                                headers={"Origin": SITE, "Referer": SITE + "/"})
         except requests.RequestException as e:
-            raise SourceError(f"Couldn't reach {self.name}: {e}") from e
+            raise SourceError(unreachable(self.name)) from e
         if r.status_code >= 400:
-            raise SourceError(f"{self.name} answered {r.status_code}")
+            raise SourceError(unreachable(self.name))
         try:
             d = r.json()
         except ValueError as e:

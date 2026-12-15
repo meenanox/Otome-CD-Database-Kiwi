@@ -56,7 +56,7 @@ STALE_HOURS = 12            # the tab refreshes items checked longer ago than th
 SKIT_STORE = "skitdolce"
 STELLA_STORE = "stellaplayer"
 DLSITE_STORES = ("dlsite-girls", "dlsite-garumani")
-SHOP_STORES = ("booth", "melonbooks", "animate", "gamers", "stellaworth", "digiket", "gyutto", "fanza")
+SHOP_STORES = ("booth", "animate", "gamers", "stellaworth", "digiket", "gyutto", "fanza")
 STORES = (*DLSITE_STORES, STELLA_STORE, SKIT_STORE, *SHOP_STORES)
 
 

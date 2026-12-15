@@ -209,13 +209,37 @@ def listing():
                        "want": sum(r["status"] == "want" for r in rows)}}
 
 
+def _twin(con, vals):
+    """The entry already on the list for this very tokuten: same game, name, store, edition and folder.
+
+    Adding the same bonus twice is usually a slip rather than a wish — most often because the new row is hidden by a
+    status filter ("Have" showing while the addition is a "Want"), so the button seems to do nothing and gets pressed
+    again. The existing row comes back marked duplicate instead of a second copy being stored."""
+    if vals.get("vndb_id"):
+        sql, args = "SELECT * FROM game_tokuten WHERE vndb_id = ?", (vals["vndb_id"],)
+    else:
+        sql, args = ("SELECT * FROM game_tokuten WHERE vndb_id = '' AND lower(game_title) = lower(?)",
+                     (vals["game_title"],))
+    key = _key(vals["title"])
+    for r in con.execute(sql, args):
+        if _key(r["title"]) == key and all((r[f] or "").strip() == (vals.get(f) or "").strip()
+                                           for f in ("store", "edition", "folder")):
+            return dict(r)
+    return None
+
+
 def add(data):
-    """Create one game tokuten entry; returns the stored row."""
+    """Create one game tokuten entry; returns the stored row. An identical one already on the list comes back with
+    duplicate=True instead of being stored twice (see _twin)."""
     vals = _clean(data)
     cd_id = _cd_id(data)
     with db._lock:
         con = _con()
         _check_cd(con, cd_id)
+        twin = _twin(con, vals)
+        if twin:
+            twin["duplicate"] = True
+            return twin
         cur = con.execute(
             f"INSERT INTO game_tokuten({', '.join(vals)}, cd_id, added_at) VALUES ({', '.join('?' * len(vals))}, ?, ?)",
             [*vals.values(), cd_id, db.now()])
@@ -320,20 +344,22 @@ def scan_folder(path):
 
 
 def add_folders(data):
-    """Add one tokuten per picked folder for the game in data (have, unless data says otherwise); returns the count."""
+    """Add one tokuten per picked folder for the game in data (have, unless data says otherwise); returns the number
+    added and their ids (so the caller can show them). A folder already on the list is not added twice."""
     picks = data.get("items") or []
     if not picks:
         raise ValueError("Pick at least one folder.")
     base = dict(data, status=data.get("status") or "have")
-    n = 0
+    ids = []
     for it in picks:
         folder = os.path.abspath(str(it.get("path") or ""))
         if not os.path.exists(folder):
             raise ValueError(f"Not found: {folder}")
-        add(dict(base, title=it.get("title") or os.path.basename(folder), store=it.get("store") or "",
-                 edition=it.get("edition") or "", folder=folder))
-        n += 1
-    return {"added": n}
+        row = add(dict(base, title=it.get("title") or os.path.basename(folder), store=it.get("store") or "",
+                       edition=it.get("edition") or "", folder=folder))
+        if not row.get("duplicate"):
+            ids.append(row["id"])
+    return {"added": len(ids), "ids": ids}
 
 
 def vndb_ids_for_cd(cd_id):

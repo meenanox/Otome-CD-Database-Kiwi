@@ -1,4 +1,9 @@
-"""Melonbooks (melonbooks.co.jp) metadata source.
+"""Melonbooks (melonbooks.co.jp) metadata source — SWITCHED OFF.
+
+Taken out of the source registry on 2026-12-10: the site's WAF answers 403 to every request from this
+network, so a search only ever produced an "unreachable" line. The parser and its tests are kept, as
+pokedora's are; to bring it back, import MelonbooksSource in importers/shop_sources.py, add its SHOPS
+row, and put "melonbooks" back in core/pricewatch.py's SHOP_STORES.
 
 Doujin shop with strong circle/event metadata — covers physical doujin CDs
 that never had a DLsite page. Product URLs:

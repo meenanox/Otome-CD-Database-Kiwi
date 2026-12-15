@@ -17,6 +17,10 @@ def garble(s, enc="utf-8"):
 def test_fix_name():
     assert fn.fix_name(garble("【ブン】01 涼 ―お兄ちゃんの秘密―.mp3")) == ("【ブン】01 涼 ―お兄ちゃんの秘密―.mp3", "utf-8")
     assert fn.fix_name(garble("01 トラック.mp3", "cp932"))[0] == "01 トラック.mp3"
+    # a Shift-JIS name with no kana in it is still certain when cp437 graphics went in and kanji came out
+    assert fn.fix_name("01 Sie gehen verloren -û└Äq-.mp3")[0] == "01 Sie gehen verloren -迷子-.mp3"
+    # …but a decorative rule of ─ is not Japanese, however it decodes
+    assert fn.fix_name("──────────────────") is None
     for fine in ("01 Track.mp3", "café.mp3", "01 トラック.mp3", "Ünïcode.wav", ""):
         assert fn.fix_name(fine) is None
 
@@ -48,3 +52,46 @@ def test_rename_on_disk_with_sidecars_and_history():
     with db._lock:
         assert db.db().execute("SELECT track FROM listens WHERE cd_id = ?", (cid,)).fetchone()[0] == good + ".mp3"
     assert fn.fix_track_names(dry_run=True)["found"] == 0
+
+
+def test_a_cd_folder_of_its_own_is_renamed_too():
+    """A Windows zip folder name (cp437 over Shift-JIS) is a garbled name like any other, and the library,
+    transcript store and source id have to follow it."""
+    good = "Fallin' -清き乙女は淫らな夢に堕とされる"
+    bad = garble(good, "cp932")
+    parent = os.path.join(d, "cdroot")
+    os.makedirs(parent)
+    audio = os.path.join(parent, bad)
+    os.makedirs(audio)
+    open(os.path.join(audio, garble("01_淫らな夢", "cp932") + ".mp3"), "w").close()
+    store = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(audio))
+    os.makedirs(store)
+    open(os.path.join(store, "01_淫らな夢.srt"), "w").close()
+    cid = db.insert_cd({"title": bad, "audio_dir": audio, "local_path": audio, "source": "folder",
+                        "source_id": bad, "tracks": [{"no": 1, "title": garble("01_淫らな夢", "cp932")}]})
+    pre = fn.fix_track_names(dry_run=True, cd_id=cid)
+    assert [(i["kind"], i["after"]) for i in pre["items"] if i["kind"] == "folder"] == [("folder", good)]
+    assert not [i for i in pre["items"] if i["skip"]]       # the garbled catalogue still confirms the file
+    done = fn.fix_track_names(dry_run=False, cd_id=cid)
+    assert not done["errors"]
+    new = os.path.join(parent, good)
+    assert os.path.isdir(new) and not os.path.exists(audio)
+    assert os.listdir(new) == ["01_淫らな夢.mp3"]
+    rec = db.get_cd(cid)
+    assert rec["audio_dir"] == new and rec["local_path"] == new and rec["source_id"] == good
+    new_store = os.path.join(transcribe.TRANSCRIPTS_DIR, transcribe._dir_key(new))
+    assert os.listdir(new_store) == ["01_淫らな夢.srt"] and not os.path.exists(store)
+    assert fn.fix_track_names(dry_run=True, cd_id=cid)["found"] == 0
+
+
+def test_a_garbled_folder_inside_the_cd_keeps_it_in_place():
+    """Only the CD's own folder can move the CD: a garbled folder inside it is renamed where it is."""
+    audio = os.path.join(d, "RJ01144144")
+    os.makedirs(os.path.join(audio, "01.û{ò╥"))
+    os.makedirs(os.path.join(audio, "02.ëµæ£"))
+    cid = db.insert_cd({"title": "RJ01144144", "audio_dir": audio, "source": "folder", "source_id": "RJ01144144"})
+    done = fn.fix_track_names(dry_run=False, cd_id=cid)
+    assert not done["errors"]
+    assert db.get_cd(cid)["audio_dir"] == audio
+    assert os.path.isdir(audio)
+    assert sorted(os.listdir(audio)) == ["01.本編", "02.画像"]

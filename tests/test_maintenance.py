@@ -96,6 +96,29 @@ def test_titles_and_mojibake():
     assert mt._demojibake("普通の日本語") is None
 
 
+def test_mojibake_from_a_western_code_page_and_in_tracks():
+    """A Windows zip hands back Shift-JIS names read as cp437 (Fallinüf …), and those can sit in tracks too."""
+    good = "Fallin' -清き乙女は淫らな夢に堕とされる"
+    win = good.encode("cp932").decode("cp437")
+    a = cd(win, [], tracks=[{"no": 1, "title": "01_淫らな夢".encode("cp932").decode("cp437"), "duration": None},
+                            {"no": 2, "title": "02 終わり", "duration": 12}])
+    b = cd("Café Lumière", [])                     # an accent is not mojibake
+    rule = cd("Ruled", [], synopsis="──────────\n本文\n──────────")   # a decorative rule is not mojibake
+    scan = mt.scan_mojibake()
+    mine = [i for i in scan["items"] if i["id"] == a]
+    assert {i["field"] for i in mine} == {"title", "tracks"}
+    assert any(i["after"] == good for i in mine)
+    assert not [i for i in scan["items"] if i["id"] in (b, rule)]
+    mt.scan_mojibake(apply=True)
+    rec = db.get_cd(a)
+    assert rec["title"] == good
+    assert rec["tracks"] == [{"no": 1, "title": "01_淫らな夢", "duration": None},
+                             {"no": 2, "title": "02 終わり", "duration": 12}]
+    assert db.get_cd(b)["title"] == "Café Lumière"
+    assert db.get_cd(rule)["synopsis"] == "──────────\n本文\n──────────"
+    assert mt.scan_mojibake()["count"] == 0
+
+
 def test_orphan_transcripts():
     os.makedirs(os.path.join(transcribe.TRANSCRIPTS_DIR, "deadbeef0000"))
     open(os.path.join(transcribe.TRANSCRIPTS_DIR, "deadbeef0000", "a.srt"), "w").close()

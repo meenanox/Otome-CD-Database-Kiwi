@@ -18,7 +18,7 @@ from urllib.parse import quote, urljoin
 import requests
 from bs4 import BeautifulSoup
 
-from importers.base import USER_AGENT
+from importers.base import USER_AGENT, short_error
 
 YAHOO_URL = "https://search.yahoo.co.jp/image/search"
 AMAZON_URL = "https://www.amazon.co.jp/s"
@@ -254,7 +254,7 @@ def search(query, page=1, source="all"):
         try:
             found = fut.result(timeout=30)
         except Exception as e:
-            errors.append(str(e) if isinstance(e, CoverSearchError) else f"{SOURCES[k]}: {e}")
+            errors.append(str(e) if isinstance(e, CoverSearchError) else short_error(e, SOURCES[k]))
             continue
         for r in found:
             key = _key(r["image"])

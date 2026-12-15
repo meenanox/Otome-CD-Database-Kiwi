@@ -18,7 +18,7 @@ import re
 import unicodedata
 from urllib.parse import urlparse, parse_qs, unquote
 
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonus_groups
 from .rukoji import clean
 from .team_e import kanji_order
 
@@ -331,7 +331,8 @@ def convert(raw):
                "label": _first(cd.get("company"), latin_only=True), "cd_type": cd_type, "tags": tags,
                "scenario": _first(cd.get("scenario_writer")), "illustrator": _first(cd.get("illustrator")),
                "synopsis": (cd.get("synopsis") or "").strip() or None,
-               "voice_actors": [], "tracks": _tracks(cd.get("tracklist")), "bonuses": _bonuses(cd.get("tokuten")),
+               "voice_actors": [], "tracks": _tracks(cd.get("tracklist")),
+               "bonuses": audio_bonus_groups(_bonuses(cd.get("tokuten"))),
                "links": [{"label": "HIBIKIFORUM", "url": cd.get("url"), "note": None}]}
         for c in cd.get("cast") or []:
             if isinstance(c, dict):

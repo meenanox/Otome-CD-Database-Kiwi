@@ -397,7 +397,8 @@ class LoveculParseTests(unittest.TestCase):
 
 
 class MelonbooksParseTests(unittest.TestCase):
-    """Fixtures are Wayback-archived markup (live site WAF-blocks httpx)."""
+    """Melonbooks is switched off (not in SOURCES: its WAF answers 403 to this network); the parser and
+    these fixtures are kept so it can be switched back on. Fixtures are Wayback-archived markup."""
 
     def setUp(self):
         self.source = MelonbooksSource()
@@ -593,7 +594,7 @@ class AdapterTests(unittest.TestCase):
 
     def test_registered_and_dispatch(self):
         from importers import SOURCES, source_for_url
-        for k in ("booth", "melonbooks", "animate", "gamers", "stellaworth", "chilchil", "digiket", "gyutto",
+        for k in ("booth", "animate", "gamers", "stellaworth", "chilchil", "digiket", "gyutto",
                   "fanza", "lovecul", "candybibinba", "hvdb"):
             self.assertIn(k, SOURCES)
         self.assertEqual(source_for_url("https://ykmrc.booth.pm/items/1149620").key, "booth")
@@ -612,8 +613,8 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(rec["source_id"], "10890803")
         self.assertEqual(rec["catalog_no"], "SNCL-119")
         self.assertEqual(rec["release_date"], "2026-09-09")
-        self.assertEqual(rec["bonuses"][0]["store"], "Gamers")
-        self.assertIn("B2布ポスター", rec["bonuses"][0]["items"])
+        # this CD's Gamers bonuses are a cloth poster and a bromide: goods, so none are recorded
+        self.assertEqual(rec.get("bonuses"), [])
         self.assertTrue(rec["title_jp"])
 
     def test_search_fetches_top_hits(self):

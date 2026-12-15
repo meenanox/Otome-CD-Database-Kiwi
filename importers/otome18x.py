@@ -37,7 +37,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from core import genre_tags, store_ids
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonus_groups
 from .team_e import kanji_order
 
 SITE = "https://wikiwiki.jp/otome18x/"
@@ -334,7 +334,7 @@ def parse_page(text, page):
 
     rec["runtime"] = _runtime(val("収録時間"))
     rec["tracks"] = _tracks(f.get("トラックリスト") or [])
-    rec["bonuses"] = _bonuses(f.get("特典") or [])
+    rec["bonuses"] = audio_bonus_groups(_bonuses(f.get("特典") or []))
 
     # links: every URL on the page (stores, official site), and the Amazon listing
     for m in _LINK.finditer(text):

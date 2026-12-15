@@ -26,7 +26,7 @@ from urllib.parse import urljoin, urlparse, unquote, quote_plus
 from bs4 import BeautifulSoup
 
 from core import db
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonus_groups
 from .rukoji import clean
 
 SITE = "https://www.team-e.co.jp"
@@ -230,6 +230,7 @@ def parse_release(html_text, url, series_hint=None):
         rec["links"].append({"label": label, "url": href, "note": None})
 
     rec["series_order"] = kanji_order(rec["title"])
+    rec["bonuses"] = audio_bonus_groups(rec["bonuses"])     # the drama CDs, not the bromides beside them
     return {k: v for k, v in rec.items() if v not in (None, "")}
 
 

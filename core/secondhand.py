@@ -284,13 +284,13 @@ def fetch_html(url):
     for attempt in (1, 2):                      # a 503 is usually the shop being busy: one more try
         try:
             r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "ja"}, timeout=25)
-        except requests.RequestException as e:
-            raise SearchError(f"Couldn't reach the site: {e}")
+        except requests.RequestException:
+            raise SearchError("unreachable")    # one word: the chips are a row of shops, not a log
         if r.status_code != 503 or attempt == 2:
             break
         time.sleep(2)
     if r.status_code >= 400:
-        raise SearchError(f"HTTP {r.status_code}")
+        raise SearchError("unreachable")
     return r.text
 
 

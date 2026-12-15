@@ -515,6 +515,7 @@ def _online_search(src, query):
 def online_candidates(sources, query, budget=ONLINE_BUDGET, label=None):
     """Ask every online source at once; returns (candidates, notes about sites that failed or were slow).
     With a label (the CD's title) the console shows what is being asked of whom, then what came back."""
+    from importers.base import short_error
     if label:
         library.console(f"Checking {label[:50]} for \"{query[:40]}\" on {', '.join(s.name for s in sources)} ...")
     futures = {_online_pool.submit(_online_search, src, query): src for src in sources}
@@ -530,7 +531,7 @@ def online_candidates(sources, query, budget=ONLINE_BUDGET, label=None):
             out += found
             said.append(f"{src.name} {len(found)}")
         except Exception as e:
-            notes.append(f"{src.name}: {e}")
+            notes.append(short_error(e, src.name))
             said.append(f"{src.name} failed")
     if label:
         library.console("  - complete: " + ", ".join(said))

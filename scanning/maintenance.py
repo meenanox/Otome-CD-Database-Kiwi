@@ -3,7 +3,7 @@ transcript cleanup, title/mojibake repair, CV-name dedupe and JSON backup.
 
 Every destructive action takes dry_run (default True) and returns a preview.
 """
-from scanning import archives
+from scanning import archives, fixnames
 import hashlib
 import json
 import os
@@ -386,8 +386,8 @@ _MOJI_MARKS = re.compile(r"[縺繧繝郢驕蜿荳譁]")
 _MOJI_LATIN = re.compile("(?:Ã.|ã[-¿]|â€|�)")
 
 
-def _demojibake(s):
-    """Best guess at the original text, or None when s doesn't look garbled."""
+def _demojibake_utf8(s):
+    """s when it is UTF-8 text read as cp932 / Latin-1 / cp1252 (縺ゅ＞… / ã‚ã„…), else None."""
     if not s:
         return None
     looks = len(_MOJI_MARKS.findall(s)) >= 2 or bool(_MOJI_LATIN.search(s))
@@ -403,18 +403,65 @@ def _demojibake(s):
     return None
 
 
+def _demojibake(s):
+    """Best guess at the original text, or None when s doesn't look garbled. UTF-8 read as cp932 / Latin-1
+    is only one way to garble text; the other is a Western code page, which is what a Windows zip does
+    (πÇÉ… for UTF-8 names, é╠… for Shift-JIS ones). fixnames owns that second rule, so a repaired field
+    comes back as the same text the repaired file name does."""
+    fixed = _demojibake_utf8(s)
+    if fixed:
+        return unicodedata.normalize("NFC", fixed)
+    r = fixnames.fix_name(s)            # already NFC: it has to match the file name on disk
+    return r[0] if r else None
+
+
+JSON_FIELDS = ("tracks", "bonuses")
+
+
+def _demojibake_json(raw):
+    """(the repaired JSON text, [(garbled, repaired), …]) for the strings inside tracks / bonuses."""
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return None, []
+    pairs = []
+
+    def walk(v):
+        if isinstance(v, str):
+            fixed = _demojibake(v)
+            if fixed:
+                pairs.append((v, fixed))
+                return fixed
+            return v
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+
+    return json.dumps(walk(data), ensure_ascii=False), pairs
+
+
 def scan_mojibake(apply=False):
-    """Fields that look like UTF-8 read as cp932/Latin-1 (縺ゅ＞… / ã‚ã„…), with the repair."""
+    """Fields that look like text read with the wrong code page (縺ゅ＞… / ã‚ã„… / πÇÉ… / é╠…), with the
+    repair. Garbled track titles and bonus lines are repaired inside their JSON too."""
     items = []
     with db._lock:
         con = db.db()
-        for r in con.execute(f"SELECT id, title, {', '.join(TEXT_FIELDS[1:])} FROM cds").fetchall():
+        rows = con.execute("SELECT id, title, " + ", ".join(TEXT_FIELDS[1:] + JSON_FIELDS) + " FROM cds").fetchall()
+        for r in rows:
             for f in TEXT_FIELDS:
                 fixed = _demojibake(r[f])
                 if fixed:
                     items.append({"id": r["id"], "title": r["title"], "field": f, "before": r[f], "after": fixed})
                     if apply:
                         con.execute(f"UPDATE cds SET {f} = ? WHERE id = ?", (fixed, r["id"]))
+            for f in JSON_FIELDS:
+                fixed, pairs = _demojibake_json(r[f])
+                items += [{"id": r["id"], "title": r["title"], "field": f, "before": a, "after": b}
+                          for a, b in pairs]
+                if pairs and apply:
+                    con.execute(f"UPDATE cds SET {f} = ? WHERE id = ?", (fixed, r["id"]))
         for r in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
             for f in ("name", "name_jp"):
                 fixed = _demojibake(r[f])

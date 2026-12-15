@@ -35,7 +35,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 import requests
 from bs4 import BeautifulSoup
 
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonus_groups
 from .rukoji import clean
 from .team_e import kanji_order
 
@@ -247,6 +247,7 @@ def parse_product(html_text, pid, source_url=None):
             if title not in grp["items"]:
                 grp["items"].append(title)
 
+    rec["bonuses"] = audio_bonus_groups(rec["bonuses"])      # the bonus dramas, not the booklets and cards
     cd_type, audience = GENRES.get(genre, (None, None))
     rec["cd_type"] = cd_type
     if audience:

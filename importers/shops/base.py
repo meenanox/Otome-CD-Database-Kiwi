@@ -1,5 +1,6 @@
-"""Shared base for the shop/database parsers in this package (BOOTH, Melonbooks,
-animate, FANZA, Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA, HVDB).
+"""Shared base for the shop/database parsers in this package (BOOTH, animate,
+FANZA, Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA, HVDB;
+melon.py is here too but switched off — see its docstring).
 
 Ported from a friend's dramacd-browser (metadata_sources/). Each parser is a
 URL matcher + a pure parse_product(html, url) / parse_search(html) pair, so
@@ -97,9 +98,11 @@ class MetadataSource:
             r = requests.request(method, url, headers=self._headers(), allow_redirects=True,
                                  timeout=REQUEST_TIMEOUT, **kw)
         except requests.RequestException as exc:
-            raise SourceError(f"{self.label}: request failed ({exc})") from exc
+            raise SourceError(f"{self.label}: unreachable") from exc
         if r.status_code != 200:
-            raise SourceError(f"{self.label}: HTTP {r.status_code} for {url}")
+            # the status code and the URL are dropped on purpose: this text ends up in a search result
+            # list next to a dozen other sites, where "HTTP 403 for https://…" is noise (see importers.base)
+            raise SourceError(f"{self.label}: unreachable")
         return _decode(r)
 
     def _get(self, url, **kw):

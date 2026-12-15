@@ -45,7 +45,8 @@ function toast(msg, bad = false) {
   $("#toasts").append(t);
   setTimeout(() => t.remove(), 3800);
 }
-// "Gamers: Gamers: HTTP 403 for https://…" → "Gamers (HTTP 403)"; the full text stays in the console.
+// "Gamers: unreachable" → "Gamers (unreachable)"; the full text stays in the console. A status code or a URL
+// in here is noise next to a dozen other sites, so anything like that is reported as "unreachable".
 function sourceErrors(errs) {
   console.warn("Source errors", errs);
   return errs.map(e => {
@@ -53,12 +54,10 @@ function sourceErrors(errs) {
     const slow = /^(.+?) didn't answer within/.exec(e);
     if (slow) return `${slow[1]} (too slow)`;
     const name = (/^([^:]{1,40}):/.exec(e) || [])[1]?.trim();
-    const code = /HTTP (\d{3})/.exec(e)?.[1];
-    const why = code ? `HTTP ${code}`
-      : /timed? ?out|timeout/i.test(e) ? "timed out"
-      : /connect|resolve|refused|unreachable|SSL/i.test(e) ? "unreachable"
-      : e.replace(/^([^:]{1,40}:\s*)+/, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 50) || "error";
-    return name ? `${name} (${why})` : why;
+    let why = /unreachable|HTTP \d|connect|resolve|refused|SSL|timed? ?out|timeout/i.test(e) ? "unreachable"
+      : e.replace(/^([^:]{1,40}:\s*)+/, "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+    if (why.length > 40) why = why.slice(0, 40).replace(/\s+\S*$/, "") + "…";    // no chopped-off word
+    return name ? `${name} (${why || "failed"})` : why || "failed";
   }).join(", ");
 }
 function fmtDate(d) {
@@ -3288,17 +3287,17 @@ const MACTIONS = {
   mojibake: {
     run: d => d ? api("/api/maintenance/mojibake") : api("/api/maintenance/fix-mojibake", { method: "POST", body: {} }),
     has: r => r.count > 0 && !r.applied,
-    fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} ${plural(r.count, "garbled field")}.` : "No garbled text found.",
+    fmt: r => [r.count ? `${r.applied ? "Repaired" : "Found"} garbled text in ${plural(r.count, "place")}.` : "No garbled text found.",
       ...r.items.slice(0, 40).map(i => `${i.title} · ${i.field}: ${i.before.slice(0, 60)} → ${i.after.slice(0, 60)}`)],
   },
   tracknames: {
     run: d => api("/api/maintenance/fix-track-names", { method: "POST", body: { dry_run: d }, timeout: 600000 }),
     has: r => r.dry_run && r.found - r.blocked > 0,
-    fmt: r => [r.found ? `${r.dry_run ? "Found" : "Renamed"} ${plural(r.dry_run ? r.found : r.count, "garbled file/folder name")} on ${plural(r.cds, "CD")}. Applying renames them on disk, along with their .srt files, saved transcripts and listening history.`
+    fmt: r => [r.found ? `${r.dry_run ? "Found" : "Renamed"} ${plural(r.dry_run ? r.found : r.count, "garbled file/folder name")} on ${plural(r.cds, "CD")}. Applying renames them on disk, along with a CD's own folder, its .srt files, saved transcripts and listening history.`
       : "No garbled file or folder names.",
       ...(r.unsure ? [`${r.unsure} file${r.unsure === 1 ? "" : "s"} marked “?” decode cleanly but match no catalogue track title.`] : []),
       ...(r.blocked ? [`${r.blocked} will be left alone (marked “skip”).`] : []), ...r.errors,
-      ...r.items.slice(0, 80).map(i => `${i.skip ? "skip" : i.confirmed ? "✓" : i.confirmed === false ? "?" : " "} ${i.title} · ${i.rel.split(/[\\/]/).slice(0, -1).join("\\")}${i.rel.includes("\\") || i.rel.includes("/") ? "\\" : ""}${i.before} → ${i.after}${i.skip ? ` (${i.skip})` : ""}`)],
+      ...r.items.slice(0, 80).map(i => `${i.skip ? "skip" : i.confirmed ? "✓" : i.confirmed === false ? "?" : " "} ${i.title} · ${i.kind === "folder" ? "the CD folder" : i.rel.split(/[\\/]/).slice(0, -1).join("\\")}${i.rel.includes("\\") || i.rel.includes("/") ? "\\" : ""}${i.before} → ${i.after}${i.skip ? ` (${i.skip})` : ""}`)],
   },
   split: {
     run: d => d ? api("/api/maintenance/split-works", { timeout: 300000 }) : api("/api/maintenance/split-works", { method: "POST", body: { dry_run: false }, timeout: 300000 }),
@@ -3372,7 +3371,7 @@ async function renderHealth() {
     ["Unused unpacked archives", d.orphan_archives, ["archives", "Review"]],
     ["Works split into sub-folders", d.split_works, ["split", "Fix"]],
     ["Possible duplicate CV names", d.cv_groups, ["tab-cv", "Open CV names"]],
-    ["Garbled (mojibake) fields", d.mojibake, ["mojibake", "Repair"]],
+    ["Garbled (mojibake) text", d.mojibake, ["mojibake", "Repair"]],
   ];
   const bad = checks.filter(c => c[1]), ok = checks.filter(c => !c[1]);
   $("#maintOut").innerHTML = `
@@ -3384,7 +3383,7 @@ async function renderHealth() {
         ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("rukoji", "Check rukoji for updates")}
         <details class="tx-menu"><summary class="icon-btn" title="More fixes" aria-label="More fixes">⋯</summary><div class="tx-menu-pop">
           ${item("rktitles", "Japanese titles for rukoji CDs")}${item("rebuild", "Rebuild indexes", "Also drops voice actors and tags no CD uses")}
-          ${item("tracknames", "Fix track names", "Garbled file and folder names (πÇÉπâñ…) back to Japanese")}${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
+          ${item("tracknames", "Fix track names", "Garbled file, folder and CD-folder names (πÇÉπâñ… / é╠…) back to Japanese")}${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
           ${item("paths", "Clear invalid paths")}${item("split", "Fix works split into sub-folders")}${item("covers", "Preview cover cleanup")}</div></details>
         <button class="icon-btn" data-m="refresh" title="Check again" aria-label="Check again">↻</button>
       </div>

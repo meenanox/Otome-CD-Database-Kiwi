@@ -103,7 +103,7 @@ from audio import jiten
 from audio import transcribe
 from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
-from importers.base import site_query
+from importers.base import short_error, site_query
 
 STATIC = os.path.join(db.ROOT, "static")
 # Mobile Lite: the phone app's calls under /mobile/. Off until Maintenance > Pair mobile (or --mobile)
@@ -842,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     res = fut.result()
                 except Exception as e:
-                    errors.append(str(e) if isinstance(e, SourceError) else f"{src.name}: {e}")
+                    errors.append(short_error(e, src.name))
                     continue
                 for s in res["series"]:
                     s["source_name"] = src.name

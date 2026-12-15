@@ -36,6 +36,16 @@ assert [l["id"] for l in out["library_cds"]] == [cd] and out["library_cds"][0]["
 row = next(e for e in out["entries"] if e["id"] == a["id"])
 assert row["cd_title"] == "Night Tea Party" and row["cd_audio"] and row["game_nsfw"] and row["status"] == "want"
 
+# adding the same tokuten twice: the entry already there comes back, instead of a twin the list shows twice
+twin = tokuten.add({**game, "title": "夜のお茶会", "edition": "初回限定版", "store": "アニメイト", "cd_id": cd})
+assert twin["id"] == a["id"] and twin["duplicate"] and tokuten.listing()["counts"]["total"] == 3
+other_shop = tokuten.add({**game, "title": "夜のお茶会", "edition": "初回限定版", "store": "ステラワース"})
+with_folder = tokuten.add({**game, "title": "夜のお茶会", "edition": "初回限定版", "store": "アニメイト", "folder": d})
+assert not other_shop.get("duplicate") and not with_folder.get("duplicate")   # another shop's / a copy with a folder
+tokuten.delete(other_shop["id"])
+tokuten.delete(with_folder["id"])
+assert "duplicate" not in next(e for e in tokuten.listing()["entries"] if e["id"] == a["id"])
+
 tokuten.update(a["id"], {"status": "have"})
 assert tokuten.update(a["id"], {"note": "box 3"})["cd_id"] == cd          # a field left out keeps its value
 assert tokuten.update(a["id"], {"cd_id": None})["cd_id"] is None          # null unlinks
@@ -77,7 +87,9 @@ for sub, f in (("Drama A", "1.mp3"), ("Drama A", "2.mp3"), ("Drama B", "1.flac")
     open(os.path.join(root, sub, f), "w").close()
 sc = tokuten.scan_folder(root)
 assert [(i["title"], i["tracks"]) for i in sc["items"]] == [("Drama A", 2), ("Drama B", 1)] and sc["game_guess"] == "Game X"
-assert tokuten.add_folders({"game_title": "Game X", "items": sc["items"]}) == {"added": 2}
+added = tokuten.add_folders({"game_title": "Game X", "items": sc["items"]})
+assert added["added"] == 2 and len(added["ids"]) == 2
+assert tokuten.add_folders({"game_title": "Game X", "items": sc["items"]}) == {"added": 0, "ids": []}   # not twice
 es = [e for e in tokuten.listing()["entries"] if e["game_title"] == "Game X"]
 assert {e["title"] for e in es} == {"Drama A", "Drama B"} and all(e["status"] == "have" and e["folder_ok"] for e in es)
 assert all(i["imported"] for i in tokuten.scan_folder(root)["items"])

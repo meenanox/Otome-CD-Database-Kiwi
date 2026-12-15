@@ -43,6 +43,76 @@ class SourceError(Exception):
     pass
 
 
+# A site that didn't answer, said no or errored: one short phrase for the results. The status code and
+# the URL used to be in the message too, which turned a search over a dozen sites into a wall of
+# "HTTP 403 for https://…"; that detail now stays with the exception that was raised (`from e`), for
+# whoever reads the console.
+UNREACHABLE = "unreachable"
+
+
+def unreachable(name):
+    """The one-line failure message for a source: "FANZA: unreachable"."""
+    return f"{name}: {UNREACHABLE}"
+
+
+def short_error(exc, name=""):
+    """One short line for a source that failed, whatever it failed with. A SourceError already carries a
+    message written for a reader; anything else (a requests exception, a parse crash) is a puzzle nobody
+    wants in a results list, so it becomes "unreachable"."""
+    text = str(exc).strip()
+    if type(exc).__name__ == "SourceError" and len(text) <= 60 and not re.search(r"https?://|\bHTTP \d", text):
+        return text
+    return unreachable(name) if name else UNREACHABLE
+
+
+# ---------------------------------------------------------------- store bonuses
+# A shop's 特典 box mixes the drama CDs you want with posters, bromides, badges, booklets and lottery
+# prizes. Only listenable bonuses are kept (see audio_bonuses); the goods are dropped on import.
+BONUS_RUNTIME = re.compile(r"\d{1,3}[:：]\d{2}")     # "(16:37)": a drama CD always quotes its length
+BONUS_AUDIO = re.compile(
+    r"(?<![A-Za-z])CD|ＤＬ|(?<![A-Za-z])DL|ダウンロード|配信|音声|ボイス|ドラマ|トーク|ラジオ|コメント|"
+    r"ストーリー|ソング|唄|歌|ASMR|BGM|MP3|WAV|FLAC", re.I)
+BONUS_GOODS = re.compile(
+    r"クリアファイル|ポスター|ブロマイド|カード|色紙|アクスタ|アクリル|バッジ|タペストリー|ファイル|"
+    r"下敷き|しおり|ステッカー|シール|タオル|Tシャツ|トート|バッグ|キーホルダー|チャーム|ストラップ|"
+    r"ラバー|コースター|ペーパー|ブックレット|小冊子|冊子|壁紙|写真|フォト|プリント|グッズ|抽選|"
+    r"サイン|直筆|パネル|ぬいぐるみ|フィギュア|うちわ|扇子|ポーチ|ジグソー|イラスト|絵柄|ジャケット|"
+    r"表紙|フェア|応募|キャンペーン|スタンプ|(?<![A-Za-z])SS(?![a-z])", re.I)
+
+
+def is_audio_bonus(text):
+    """Is this store bonus something you can listen to? A quoted runtime ("(16:37)") says yes. Otherwise the
+    last thing the item names decides: shops write "ジャケット絵柄の缶バッジ＋書き下ろしミニドラマCD" for a
+    bonus CD, and "連動特典として【書き下ろしSS収録小冊子】をプレゼント" for a booklet. An item that names
+    neither ("悪戯") is kept — the stores often list a drama by its title alone."""
+    text = str(text or "")
+    if not text.strip():
+        return False
+    if BONUS_RUNTIME.search(text):
+        return True
+    audio = max((m.start() for m in BONUS_AUDIO.finditer(text)), default=-1)
+    goods = max((m.start() for m in BONUS_GOODS.finditer(text)), default=-1)
+    return audio >= goods
+
+
+def audio_bonuses(items):
+    """The bonuses worth keeping out of a 特典 list, in order."""
+    return [i for i in items or [] if is_audio_bonus(i)]
+
+
+def audio_bonus_groups(groups):
+    """[{store, items}] with the goods-only items dropped and any store left with nothing dropped too.
+    A store heading with no items under it stays: some sites put the drama's own name there."""
+    out = []
+    for g in groups or []:
+        items = g.get("items") or []
+        kept = audio_bonuses(items)
+        if items and not kept:
+            continue
+        out.append({**g, "items": kept})
+    return out
+
+
 class Source:
     key = ""            # short id stored in the DB
     name = ""           # display name
@@ -75,9 +145,9 @@ class Source:
         try:
             r = self.http.get(url, **kw)
         except requests.RequestException as e:
-            raise SourceError(f"Couldn't reach {self.name}: {e}") from e
+            raise SourceError(unreachable(self.name)) from e
         if r.status_code >= 400:
-            raise SourceError(f"{self.name} answered {r.status_code} for {url}")
+            raise SourceError(unreachable(self.name))
         return r
 
     # --- what each source may implement --------------------------------

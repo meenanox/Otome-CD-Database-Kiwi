@@ -106,6 +106,29 @@ async function patch(e, body) {
   catch (err) { toast(err.message, true); }
 }
 
+const findCard = key => [...root.querySelectorAll(".tk-group")].find(g => g.dataset.game === key);
+const rowShown = id => !!root.querySelector(`.tk-row[data-id="${id}"]`);
+function revealCard(key) {
+  const card = findCard(key);
+  if (!card) return;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  card.style.scrollMarginTop = `${(document.querySelector("header.top")?.offsetHeight || 0) + 12}px`;
+  requestAnimationFrame(() => card.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }));
+}
+/* What was just added has to be visible, or the add looks like it did nothing: the status filter and the search box
+   are remembered between visits, so a "Want" tokuten added while the filter says "Have" — or one the search doesn't
+   mention — stays out of the list. Its game's card opens; if its row is still not on screen, the filters are cleared
+   and the note the caller shows says so. */
+async function reveal(key, ids = []) {
+  if (key) T.open.set(key, ++T.seq);      // its card opens, and render() puts the newest open card first
+  await load();
+  if (!ids.length || ids.some(rowShown)) { revealCard(key); return ""; }
+  T.f.q = ""; T.f.status = "";
+  store.set("otome.tokutenFilters", T.f);
+  await load(); revealCard(key);
+  return " · filters cleared so it shows";
+}
+
 function toggleGroup(g) {
   const open = !g.classList.contains("open");
   if (open) root.querySelectorAll(".tk-group.open").forEach(o => {   // only one game open at a time
@@ -430,10 +453,15 @@ ov.addEventListener("submit", async ev => {
     if (!picks.length) { M.err = "Tick at least one tokuten."; return findView(); }
     M.busy = true; M.err = ""; findView();
     try {
+      const rows = [];
       for (const it of picks)
-        await api("/api/tokuten/add", { method: "POST", body: { ...M.game, official_url: M.game.official_url || M.find.url, title: it.title, store: it.store, edition: it.edition, note: it.note, status: "want" } });
-      const n = picks.length; closeForm(); toast(`${n} game tokuten added as Want`); await load();
-    } catch (e) { M.busy = false; M.err = e.message; findView(); }
+        rows.push(await api("/api/tokuten/add", { method: "POST", body: { ...M.game, official_url: M.game.official_url || M.find.url, title: it.title, store: it.store, edition: it.edition, note: it.note, status: "want" } }));
+      const added = rows.filter(r => !r.duplicate).length, twins = rows.length - added;
+      const key = gameKey(rows[0] || M.game);
+      closeForm();
+      const cleared = await reveal(key, rows.map(r => r.id));
+      toast([`${added} game tokuten added as Want`, twins ? `${twins} already on the list` : ""].filter(Boolean).join(", ") + cleared);
+    } catch (e) { if (!M) return toast(e.message, true); M.busy = false; M.err = e.message; findView(); }
     return;
   }
   if (f.matches("[data-save-folders]")) {
@@ -443,8 +471,11 @@ ov.addEventListener("submit", async ev => {
     M.busy = true; M.err = ""; folderView();
     try {
       const r = await api("/api/tokuten/add-folders", { method: "POST", body: { ...game, status: v.get("status"), items } });
-      closeForm(); toast(`${r.added} game tokuten added`); await load();
-    } catch (e) { M.busy = false; M.err = e.message; folderView(); }
+      const key = game && (game.vndb_id || (game.game_title && "t:" + game.game_title.toLowerCase()));
+      closeForm();
+      const cleared = await reveal(key, r.ids || []);
+      toast(`${r.added} game tokuten added` + cleared);
+    } catch (e) { if (!M) return toast(e.message, true); M.busy = false; M.err = e.message; folderView(); }
     return;
   }
   if (!f.matches("[data-save]")) return;
@@ -460,10 +491,16 @@ ov.addEventListener("submit", async ev => {
         for (const x of T.data.entries.filter(x => x.id !== editing.id && gameKey(x) === old))
           await api("/api/tokuten/update", { method: "POST", body: { id: x.id, ...pickGame(M.game) } });
       }
-    } else await api("/api/tokuten/add", { method: "POST", body: payload });
-    closeForm(); toast(editing ? "Saved" : "Game tokuten added");
-    await load();
-  } catch (e) { M.busy = false; M.err = e.message; formView(); }
+      closeForm(); toast("Saved");
+      await load();
+      return;
+    }
+    const row = await api("/api/tokuten/add", { method: "POST", body: payload });
+    const key = gameKey(row);
+    closeForm();
+    const cleared = await reveal(key, [row.id]);
+    toast((row.duplicate ? "That tokuten is already on the list" : "Game tokuten added") + cleared);
+  } catch (e) { if (!M) return toast(e.message, true); M.busy = false; M.err = e.message; formView(); }
 });
 
 views.tokuten = { show() { root.innerHTML = `<div class="tk"><p class="hint">Loading…</p></div>`; load().catch(e => { root.innerHTML = `<div class="tk"><div class="err">${esc(e.message)}</div></div>`; }); } };

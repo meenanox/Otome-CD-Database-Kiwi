@@ -1,7 +1,9 @@
 """Registry of online sources the app can import from and compare against.
 
-pokedora (importers/pokedora.py) is left out until its Wayback scrape works; add
-PokedoraSource() back to SOURCES (and "pokedora" to the catalog lists) to use it again."""
+Two parsers are kept but not registered: pokedora (importers/pokedora.py) until its Wayback scrape
+works, and Melonbooks (importers/shops/melon.py), switched off on 2026-12-10 because its WAF answers 403
+to this network. Add them back to SOURCES (and "pokedora"/"melonbooks" to the catalog and price-watch
+lists) to use them again."""
 from .base import Source, SourceError
 from .rukoji import RukojiSource
 from .team_e import TeamEntertainmentSource
@@ -35,4 +37,4 @@ def source_for_url(url):
     for src in SOURCES.values():
         if src.status == "ready" and src.handles_url(url):
             return src
-    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp, skitdolce.jp, wikiwiki.jp/otome18x, booth.pm, melonbooks.co.jp, animate-onlineshop.jp, gamers.co.jp, stellaworth.co.jp, chil-chil.net, digiket.com, gyutto.com, dmm.co.jp, lovecul.dmm.co.jp, candybibinba.com, hvdb.me).")
+    raise SourceError("No importer recognises that link yet (supported: rukoji.com, team-e.co.jp, otomex.net, rejet.jp, hibikiforum.net, dlsite.com, stellaplayer.jp, skitdolce.jp, wikiwiki.jp/otome18x, booth.pm, animate-onlineshop.jp, gamers.co.jp, stellaworth.co.jp, chil-chil.net, digiket.com, gyutto.com, dmm.co.jp, lovecul.dmm.co.jp, candybibinba.com, hvdb.me).")

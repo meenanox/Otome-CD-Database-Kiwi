@@ -186,7 +186,8 @@ def test_typed_search_asks_online_sources(lib, monkeypatch):
     r = scanner.search_item(scan["id"], rem["id"], "Dance with Devils -Twin Lead-")
     keys = {c["key"] for c in r["candidates"]}
     assert {"shop:r2", "wiki:s1"} <= keys
-    assert r["errors"] == ["DOWN: offline"]
+    # a site that failed is one short line, whatever it failed with: the results list is not a log
+    assert r["errors"] == ["DOWN: unreachable"]
     assert scanner.search_item(scan["id"], rem["id"], "Dance with Devils -Twin Lead-", online=False)["errors"] == []
 
 

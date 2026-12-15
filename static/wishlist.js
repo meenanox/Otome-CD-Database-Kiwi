@@ -5,7 +5,7 @@
 const { $, esc, api, toast, store, coverSrc, showView, views, openDetail, fmtDate, safeUrl, state } = window.OtomeApp;
 
 const STORE_NAMES = { "dlsite-girls": "DLsite", "dlsite-garumani": "DLsite", stellaplayer: "STELLA PLAYER", skitdolce: "SKiT Dolce",
-  booth: "BOOTH", melonbooks: "Melonbooks", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
+  booth: "BOOTH", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
   digiket: "DiGiket", gyutto: "Gyutto", fanza: "FANZA" };
 const SORTS = {
   sale: ["On sale first", (a, b) => (b.sale - a.sale) || (b.pct - a.pct) || (!!b.best - !!a.best)],
@@ -88,7 +88,7 @@ function detail(i) {
   const hist = i.history.slice().reverse();
   return `<div class="wl-detail" data-id="${i.cd_id}">
     <h4>Where to buy <span class="muted">${i.links.length}</span></h4>
-    ${i.links.length ? i.links.map(l => offerRow(i, l)).join("") : `<p class="muted">No store linked yet. Paste a link from DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers, Stellaworth, DiGiket, Gyutto or FANZA.</p>`}
+    ${i.links.length ? i.links.map(l => offerRow(i, l)).join("") : `<p class="muted">No store linked yet. Paste a link from DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto or FANZA.</p>`}
     <form class="wl-form" data-form="link"><input class="search" name="url" type="url" placeholder="Paste a store link" autocomplete="off" required><button class="btn" type="submit">Add link</button>
       <button class="btn" type="button" data-act="check">↻ Check prices</button></form>
     <h4>Price history</h4>

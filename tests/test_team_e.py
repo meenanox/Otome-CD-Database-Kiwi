@@ -20,8 +20,12 @@ def test_bop():
     assert len(r["tracks"]) == 8 and r["tracks"][0]["title"] == "SCENA I:機械の国のプリンス"
     assert r["synopsis"].startswith("４人目に")
     stores = [b["store"] for b in r["bonuses"]]
-    assert stores == ["アニメイト", "TOWER RECORDS", "ステラワース"], stores
-    assert "各巻購入特典：フリートークCD" in r["bonuses"][0]["items"]
+    # the goods are dropped (a phone wallpaper, an illustrated postcard, a badge) and ステラワース is left with
+    # no bonus at all, so only the drama CDs and the talk CDs it also lists are kept
+    assert stores == ["アニメイト", "TOWER RECORDS"], stores
+    assert r["bonuses"][0]["items"] == ["連動購入特典：ドラマCD『男子会 of Prince フェル、ニコ、ヴィーノ編』",
+                                        "各巻購入特典：フリートークCD"]
+    assert r["bonuses"][1]["items"] == ["連動購入特典：ドラマCD『男子会 of Prince ジュリオ、バルト、リオ編』"]
     assert r["cover_url"].endswith("KDSD-00881.jpg")
     assert [l["label"] for l in r["links"]][:2] == ["Amazon", "Animate"]
     return r

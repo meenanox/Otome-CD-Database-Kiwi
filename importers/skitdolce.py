@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonuses
 from .rejet import ADULT_RE, CV_RE
 from .rukoji import clean, parse_date, series_order
 
@@ -135,8 +135,8 @@ def parse_item(html_text, code):
     if spec.get("SKiT特典"):
         td = spec["SKiT特典"]
         ended = "終了" in td.get_text()
-        items = [l.strip("・ ") for l in text_lines(td).splitlines()
-                 if l.strip() and not re.match(r"^【.*】$|.*終了", l.strip())]
+        items = audio_bonuses([l.strip("・ ") for l in text_lines(td).splitlines()
+                               if l.strip() and not re.match(r"^【.*】$|.*終了", l.strip())])
         if items:
             rec["bonuses"] = [{"store": "SKiT Dolce" + (" (ended)" if ended else ""), "items": items}]
 

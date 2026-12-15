@@ -24,7 +24,8 @@ def test_parse_item():
     assert r["catalog_no"] == "REC-937" and r["label"] == "Rejet" and r["release_date"] == "2021-03-24"
     assert r["voice_actors"] == [{"name": "緑川 光", "name_jp": "緑川 光", "character": None}]
     assert r["series_order"] == 1.0 and r["tags"] == ["Otome"]
-    assert r["bonuses"] == [{"store": "SKiT Dolce (ended)", "items": ["イラストカード"]}]
+    # the shop's only bonus is an illustration card: a shop bonus, but not one you can listen to
+    assert r["bonuses"] == []
     assert r["links"][0]["note"] == "sold out" and r["links"][1]["url"] == "http://dialover.net/"
     assert r["cover_url"].endswith("REC_937_600.jpg")
     assert r["synopsis"].startswith("ドＳなヴァンパイア") and "公式HP" not in r["synopsis"]

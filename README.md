@@ -105,7 +105,7 @@ closing the preview shows the same releases next time. Code: `core/rukoji_update
 ## Wishlist (price watcher)
 
 The **🛒 Shopping** menu has two lists; **🛍️ Library wishlist** (switch at its top) watches the prices of CDs you want to buy. In a CD's detail panel press
-**🛍️ Add to wishlist**; any DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers,
+**🛍️ Add to wishlist**; any DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers,
 Stellaworth, DiGiket, Gyutto or FANZA link the CD already has is picked up as a store to watch, and you can
 paste more links per CD (the same CD on two stores shows the cheaper in-stock one).
 
@@ -121,7 +121,7 @@ paste more links per CD (the same CD on two stores shows the cheaper in-stock on
 
 The **🛒 Shopping list** (first switch in the Shopping menu) is a price-watched list that doesn't need a CD in your library. Paste DLsite links or
 RJ / BJ codes (several at once, one per line) and each becomes an item with its title, cover, current price,
-sale percentage and end date, and stock. STELLA PLAYER, SKiT Dolce, BOOTH, Melonbooks, animate, Gamers,
+sale percentage and end date, and stock. STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers,
 Stellaworth, DiGiket, Gyutto and FANZA links work too.
 
 - Open an item for its **price history** (a step chart plus every change this app has seen), the lowest price
@@ -635,13 +635,15 @@ of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行
 
 ## Shop and database sources
 
-BOOTH, Melonbooks, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
+BOOTH, animate, Gamers, Stellaworth, Chil-Chil, DiGiket, Gyutto, FANZA,
 Lovecul, CAnDY BIBInBA and HVDB are connected as sources (parsers in `importers\shops\`,
 ported from dramacd-browser; wrapped in `importers\shop_sources.py`). Paste a
 product link into **From a link**, or search them in **+ Add CD** and **Search
 for metadata**. A search reads the full product page for the first 4 hits. Shop
-bonuses (特典) land in Bonuses, Chil-Chil entries are tagged BL, and HVDB gives
-English titles and romaji CV names for DLsite RJ codes.
+bonuses (特典) land in Bonuses — only the ones you can listen to, so a shop that
+also lists posters, bromides, badges or booklets contributes just its drama CDs
+and voice tracks. Chil-Chil entries are tagged BL, and HVDB gives English titles
+and romaji CV names for DLsite RJ codes.
 
 A search from **+ Add CD** across *all* sources asks the shops for names only (a
 page fetch per hit would make it crawl). Importing one of those hits reads its
@@ -660,9 +662,12 @@ looks at voice works on both its TL / otome floor and its BL floor (BL works
 are tagged BL), and Lovecul-only bonus tracks go to Bonuses. Unlike FANZA it
 answers from outside Japan.
 
-FANZA and CAnDY BIBInBA take item links only. Some shops (Melonbooks, FANZA,
-and at times Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside
-Japan or from scripts; those show an error for that site and the rest still work.
+FANZA and CAnDY BIBInBA take item links only. Some shops (FANZA, and at times
+Chil-Chil, Gamers, animate, Gyutto) refuse requests from outside Japan or from
+scripts; the rest still work and that site is reported in one word —
+"unreachable" — instead of an HTTP status code and the URL it was fetching.
+Melonbooks was switched off on 2026-12-10 for that reason: its WAF answered 403
+to every request from here, so it never returned a single result.
 
 ## Adding another source
 
@@ -771,6 +776,12 @@ for the tokuten's title. Then fill in the drama's title, the edition and any
 exclusive store, and mark it **Have** or **Want**. Games not on VNDB can be typed
 in by hand. Entries are grouped by game; **+ Tokuten** on a game adds another.
 
+Adding a tokuten shows it: its game's card opens and the list scrolls to it. The
+"All / Have / Want" filter and the search box are remembered between visits, so
+if one of them would hide the new entry the filter is cleared (the message says
+so). Adding something that is already on the list — same game, title, store,
+edition and folder — opens the existing entry instead of adding a second copy.
+
 If the audio is a CD in your library (typed "Tokuten (特典)", or with 特典 /
 tokuten in its title), link it from the row and **▶ Play** opens it in the Player.
 
@@ -802,7 +813,7 @@ missing, and an archive that hasn't been unpacked yet each say so plainly. Code:
 
 The **Maintenance** tab (beside Library / Player / Transcription) has these pages:
 
-- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**.
+- **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**. *Mojibake repair* covers text read with the wrong code page — UTF-8 seen as Shift-JIS (`縺ゅ＞…`), UTF-8 seen as Latin-1 (`ã‚ã„…`) and the Windows-zip kind, Shift-JIS or UTF-8 seen as cp437 (`é╠…`, `πÇÉ…`) — in titles, shop text and track titles. *Fix track names* repairs the same garbling in file, folder and CD-folder names on disk, and the library follows the renamed folder.
 - **Fix series** (on Health & fixes) gathers three kinds of series fixes into one preview with a tick box per item:
   - *Missing series*: the same CD on another site, its folder, DLsite's own series for an RJ / BJ code, a series in your
     library (or with 2+ CDs in a catalog) that the title starts with, or other CDs without a series that share the title

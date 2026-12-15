@@ -1,5 +1,5 @@
-"""Shop and database sites as ordinary sources: BOOTH, Melonbooks, animate, FANZA,
-Lovecul, Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA and HVDB.
+"""Shop and database sites as ordinary sources: BOOTH, animate, FANZA, Lovecul,
+Gyutto, DiGiket, Chil-Chil, Gamers, Stellaworth, CAnDY BIBInBA and HVDB.
 
 The page parsing lives in importers/shops/ (ported from dramacd-browser); this
 wraps each parser in the Source interface so a pasted product link, Add CD
@@ -9,7 +9,7 @@ searches.
 """
 import re
 
-from .base import Source, SourceError
+from .base import Source, SourceError, audio_bonuses
 from .shops.animate import AnimateSource
 from .shops.base import SourceError as ShopError
 from .shops.booth import BoothSource
@@ -21,7 +21,6 @@ from .shops.gamers import GamersSource
 from .shops.gyutto import GyuttoSource
 from .shops.hvdb import HvdbSource
 from .shops.lovecul import LoveculSource
-from .shops.melon import MelonbooksSource
 from .shops.stellaworth import StellaworthSource
 
 JAPANESE = re.compile(r"[぀-ヿ㐀-鿿]")
@@ -31,8 +30,6 @@ SEARCH_FETCH = 4        # full product pages fetched per search
 SHOPS = (
     ("booth", BoothSource, "https://booth.pm/",
      "BOOTH: circle-direct doujin drama CDs and voice dramas. Paste an item link or search."),
-    ("melonbooks", MelonbooksSource, "https://www.melonbooks.co.jp/",
-     "Melonbooks: physical doujin CDs with circle and event details. The site often blocks requests from outside Japan."),
     ("animate", AnimateSource, "https://www.animate-onlineshop.jp/",
      "animate online shop: commercial drama CDs with store bonuses (特典)."),
     ("gamers", GamersSource, "https://www.gamers.co.jp/",
@@ -77,7 +74,7 @@ def to_record(key, label, meta):
         "jan": meta.get("jan"), "label": meta.get("maker"), "series": meta.get("series"),
         "synopsis": meta.get("description"), "cover_url": meta.get("cover_url"),
         "scenario": ex.get("scenario"), "illustrator": ex.get("illustrator"),
-        "voice_actors": [], "tags": [], "links": [{"label": label, "url": meta.get("source_url"), "note": meta.get("price") or ""}],
+        "voice_actors": [], "tags": [], "bonuses": [], "links": [{"label": label, "url": meta.get("source_url"), "note": meta.get("price") or ""}],
     }
     romaji = ex.get("romaji") if isinstance(ex.get("romaji"), list) else None
     # 【キャスト】 blocks say which character each actor plays; a plain list of names doesn't
@@ -94,7 +91,9 @@ def to_record(key, label, meta):
         rec["credits"] = [{"role": str(c.get("role") or "").strip(), "name": str(c.get("name") or "").strip()}
                           for c in ex["credits"] if isinstance(c, dict) and c.get("name")]
     if ex.get("tokuten"):
-        rec["bonuses"] = [{"store": label, "items": _strs(ex["tokuten"])}]
+        items = audio_bonuses(_strs(ex["tokuten"]))     # drama CDs and voices only, not the posters and badges
+        if items:
+            rec["bonuses"] = [{"store": label, "items": items}]
     tracks = _strs(ex.get("tracks"))
     if tracks:
         rec["tracks"] = [{"no": i + 1, "title": t, "duration": None} for i, t in enumerate(tracks)]

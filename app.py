@@ -1131,15 +1131,17 @@ class Handler(BaseHTTPRequestHandler):
                     data.get("out_dir") or None)
             try:
                 if path.endswith("/plan"):
-                    return zip_export.plan(*args, password=data.get("password"), subs=data.get("subs"))
+                    return zip_export.plan(*args, password=data.get("password"), subs=data.get("subs"),
+                                           split=bool(data.get("split")))
                 return zip_export.start(*args, password=data.get("password"), encryption=data.get("encryption") or "aes256",
-                                        subs=data.get("subs"))
+                                        subs=data.get("subs"), split=bool(data.get("split")))
             except zip_export.ZipExportError as e:
                 raise ApiError(str(e))
         if path in ("/api/zip-export/plan-many", "/api/zip-export/start-many"):
             # Library > select CDs > Zip selected: several CDs' folders into one zip, one top folder per CD
             args = (data.get("cd_ids") or [], data.get("name"), data.get("inner") or "folder", data.get("out_dir") or None)
-            extra = dict(subs=data.get("subs"), name_scheme=data.get("name_scheme") or "custom", tag=data.get("tag"))
+            extra = dict(subs=data.get("subs"), name_scheme=data.get("name_scheme") or "custom", tag=data.get("tag"),
+                         split=bool(data.get("split")))
             try:
                 if path.endswith("/plan-many"):
                     return zip_export.plan_many(*args, password=data.get("password"), **extra)
@@ -1185,9 +1187,12 @@ class Handler(BaseHTTPRequestHandler):
                     job = zip_export.get_job(data.get("zip_job") or "")
                     if not job or job["state"] != "done":
                         raise ApiError("Make the zip first.", 404)
-                    return uploads.start(data.get("host"), job["path"], data.get("folder"))
+                    paths = [p["path"] for p in job.get("parts") or [{"path": job["path"]}]]
+                    return uploads.start(data.get("host"), paths, data.get("folder"))
                 if path == "/api/uploads/cancel":
                     return uploads.cancel(data.get("job"))
+                if path == "/api/uploads/retry":
+                    return uploads.retry(data.get("job"))
             except uploads.UploadError as e:
                 raise ApiError(str(e))
             raise ApiError("No such upload action.", 404)

@@ -79,17 +79,22 @@ function drawPanel(el) {
 }
 
 function row(j) {
+  const part = j.file_count > 1 ? ` · part ${j.file_no || 1} of ${j.file_count}${j.current ? ` (${esc(j.current)})` : ""}` : "";
   const phase = { starting: "Starting…", folder: "Making the folder…", uploading: `Uploading… ${j.pct || 0}% (${size(j.sent || 0)} of ${size(j.size)})`, finishing: "Finishing…" }[j.phase] || "Working…";
-  if (j.state === "running") return `<div class="up-job"><span class="conv-sub"><b>${esc(j.host_name)}</b> ${phase}</span>
+  if (j.state === "running") return `<div class="up-job"><span class="conv-sub"><b>${esc(j.host_name)}</b> ${phase}${part}</span>
     <div class="progress"><div style="width:${j.pct || 0}%"></div></div>
     <button type="button" class="btn ghost" data-up-stop="${j.id}">Stop</button></div>`;
-  if (j.state === "done") return `<div class="up-job"><span class="conv-sub"><b>${esc(j.host_name)}</b></span>
-    <a class="zip-path" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.url)}</a>
-    <button type="button" class="btn ghost" data-up-copy="${esc(j.url)}" title="Copy the link">📋</button>
+  if (j.state === "done") {
+    const urls = (j.urls && j.urls.length ? j.urls : [j.url]).filter(Boolean);
+    return `<div class="up-job"><span class="conv-sub"><b>${esc(j.host_name)}</b></span>
+    ${urls.map(u => `<div><a class="zip-path" href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>
+      <button type="button" class="btn ghost" data-up-copy="${esc(u)}" title="Copy the link">📋</button></div>`).join("")}
     <button type="button" class="btn ghost" data-up-use="${j.id}" title="Put this link in the post">Use in post</button>
     ${j.folder_url && j.folder_url !== j.url ? `<br><span class="conv-sub">Folder: <a href="${esc(j.folder_url)}" target="_blank" rel="noopener">${esc(j.folder_url)}</a></span>` : ""}</div>`;
+  }
   return `<div class="up-job"><span class="conv-sub"><b>${esc(j.host_name)}</b> ${j.state === "cancelled" ? "Stopped." : ""}</span>
-    ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}</div>`;
+    ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
+    <button type="button" class="btn ghost" data-up-retry="${j.id}">Retry</button></div>`;
 }
 
 function findJob(id) {
@@ -119,7 +124,7 @@ function poll() {
 }
 
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-up],[data-up-stop],[data-up-copy],[data-up-use]");
+  const b = e.target.closest("[data-up],[data-up-stop],[data-up-copy],[data-up-use],[data-up-retry]");
   const el = b && b.closest(".up-panel") && b.closest(".up-panel").parentElement;
   if (!b || !el || !el._up) return;
   const o = el._up, st = U.byZip[o.zipJob];
@@ -131,6 +136,11 @@ document.addEventListener("click", async e => {
   b.disabled = true;
   try {
     if (b.dataset.upStop) await api("/api/uploads/cancel", { method: "POST", body: { job: b.dataset.upStop } });
+    else if (b.dataset.upRetry) {
+      const n = await api("/api/uploads/retry", { method: "POST", body: { job: b.dataset.upRetry } });
+      st.jobs[n.host] = n;
+      U.panels.forEach(p => p.isConnected && p._up.zipJob === o.zipJob && drawPanel(p));
+    }
     else {
       st.folder = $(".up-folder", el).value.trim();
       st.jobs[b.dataset.up] = await api("/api/uploads/start", { method: "POST",

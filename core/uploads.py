@@ -147,6 +147,8 @@ def _why(e):
             ("connection refused", "the server refused the connection", ""),
             ("actively refused", "the server refused the connection", ""),
             ("forcibly closed", "the connection was cut", "a VPN that just dropped does this"),
+            ("remote end closed connection", "the server closed the connection without answering",
+             "it often works when tried again"),
             ("reset by peer", "the connection was reset", ""),
             ("timed out", "the connection timed out", "a VPN that is connecting does this"),
             ("no route to host", "there is no route to that server", ""),
@@ -154,6 +156,19 @@ def _why(e):
         if needle in text.lower():
             return words + (f" ({hint})" if hint else "")
     return text[:120]
+
+
+def _retry(fn, tries=3, pause=2):
+    """Run a request again when the connection itself fails (the host dropped it); the last error is
+    raised when every try failed. Only for small API calls and the final import, never for a part the
+    host may already have taken in full."""
+    for i in range(tries):
+        try:
+            return fn()
+        except (requests.ConnectionError, requests.Timeout):
+            if i + 1 >= tries:
+                raise
+            time.sleep(pause * (i + 1))
 
 
 # ---------------------------------------------------------------- streaming bodies with progress
@@ -208,8 +223,16 @@ def _multipart(job, path, field, filename, fields=None):
 
 
 # ---------------------------------------------------------------- the hosts
+# Each host uploads every part into one folder (a split zip), and returns (folder_url, [file urls]).
 
-def _gofile(job, path, folder_name):
+def _each(job, paths):
+    """The files in order, with the current one on the job for the progress line."""
+    for i, path in enumerate(paths, 1):
+        job["current"], job["file_no"] = os.path.basename(path), i
+        yield path
+
+
+def _gofile(job, paths, folder_name):
     key, s = _key("gofile"), _session()
     s.headers["Authorization"] = f"Bearer {key}"
     job["phase"] = "folder"
@@ -226,25 +249,29 @@ def _gofile(job, path, folder_name):
         raise UploadError(f"Gofile: couldn't make the folder ({fo.get('status')}).")
     job["folder_url"] = f"https://gofile.io/d/{fo['data']['code']}"
     job["phase"] = "uploading"
-    body, ctype = _multipart(job, path, "file", os.path.basename(path), {"folderId": fo["data"]["id"]})
-    try:
-        r = _json(s.post("https://upload.gofile.io/uploadfile", data=body, headers={"Content-Type": ctype},
-                         timeout=TIMEOUT), "gofile")
-    finally:
-        body.close()
-    if r.get("status") != "ok":
-        raise UploadError(f"Gofile refused the upload ({r.get('status')}).")
-    return job["folder_url"], r["data"].get("downloadPage") or job["folder_url"]
+    urls = []
+    for path in _each(job, paths):
+        body, ctype = _multipart(job, path, "file", os.path.basename(path), {"folderId": fo["data"]["id"]})
+        try:
+            r = _json(s.post("https://upload.gofile.io/uploadfile", data=body, headers={"Content-Type": ctype},
+                             timeout=TIMEOUT), "gofile")
+        finally:
+            body.close()
+        if r.get("status") != "ok":
+            raise UploadError(f"Gofile refused the upload ({r.get('status')}).")
+        urls.append(r["data"].get("downloadPage") or job["folder_url"])
+    return job["folder_url"], urls
 
 
 def _sendnow_api(s, call, key, **params):
-    r = _json(s.get(f"https://send.now/api/{call}", params={"key": key, **params}, timeout=TIMEOUT), "sendnow")
+    r = _retry(lambda: s.get(f"https://send.now/api/{call}", params={"key": key, **params}, timeout=TIMEOUT))
+    r = _json(r, "sendnow")
     if str(r.get("status")) != "200":
         raise UploadError(f"Send.now: {r.get('msg') or 'error'} ({call}).")
     return r
 
 
-def _sendnow(job, path, folder_name):
+def _sendnow(job, paths, folder_name):
     key, s = _key("sendnow"), _session()
     job["phase"] = "folder"
     fld = _sendnow_api(s, "folder/create", key, name=folder_name, parent_id=0)["result"]["fld_id"]
@@ -253,46 +280,52 @@ def _sendnow(job, path, folder_name):
         job["folder_url"] = f"https://send.now/s/{code}" if code else ""
     except UploadError:
         job["folder_url"] = ""
-    up = _sendnow_api(s, "upload/chunk", key)
-    sid = str(uuid.uuid4().int)[:16]
-    headers = {"X-Upload-SID": sid}
-    if up.get("upload_token"):
-        headers["X-Upload-Token"] = up["upload_token"]
-    job["phase"] = "uploading"
-    size, pos = job["size"], 0
-    while pos < size or (size == 0 and pos == 0):
-        n = min(CHUNK, size - pos)
-        for attempt in range(3):       # a failed part is sent again; it replaces the earlier try
-            sent = job["sent"]
-            body = _Reader(job, path, start=pos, length=n)
-            try:
-                r = s.put(up["chunk_url"], data=body, timeout=TIMEOUT,
-                          headers={**headers, "Content-Range": f"bytes {pos}-{pos + n - 1}/*"})
-                if r.ok and "OK" in r.text:
-                    break
-                err = f"HTTP {r.status_code}"
-            except requests.RequestException as e:
-                err = type(e).__name__
-            finally:
-                body.close()
-            job["sent"] = sent
-            if attempt == 2:
-                raise UploadError(f"Send.now refused a part of the file ({err}).")
-            time.sleep(3)
-        pos += n
-        if size == 0:
-            break
-    job["phase"] = "finishing"
-    sess = _sendnow_api(s, "upload/chunk", key).get("sess_id") or up["sess_id"]    # sess_id lasts about an hour
-    r = _json(s.post(up["api_url"], timeout=TIMEOUT, data={
-        "op": "import_file", "sid": sid, "sess_id": sess, "fname": os.path.basename(path),
-        "file_public": 1, "to_folder": fld}), "sendnow")
-    if r.get("status") != "OK" or not r.get("file_code"):
-        raise UploadError(f"Send.now didn't keep the file: {r.get('error') or r.get('msg') or 'no reason given'}.")
-    return job["folder_url"], (r.get("links") or {}).get("download_link") or f"https://send.now/{r['file_code']}"
+    urls = []
+    for path in _each(job, paths):
+        up = _sendnow_api(s, "upload/chunk", key)
+        sid = str(uuid.uuid4().int)[:16]
+        headers = {"X-Upload-SID": sid}
+        if up.get("upload_token"):
+            headers["X-Upload-Token"] = up["upload_token"]
+        job["phase"] = "uploading"
+        size, pos = os.path.getsize(path), 0
+        while pos < size or (size == 0 and pos == 0):
+            n = min(CHUNK, size - pos)
+            for attempt in range(3):       # a failed part is sent again; it replaces the earlier try
+                sent = job["sent"]
+                body = _Reader(job, path, start=pos, length=n)
+                try:
+                    r = s.put(up["chunk_url"], data=body, timeout=TIMEOUT,
+                              headers={**headers, "Content-Range": f"bytes {pos}-{pos + n - 1}/*"})
+                    if r.ok and "OK" in r.text:
+                        break
+                    err = f"HTTP {r.status_code}"
+                except requests.RequestException as e:
+                    err = _why(e)
+                finally:
+                    body.close()
+                job["sent"] = sent
+                if attempt == 2:
+                    raise UploadError(f"Send.now refused a part of the file ({err}).")
+                time.sleep(3)
+            pos += n
+            if size == 0:
+                break
+        job["phase"] = "finishing"
+        s.close()                       # the upload node may close the connection after the last part
+        s = _session()
+        sess = _sendnow_api(s, "upload/chunk", key).get("sess_id") or up["sess_id"]    # sess_id lasts about an hour
+        data = {
+            "op": "import_file", "sid": sid, "sess_id": sess, "fname": os.path.basename(path),
+            "file_public": 1, "to_folder": fld}
+        r = _json(_retry(lambda: s.post(up["api_url"], timeout=TIMEOUT, data=data)), "sendnow")
+        if r.get("status") != "OK" or not r.get("file_code"):
+            raise UploadError(f"Send.now didn't keep the file: {r.get('error') or r.get('msg') or 'no reason given'}.")
+        urls.append((r.get("links") or {}).get("download_link") or f"https://send.now/{r['file_code']}")
+    return job["folder_url"], urls
 
 
-def _buzzheavier(job, path, folder_name):
+def _buzzheavier(job, paths, folder_name):
     key, s = _key("buzzheavier"), _session()
     s.headers["Authorization"] = f"Bearer {key}"
     job["phase"] = "folder"
@@ -308,20 +341,23 @@ def _buzzheavier(job, path, folder_name):
         raise UploadError(f"Buzzheavier: couldn't make the folder (HTTP {r.status_code}).")
     job["folder_url"] = f"https://buzzheavier.com/{fld}"
     job["phase"] = "uploading"
-    body = _Reader(job, path)
-    try:
-        name = requests.utils.quote(os.path.basename(path), safe="")
-        r = s.put(f"https://w.buzzheavier.com/{fld}/{name}", data=body, timeout=TIMEOUT,
-                  headers={"Content-Type": "application/octet-stream"})
-    finally:
-        body.close()
-    fid = (_json(r, "buzzheavier").get("data") or {}).get("id")
-    if not r.ok or not fid:
-        raise UploadError(f"Buzzheavier refused the upload (HTTP {r.status_code}).")
-    return job["folder_url"], f"https://buzzheavier.com/{fid}"
+    urls = []
+    for path in _each(job, paths):
+        body = _Reader(job, path)
+        try:
+            name = requests.utils.quote(os.path.basename(path), safe="")
+            r = s.put(f"https://w.buzzheavier.com/{fld}/{name}", data=body, timeout=TIMEOUT,
+                      headers={"Content-Type": "application/octet-stream"})
+        finally:
+            body.close()
+        fid = (_json(r, "buzzheavier").get("data") or {}).get("id")
+        if not r.ok or not fid:
+            raise UploadError(f"Buzzheavier refused the upload (HTTP {r.status_code}).")
+        urls.append(f"https://buzzheavier.com/{fid}")
+    return job["folder_url"], urls
 
 
-def _1fichier(job, path, folder_name):
+def _1fichier(job, paths, folder_name):
     key, s = _key("1fichier"), _session()
     s.headers["Authorization"] = f"Bearer {key}"
     job["phase"] = "folder"
@@ -332,59 +368,66 @@ def _1fichier(job, path, folder_name):
     fo = _json(r, "1fichier")
     if fo.get("status") != "OK" or not fo.get("folder_id"):
         raise UploadError(f"1fichier: couldn't make the folder ({fo.get('message') or r.status_code}).")
-    time.sleep(0.5)                 # 3 calls a second at most
-    up = _json(s.post("https://api.1fichier.com/v1/upload/get_upload_server.cgi", json={}, timeout=TIMEOUT), "1fichier")
-    if not up.get("url") or not up.get("id"):
-        raise UploadError(f"1fichier: no upload server ({up.get('message') or 'no reason given'}).")
-    job["phase"] = "uploading"
-    body, ctype = _multipart(job, path, "file[]", os.path.basename(path), {"did": fo["folder_id"]})
-    try:
-        r = s.post(f"https://{up['url']}/upload.cgi", params={"id": up["id"]}, data=body, allow_redirects=False,
-                   headers={"Content-Type": ctype}, timeout=TIMEOUT)
-    finally:
-        body.close()
-    if r.status_code not in (200, 302):
-        raise UploadError(f"1fichier refused the upload (HTTP {r.status_code}).")
-    job["phase"] = "finishing"
-    r = _json(s.get(f"https://{up['url']}/end.pl", params={"xid": up["id"]}, headers={"JSON": "1"}, timeout=TIMEOUT),
-              "1fichier")
-    links = r.get("links") or []
-    if not links or not links[0].get("download"):
-        raise UploadError("1fichier took the file but gave no link back.")
-    return "", links[0]["download"]
+    urls = []
+    for path in _each(job, paths):
+        time.sleep(0.5)                 # 3 calls a second at most
+        up = _json(s.post("https://api.1fichier.com/v1/upload/get_upload_server.cgi", json={}, timeout=TIMEOUT),
+                   "1fichier")
+        if not up.get("url") or not up.get("id"):
+            raise UploadError(f"1fichier: no upload server ({up.get('message') or 'no reason given'}).")
+        job["phase"] = "uploading"
+        body, ctype = _multipart(job, path, "file[]", os.path.basename(path), {"did": fo["folder_id"]})
+        try:
+            r = s.post(f"https://{up['url']}/upload.cgi", params={"id": up["id"]}, data=body, allow_redirects=False,
+                       headers={"Content-Type": ctype}, timeout=TIMEOUT)
+        finally:
+            body.close()
+        if r.status_code not in (200, 302):
+            raise UploadError(f"1fichier refused the upload (HTTP {r.status_code}).")
+        job["phase"] = "finishing"
+        r = _json(s.get(f"https://{up['url']}/end.pl", params={"xid": up["id"]}, headers={"JSON": "1"}, timeout=TIMEOUT),
+                  "1fichier")
+        links = r.get("links") or []
+        if not links or not links[0].get("download"):
+            raise UploadError("1fichier took the file but gave no link back.")
+        urls.append(links[0]["download"])
+    return "", urls
 
 
-def _pixeldrain(job, path, folder_name):
+def _pixeldrain(job, paths, folder_name):
     """The file into the account, then a new list named after the item holding it: that list is the public page
     (pixeldrain's own folders live in its filesystem, which a free account can't use)."""
     key, s = _key("pixeldrain"), _session()
     s.headers["Authorization"] = f"Bearer {key}"
     job["phase"] = "uploading"
-    name = requests.utils.quote(os.path.basename(path), safe="")
-    body = _Reader(job, path)
-    try:
-        r = s.put(f"https://pixeldrain.com/api/file/{name}", data=body, timeout=TIMEOUT,
-                  headers={"Content-Type": "application/octet-stream"})
-    finally:
-        body.close()
-    if r.status_code in (401, 403):
-        raise UploadError("Pixeldrain didn't accept the API key.")
-    d = _json(r, "pixeldrain")
-    if r.status_code >= 400 or not d.get("id"):
-        raise UploadError(f"Pixeldrain refused the upload ({d.get('message') or r.status_code}).")
-    url = f"https://pixeldrain.com/u/{d['id']}"
+    ids, urls = [], []
+    for path in _each(job, paths):
+        name = requests.utils.quote(os.path.basename(path), safe="")
+        body = _Reader(job, path)
+        try:
+            r = s.put(f"https://pixeldrain.com/api/file/{name}", data=body, timeout=TIMEOUT,
+                      headers={"Content-Type": "application/octet-stream"})
+        finally:
+            body.close()
+        if r.status_code in (401, 403):
+            raise UploadError("Pixeldrain didn't accept the API key.")
+        d = _json(r, "pixeldrain")
+        if r.status_code >= 400 or not d.get("id"):
+            raise UploadError(f"Pixeldrain refused the upload ({d.get('message') or r.status_code}).")
+        ids.append(d["id"])
+        urls.append(f"https://pixeldrain.com/u/{d['id']}")
     job["phase"] = "folder"
     try:
         li = _json(s.post("https://pixeldrain.com/api/list", timeout=TIMEOUT,
-                          json={"title": folder_name, "files": [{"id": d["id"]}]}), "pixeldrain")
+                          json={"title": folder_name, "files": [{"id": i} for i in ids]}), "pixeldrain")
         if li.get("id"):
             job["folder_url"] = f"https://pixeldrain.com/l/{li['id']}"
     except UploadError:
         pass                        # no list is a shame, not a failure: the file link works on its own
-    return job["folder_url"], url
+    return job["folder_url"], urls
 
 
-def _vikingfile(job, path, folder_name):
+def _vikingfile(job, paths, folder_name):
     """One streamed multipart POST to the upload server it names, with the item's name as the folder path."""
     key, s = _key("vikingfile"), _session()
     job["phase"] = "folder"
@@ -392,16 +435,19 @@ def _vikingfile(job, path, folder_name):
     if not srv:
         raise UploadError("Vikingfile gave no upload server to use.")
     job["phase"] = "uploading"
-    body, ctype = _multipart(job, path, "file", os.path.basename(path), {"user": key, "path": folder_name})
-    try:
-        r = s.post(srv, data=body, headers={"Content-Type": ctype}, timeout=TIMEOUT)
-    finally:
-        body.close()
-    d = _json(r, "vikingfile")
-    url = d.get("url") or ""
-    if r.status_code >= 400 or not url.startswith("http"):
-        raise UploadError(f"Vikingfile refused the upload ({d.get('error') or d.get('message') or r.status_code}).")
-    return "", url                 # vikingfile has no public folder link
+    urls = []
+    for path in _each(job, paths):
+        body, ctype = _multipart(job, path, "file", os.path.basename(path), {"user": key, "path": folder_name})
+        try:
+            r = s.post(srv, data=body, headers={"Content-Type": ctype}, timeout=TIMEOUT)
+        finally:
+            body.close()
+        d = _json(r, "vikingfile")
+        url = d.get("url") or ""
+        if r.status_code >= 400 or not url.startswith("http"):
+            raise UploadError(f"Vikingfile refused the upload ({d.get('error') or d.get('message') or r.status_code}).")
+        urls.append(url)
+    return "", urls                 # vikingfile has no public folder link
 
 
 RUN = {"gofile": _gofile, "sendnow": _sendnow, "buzzheavier": _buzzheavier, "1fichier": _1fichier,
@@ -427,23 +473,30 @@ def cancel(job_id):
 
 
 def start(host, path, name=None):
-    """Upload one file (a zip Zip and Export made, or one the user chose) to a host, in a folder named `name`."""
+    """Upload a file, or the parts of a split zip, to a host in one folder named `name`."""
     _key(host)
-    if not path or not os.path.isfile(path):
+    paths = [path] if isinstance(path, (str, os.PathLike)) else list(path or [])
+    paths = [os.fspath(p) for p in paths]
+    if not paths or any(not os.path.isfile(p) for p in paths):
         raise UploadError("That file isn't there any more.")
     with _lock:
-        if any(j["state"] == "running" and j["host"] == host and j["path"] == path for j in _jobs.values()):
+        if any(j["state"] == "running" and j["host"] == host and j["paths"] == paths for j in _jobs.values()):
             raise UploadError(f"That file is already being uploaded to {HOSTS[host]['name']}.")
         job = {"id": uuid.uuid4().hex[:12], "kind": "upload", "state": "running", "host": host,
-               "host_name": HOSTS[host]["name"], "path": path, "name": os.path.basename(path),
-               "folder": (name or "").strip() or folder_name(path), "size": os.path.getsize(path), "sent": 0,
-               "pct": 0, "phase": "starting", "cancel": False, "url": "", "folder_url": "", "started": time.time()}
+               "host_name": HOSTS[host]["name"], "paths": paths, "path": paths[0],
+               "name": os.path.basename(paths[0]) if len(paths) == 1 else
+               f"{os.path.basename(paths[0])[:-4]} (+{len(paths) - 1} parts)",
+               "file_count": len(paths), "current": "", "file_no": 0,
+               "folder": (name or "").strip() or folder_name(paths[0]),
+               "size": sum(os.path.getsize(p) for p in paths), "sent": 0,
+               "pct": 0, "phase": "starting", "cancel": False, "url": "", "urls": [], "folder_url": "",
+               "started": time.time()}
         _jobs[job["id"]] = job
 
     def run():
         try:
-            folder_url, url = RUN[host](job, path, job["folder"])
-            job.update(url=url, folder_url=folder_url or "", pct=100, state="done")
+            folder_url, urls = RUN[host](job, paths, job["folder"])
+            job.update(url=(urls[0] if urls else ""), urls=urls, folder_url=folder_url or "", pct=100, state="done")
         except Cancelled:
             job["state"] = "cancelled"
         except UploadError as e:
@@ -460,3 +513,13 @@ def start(host, path, name=None):
 
     threading.Thread(target=run, daemon=True).start()
     return get_job(job["id"])
+
+
+def retry(job_id):
+    """Try a failed or stopped upload again, with the same host, folder and files."""
+    j = _jobs.get(job_id or "")
+    if not j:
+        raise UploadError("That upload isn't there any more.")
+    if j["state"] not in ("error", "cancelled"):
+        raise UploadError("Only a failed or stopped upload can be tried again.")
+    return start(j["host"], j["paths"], j["folder"])

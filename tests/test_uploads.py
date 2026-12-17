@@ -116,6 +116,53 @@ def test_a_failed_connection_says_what_went_wrong():
     assert "Max retries" in uploads._why(plain)
 
 
+def test_a_dropped_connection_says_so():
+    import http.client
+    dropped = _chained(http.client.RemoteDisconnected("Remote end closed connection without response"))
+    assert "closed the connection without answering" in uploads._why(dropped)
+
+
+class _Json:
+    def __init__(self, data):
+        self.data = data
+
+    def json(self):
+        return self.data
+
+
+def test_sendnow_api_retries_a_dropped_connection(monkeypatch):
+    """Send.now's upload node sometimes closes a connection without an answer: the API call is made again."""
+    import http.client
+
+    calls = []
+
+    class Flaky:
+        def get(self, url, params=None, timeout=None):
+            calls.append((url, params))
+            if len(calls) == 1:
+                raise _chained(http.client.RemoteDisconnected("Remote end closed connection without response"))
+            return _Json({"status": "200", "fld_id": 7})
+
+    monkeypatch.setattr(uploads.time, "sleep", lambda s: None)
+    r = uploads._sendnow_api(Flaky(), "folder/id", "KEY", fld_id=5)
+    assert r["fld_id"] == 7
+    assert len(calls) == 2
+
+
+def test_sendnow_api_gives_up_after_three_tries(monkeypatch):
+    calls = []
+
+    class AlwaysDropped:
+        def get(self, url, params=None, timeout=None):
+            calls.append(url)
+            raise _chained(requests.ConnectionError("Remote end closed connection without response"))
+
+    monkeypatch.setattr(uploads.time, "sleep", lambda s: None)
+    with pytest.raises(requests.ConnectionError):
+        uploads._sendnow_api(AlwaysDropped(), "upload/chunk", "KEY")
+    assert len(calls) == 3
+
+
 def test_an_upload_that_cannot_connect_explains_itself(settings, tmp_path, monkeypatch):
     f = tmp_path / "a.zip"
     f.write_bytes(b"x")
@@ -135,3 +182,36 @@ def test_an_upload_that_cannot_connect_explains_itself(settings, tmp_path, monke
     assert job["state"] == "error"
     assert job["error"].startswith("Couldn't reach Gofile: the name didn't resolve")
     assert "ConnectionError" not in job["error"]
+
+
+def _wait(job):
+    for _ in range(200):
+        job = uploads.get_job(job["id"])
+        if job["state"] != "running":
+            return job
+        time.sleep(0.02)
+    raise AssertionError("upload never finished")
+
+
+def test_split_parts_go_up_together_and_a_failed_upload_can_be_retried(settings, tmp_path, monkeypatch):
+    a, b = tmp_path / "show.zip.001", tmp_path / "show.zip.002"
+    a.write_bytes(b"AAAA")
+    b.write_bytes(b"BBBB")
+    uploads.save_settings({"gofile": "abcdefghijklmnop1234"})
+    calls = []
+
+    def run(job, paths, folder):
+        calls.append((list(paths), folder))
+        if len(calls) == 1:
+            raise uploads.UploadError("the host dropped the connection")
+        return "https://gofile.io/d/x", [f"https://gofile.io/d/{os.path.basename(p)}" for p in paths]
+
+    monkeypatch.setitem(uploads.RUN, "gofile", run)
+    job = _wait(uploads.start("gofile", [str(a), str(b)], "Show"))
+    assert job["state"] == "error" and job["paths"] == [str(a), str(b)] and job["folder"] == "Show"
+    again = _wait(uploads.retry(job["id"]))
+    assert again["state"] == "done" and again["id"] != job["id"]
+    assert again["urls"] == ["https://gofile.io/d/show.zip.001", "https://gofile.io/d/show.zip.002"]
+    assert calls[-1] == ([str(a), str(b)], "Show")
+    with pytest.raises(uploads.UploadError, match="failed or stopped"):
+        uploads.retry(again["id"])

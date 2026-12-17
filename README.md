@@ -621,6 +621,10 @@ of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行
   Explorer) or **ZipCrypto** (opens in Windows Explorer, but weak). Zip passwords must be plain ASCII (letters,
   digits, spaces, keyboard symbols). The password is never saved.
 - **Save in**: beside the folder by default, or any folder outside it.
+- **Split for upload** (optional): when the finished zip is over **1.5 GB**, it is split into raw parts
+  `name.zip.001`, `name.zip.002` … of at most 1.5 GB each, for upload hosts with a size limit. The full zip
+  is not kept; all parts are needed to extract it (7-Zip opens the `.001` and reads the rest, or join them
+  first). A zip of 1.5 GB or less stays a single file.
 - The zip is written as `<name>.zip.tmp`, every file is checked (sizes, CRC, and the password with 7-Zip), and
   only then renamed. Stopping or an error leaves nothing behind. Code: `core/zip_export.py`, `static/zipexport.js`.
 - **⬆ Upload** (once the zip is made, and in **📝 Create post…** opened from there): sends the zip to **Gofile**,
@@ -628,8 +632,10 @@ of that folder's contents, e.g. `Corpse†Heart 3rd Night クー CV.豊永利行
   the CD (editable). Pixeldrain makes a *list* with that name instead of a folder (its filesystem folders need a paid
   plan) and Vikingfile makes the folder from the upload's path (it has no folder link to hand back); both still give
   the file's own link. The first finished link fills the post's Download link; **Use in post** swaps in another.
+  A split zip's parts all go into that same folder, and all their links fill the post (one per line).
   Uploads stream from disk with progress and **Stop**, and keep going if the dialog is closed. Only zips the app made
-  can be uploaded. The keys (a pixeldrain API key, a vikingfile account hash — the code it signs you in with) go in
+  can be uploaded. A failed or stopped upload has **Retry**, which sends the same files to the same host and folder
+  again. The keys (a pixeldrain API key, a vikingfile account hash — the code it signs you in with) go in
   **Maintenance → Tools & catalogs → Upload hosts** and are kept in `data/uploads.json` (only their last 4 characters
   are ever shown; never sent to the phone). Code: `core/uploads.py`, `static/uploads.js`.
 

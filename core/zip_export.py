@@ -10,6 +10,10 @@ With a password the zip is made with 7-Zip: AES-256 (strong; opens in 7-Zip, Win
 Archive Utility doesn't) or ZipCrypto (weak, but opens in Windows Explorer). Without a password Python's
 zipfile is enough. The password (plain ASCII; 7-Zip refuses others for .zip) is passed to 7-Zip and never stored or logged.
 
+With "split" on, a zip bigger than 1.5 GB is written as raw byte parts named "<name>.zip.001", ".002" ...,
+each at most 1.5 GB, for uploading to hosts with a size limit. The full zip is not kept: all parts are needed
+to extract it (7-Zip opens ".001" and reads the rest, or join them first). A zip at or under 1.5 GB stays one file.
+
 Names: catalogue number, title + date, "[tag] title", or a custom name; characters Windows doesn't allow
 in file names become their full-width forms (／ ： ？ ...).
 """
@@ -26,6 +30,7 @@ from scanning import archives
 
 SCHEMES = ("catalog", "title_date", "tag", "custom")
 ENCRYPTIONS = {"aes256": "AES256", "zipcrypto": "ZipCrypto"}
+SPLIT_BYTES = 1_500_000_000          # 1.5 GB: bigger zips can be split into parts this size for upload
 _BAD = str.maketrans({'<': '＜', '>': '＞', ':': '：', '"': '＂', '/': '／', '\\': '＼', '|': '｜', '?': '？', '*': '＊'})
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 MAX_NAME = 150
@@ -81,11 +86,67 @@ def base_name(cd, scheme, tag=None, custom=None):
 
 
 def free_path(out_dir, name):
-    """out_dir/name.zip, or name (2).zip ... when that's taken."""
+    """out_dir/name.zip, or name (2).zip ... when that's taken (a split part .001 also counts as taken)."""
     path, n = os.path.join(out_dir, name + ".zip"), 2
-    while os.path.exists(path) or os.path.exists(path + ".tmp"):
+    while os.path.exists(path) or os.path.exists(path + ".tmp") or _part_files(path):
         path, n = os.path.join(out_dir, f"{name} ({n}).zip"), n + 1
     return path
+
+
+def _part_files(path):
+    """Existing split parts "<path>.001", "<path>.002" ... beside it."""
+    d, base = os.path.split(path)
+    pat = re.compile(re.escape(base) + r"\.\d{3,}$")
+    try:
+        return [e.name for e in os.scandir(d or ".") if pat.match(e.name)]
+    except OSError:
+        return []
+
+
+def split_zip(src, zip_path, limit=None):
+    """Raw byte-split src into zip_path.001, .002 ... each at most limit bytes. Written as .tmp and only
+    renamed when every part is written and the sizes add up to src; returns [{"path","name","size"}]."""
+    limit = limit or SPLIT_BYTES
+    total = os.path.getsize(src)
+    parts, temps, renamed = [], [], []
+    n, left = 0, total
+    try:
+        with open(src, "rb") as f:
+            while left > 0 or not parts:
+                n += 1
+                p = f"{zip_path}.{n:03d}"
+                tmp = p + ".tmp"
+                temps.append(tmp)
+                take, got = min(limit, left), 0
+                with open(tmp, "wb") as g:
+                    while got < take:
+                        chunk = f.read(min(4 * 1024 * 1024, take - got))
+                        if not chunk:
+                            raise ZipExportError("The zip changed while it was being split.")
+                        g.write(chunk)
+                        got += len(chunk)
+                parts.append({"path": p, "name": os.path.basename(p), "size": got})
+                left -= got
+        if left or sum(p["size"] for p in parts) != total or any(p["size"] > limit for p in parts):
+            raise ZipExportError("The split parts don't add up to the zip.")
+        for p, tmp in zip(parts, temps):
+            os.replace(tmp, p["path"])
+            renamed.append(p["path"])
+        return parts
+    except OSError as e:
+        for p in renamed:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        raise ZipExportError(f"Couldn't split the zip: {e}")
+    finally:
+        for tmp in temps:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
 
 # ---------------------------------------------------------------- source
@@ -188,7 +249,7 @@ def seven_zip():
     return t[1] if t and t[0] == "7z" else None
 
 
-def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, subs=None):
+def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, subs=None, split=False):
     check_password(password)
     subs = subs or None
     _check_subs(subs)
@@ -218,7 +279,8 @@ def plan(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=No
     return {"cd_id": cd["id"], "source": os.path.normpath(source), "folder": folder, "is_archive": archives.is_archive(source),
             "name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != name + ".zip",
             "files": len(files), "bytes": sum(f[2] for f in files), "sample": [f[1] for f in files[:12]],
-            "subs": subs, "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+            "subs": subs, "split": bool(split), "split_bytes": SPLIT_BYTES,
+            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
 
 
 # ---------------------------------------------------------------- writing
@@ -318,7 +380,8 @@ def cancel():
     return {"ok": True}
 
 
-def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256", subs=None):
+def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256",
+          subs=None, split=False):
     if active_job():
         raise ZipExportError("A zip is already being made — wait for it or stop it first.")
     password = password or None
@@ -329,11 +392,12 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
     if password and not exe:
         raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
     subs = subs or None
-    pl = plan(cd_id, source, scheme, tag, custom, out_dir, password, subs)
+    pl = plan(cd_id, source, scheme, tag, custom, out_dir, password, subs, split)
     job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cd_id": pl["cd_id"],
            "source": pl["source"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
            "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
            "phase": "unpacking" if pl["is_archive"] and not pl["folder"] else "zipping", "cancel": False,
+           "split": bool(split), "parts": [],
            "started": time.time()}
     _jobs[job["id"]] = job
 
@@ -358,8 +422,26 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
             if not job["cancel"]:
                 job["phase"], job["current"] = "checking", ""
                 verify(tmp, files, password, exe)
-                os.replace(tmp, job["path"])
-                job["size"] = os.path.getsize(job["path"])
+                total = os.path.getsize(tmp)
+                if job["split"] and total > SPLIT_BYTES:
+                    job["phase"] = "splitting"
+                    parts = split_zip(tmp, job["path"], SPLIT_BYTES)
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        for p in parts:
+                            try:
+                                os.remove(p["path"])
+                            except OSError:
+                                pass
+                        raise
+                    job["parts"] = parts
+                    job["path"] = parts[0]["path"]
+                    job["zip_path"] = job["path"][:-4]
+                else:
+                    os.replace(tmp, job["path"])
+                    job["parts"] = [{"path": job["path"], "name": job["name"], "size": total}]
+                job["size"] = total
                 job["pct"] = 100
             job["state"] = "cancelled" if job["cancel"] else "done"
         except Exception as e:      # shown in the dialog
@@ -455,7 +537,8 @@ def many_name(cds, scheme, name, tag):
     return out
 
 
-def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None, subs=None, name_scheme="custom", tag=None):
+def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None, subs=None, name_scheme="custom", tag=None,
+              split=False):
     check_password(password)
     subs = subs or None
     _check_subs(subs)
@@ -515,7 +598,8 @@ def plan_many(cd_ids, name, inner="folder", out_dir=None, password=None, subs=No
     return {"name": os.path.basename(path), "path": path, "out_dir": out_dir, "renamed": os.path.basename(path) != zname + ".zip",
             "items": items, "skipped": skipped, "files": sum(i["files"] for i in items),
             "bytes": sum(i["bytes"] for i in items), "pending": sum(1 for i in items if not i["folder"]),
-            "subs": subs, "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
+            "subs": subs, "split": bool(split), "split_bytes": SPLIT_BYTES,
+            "seven_zip": bool(seven_zip()), "needs_7zip": bool(password) and not seven_zip()}
 
 
 def _link_dir(link, target):
@@ -560,7 +644,7 @@ def _zip_7z_many(job, exe, items, tmp, password, encryption):
 
 
 def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryption="aes256", subs=None,
-               name_scheme="custom", tag=None):
+               name_scheme="custom", tag=None, split=False):
     if active_job():
         raise ZipExportError("A zip is already being made — wait for it or stop it first.")
     password = password or None
@@ -571,12 +655,13 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
     if password and not exe:
         raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
     subs = subs or None
-    pl = plan_many(cd_ids, name, inner, out_dir, password, subs, name_scheme, tag)
+    pl = plan_many(cd_ids, name, inner, out_dir, password, subs, name_scheme, tag, split)
     items = pl["items"]
     job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cds": len(items),
            "skipped": pl["skipped"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
            "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
-           "phase": "unpacking" if pl["pending"] else "zipping", "cancel": False, "started": time.time()}
+           "phase": "unpacking" if pl["pending"] else "zipping", "cancel": False, "split": bool(split),
+           "parts": [], "started": time.time()}
     _jobs[job["id"]] = job
 
     def run():
@@ -616,8 +701,26 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
             if not job["cancel"]:
                 job["phase"], job["current"] = "checking", ""
                 verify(tmp, files, password, exe)
-                os.replace(tmp, job["path"])
-                job["size"] = os.path.getsize(job["path"])
+                total = os.path.getsize(tmp)
+                if job["split"] and total > SPLIT_BYTES:
+                    job["phase"] = "splitting"
+                    parts = split_zip(tmp, job["path"], SPLIT_BYTES)
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        for p in parts:
+                            try:
+                                os.remove(p["path"])
+                            except OSError:
+                                pass
+                        raise
+                    job["parts"] = parts
+                    job["path"] = parts[0]["path"]
+                    job["zip_path"] = job["path"][:-4]
+                else:
+                    os.replace(tmp, job["path"])
+                    job["parts"] = [{"path": job["path"], "name": job["name"], "size": total}]
+                job["size"] = total
                 job["pct"] = 100
             job["state"] = "cancelled" if job["cancel"] else "done"
         except Exception as e:      # shown in the dialog

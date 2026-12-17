@@ -82,7 +82,7 @@ function form() {
     ${(d.gaps || []).length ? `<div class="hint"><b>Metadata still missing:</b> ${esc(d.gaps.join(" · "))}</div>` : ""}
     <div class="conv-row"><b>Download</b>
       <label class="post-f"><span class="conv-sub">Link — one per line when the upload is split (they become 001, 002…)</span>
-        <textarea name="urls" rows="2" spellcheck="false" placeholder="https://…">${esc(P.zipJob ? (window.OtomeUpload.links(P.zipJob)[0] || {}).url || "" : "")}</textarea></label>
+        <textarea name="urls" rows="2" spellcheck="false" placeholder="https://…">${esc(P.zipJob ? window.OtomeUpload.links(P.zipJob).flatMap(j => j.urls && j.urls.length ? j.urls : [j.url]).filter(Boolean).join("\n") : "")}</textarea></label>
       <div class="post-grid">
         ${field("host", "Host name (guessed from the link)", "", 'placeholder="e.g. Gofile"')}
         ${field("password", "Password", P.password, 'spellcheck="false" placeholder="None"')}
@@ -132,7 +132,8 @@ function form() {
     onLink: (j, chosen) => {       // a finished upload fills the link (another one replaces it only when chosen)
       const f = $("#postForm", body);
       if (!f || (!chosen && f.urls.value.trim())) return;
-      f.urls.value = j.url; f.host.value = "";
+      f.urls.value = (j.urls && j.urls.length ? j.urls : [j.url]).filter(Boolean).join("\n");
+      f.host.value = "";
       rerender(0);
     } });
   rerender(0);

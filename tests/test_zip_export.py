@@ -1,5 +1,6 @@
 """core/zip_export.py: Zip and Export a CD's folder, with a name scheme and an optional password."""
 import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -132,6 +133,32 @@ def test_password_without_7zip_is_refused(monkeypatch):
     monkeypatch.setattr(zx, "seven_zip", lambda: None)
     with pytest.raises(zx.ZipExportError, match="7-Zip"):
         zx.start(CD, SRC, "catalog", out_dir=OUT, password="x")
+
+
+def test_split_option_makes_parts_when_over_the_limit(monkeypatch):
+    monkeypatch.setattr(zx, "SPLIT_BYTES", 50000)
+    p = zx.plan(CD, SRC, "custom", custom="split", out_dir=OUT, split=True)
+    assert p["split"] is True and p["split_bytes"] == 50000
+    j = wait(zx.start(CD, SRC, "custom", custom="split", out_dir=OUT, split=True))
+    assert j["state"] == "done", j
+    parts = j["parts"]
+    assert len(parts) > 1 and [x["name"] for x in parts] == [f"split.zip.{i:03d}" for i in range(1, len(parts) + 1)]
+    assert all(x["size"] <= 50000 for x in parts) and sum(x["size"] for x in parts) == j["size"]
+    assert not os.path.exists(os.path.join(OUT, "split.zip"))
+    with open(parts[0]["path"], "rb") as f:
+        data = f.read()
+    for x in parts[1:]:
+        with open(x["path"], "rb") as f:
+            data += f.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()} == FILES
+    assert not [f for f in os.listdir(OUT) if f.endswith(".tmp")]
+
+
+def test_split_option_leaves_a_small_zip_as_one_file():
+    j = wait(zx.start(CD, SRC, "custom", custom="small", out_dir=OUT, split=True))
+    assert j["state"] == "done", j
+    assert len(j["parts"]) == 1 and j["path"].endswith("small.zip") and os.path.isfile(j["path"])
 
 
 # ---------------------------------------------------------------- several CDs → one zip

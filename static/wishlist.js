@@ -2,7 +2,7 @@
    Prices and sales only ever show here, never in the library. Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, coverSrc, showView, views, openDetail, fmtDate, safeUrl, state } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, coverSrc, showView, views, openDetail, fmtDate, safeUrl, state } = window.OtomeApp;
 
 const STORE_NAMES = { "dlsite-girls": "DLsite", "dlsite-garumani": "DLsite", stellaplayer: "STELLA PLAYER", skitdolce: "SKiT Dolce",
   booth: "BOOTH", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
@@ -164,7 +164,7 @@ root.addEventListener("click", async e => {
     case "open-cd": return openDetail(id);
     case "unlink": { const r = await act(id, "unlink", { store: b.dataset.store }); if (r) { replaceItem(r); render(); } return; }
     case "drop": {
-      if (!confirm("Take this CD off your wishlist? Its price history is deleted too.")) return;
+      if (!await ask("Take this CD off your wishlist? Its price history is deleted too.", "Remove", true)) return;
       if (await act(id, "remove")) { W.data.items = W.data.items.filter(i => i.cd_id !== id); state.wish.delete(id); W.open = null; await load(); }
       return;
     }

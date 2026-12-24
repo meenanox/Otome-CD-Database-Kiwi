@@ -11,9 +11,9 @@ colors:
   cream-ink: "#876a2e"
   lavender: "#ede8fb"
   lavender-ink: "#6656b0"
-  green: "#2f8a57"
+  green: "#26774a"
   green-soft: "#e6f5ec"
-  star: "#e2a23b"
+  star: "#a56f12"
   link: "#2449c4"
   paper: "#fdfaf9"
   panel: "#faf4f3"
@@ -106,7 +106,8 @@ The mood is soft, romantic and orderly. Rose is the voice of the product, used f
 A rose-and-cream palette on warm off-white, with status colors kept small.
 
 ### Primary
-- **Dusty Rose** (#c04f6d): actions, selection, focus rings, active tab, hearts. Primary buttons use a vertical gradient from #c95a77 to #b9486a with a rose glow.
+- **Rose text** uses `--rose-ink`, never `--rose`; text on solid rose uses `--on-rose`. Keep text at 4.5:1 or better in every theme.
+- **Dusty Rose** (#c04f6d): actions, selection, focus rings, active tab, hearts. Primary buttons use a vertical gradient from #c04f6d to #ab3f5f with a rose glow.
 - **Deep Rose** (#a83f5c): pressed and secondary emphasis. **Rose Ink** (#a63d5f): rose text on tinted backgrounds, such as label chips and active selects.
 - **Blush** (#fbe6ea): selected segments, hover wash, label chips.
 
@@ -116,8 +117,8 @@ A rose-and-cream palette on warm off-white, with status colors kept small.
 - **Lavender** (#ede8fb) with **Lavender Ink** (#6656b0): source badges.
 
 ### Tertiary
-- **Owned Green** (#2f8a57) on **Mint** (#e6f5ec): the owned state only.
-- **Star Amber** (#e2a23b): ratings.
+- **Owned Green** (#26774a) on **Mint** (#e6f5ec): the owned state only.
+- **Star Amber** (#a56f12): ratings. Empty stars are outlines.
 - **Link Blue** (#2449c4): external links.
 
 ### Neutral
@@ -149,7 +150,7 @@ A rose-and-cream palette on warm off-white, with status colors kept small.
 
 ## Layout
 
-A full-width page with a gradient header (14px 32px padding), a panel-colored filter band, then a results area with 32px gutters. Cards flow in an auto-fill grid with a 220px minimum and 18px gaps; list and table views share the same gutters. The nav collapses at 1300px (tighter padding) and at 900px it becomes a full-width, horizontally scrollable bar below the header. Further breakpoints at 860, 640 and 600px stack columns and hide action labels. Spacing rhythm is 6, 10, 14, 16, 18, 32px. The Android Lite app uses its own narrower web UI with a bottom nav.
+A full-width page with a gradient header (14px 32px padding), a panel-colored filter band, then a results area with 32px gutters. Cards flow in an auto-fill grid with a 220px minimum and 18px gaps; list and table views share the same gutters. The header folds by its own width (container queries, so the Size setting counts): under 1560px the nav tightens and the sub-tabs take their own row, and under 1060px the nav becomes a full-width, horizontally scrollable bar below the header. No text is set below 12px, apart from the small raised counts on listening badges. Further breakpoints at 860, 640 and 600px stack columns and hide action labels. Spacing rhythm is 6, 10, 14, 16, 18, 32px. The Android Lite app uses its own narrower web UI with a bottom nav.
 
 ## Elevation & Depth
 

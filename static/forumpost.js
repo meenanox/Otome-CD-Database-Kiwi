@@ -20,7 +20,7 @@ document.body.appendChild(ov);
 const body = $("#postBody", ov);
 const close = () => { ov.hidden = true; clearTimeout(P.timer); P.d = null; };
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) { e.stopImmediatePropagation(); close(); } }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && OtomeFocus.escTop === ov) { e.stopImmediatePropagation(); close(); } }, true);
 
 // Fetch the metadata for CDs that lack it (the Fetch MetaData search), then fill in only the confident matches —
 // the same rule the metadata dialog ticks by itself. Nothing is overwritten; the dialog closing stops the wait.

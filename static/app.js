@@ -9,7 +9,7 @@ const NOTE_SVG = `<span class="ph xmas-ico">🎄</span><svg class="ph def-ico" v
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const state = {
-  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), hideTokuten: false, wish: new Set(),
+  cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), picking: false, hideTokuten: false, wish: new Set(),
   jiten: { enabled: false, ratings: {} },
   f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
   tagList: [], tagLang: "en", tagPlace: "notes", tagAdding: false, tagsAll: false, detailTab: "details", detailLayout: "classic", metaLang: "en",
@@ -45,6 +45,49 @@ function toast(msg, bad = false) {
   $("#toasts").append(t);
   setTimeout(() => t.remove(), 3800);
 }
+// the app's own yes/no and one-line question windows, in place of the browser's. ask() gives true or false;
+// askText() gives what was typed, or null. The text's first line is the heading.
+let asking = null;
+function openAsk(text, yes, danger, input) {
+  asking?.done(null);
+  const at = text.search(/\n/), head = at < 0 ? text : text.slice(0, at), rest = at < 0 ? "" : text.slice(at).trim();
+  const cut = /^.{12,}?\?(?=\s)/.exec(head);                 // "Remove this? You can…": the question is the heading
+  $("#askTitle").textContent = cut ? cut[0] : head;
+  $("#askInfo").textContent = [cut ? head.slice(cut[0].length).trim() : "", rest].filter(Boolean).join("\n\n");
+  $("#askInfo").hidden = !$("#askInfo").textContent;
+  const f = $("#askForm"), box = $("#askText"), b = $("#askYes");
+  box.hidden = !input; box.type = input && input.password ? "password" : "text"; box.value = input && input.value || "";
+  b.textContent = yes; b.classList.toggle("del", !!danger);
+  $("#askOv").hidden = false;
+  if (input) { box.focus(); box.select(); } else (danger ? $("#askNo") : b).focus();
+  return new Promise(res => { asking = { done(v) { asking = null; $("#askOv").hidden = true; box.value = ""; f.reset(); res(v); } }; });
+}
+const ask = async (text, yes = "OK", danger = false) => !!(await openAsk(text, yes, danger));
+const askText = (text, value = "", { yes = "Search", password = false } = {}) => openAsk(text, yes, false, { value, password });
+$("#askForm").addEventListener("submit", e => { e.preventDefault(); asking?.done($("#askText").hidden ? true : $("#askText").value); });
+$("#askOv").addEventListener("click", e => { if (e.target.id === "askOv" || e.target.closest("#askNo")) asking?.done(null); });
+// a message with one button; stays for ms, and longer while the mouse is on it. Returns a function that removes it
+function toastAction(msg, label, onAct, ms, onEnd) {
+  const t = document.createElement("div"), b = document.createElement("button"), s = document.createElement("span");
+  t.className = "toast act"; s.textContent = msg; b.type = "button"; b.textContent = label;
+  t.append(s, b); $("#toasts").append(t);
+  let timer;
+  const close = () => {
+    clearTimeout(timer);
+    const had = t.contains(document.activeElement);
+    t.remove();
+    if (had && document.activeElement === document.body) [$("#list .card"), $("#list [data-row]"), $("#selectBtn"), $("#addBtn")].find(x => x && x.getClientRects().length)?.focus({ preventScroll: true });
+  };
+  const wait = (long = 0) => { clearTimeout(timer); timer = setTimeout(() => { close(); onEnd(); }, long || ms); };
+  t.addEventListener("mouseenter", () => clearTimeout(timer));
+  t.addEventListener("mouseleave", () => wait());
+  // reached with the keyboard: a minute instead of seconds
+  b.addEventListener("focus", () => { if (b.matches(":focus-visible")) wait(Math.max(ms, 60000)); });
+  b.addEventListener("blur", () => { if (t.isConnected) wait(); });
+  b.addEventListener("click", () => { close(); onAct(); });
+  wait();
+  return { close, focus: () => b.focus() };
+}
 // "Gamers: unreachable" → "Gamers (unreachable)"; the full text stays in the console. A status code or a URL
 // in here is noise next to a dozen other sites, so anything like that is reported as "unreachable".
 function sourceErrors(errs) {
@@ -67,10 +110,18 @@ function fmtDate(d) {
   if (!m[2]) return m[1];
   return `${m[3] ? +m[3] + " " : ""}${MONTHS[+m[2] - 1]} ${m[1]}`;
 }
+const fmtWhen = t => { const d = new Date(t); return isNaN(d) ? String(t) : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 // Only covers saved on this PC are shown; anything that failed to download stays blank.
 // Only real web addresses become clickable links (never javascript:, data:, file: …).
 const safeUrl = u => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
 const coverSrc = cd => cd.cover_path ? `/covers/${encodeURIComponent(cd.cover_path)}` : "";
+// a cover file that is missing or damaged: the empty look instead of the browser's broken picture
+document.addEventListener("error", e => {
+  const img = e.target;
+  if (img.tagName !== "IMG" || !/^\/(covers|tokuten-cover)\//.test(new URL(img.src, location.href).pathname)) return;
+  if (img.matches(".thumb")) { const d = document.createElement("div"); d.className = "thumb"; img.replaceWith(d); }
+  else { const t = document.createElement("template"); t.innerHTML = NOTE_SVG; img.replaceWith(t.content); }
+}, true);
 const coverThumb = (cd, w = 480) => cd.cover_path ? `${coverSrc(cd)}?w=${w}` : "";   // small cached copy for grids and lists
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
   : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
@@ -126,7 +177,7 @@ function tagsHTML(cd, where) {
   const chips = all.slice(0, cap).map(t => {
     const mine = t.kind === "custom" || (t.origin === "user" && t.kind !== "system");
     const sugg = t.origin === "suggested";
-    return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}${sugg ? " sugg" : ""}"><a data-tagid="${t.id}" title="Show every CD with this tag${sugg ? " · added from a tag suggestion" : ""}">${sugg ? "✦ " : ""}${esc(tagLabel(t))}</a>${
+    return `<span class="tag${mine ? " user" : t.kind === "system" ? " sys" : ""}${sugg ? " sugg" : ""}"><a role="link" tabindex="0" data-kb data-tagid="${t.id}" title="Show every CD with this tag${sugg ? " · added from a tag suggestion" : ""}">${sugg ? "✦ " : ""}${esc(tagLabel(t))}</a>${
       t.kind === "custom" ? `<button class="tag-x" data-act="tag-del" data-name="${esc(t.name)}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>`
       : sugg ? `<button class="tag-x" data-act="tag-unsuggest" data-id="${t.id}" aria-label="Remove tag ${esc(tagLabel(t))}">×</button>` : ""}</span>`;
   }).join("") + (all.length > 8 && state.detailLayout !== "tabs"
@@ -225,6 +276,10 @@ async function load() {
   state.cds = data.cds;
   state.hiddenCds = data.hidden_cds || [];      // game-tokuten folders: usable in Player / Transcription, not in the library
   state.stats = data.stats;
+  if (pendingDel.size) {          // deleted, but still inside the Undo time: the server has them until then
+    state.cds = state.cds.filter(c => !pendingDel.has(c.id));
+    state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
+  }
   state.cont = data.continue || [];
   renderHead();
   renderFacets();
@@ -283,6 +338,8 @@ function renderFacets() {
   const n = [f.series, f.va, f.type, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
   $("#moreN").textContent = n; $("#moreN").hidden = !n;
   $("#moreBtn").classList.toggle("active", n > 0);
+  const nx = [f.type, f.label, f.tag, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
+  $("#extraN").textContent = nx; $("#extraN").hidden = !nx;
   renderActiveChips();
 }
 // what is filtering the list right now, each with a ✕ that undoes just that one
@@ -320,6 +377,10 @@ function setMoreFilters(open) {
 }
 $("#moreBtn").addEventListener("click", () => setMoreFilters($("#moreFilters").hidden));
 setMoreFilters(!!store.get("otome.moreFilters", false));
+$("#extraBtn").addEventListener("click", () => {
+  const open = $("#extraFilters").hidden;
+  $("#extraFilters").hidden = !open; $("#extraBtn").setAttribute("aria-expanded", String(open));
+});
 function renderTagPop() {
   const q = $("#tagPopQ").value.trim().toLowerCase();
   const list = state.tagList
@@ -342,7 +403,7 @@ $("#fTag").addEventListener("click", () => {
 $("#tagPopQ").addEventListener("input", renderTagPop);
 $("#tagPopList").addEventListener("click", e => { const b = e.target.closest("[data-tagid]"); if (b) pickTag(b.dataset.tagid); });
 document.addEventListener("mousedown", e => { if (!$("#tagPop").hidden && !e.target.closest(".tagfield")) closeTagPop(); });
-$("#tagPop").addEventListener("keydown", e => { if (e.key === "Escape") { closeTagPop(); $("#fTag").focus(); } });
+$("#tagPop").addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); closeTagPop(); $("#fTag").focus(); } });
 
 // ------------------------------------------------------------ filtering
 // ＤＩＡＢＯＬＩＫ = diabolik, and 〜 ～ ∼ ⁓ are all ~ (sites spell the wave dash differently); ‐ – — ― are -
@@ -388,6 +449,7 @@ function sorted(list) {
     "series": (a, b) => cmpStr(a.series || "~", b.series || "~") || ((a.series_order ?? 1e9) - (b.series_order ?? 1e9)) || cmpStr(a.release_date, b.release_date),
     "added": (a, b) => cmpStr(b.added_at, a.added_at),
     "rating": (a, b) => (b.rating || 0) - (a.rating || 0) || cmpStr(a.title, b.title),
+    "rating-low": (a, b) => (a.rating || 9) - (b.rating || 9) || cmpStr(a.title, b.title),     // unrated last
     // never-heard CDs go last in both
     "listened": (a, b) => cmpStr(lastHeard(b) || "", lastHeard(a) || "") || cmpStr(a.title, b.title),
     "listened-old": (a, b) => cmpStr(lastHeard(a) || "~", lastHeard(b) || "~") || cmpStr(a.title, b.title),
@@ -573,6 +635,12 @@ document.addEventListener("otome:listen", e => {
 
 // ------------------------------------------------------------ list rendering
 const heartBtn = (cd, cls = "") => `<button class="heart${cd.favorite ? " on" : ""} ${cls}" data-fav="${cd.id}" aria-pressed="${!!cd.favorite}" title="${cd.favorite ? "Remove from favorites" : "Add to favorites"}" aria-label="${cd.favorite ? "Remove from favorites" : "Add to favorites"}">${cd.favorite ? "♥" : "♡"}</button>`;
+// a long title is cut after three lines, so its volume ("vol.3", "第3巻", "#3") moves to a line of its own and stays readable
+function cardTitle(t) {
+  const m = t.length > 40 && /^(.{12,}?)[\s　]*((?:vol(?:ume)?\.?|disc|disk|part|#|第)\s*[\d０-９]+\s*[巻弾話章]?)$/i.exec(t);
+  return `<h3 class="card-title" title="${esc(t)}"><span class="ct">${esc(m ? m[1] : t)}</span>${m ? ` <span class="ct-vol">${esc(m[2])}</span>` : ""}</h3>`;
+}
+const RENAME = `<button type="button" class="ren-btn" data-rename title="Rename this season" aria-label="Rename this season"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17l1-4L13.5 3.5l3 3L7 16z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>`;
 function cardHTML(cd) {
   const src = coverThumb(cd, 640);
   return `<article class="card${state.sel.has(cd.id) ? " sel" : ""}" tabindex="0" data-id="${cd.id}" aria-label="${esc(cd.title)}">
@@ -583,9 +651,9 @@ function cardHTML(cd) {
       ${state.jiten.enabled ? diffPill(diffOf(cd)).replace("diff-pill", `diff-pill on-cover${listenBadge(cd) ? " beside-listen" : ""}`) : ""}
       ${cd.audio_dir ? `<button class="cover-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</div>
     <div class="card-body">
-      <h3 class="card-title" title="${esc(shownTitle(cd))}">${esc(shownTitle(cd))}</h3>
-      ${otherTitle(cd) ? `<div class="card-jp">${esc(otherTitle(cd))}</div>` : ""}
-      ${vaNames(cd) ? `<div class="card-va">${esc(vaNames(cd))}</div>` : ""}
+      ${cardTitle(shownTitle(cd))}
+      ${otherTitle(cd) ? `<div class="card-jp" title="${esc(otherTitle(cd))}">${esc(otherTitle(cd))}</div>` : ""}
+      ${vaNames(cd) ? `<div class="card-va" title="${esc(vaNames(cd))}">${esc(vaNames(cd))}</div>` : ""}
       <div class="chips">
         ${cd.label ? `<button type="button" class="chip label" data-chip="label" data-val="${esc(cd.label)}" title="Show only ${esc(cd.label)}">${esc(labelShown(cd))}</button>` : ""}
         ${cd.series ? `<button type="button" class="chip series" data-chip="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(seriesShown(cd))}</button>` : ""}
@@ -593,19 +661,33 @@ function cardHTML(cd) {
       ${diffCard(cd)}
     </div></article>`;
 }
+// list view: a click on a heading sorts by it; a second click turns the order round where that makes sense
+const HEADS = [["c-cover", "Cover"], ["c-title", "Title", "title", "title-desc"], ["c-va", "Voice actors"], ["c-label", "Label"], ["c-series", "Series", "series"],
+  ["c-rel", "Release", "release-desc", "release"], ["c-rate", "Rating", "rating", "rating-low"], ["c-heard", "Last heard", "listened", "listened-old"], ["c-own", "Owned"], ["c-act", "Favorite and play"]];
+const DOWN = ["title-desc", "release-desc", "rating", "listened"];
+function headHTML([cls, name, a, b]) {
+  if (cls === "c-cover" || cls === "c-act") return `<th class="${cls}"><span class="sr-only">${name}</span></th>`;
+  if (!a) return `<th class="${cls}">${name}</th>`;
+  const s = state.f.sort, on = s === a || s === b, down = on && DOWN.includes(s);
+  return `<th class="${cls}" aria-sort="${on ? (down ? "descending" : "ascending") : "none"}"><button type="button" class="th-sort${on ? " on" : ""}" data-sort="${s === a && b ? b : a}">${name}<span aria-hidden="true">${on ? (down ? "↓" : "↑") : "↕"}</span></button></th>`;
+}
 function tableHTML(list) {
-  return `<table class="table"><thead><tr><th></th><th>Title</th><th>Voice actors</th><th>Label</th><th>Series</th><th>Release</th><th>Owned</th></tr></thead><tbody>
-  ${list.map(cd => `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
-    <td>${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverThumb(cd, 160))}" alt="">` : `<div class="thumb"></div>`}</td>
-    <td><div class="t">${esc(shownTitle(cd))}</div><div class="tj">${esc(otherTitle(cd))}</div></td>
-    <td class="va">${esc(vaNames(cd))}</td>
-    <td>${esc(labelShown(cd))}</td><td>${esc(seriesShown(cd))}</td>
-    <td>${esc(fmtDate(cd.release_date))}</td>
-    <td>${heartBtn(cd, "row-heart")}${cd.owned ? "✓" : ""}${cd.audio_dir ? ` <button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play">▶</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+  return `<table class="table"><thead><tr>${HEADS.map(headHTML).join("")}</tr></thead><tbody>
+  ${list.map(cd => { const st = listenStatus(cd), at = lastHeard(cd); return `<tr data-id="${cd.id}"${state.sel.has(cd.id) ? ` class="sel"` : ""}>
+    <td class="c-cover">${coverSrc(cd) ? `<img class="thumb" loading="lazy" src="${esc(coverThumb(cd, 160))}" alt="">` : `<div class="thumb"></div>`}</td>
+    <td class="c-title"><button type="button" class="t" data-row="${cd.id}">${esc(shownTitle(cd))}</button><div class="tj">${esc(otherTitle(cd))}</div></td>
+    <td class="c-va va">${esc(vaNames(cd))}</td>
+    <td class="c-label">${esc(labelShown(cd))}</td><td class="c-series">${esc(seriesShown(cd))}</td>
+    <td class="c-rel">${cd.release_date ? esc(fmtDate(cd.release_date)) : ""}</td>
+    <td class="c-rate">${cd.rating ? `<span class="row-stars" role="img" aria-label="${cd.rating} star${cd.rating === 1 ? "" : "s"}">${"★".repeat(cd.rating)}</span>` : ""}</td>
+    <td class="c-heard">${at ? esc(fmtDate(at)) : ""}${st === "finished" ? `<small>Finished</small>` : st === "progress" ? `<small>In progress</small>` : ""}</td>
+    <td class="c-own">${cd.owned ? `✓<span class="sr-only"> Owned</span>` : ""}</td>
+    <td class="c-act">${heartBtn(cd, "row-heart")}${cd.audio_dir ? `<button class="mini-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(cd.title)}">▶</button>` : ""}</td></tr>`; }).join("")}</tbody></table>`;
 }
 const LIST_CHUNK = 120;
 let listLimit = LIST_CHUNK, listSig = "", listObserver = null;
-function renderList() {
+function renderList() { OtomeFocus.keep($("#list"), drawList); markPicked(); }
+function drawList() {
   renderActiveChips();
   const list = sorted(state.cds.filter(matches));
   const owned = list.filter(c => c.owned).length;
@@ -620,8 +702,11 @@ function renderList() {
     return;
   }
   if (!list.length) {
-    out.innerHTML = `<div class="empty"><h3>No CDs match</h3><p>Try clearing a filter.</p>
-      <button class="btn" data-act="reset">Reset filters</button></div>`;
+    const q = state.f.q.trim(), filtered = !$("#moreN").hidden || state.f.group;
+    out.innerHTML = `<div class="empty"><h3>${q ? `No CDs match “${esc(q)}”` : "No CDs match these filters"}</h3>
+      <p>${q && !filtered ? "Check the spelling, or try the Japanese or romaji title." : q ? "The filters above also narrow the search." : "Remove one of the filters above, or reset them all."}${hidden ? ` ${plural(hidden, "tokuten CD")} ${hidden === 1 ? "is" : "are"} hidden.` : ""}</p>
+      ${q ? `<button class="btn" data-act="clear-q">Clear the search</button> ` : ""}${!q || filtered ? `<button class="btn" data-act="reset">Reset filters</button> ` : ""}
+      ${q ? `<button class="btn" data-act="add">+ Add a CD</button>` : ""}</div>`;
     return;
   }
   // Only the first screens of CDs are built; more are added as you scroll (1,500+ cards at once is ~25,000 page elements).
@@ -660,7 +745,7 @@ function renderList() {
           if (budget <= 0) return "";
           const ys = [...new Set(xs.map(sgYear).filter(Boolean))];
           const yr = ys.length ? (ys.length > 1 ? `${ys[0]}–${ys[ys.length - 1]}` : ys[0]) : "";
-          return `<div class="group-sub" data-ids="${xs.map(c => c.id).join(",")}"><h4 title="Double-click to rename this season">${esc(name)}</h4><span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
+          return `<div class="group-sub" data-ids="${xs.map(c => c.id).join(",")}"><h4 title="Double-click to rename this season">${esc(name)}</h4>${RENAME}<span class="muted">${yr ? yr + " · " : ""}${xs.length}</span></div>${render(xs)}`;
         }).join("");
       }
     }
@@ -676,24 +761,27 @@ const trCfg = Object.assign({ kind: "web", web: "auto", deepl_key: "", preset: "
   store.get("translate", {}));
 const trUi = { open: false, busy: false, engines: null, models: null, modelsFor: "", modelsErr: "" };
 let obtained = new Set();      // this CD's bonuses ticked "Obtained": "store\u0001item"
-let detailOpener = null;     // what had keyboard focus before the panel opened, so closing can hand it back
+let detailSeq = 0;         // a CD that finishes loading after you closed it or opened another one is dropped
 async function openDetail(id) {
-  if (!document.querySelector("#detailOv") || $("#detailOv").hidden) detailOpener = document.activeElement;
-  current = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
-  mode = "original"; trUi.open = false; state.tagsAll = false; state.detailTab = "details";
-  obtained = new Set();
-  if ((current.bonuses || []).length) {
-    try { obtained = new Set((await api(`/api/tokuten/obtained?cd_id=${id}`)).obtained.map(([s, i]) => s + "\u0001" + i)); } catch { /* ticks are optional */ }
+  const seq = ++detailSeq;
+  const cd = state.cds.find(c => c.id === id) || await api(`/api/cds/${id}`);
+  let ticks = new Set();
+  if ((cd.bonuses || []).length) {
+    try { ticks = new Set((await api(`/api/tokuten/obtained?cd_id=${id}`)).obtained.map(([s, i]) => s + "\u0001" + i)); } catch { /* ticks are optional */ }
   }
+  if (seq !== detailSeq) return;
+  current = cd; obtained = ticks;
+  mode = "original"; trUi.open = false; state.tagsAll = false; state.detailTab = "details";
   renderDetail();
   $("#detailOv").hidden = false;
   document.body.style.overflow = "hidden";
   $("#detail").focus({ preventScroll: true });          // keyboard users start inside the panel, not behind it
+  setHash(`${viewHash}?cd=${id}`);
 }
+// only takes the panel away; use leaveDetail() when nothing else opens in its place, so the address follows
 function closeDetail() {
+  detailSeq++;
   state.tagAdding = false; $("#detailOv").hidden = true; document.body.style.overflow = ""; current = null;
-  if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
-  detailOpener = null;
 }
 
 
@@ -829,21 +917,22 @@ function seriesGrid(cd) {
   const yr = sgYear;
   const owned = sibs.filter(c => c.owned).length;
   const chip = (c, i) => `<button type="button" class="sg-cd${c.id === cd.id ? " here" : ""}${c.owned ? " own" : ""}${same(c) ? " line" : ""}"
-      data-sg="${c.id}" ${c.id === cd.id ? 'aria-current="true"' : ""} title="${esc(c.title)}${c.release_date ? " · " + esc(c.release_date) : ""}${c.owned ? " · owned" : ""}">${esc(volOf(c, i))}</button>`;
+      data-sg="${c.id}" ${c.id === cd.id ? 'aria-current="true"' : ""} title="${esc(c.title)}${c.release_date ? " · " + esc(fmtDate(c.release_date)) : ""}${c.owned ? " · owned" : ""}">${esc(volOf(c, i))}</button>`;
   const hop = (c, dir) => c ? `<button type="button" class="btn sg-hop" data-sg="${c.id}" title="${esc(c.title)}">${dir < 0 ? "← Previous" : "Next →"}
       <span class="muted">${esc(arcOf(c, bases))} · ${esc(yr(c))}</span></button>` : "";
   const who = me ? (me.character || vaShown(me)) : "";
   return `<div class="sec">Series</div><div class="sgrid">
     <p class="hint sg-sum">${esc(base || seriesShown(cd))} · ${sibs.length} CDs in ${arcs.size} arc${arcs.size === 1 ? "" : "s"} · ${owned} owned</p>
     ${rows.map(([k, list]) => { const ys = [...new Set(list.map(yr).filter(Boolean))]; return `<div class="sg-row${list.some(c => c.id === cd.id) ? " cur" : ""}">
-      <div class="sg-arc" data-ids="${list.map(c => c.id).join(",")}"><b title="Double-click to rename this season">${esc(k)}</b><span class="muted">${esc(ys.length > 1 ? ys[0] + "–" + ys[ys.length - 1] : ys[0] || "")}</span></div>
+      <div class="sg-arc" data-ids="${list.map(c => c.id).join(",")}"><span class="sg-name"><b title="Double-click to rename this season">${esc(k)}</b>${RENAME}</span><span class="muted">${esc(ys.length > 1 ? ys[0] + "–" + ys[ys.length - 1] : ys[0] || "")}</span></div>
       <div class="sg-cds">${list.map(chip).join("")}</div></div>`; }).join("")}
     ${prev || next ? `<div class="sg-line"><span class="muted">${esc(who)} in this series</span>${hop(prev, -1)}${hop(next, 1)}</div>` : ""}
     <p class="hint sg-key"><span class="sg-cd own">1</span> owned · <span class="sg-cd line">1</span> same character · numbers are volumes</p></div>`;
 }
 // double-click a season name (series grid or library block) to rename it for every CD in it; blank goes back to the title's own
-document.addEventListener("dblclick", e => {
-  const h = e.target.closest(".sg-arc b, .group-sub h4");
+document.addEventListener("dblclick", e => renameSeason(e.target.closest(".sg-arc b, .group-sub h4")));
+document.addEventListener("click", e => { const b = e.target.closest("[data-rename]"); if (b) renameSeason(b.parentNode.querySelector("b, h4")); });
+function renameSeason(h) {
   if (!h || h.querySelector("input")) return;
   const box = h.closest("[data-ids]"), ids = box.dataset.ids.split(",").map(Number), old = h.textContent;
   const input = document.createElement("input");
@@ -864,7 +953,7 @@ document.addEventListener("dblclick", e => {
   input.addEventListener("keydown", ev => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); ev.stopPropagation(); });
   input.addEventListener("blur", () => finish(true));
   input.addEventListener("click", ev => ev.stopPropagation());
-});
+}
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-sg]");
   if (b && current) openDetail(+b.dataset.sg);
@@ -872,7 +961,7 @@ document.addEventListener("click", e => {
 
 // the Diary fills its section of the panel (diary.js) after every render
 function renderDetail() {
-  renderDetailBody();
+  OtomeFocus.keep($("#detail"), renderDetailBody);
   if (current) document.dispatchEvent(new CustomEvent("otome:detail", { detail: current }));
 }
 function renderDetailBody() {
@@ -880,7 +969,7 @@ function renderDetailBody() {
   const src = coverSrc(cd);
   const formats = cd.formats || [];
   const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
-  const filterLink = (field, val) => val ? `<a data-filter="${field}" data-val="${esc(val)}">${esc(val)}</a>` : "";
+  const filterLink = (field, val) => val ? `<a role="link" tabindex="0" data-kb data-filter="${field}" data-val="${esc(val)}">${esc(val)}</a>` : "";
   const subtitle = translated ? (tr.title || cd.title_en || otherTitle(cd)) : otherTitle(cd);
   const links = [];
   if (safeUrl(cd.source_url)) links.push(`<a href="${esc(safeUrl(cd.source_url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))} entry ↗</a>`);
@@ -891,6 +980,7 @@ function renderDetailBody() {
   const wished = state.wish.has(cd.id);
   const menu = `<details class="tx-menu d-menu"><summary class="btn ghost icon-btn" title="More actions" aria-label="More actions">⋯</summary><div class="tx-menu-pop">
       <button data-act="suggest" title="Answer a few questions about what you liked and get 2–3 similar CDs from your library">💞 Suggest similar</button>
+      ${cd.owned && !wished ? `<button data-act="wish" title="Watch this CD's price in the Wishlist tab">🛍️ Add to wishlist</button>` : ""}
       ${cd.source_url ? `<button data-act="check">Compare with source</button>` : ""}
       ${cd.audio_dir ? `<button data-act="rescan" title="Look in the audio folder for files added since this CD was imported, add them to the tracklist, and compare with the source page">🔄 Rescan folder for files</button>` : ""}
       ${cd.local_path ? `<button data-act="open-folder" title="${esc(cd.local_path)}">📁 Open folder</button>` : ""}
@@ -902,22 +992,20 @@ function renderDetailBody() {
       <div class="cover-edit ${src ? "" : "show"}">
         <button class="btn" data-act="cover-find">🔍 Find online</button>
         <label class="btn">${src ? "Change" : "Upload"}<input type="file" accept="image/*" hidden data-act="cover"></label></div></div>
-    <button type="button" class="btn wish-btn${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
-      title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Watch this CD's price in the Wishlist tab"}">${wished ? "🛍️ On my wishlist ✓" : "🛍️ Add to wishlist"}</button>
+    ${cd.owned && !wished ? "" : `<button type="button" class="btn wish-btn${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
+      title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Watch this CD's price in the Wishlist tab"}">${wished ? "🛍️ On my wishlist ✓" : "🛍️ Add to wishlist"}</button>`}
     <div class="badges">
-      ${cd.owned ? `<span class="badge owned">✓ Owned</span>` : ""}
-      ${cd.favorite ? `<span class="badge fav">♥ Favorite</span>` : ""}
       ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
-      ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Manual</span>`}
+      ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Added by hand</span>`}
     </div>
     <div class="collect">
       <span class="lbl">In my collection</span>
       <label class="switch"><input type="checkbox" data-act="owned" ${cd.owned ? "checked" : ""} aria-label="In my collection"><span></span></label>
-      <button class="fmt ${formats.includes("CD") ? "on" : ""}" data-fmt="CD">CD</button>
-      <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" data-fmt="WEB RIP">WEB RIP</button>
+      <button class="fmt ${formats.includes("CD") ? "on" : ""}" aria-pressed="${formats.includes("CD")}" data-fmt="CD">CD</button>
+      <button class="fmt ${formats.includes("WEB RIP") ? "on" : ""}" aria-pressed="${formats.includes("WEB RIP")}" data-fmt="WEB RIP">WEB RIP</button>
     </div>
     ${listenHTML(cd)}
-    <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-label="${n} star">★</button>`).join("")}</span></div>
+    <div class="rating">${heartBtn(cd, "detail-heart")} Rating <span class="stars" role="group" aria-label="Rating">${[1,2,3,4,5].map(n => `<button data-star="${n}" class="${n <= (cd.rating || 0) ? "on" : ""}" aria-pressed="${n === (cd.rating || 0)}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</span></div>
     ${tabs ? "" : tagsHTML(cd, "rating")}
     ${!tabs && links.length ? `<div class="d-links">${links.join("")}</div>` : ""}
   </aside>`;
@@ -928,14 +1016,14 @@ function renderDetailBody() {
       <button class="d-close" data-act="close" aria-label="Close">×</button>
     </div>
     ${trUi.open ? `<div class="tr-panel">${trPanelHtml()}</div>` : ""}
-    ${translated ? `<p class="tr-via">Showing the translation${tr.engine ? ` (${esc(tr.engine)})` : ""} · <a data-mode="original">Show original</a> · <a data-act="tr-open">Re-translate</a></p>` : ""}
+    ${translated ? `<p class="tr-via">Showing the translation${tr.engine ? ` (${esc(tr.engine)})` : ""} · <a role="button" tabindex="0" data-kb data-mode="original">Show original</a> · <a role="button" tabindex="0" data-kb data-act="tr-open">Re-translate</a></p>` : ""}
     <h2 class="d-title" id="detailTitle">${esc(shownTitle(cd))}</h2>
     ${subtitle ? `<p class="d-sub">${esc(subtitle)}</p>` : ""}`;
   const facts = `<dl class="facts">
-      ${fact("Release", esc(fmtDate(cd.release_date)))}
+      ${fact("Release", cd.release_date && esc(fmtDate(cd.release_date)))}
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
       ${fact("Label", filterLink("label", cd.label))}
-      ${fact("Series", cd.series ? `<a data-filter="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(cd.series)}</a>` : "")}
+      ${fact("Series", cd.series ? `<a role="link" tabindex="0" data-kb data-filter="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(cd.series)}</a>` : "")}
       ${fact("Sub-series", esc((cd.subseries || "").trim()))}
       ${fact("Runtime", esc(cd.runtime || ""))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
@@ -944,11 +1032,11 @@ function renderDetailBody() {
       ${fact("Illustrator", esc(cd.illustrator || ""))}
       ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
       ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
-      ${tabs ? "" : `<dt>Notes</dt><dd><textarea class="notes" data-act="notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>`}
+      ${tabs ? "" : `<dt>Notes</dt><dd><textarea class="notes" data-act="notes" aria-label="Notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>`}
     </dl>
     <p class="d-foot">Added ${esc(fmtDate((cd.added_at || "").slice(0, 10)))} · Updated ${esc(fmtDate((cd.updated_at || "").slice(0, 10)))}</p>`;
   const vas = (cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a role="link" tabindex="0" data-kb data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
   const trackList = (cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.from_folder ? ` <span class="pill planned" title="Added from the audio folder — the source page doesn't list it">file</span>` : ""}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
   const bonuses = (cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -964,14 +1052,14 @@ function renderDetailBody() {
   } else {
     const tab = ["details", "story", "tags", "notes", "more", "misc"].includes(state.detailTab) ? state.detailTab : "details";
     const nTags = (cd.tag_items || []).length;
-    const defs = [["details", "Details"], ["story", "Story and cast"], ["tags", `Tags${nTags ? ` (${nTags})` : ""}`], ["notes", "Notes and diary"], ["more", "Tracks and audio"], ["misc", "Misc Tokutens"]];
-    const pane = (k, html) => `<div class="d-pane" data-pane="${k}" ${k === tab ? "" : "hidden"}>${html}</div>`;
+    const defs = [["details", "Details"], ["story", "Story and cast"], ["tags", `Tags${nTags ? ` (${nTags})` : ""}`], ["notes", "Notes and diary"], ["more", "Tracks and audio"], ["misc", "Extras"]];
+    const pane = (k, html) => `<div class="d-pane" data-pane="${k}" role="tabpanel" id="dpane-${k}" aria-labelledby="dtab-${k}" ${k === tab ? "" : "hidden"}>${html}</div>`;
     right = `<section class="d-right">${head}
-      <div class="d-tabbar" role="tablist">${defs.map(([k, l]) => `<button role="tab" data-act="dtab" data-tab="${k}" data-dtab-btn aria-selected="${k === tab}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="d-tabbar" role="tablist" aria-label="CD details">${defs.map(([k, l]) => `<button role="tab" id="dtab-${k}" aria-controls="dpane-${k}" tabindex="${k === tab ? 0 : -1}" data-act="dtab" data-tab="${k}" data-dtab-btn aria-selected="${k === tab}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
       ${pane("details", facts + seriesGrid(cd) + (links.length ? `<div class="d-links">${links.join("")}</div>` : ""))}
       ${pane("story", (story + chars + vas) || `<p class="hint">No story or cast listed yet.</p>`)}
       ${pane("tags", tagsHTML(cd, state.tagPlace))}
-      ${pane("notes", `<div class="sec">Notes</div><textarea class="notes" data-act="notes" rows="3" placeholder="Add a note…">${esc(cd.notes || "")}</textarea><div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>`)}
+      ${pane("notes", `<div class="sec">Notes</div><textarea class="notes" data-act="notes" aria-label="Notes" rows="3" placeholder="Add a note…">${esc(cd.notes || "")}</textarea><div class="d-diary" id="dDiary" data-cd="${cd.id}"></div>`)}
       ${pane("more", trackList + bonuses + diff + audioSec)}
       ${pane("misc", `<div id="miscBox"></div>`)}
     </section>`;
@@ -1125,7 +1213,7 @@ async function linkFolder(cdId, dir, password) {
     cd = await api(`/api/cds/${cdId}/audio`, { method: "POST", body: { audio_dir: dir, password }, timeout: 1800000 });
   } catch (err) {
     if (/password/i.test(err.message) && !password) {
-      const pw = prompt("This archive is password-protected. Password:");
+      const pw = await askText("This archive is password-protected\nType its password to unpack it.", "", { yes: "Unpack", password: true });
       if (pw) return linkFolder(cdId, dir, pw);
     }
     throw err;
@@ -1149,7 +1237,7 @@ function renderAudioBox() {
   const box = $("#audioBox");
   if (!box || !current) return;
   const folder = current.audio_dir, ov = state.overview[current.id];
-  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" placeholder="…or paste a folder or archive path, e.g. D:\Drama CDs\Honey jam 04">
+  const pasteForm = `<form class="a-paste" data-aact-form="paste"><input name="dir" aria-label="Folder or archive path" placeholder="…or paste a folder or archive path, e.g. D:\\Drama CDs\\Honey jam 04">
       <button class="btn ghost">Link</button></form>`;
   if (!folder) {
     box.innerHTML = `<p class="hint" style="margin:0 0 10px">Link the folder (or a .zip / .7z / .rar archive) with this CD's audio files to play and transcribe them.</p>
@@ -1158,7 +1246,7 @@ function renderAudioBox() {
   }
   const sum = !ov ? "Scanning folder…" : ov.error ? `<span class="err-text">${esc(ov.error)}</span>` :
     `${ov.tracks} track${ov.tracks === 1 ? "" : "s"} · ${ov.done} with transcripts${ov.missing ? ` · ${ov.missing} without` : ""}`;
-  box.innerHTML = `<div class="a-folder"><span class="a-path" title="${esc(folder)}">${ARCHIVE_RE.test(folder) ? "🗜" : "📁"} ${esc(folder)}</span>
+  box.innerHTML = `<div class="a-folder own-line"><span class="a-path" title="${esc(folder)}">${ARCHIVE_RE.test(folder) ? "🗜" : "📁"} ${esc(folder)}</span>
       <span class="a-btns"><button class="btn" data-aact="open">Open containing folder</button><button class="btn" data-aact="pick">Change folder…</button><button class="btn" data-aact="pickzip">Choose archive…</button><button class="btn ghost" data-aact="unlink">Unlink</button></span></div>
     <p class="hint">${sum}</p>
     <div class="a-go"><button class="btn primary" data-aact="play" ${ov && ov.error ? "disabled" : ""}>▶ Play in Player</button>
@@ -1188,7 +1276,7 @@ async function rescanFolder(btn) {
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 document.addEventListener("click", e => {
-  for (const d of $$("details.d-menu[open]")) if (!d.contains(e.target) || e.target.closest(".tx-menu-pop button")) d.open = false;
+  for (const d of $$("details.d-menu[open], details.sel-more[open]")) if (!d.contains(e.target) || e.target.closest(".tx-menu-pop button")) d.open = false;
 });
 $("#detail").addEventListener("click", async e => {
   const b = e.target.closest("[data-aact]");
@@ -1198,7 +1286,7 @@ $("#detail").addEventListener("click", async e => {
     case "open": return void api(`/api/cds/${current.id}/open-audio-folder`, { method: "POST", body: {} }).catch(err => toast(err.message, true));
     case "pick": return void pickAndLink(current, b);
     case "pickzip": return void pickAndLink(current, b, true);
-    case "unlink": if (confirm("Unlink this folder? No audio files or transcripts are deleted.")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
+    case "unlink": if (await ask("Unlink this folder? No audio files or transcripts are deleted.", "Unlink")) linkFolder(current.id, null).catch(err => toast(err.message, true)); return;
     case "play": { const id = current.id; closeDetail(); return showView("player", { cd: id }); }
     case "transcribe": { const id = current.id; closeDetail(); return showView("transcribe", { cd: id }); }
   }
@@ -1243,11 +1331,11 @@ function readFile(file) {
 $("#detail").addEventListener("click", async e => {
   const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-filter],[data-tagid]");
   if (!t || !current) return;
-  if (t.dataset.tagid) { state.f.tag = +t.dataset.tagid; saveFilters(); closeDetail(); renderFacets(); renderList(); return; }
+  if (t.dataset.tagid) { state.f.tag = +t.dataset.tagid; saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList(); return; }
   if (t.dataset.filter) {
     const key = t.dataset.filter;
     state.f[key] = t.dataset.val;
-    saveFilters(); closeDetail(); renderFacets(); renderList();
+    saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList();
     return;
   }
   if (t.dataset.fmt) {
@@ -1293,17 +1381,17 @@ $("#detail").addEventListener("click", async e => {
     case "tr-close": trUi.open = false; return renderDetail();
     case "tr-models": return loadModels(true);
     case "tr-run": return trUi.busy ? undefined : runTr();
-    case "close": return closeDetail();
+    case "close": return leaveDetail();
     case "tags-more": state.tagsAll = !state.tagsAll; return renderDetail();
     case "dtab":
       state.detailTab = t.dataset.tab;
-      $$("#detail [data-dtab-btn]").forEach(x => { const on = x.dataset.tab === state.detailTab; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); });
+      $$("#detail [data-dtab-btn]").forEach(x => { const on = x.dataset.tab === state.detailTab; x.classList.toggle("on", on); x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1; });
       $$("#detail [data-pane]").forEach(x => { x.hidden = x.dataset.pane !== state.detailTab; });
       return;
     case "wish": return toggleWish(current.id);
     case "delete":
-      return openDel([current.id], `“${current.title}” will be deleted from your library. This can't be undone.`);
-    case "edit": { const cd = current; closeDetail(); openAdd("manual", cd); return; }
+      return openDel([current.id], `“${current.title}” will be deleted from your library, with its rating and notes.`);
+    case "edit": { const cd = current; leaveDetail(); openAdd("manual", cd); return; }
     case "suggest": return openSuggest(current);
     case "cover-find": return openCoverFind(current);
     case "zip-export": return window.OtomeZip.open(current);
@@ -1312,7 +1400,7 @@ $("#detail").addEventListener("click", async e => {
       catch (err) { toast(err.message, true); }
       return;
     case "check": {
-      const cd = current; closeDetail(); openAdd("link");
+      const cd = current; leaveDetail(); openAdd("link");
       $("#linkQ").value = cd.source_url;
       return runLink(cd.source_url);
     }
@@ -1325,6 +1413,12 @@ $("#detail").addEventListener("input", e => {
   if (k === "deepl_key" || k === "base_url") { trCfg[k] = e.target.value.trim(); saveTr(); }
 });
 $("#detail").addEventListener("keydown", e => {
+  const tab = e.target.closest("[data-dtab-btn]");
+  if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+    const all = $$("#detail [data-dtab-btn]"), i = all.indexOf(tab);
+    const to = all[e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+    e.preventDefault(); to.click(); to.focus();
+  }
   if (e.key === "Escape" && e.target.classList.contains("tag-in")) { e.stopPropagation(); state.tagAdding = false; renderDetail(); }
 });
 $("#detail").addEventListener("change", async e => {
@@ -1367,7 +1461,7 @@ $("#detail").addEventListener("change", async e => {
     } catch (err) { toast(err.message, true); }
   }
 });
-$("#detailOv").addEventListener("mousedown", e => { if (e.target.id === "detailOv") closeDetail(); });
+$("#detailOv").addEventListener("mousedown", e => { if (e.target.id === "detailOv") leaveDetail(); });
 
 // ------------------------------------------------------------ find cover online
 // Search shops (Amazon JP, BOOKOFF, Suruga-ya, SKITDOLCE) and Yahoo! JAPAN images,
@@ -1468,21 +1562,50 @@ function openAdd(tab = "series", editCd = null) {
   if (tab === "series") setTimeout(() => $("#seriesQ").focus(), 30);
 }
 function closeAdd() { $("#addOv").hidden = true; document.body.style.overflow = ""; }
+// Esc, ✕, Cancel and a click outside go through here: with something typed in the form, ask before losing it
+let manualStart = "", discard = null;
+const manualState = () => JSON.stringify([...new FormData($("#manualForm"))].map(([k, v]) => [k, v instanceof File ? v.name : v]));
+const manualDirty = () => !$("#addOv").hidden && manualState() !== manualStart;
+function leaveAdd(then = null) {
+  const id = +$("#manualForm").dataset.edit;
+  if (!then && id) then = () => openDetail(id);          // editing was opened from the CD's page, so go back to it
+  if (!manualDirty()) { closeAdd(); then?.(); return; }
+  askDiscard($("#manualForm").dataset.edit ? "Your changes to this CD haven't been saved." : "This CD hasn't been added to your library yet.",
+    () => { closeAdd(); then?.(); },
+    () => { switchTab("manual"); $("#manualForm").elements.title.focus(); });
+}
+// the question itself, shared by the Add/Edit form and the bulk edit
+function askDiscard(info, yes, no) {
+  discard = { yes, no };
+  $("#discardInfo").textContent = info;
+  $("#discardOv").hidden = false;
+  $('#discardOv [data-discard="no"]').focus();
+}
+function closeDiscard() { const d = discard; $("#discardOv").hidden = true; discard = null; return d; }
+function keepEditing() { closeDiscard()?.no(); }
+$("#discardOv").addEventListener("click", e => {
+  const ans = e.target.closest("[data-discard]")?.dataset.discard;
+  if (ans === "no" || e.target.id === "discardOv") return keepEditing();
+  if (ans !== "yes") return;
+  closeDiscard()?.yes();
+});
+window.addEventListener("beforeunload", e => { if (manualDirty() || bulkDirty()) e.preventDefault(); });
 function switchTab(tab) {
   $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   $$("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== tab);
   const editing = tab === "manual" && !!$("#manualForm").dataset.edit;
+  $("#addOv .tabs").hidden = editing;          // one CD is being changed; the ways of adding don't belong here
   $("#addTitle").textContent = editing ? "Edit CD" : "Add CDs";
   // Main Collection and the duplicate scan belong to adding; Search for metadata only makes sense for one CD being edited
   $("#addTools").hidden = editing; $("#editTools").hidden = !editing;
 }
 $("#metaSearchBtn").addEventListener("click", () => {
   const id = +$("#manualForm").dataset.edit;
-  if (id) { closeAdd(); openMeta([id]); }
+  if (id) leaveAdd(() => openMeta([id]));
 });
 $(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) switchTab(b.dataset.tab); });
-$("#addOv").addEventListener("mousedown", e => { if (e.target.id === "addOv") closeAdd(); });
-$("#addOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeAdd(); });
+$("#addOv").addEventListener("mousedown", e => { if (e.target.id === "addOv") leaveAdd(); });
+$("#addOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) leaveAdd(); });
 
 function renderSourcesSelect() {
   $("#srcSel").innerHTML = `<option value="all">All sources</option>` + state.sources.map(s =>
@@ -1534,7 +1657,7 @@ async function renderDicts() {
       const j = p.job, running = j && j.state === "running";
       const state = running ? `<span class="pill planned">${esc(j.step)}</span>`
         : p.installed ? `<span class="pill ready">Installed</span>` : `<span class="pill planned">Not installed</span>`;
-      const detail = p.installed && p.count ? `<br><small>${esc(p.title || "")}${p.revision ? ` · ${esc(p.revision)}` : ""} · ${p.count.toLocaleString()} entries</small>` : "";
+      const detail = p.installed && p.count ? `<br><small>${esc(p.title || "")}${p.revision ? ` · ${esc(p.revision)}` : ""} · ${p.count.toLocaleString("en-US")} entries</small>` : "";
       const err = j && j.state === "error" ? `<br><span class="bad">${esc(j.error)}</span>` : "";
       const btn = running ? "" : !p.installed ? `<button class="btn" data-dict-install="${esc(p.key)}">Install (${esc(p.size)})</button>`
         : p.key !== "splitter" ? `<button class="btn" data-dict-install="${esc(p.key)}" title="Download the latest version">Update</button>
@@ -1558,7 +1681,7 @@ document.addEventListener("click", async e => {
   try {
     if (inst) await api("/api/dict/install", { method: "POST", body: { pack: inst.dataset.dictInstall } });
     else {
-      if (!confirm("Remove this dictionary? You can install it again at any time.")) return;
+      if (!await ask("Remove this dictionary? You can install it again at any time.", "Remove", true)) return;
       await api("/api/dict/remove", { method: "POST", body: { pack: rem.dataset.dictRemove } });
     }
   } catch (err) { toast(err.message, true); }
@@ -1578,7 +1701,7 @@ function busy(out, text) {
 }
 
 $("#sourcesOut").addEventListener("click", async e => {
-  if (e.target.closest("[data-goto-tools]")) { closeAdd(); return openTools(); }
+  if (e.target.closest("[data-goto-tools]")) return leaveAdd(openTools);
   if (e.target.closest("[data-check]")) {
     const msg = $("#checkMsg");
     msg.textContent = "Checking each site…";
@@ -1608,10 +1731,10 @@ function renderCatalogs(data) {
     const s = c.summary;
     const mine = job && job.source === c.source ? job : null;
     const queued = running && (job.queue || []).includes(c.source) && job.source !== c.source;
-    const status = s ? `${s.records.toLocaleString()} CDs · ${s.series} series · ${s.with_cover.toLocaleString()} with covers` +
-      `${s.with_details ? ` · ${s.with_details.toLocaleString()} with cast details` : ""} · ${s.complete ? "complete" : "partial"}, saved ${fmtDate((s.built || "").slice(0, 10))}`
+    const status = s ? `${s.records.toLocaleString("en-US")} CDs · ${s.series} series · ${s.with_cover.toLocaleString("en-US")} with covers` +
+      `${s.with_details ? ` · ${s.with_details.toLocaleString("en-US")} with cast details` : ""} · ${s.complete ? "complete" : "partial"}, saved ${fmtDate((s.built || "").slice(0, 10))}`
       : "Not built yet. Building reads the whole site once (it can take a while); after that, searching and importing are instant.";
-    const tags = s && s.tags ? Object.entries(s.tags).map(([t, n]) => `${esc(t)} ${n.toLocaleString()}`).join(" · ") : "";
+    const tags = s && s.tags ? Object.entries(s.tags).map(([t, n]) => `${esc(t)} ${n.toLocaleString("en-US")}`).join(" · ") : "";
     const stored = s && s.records && s.fields ? "Stored offline: " + Object.entries(s.fields)
       .map(([f, n]) => `${esc(f)} ${Math.round(100 * n / s.records)}%`).join(" · ") : "";
     return `<div class="crawl">
@@ -1639,7 +1762,7 @@ $("#maintOut").addEventListener("click", async e => {
   const b = e.target.closest("[data-cat-build],[data-cat-details]");
   if (b) {
     const details = !!b.dataset.catDetails;
-    if (details && !confirm("Read every archived CD page for character names, illustrators and links?\n\nThis is ~3,000 pages and takes a few hours. It runs in the background and can be stopped and resumed.")) return;
+    if (details && !await ask("Read every archived CD page for character names, illustrators and links?\n\nThis is ~3,000 pages and takes a few hours. It runs in the background and can be stopped and resumed.", "Start reading")) return;
     try {
       await api("/api/catalog/build", { method: "POST", body: { source: b.dataset.catBuild || b.dataset.catDetails, details } });
       pollCatalogs();
@@ -2065,7 +2188,7 @@ $("#scanOut").addEventListener("click", async e => {
   if (t.dataset.find) {
     if (t.disabled) return;
     const id = +t.dataset.find, it = scanItem(id);
-    const q = prompt("Search the catalogs and online sources for (title, series, catalogue no. or a page link):", it.info.tags.album || it.info.title);
+    const q = await askText("Search for this CD\nIn the catalogs and online sources, by title, series, catalogue no. or a page link.", it.info.tags.album || it.info.title);
     if (!q) return;
     const label = t.textContent;
     t.disabled = true; t.innerHTML = `<span class="spin"></span>`;
@@ -2193,7 +2316,7 @@ function renderPreview(out, p, opts = {}) {
       await load();
       btn.textContent = "Imported ✓";
       if (opts.onDone) opts.onDone(job);
-      else setTimeout(() => { closeAdd(); }, 700);
+      else setTimeout(() => { if (!$("#addOv").hidden) leaveAdd(); }, 700);
     } catch (err) {
       toast(err.message, true);
       btn.disabled = false; updateBtn();
@@ -2212,40 +2335,95 @@ function buildManual(cd = null) {
   // bonuses: one per line, "Store: item" (or just "item" with no store)
   const bonuses = cd ? (cd.bonuses || []).flatMap(b => (b.items || []).map(i => b.store ? `${b.store}: ${i}` : i)).join("\n") : "";
   f.innerHTML = `
-    <label class="full">Title (romaji) *<input name="title" required value="${v("title")}"></label>
-    <label>Japanese title<input name="title_jp" value="${v("title_jp")}"></label>
-    <label>Romaji title<input name="title_romaji" value="${v("title_romaji")}"></label>
-    <label>English title<input name="title_en" value="${v("title_en")}"></label>
+    <fieldset><legend>Titles</legend>
+    <label class="full">Title * <span class="hint">as you want to see it, romaji or Japanese</span><input name="title" required value="${v("title")}"></label>
+    <label>Title in Japanese<input name="title_jp" value="${v("title_jp")}"></label>
+    <label>Title in romaji <span class="hint">if the title above is Japanese</span><input name="title_romaji" value="${v("title_romaji")}"></label>
+    <label>Title in English<input name="title_en" value="${v("title_en")}"></label>
     <label>Series<input name="series" list="dlSeries" value="${v("series")}"></label>
     <label>Sub-series<input name="subseries" list="dlSeason" value="${v("subseries")}" placeholder="e.g. Season 2 — blank = read from the title"></label>
+    </fieldset>
+    <fieldset><legend>Release</legend>
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
     <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
     <label>Type<input name="cd_type" value="${v("cd_type")}" list="dlType" placeholder="Situation CD, Drama CD…"></label>
-    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, Music"></label>
+    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12"></label>
+    <label class="check"><input name="owned" type="checkbox" ${cd && cd.owned ? "checked" : ""}> In my collection (I own it)</label>
+    <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
+    </fieldset>
+    <fieldset><legend>Cast and staff</legend>
+    <label class="full">Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
     <label>Scenario<input name="scenario" value="${v("scenario")}"></label>
     <label>Illustrator<input name="illustrator" value="${v("illustrator")}"></label>
     <label>Based on<input name="original_work" value="${v("original_work")}" placeholder="Manga, Novel, Game…"></label>
     <label>Original author<input name="original_author" value="${v("original_author")}"></label>
-    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12"></label>
+    </fieldset>
+    <fieldset><legend>Contents</legend>
+    <label class="full">Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
+    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, Music"></label>
     <label>Genre<input name="genres" value="${esc(cd ? (cd.genres || []).join(", ") : "")}" placeholder="Comedy, Romance"></label>
-    <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
-    <label>Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
-    <label>Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
     <label class="full">Bonus content (特典) <span class="hint">one per line — “Store: item”, e.g. “ポケドラ: 嘘つき悪魔に愛をこめて”</span><textarea name="bonuses">${esc(bonuses)}</textarea></label>
+    </fieldset>
+    <fieldset><legend>Cover and notes</legend>
     <label>Cover image URL<input name="cover_url" type="url" value="${v("cover_url")}"></label>
     <label>…or upload a cover<input name="cover_file" type="file" accept="image/*" style="padding-top:8px"></label>
     <label class="full">Notes<textarea name="notes">${v("notes")}</textarea></label>
+    </fieldset>
+    <div class="dup-note" id="dupNote" role="status"></div>
     <div class="actions"><button type="button" class="btn" data-close>Cancel</button>
       <button class="btn primary" type="submit">${cd ? "Save changes" : "Add CD"}</button></div>
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlSeason">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+  manualStart = manualState();
+  addDup.seq++; addDup.ok = null;
 }
+// adding by hand: is this CD in the library already? Asked when the title or catalogue number changes, and again
+// on Add. It only warns, because a second edition can share a title.
+const addDup = { seq: 0, ok: null };        // ok: the CD you chose to add anyway next to
+async function checkDup() {
+  const f = $("#manualForm"), seq = ++addDup.seq, note = $("#dupNote");
+  if (f.dataset.edit) return null;
+  const q = new URLSearchParams(["title", "title_jp", "catalog_no"].map(k => [k, f.elements[k].value.trim()]));
+  let m = null;
+  try { m = (await api(`/api/cds/match?${q}`)).match; } catch { /* the check is a help; it never blocks adding */ }
+  if (seq !== addDup.seq || !note.isConnected) return null;
+  if (m && (m.id === addDup.ok || pendingDel.has(m.id))) m = null;
+  const html = m ? `<p>${m.by === "catalog" ? "This catalogue number is already in your library:" : "You may already have this CD:"}
+      <b>${esc(m.title)}</b>${m.catalog_no ? ` · ${esc(m.catalog_no)}` : ""}${m.owned ? " · owned" : ""}</p>
+    <span><button type="button" class="btn" data-dup="open">Open that CD</button>
+      <button type="button" class="btn" data-dup="add">Add anyway</button></span>` : "";
+  if (note.dataset.id !== String(m ? m.id : "") || !m) { note.innerHTML = html; note.dataset.id = m ? m.id : ""; }
+  return m;
+}
+$("#manualForm").addEventListener("change", e => { if (["title", "title_jp", "catalog_no"].includes(e.target.name)) checkDup(); });
+// a runtime is a time: 64:12, 1:04:12, 64 min, 約64分. One that came from a source is left as it is until you change it
+const RUNTIME = /^(?:約|approx\.?|~)?\s*(?:\d{1,3}(?::[0-5]\d){1,2}|\d{1,4}\s*(?:min(?:ute)?s?\.?|m|分)?(?:\s*\d{1,2}\s*(?:s|sec|秒))?|\d{1,2}\s*(?:h|時間)\s*(?:\d{1,2}\s*(?:m|min|分)?)?)\s*$/i;
+$("#manualForm").addEventListener("input", e => {
+  if (e.target.name !== "runtime") return;
+  const v = e.target.value.trim();
+  e.target.setCustomValidity(!v || v === e.target.defaultValue || RUNTIME.test(v) ? "" : "Write the runtime like 64:12, 1:04:12 or 64 min.");
+});
+$("#manualForm").addEventListener("click", e => {
+  const b = e.target.closest("[data-dup]"); if (!b) return;
+  const id = +$("#dupNote").dataset.id;
+  if (b.dataset.dup === "open") return leaveAdd(() => openDetail(id));
+  addDup.ok = id; $("#manualForm").requestSubmit();
+});
 $("#manualForm").addEventListener("submit", async e => {
   e.preventDefault();
-  const f = e.target, fd = new FormData(f);
+  const f = e.target, btn = $("button[type=submit]", f);
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    if (await checkDup()) { $('#dupNote [data-dup="open"]').focus(); return; }
+    await saveManual(f);
+  } finally { btn.disabled = false; }
+});
+async function saveManual(f) {
+  const fd = new FormData(f);
   const body = {};
   for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "subseries", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
                    "original_work", "original_author", "runtime", "cover_url", "notes"])
@@ -2253,6 +2431,7 @@ $("#manualForm").addEventListener("submit", async e => {
   body.notes = body.notes || "";
   body.genres = (fd.get("genres") || "").split(",").map(s => s.trim()).filter(Boolean);
   body.dummy_head = fd.get("dummy_head") === "on";
+  body.owned = fd.get("owned") === "on";
   body.tags = (fd.get("tags") || "").split(",").map(s => s.trim()).filter(Boolean);
   body.voice_actors = (fd.get("vas") || "").split("\n").map(s => s.trim()).filter(Boolean).map(l => {
     const [name, jp] = l.split(/\s+\/\s+/); return { name: name.trim(), name_jp: jp ? jp.trim() : null };
@@ -2286,7 +2465,7 @@ $("#manualForm").addEventListener("submit", async e => {
     closeAdd();
     openDetail(cd.id);
   } catch (err) { toast(err.message, true); }
-});
+}
 
 // ------------------------------------------------------------ filters wiring
 function saveFilters() { store.set("otome.filters", state.f); store.set("otome.view", state.view); }
@@ -2358,49 +2537,82 @@ $("#detail").addEventListener("click", e => {
   const pl = e.target.closest(".d-tools [data-play]"); if (pl) showView("player", { cd: +pl.dataset.play });
 });
 $("#list").addEventListener("click", e => {
-  const hb = e.target.closest("[data-fav]");
+  const hb = !state.picking && e.target.closest("[data-fav]");
   if (hb) return toggleFavorite(+hb.dataset.fav);
-  const pl = e.target.closest("[data-play]");
+  const pl = !state.picking && e.target.closest("[data-play]");
   if (pl) return showView("player", { cd: +pl.dataset.play });
   const a = e.target.closest("[data-act]");
   if (a?.dataset.act === "add") return openAdd("series");
   if (a?.dataset.act === "reset") return resetFilters();
+  if (a?.dataset.act === "clear-q") { state.f.q = ""; saveFilters(); syncControls(); renderFacets(); renderList(); return $("#q").focus(); }
+  const th = e.target.closest("[data-sort]");
+  if (th) {
+    const cls = th.closest("th").className;
+    state.f.sort = th.dataset.sort; saveFilters(); syncControls(); renderList();
+    return $(`#list th.${cls} button`)?.focus({ preventScroll: true });
+  }
   if (a?.dataset.act === "more-cds") { listLimit += LIST_CHUNK; return renderList(); }
   // a label/series chip on a card filters the library to it
   const ch = e.target.closest("[data-chip]");
-  if (ch && !state.sel.size && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+  if (ch && !selecting() && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
     state.f[ch.dataset.chip] = ch.dataset.val;
     saveFilters(); renderFacets(); renderList();
     return;
   }
   const c = e.target.closest("[data-id]");
   if (!c) return;
-  // shift/ctrl+click starts a selection; while one is open, plain clicks add to it
-  if (e.shiftKey || e.ctrlKey || e.metaKey || state.sel.size) toggleSel(+c.dataset.id); else openDetail(+c.dataset.id);
+  // the Select button or shift/ctrl+click starts a selection; while one is open, plain clicks add to it
+  if (e.shiftKey || e.ctrlKey || e.metaKey || selecting()) pick(+c.dataset.id, e.shiftKey); else openDetail(+c.dataset.id);
 });
 $("#list").addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest("[data-id]")) e.preventDefault(); });
 $("#list").addEventListener("keydown", e => {
-  if (e.key !== "Enter" || !e.target.matches(".card")) return;
-  if (e.shiftKey || state.sel.size) toggleSel(+e.target.dataset.id); else openDetail(+e.target.dataset.id);
+  if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".card")) return;
+  e.preventDefault();
+  if (e.shiftKey || selecting()) pick(+e.target.dataset.id, e.shiftKey); else openDetail(+e.target.dataset.id);
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (!$("#activityPanel").hidden) closeActivity();
-  else if (!$("#sugOv").hidden) closeSuggest();
-  else if (!$("#delOv").hidden) closeDel();
-  else if (!$("#metaOv").hidden) closeMeta();
-  else if (!$("#coverOv").hidden) closeCoverFind();
-  else if (!$("#detailOv").hidden) closeDetail(); else if (!$("#addOv").hidden) closeAdd();
-  else if (!$("#bulkOv").hidden) closeBulk(); else if (!$("#retxOv").hidden) closeRetx();
-  else if (state.sel.size) clearSel();
+  const over = OtomeFocus.escTop;          // the other files' windows close themselves
+  if (over) return void ({ askOv: () => asking?.done(null), discardOv: keepEditing, activityPanel: closeActivity, sugOv: closeSuggest, delOv: closeDel, metaOv: closeMeta,
+    coverOv: closeCoverFind, detailOv: leaveDetail, addOv: () => leaveAdd(), bulkOv: leaveBulk, retxOv: closeRetx, collOv: closeColl, dupOv: closeDupes })[over.id]?.();
+  if (selecting()) clearSel();
 });
 
 // ------------------------------------------------------------ multi-select + bulk edit
 function renderSelBar() {
   const n = state.sel.size;
-  $("#selBar").hidden = !n;
+  $("#selBar").hidden = !selecting();
   $("#selCount").textContent = `${n} selected`;
+  for (const b of $$("#selBar [data-sel]")) if (!["all", "unmatched", "clear", "llm-cog"].includes(b.dataset.sel)) b.disabled = !n;     // nothing chosen yet, nothing to act on
+  if (!selecting()) { pickFrom = 0; $(".sel-more").open = false; }
+  markPicked();
+  document.body.classList.toggle("picking", state.picking);
+  $("#selectBtn").setAttribute("aria-pressed", String(selecting()));
 }
+// a screen reader hears which CDs are chosen while you are choosing
+function markPicked() {
+  const on = selecting();
+  for (const el of $$("#list .card, #list .t")) {
+    const id = +(el.dataset.id || el.dataset.row), sel = state.sel.has(id);
+    if (el.matches(".t")) { if (on) el.setAttribute("aria-pressed", String(sel)); else el.removeAttribute("aria-pressed"); }
+    else { el.dataset.name ??= el.getAttribute("aria-label"); el.setAttribute("aria-label", el.dataset.name + (on ? (sel ? ", selected" : ", not selected") : "")); }
+  }
+}
+// Shift picks everything between the last CD you picked and this one, in the order shown
+let pickFrom = 0;
+function pick(id, range) {
+  const ids = range && pickFrom ? [...new Set($$("#list [data-id]").map(el => +el.dataset.id))] : [];
+  const a = ids.indexOf(pickFrom), b = ids.indexOf(id);
+  pickFrom = id;
+  if (a < 0 || b < 0 || a === b) return toggleSel(id);
+  for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) state.sel.add(x);
+  $$("#list [data-id]").forEach(el => el.classList.toggle("sel", state.sel.has(+el.dataset.id)));
+  renderSelBar();
+}
+// picking: started with the Select button, so it stays open even with nothing chosen
+function selecting() { return state.picking || state.sel.size > 0; }
+function endPicking() { state.picking = false; renderSelBar(); }
+$("#selectBtn").addEventListener("click", () => { if (selecting()) return clearSel(); state.picking = true; renderSelBar(); });
 function toggleSel(id) {
   if (state.sel.has(id)) state.sel.delete(id); else state.sel.add(id);
   $$(`#list [data-id="${id}"]`).forEach(el => el.classList.toggle("sel", state.sel.has(id)));
@@ -2481,7 +2693,9 @@ async function markFinishedSelected() {
   const done = await setListen(ids, "finished");
   if (done) toast(`Marked ${ids.length} CD${ids.length === 1 ? "" : "s"} as finished`);
 }
-function clearSel() { state.sel.clear(); $$("#list .sel").forEach(el => el.classList.remove("sel")); renderSelBar(); }
+function clearSel() {
+  if ($("#selBar").contains(document.activeElement)) $("#selectBtn").focus();     // the bar is about to go
+  state.picking = false; state.sel.clear(); $$("#list .sel").forEach(el => el.classList.remove("sel")); renderSelBar(); }
 $("#selBar").addEventListener("click", e => {
   const act = e.target.closest("[data-sel]")?.dataset.sel;
   if (act === "clear") clearSel();
@@ -2501,44 +2715,103 @@ $("#selBar").addEventListener("click", e => {
   if (act === "delete") openDel();
 });
 
-let delIds = [];
+// Deleting: a safety backup first (no backup = ask again), then the CDs leave the page at once but the server only
+// deletes them when the Undo time is over. Closing the page ends that time early.
+let delIds = [], delNoBackup = false;
+const UNDO_MS = 10000;
+const pendingDel = new Map();       // id → the CD, from "Delete" until the server has deleted it
+const delBatches = new Set();
+const recount = () => { state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length }; };
+const redrawLibrary = () => { renderSelBar(); renderHead(); renderFacets(); renderList(); };
+const nCds = n => `${n} CD${n === 1 ? "" : "s"}`;
 function openDel(ids = null, info = null) {
   delIds = ids || [...state.sel];
   const n = delIds.length;
   if (!n) return;
-  $("#delInfo").textContent = info || `${n} CD${n === 1 ? "" : "s"} will be deleted from your library. This can't be undone.`;
+  delNoBackup = false;
+  $("#delTitle").textContent = n === 1 ? "Delete this CD?" : `Delete ${nCds(n)}?`;
+  $("#delInfo").textContent = info || `${n === 1 ? "It" : "They"} will be deleted from your library, with ${n === 1 ? "its rating" : "their ratings"} and notes.`;
+  $("#delWarn").hidden = true;
+  $("#delUndo").textContent = `You can undo it for ${UNDO_MS / 1000} seconds.`;
+  api("/api/backup").then(st => {
+    if (!st.enabled) $("#delUndo").textContent = `You can undo it for ${UNDO_MS / 1000} seconds. After that it can't be brought back: automatic backups are off.`;
+    else $("#delUndo").textContent = `You can undo it for ${UNDO_MS / 1000} seconds. After that, Maintenance → Backup can restore the library from a backup.`;
+  }).catch(() => {});
   $("#delIgnore").checked = false;
+  const yes = $('#delOv [data-del="yes"]');
+  yes.disabled = false; yes.textContent = `Delete ${nCds(n)}`;
   $("#delOv").hidden = false;
   document.body.style.overflow = "hidden";
   $('#delOv [data-del="no"]').focus();
 }
-function closeDel() { $("#delOv").hidden = true; document.body.style.overflow = ""; }
+function closeDel() { $("#delOv").hidden = true; document.body.style.overflow = $("#detailOv").hidden ? "" : "hidden"; }
 $("#delOv").addEventListener("mousedown", e => { if (e.target.id === "delOv") closeDel(); });
 $("#delOv").addEventListener("click", async e => {
   const ans = e.target.closest("[data-del]")?.dataset.del;
   if (ans === "no") return closeDel();
   if (ans !== "yes") return;
-  const btn = e.target.closest("button"), ids = delIds, gone = new Set();
-  const ignore = $("#delIgnore").checked ? "?ignore=1" : "";
-  btn.disabled = true;
-  let done = 0;
-  if (ids.length > 1) { btn.textContent = "Backing up…"; await api("/api/backup/before", { method: "POST", body: { action: "bulk-delete" } }).catch(() => {}); }
-  try {
-    for (const id of ids) {
-      btn.textContent = `Deleting ${done + 1}/${ids.length}…`;
-      await api(`/api/cds/${id}${ignore}`, { method: "DELETE" });
-      state.sel.delete(id); gone.add(id);
-      done++;
+  const btn = e.target.closest("button"), ids = delIds;
+  if (!delNoBackup) {
+    btn.disabled = true; btn.textContent = "Backing up…";
+    let r;
+    try { r = await api("/api/backup/before", { method: "POST", body: { action: ids.length > 1 ? "bulk-delete" : "delete" }, timeout: 600000 }); }
+    catch (err) { r = { state: "failed", message: err.message }; }
+    if ($("#delOv").hidden || delIds !== ids) return;        // cancelled while the backup ran
+    btn.disabled = false;
+    if (r.state === "failed") {
+      delNoBackup = true;
+      $("#delWarn").textContent = `No backup could be made first: ${String(r.message).replace(/[.\s]*$/, ".")} If you delete anyway, you can only undo it for the next ${UNDO_MS / 1000} seconds.`;
+      $("#delWarn").hidden = false;
+      btn.textContent = "Delete without a backup";
+      return $('#delOv [data-del="no"]').focus();
     }
-    toast(`Deleted ${done} CD${done === 1 ? "" : "s"}`);
-  } catch (err) {
-    toast(`${err.message} — ${done} of ${ids.length} deleted`, true);
   }
-  if (current && gone.has(current.id)) closeDetail();
-  state.cds = state.cds.filter(c => !gone.has(c.id));
-  state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
-  btn.disabled = false; btn.textContent = "Yes";
-  closeDel(); renderSelBar(); renderHead(); renderFacets(); renderList();
+  const ignore = $("#delIgnore").checked ? "?ignore=1" : "";
+  closeDel();
+  deleteWithUndo(ids, ignore);
+});
+function deleteWithUndo(ids, ignore) {
+  const want = new Set(ids), cds = state.cds.filter(c => want.has(c.id));
+  if (!cds.length) return;
+  const batch = { left: cds.map(c => c.id), ignore };
+  delBatches.add(batch);
+  for (const c of cds) { pendingDel.set(c.id, c); state.sel.delete(c.id); }
+  endPicking();
+  if (current && want.has(current.id)) leaveDetail();
+  state.cds = state.cds.filter(c => !want.has(c.id));
+  recount(); redrawLibrary();
+  batch.toast = toastAction(cds.length === 1 ? `Deleted “${cds[0].title}”` : `Deleted ${nCds(cds.length)}`, "Undo",
+    () => { delBatches.delete(batch); putBack(batch.left); toast(cds.length === 1 ? "CD restored" : `${nCds(cds.length)} restored`); },
+    UNDO_MS, () => finishDelete(batch));
+  batch.toast.focus();
+}
+function putBack(ids) {
+  const back = ids.map(id => pendingDel.get(id)).filter(Boolean);
+  ids.forEach(id => pendingDel.delete(id));
+  state.cds = state.cds.filter(c => !ids.includes(c.id)).concat(back);
+  recount(); redrawLibrary();
+  $(`#list .card[data-id="${ids[0]}"], #list [data-row="${ids[0]}"]`)?.focus();       // Undo hands the keyboard back to the CD
+}
+async function finishDelete(batch) {
+  try {
+    while (batch.left.length) {
+      const id = batch.left[0];
+      await api(`/api/cds/${id}${batch.ignore}`, { method: "DELETE" });
+      batch.left.shift(); pendingDel.delete(id);
+    }
+  } catch (err) {
+    const left = batch.left;
+    putBack(left);
+    toast(`${err.message} — ${nCds(left.length)} not deleted, back in the library`, true);
+  }
+  delBatches.delete(batch);
+}
+window.addEventListener("pagehide", () => {
+  for (const b of delBatches) {
+    b.toast.close();
+    for (const id of b.left) fetch(`/api/cds/${id}${b.ignore}`, { method: "DELETE", keepalive: true }).catch(() => {});
+  }
+  delBatches.clear();
 });
 
 // ------------------------------------------------------------ search for metadata (selected CDs)
@@ -2721,7 +2994,7 @@ $("#metaOv").addEventListener("change", e => {
 // typed search for one CD when the automatic match found nothing or the wrong thing
 async function findMeta(id, btn) {
   const r = meta.job.results.find(x => x.cd_id === id);
-  const q = prompt("Search the catalogs and online sources for (title, series, catalogue no. or a page link):", r.manual || r.title_jp || r.title);
+  const q = await askText("Search for this CD\nIn the catalogs and online sources, by title, series, catalogue no. or a page link.", r.manual || r.title_jp || r.title);
   if (!q || !q.trim()) return;
   const label = btn.textContent;
   btn.disabled = true; btn.innerHTML = `<span class="spin"></span>`;
@@ -2742,10 +3015,10 @@ async function findMeta(id, btn) {
 // notes and rating move over; no files are deleted.
 async function removeDuplicateEntry(id, into, btn) {
   const r = meta.job.results.find(x => x.cd_id === id), other = (r.in_library || []).find(x => x.id === into);
-  if (!confirm(`Remove “${r.title}” and keep “${other ? other.title : "the library CD"}”?
+  if (!await ask(`Remove “${r.title}” and keep “${other ? other.title : "the library CD"}”?
 
 ` +
-               "Its audio folder, links, notes and rating move over to the kept CD. No files are deleted.")) return;
+               "Its audio folder, links, notes and rating move over to the kept CD. No files are deleted.", "Remove", true)) return;
   btn.disabled = true;
   try {
     const cd = await api("/api/duplicates/merge", { method: "POST", body: { ids: [into, id], keep: into } });
@@ -2822,12 +3095,24 @@ function openBulk() {
     <datalist id="bdlSubseries">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="bdlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+  bulkStart = bulkState();
   $("#bulkOv").hidden = false;
   document.body.style.overflow = "hidden";
 }
 function closeBulk() { $("#bulkOv").hidden = true; document.body.style.overflow = ""; }
-$("#bulkOv").addEventListener("mousedown", e => { if (e.target.id === "bulkOv") closeBulk(); });
-$("#bulkOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) closeBulk(); });
+// like leaveAdd(): Esc, ✕, Cancel and a click outside ask before typed changes are lost
+let bulkStart = "";
+const bulkState = () => JSON.stringify([...new FormData($("#bulkForm"))]);
+const bulkDirty = () => !$("#bulkOv").hidden && bulkState() !== bulkStart;
+function leaveBulk() {
+  if (!bulkDirty()) return closeBulk();
+  const n = selectedCds().length, back = $("#bulkOv").contains(document.activeElement) ? document.activeElement : null;
+  askDiscard(`Your changes to ${n === 1 ? "this CD" : `these ${n} CDs`} haven't been saved.`, closeBulk,
+    // a moment later: the window is only usable again once focus.js has seen the question close
+    () => queueMicrotask(() => (back && back.isConnected ? back : $("#bulkForm input")).focus()));
+}
+$("#bulkOv").addEventListener("mousedown", e => { if (e.target.id === "bulkOv") leaveBulk(); });
+$("#bulkOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) leaveBulk(); });
 $("#bulkForm").addEventListener("input", e => { if (e.target.name) e.target.dataset.dirty = "1"; });
 
 function bulkPatch(cd, f) {
@@ -2862,8 +3147,15 @@ $("#bulkForm").addEventListener("submit", async e => {
   if (!jobs.length) { toast("Nothing was changed"); return; }
   btn.disabled = true;
   let done = 0;
-  // a safety backup before many CDs change (core/backup.py); a failed one doesn't stop the edit
-  if (jobs.length > 1) { btn.textContent = "Backing up…"; await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit" } }).catch(() => {}); }
+  // a safety backup before many CDs change (core/backup.py); without one, ask first
+  if (jobs.length > 1) {
+    btn.textContent = "Backing up…";
+    const label = `Save ${nCds(cds.length)}`;
+    const b = await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit" }, timeout: 600000 }).catch(err => ({ state: "failed", message: err.message }));
+    if (b.state === "failed" && !await ask(`Save without a backup?\nNo backup could be made first: ${String(b.message).replace(/[.\s]*$/, ".")} The changes to ${nCds(jobs.length)} can't be undone in one step.`, "Save anyway", true)) {
+      btn.disabled = false; btn.textContent = label; return;
+    }
+  }
   try {
     for (const [cd, p] of jobs) {
       btn.textContent = `Saving ${done + 1}/${jobs.length}…`;
@@ -2874,7 +3166,8 @@ $("#bulkForm").addEventListener("submit", async e => {
       done++;
     }
     toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
-    closeBulk(); state.sel.clear(); renderSelBar();
+    if (!$("#discardOv").hidden) closeDiscard();      // asked while it was still saving; it is saved now
+    closeBulk(); state.sel.clear(); endPicking();
   } catch (err) {
     toast(`${err.message} — ${done} of ${jobs.length} saved`, true);
     btn.disabled = false; btn.textContent = "Try again";
@@ -2996,7 +3289,7 @@ $("#dupOv").addEventListener("click", async e => {
   }
   const todo = act === "all" ? [...dup.groups] : [g];
   const nDel = todo.reduce((n, x) => n + (dup.del[dupKey(x)] || []).length, 0);
-  if (nDel && !confirm(`Move ${nDel} duplicate folder${nDel === 1 ? "" : "s"} to the Recycle Bin after merging? You can restore ${nDel === 1 ? "it" : "them"} from there.`)) return;
+  if (nDel && !await ask(`Move ${nDel} duplicate folder${nDel === 1 ? "" : "s"} to the Recycle Bin after merging? You can restore ${nDel === 1 ? "it" : "them"} from there.`, "Merge and move", true)) return;
   btn.disabled = true;
   let done = 0;
   try {
@@ -3054,9 +3347,8 @@ $$("[data-detail-layout]").forEach(b => b.addEventListener("click", () => {
   markDetailLayout(); if (current) renderDetail();
 }));
 // interface size (the zoom itself is set in index.html before the page draws)
-// z is the Size button's value (0.75 / 0.85 / 1), relative to UI_BASE
 function applyUiScale(z) {
-  setUiZoom(z * UI_BASE);
+  setUiZoom(z);
   $$("[data-ui-scale]").forEach(b => b.classList.toggle("on", +b.dataset.uiScale === z));
   fitTop();
 }
@@ -3070,6 +3362,32 @@ const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib"
 const lastInGroup = {};     // the screen to return to when a group is clicked again
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
+// ---- the address bar: #library, #player/5, #voices/3, and ?cd=12 while that CD's page is open.
+// Each screen and each CD is a step in the browser's history, so Back and Forward work. Every step knows its
+// number (n); a CD's step also knows the screen it was opened on (up), which is where closing it returns to.
+let viewHash = "#library";
+const nav = { n: 0, routing: false, skip: false, queued: null, loaded: false };
+function setHash(hash, how = "push") {
+  if (nav.routing) return;                                  // following the address, not writing it
+  if (nav.skip) { nav.queued = [hash, how]; return; }       // a step back is still on its way
+  if (location.hash === hash) return;
+  const st = history.state || {}, onCd = location.hash.includes("?cd=");
+  if (how === "replace") history.replaceState({ n: nav.n }, "", hash);
+  else history.pushState({ n: nav.n + 1, up: hash.includes("?cd=") ? (onCd ? st.up : nav.n) : undefined }, "", hash), nav.n++;
+}
+// the same screen under a fuller name (#player became #player/5): not a new step
+function renameView(hash) {
+  viewHash = hash;
+  if (!nav.skip) history.replaceState(history.state, "", hash + (/\?cd=\d+/.exec(location.hash) || [""])[0]);
+}
+function goHash(hash) { viewHash = hash; setHash(hash); }           // a new step inside the same screen
+function hop(d) { if (d) { nav.skip = true; history.go(d); } }      // move without acting on it
+function leaveDetail() {
+  closeDetail();
+  if (!location.hash.includes("?cd=")) return;
+  const up = (history.state || {}).up;
+  if (up != null && up < nav.n) hop(up - nav.n); else setHash(viewHash, "replace");
+}
 function showView(name, opts = {}) {
   if (!VIEWS.includes(name)) name = "library";
   if (!$("#detailOv").hidden) closeDetail();
@@ -3077,15 +3395,18 @@ function showView(name, opts = {}) {
   view = name;
   $$("[data-view-pane]").forEach(p => p.hidden = p.dataset.viewPane !== name);
   const navName = name === "wishlist" || name === "secondhand" ? "shopping" : name;
-  $$("#mainNav button").forEach(b => b.classList.toggle("on", b.dataset.nav === navName));
+  const mark = (b, on) => { b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); };
+  $$("#mainNav button").forEach(b => mark(b, b.dataset.nav === navName));
   const grp = GROUP_OF[navName] || "lib";
   lastInGroup[grp] = navName;
-  $$("#groupNav [data-group]").forEach(b => b.classList.toggle("on", b.dataset.group === grp));
+  $$("#groupNav [data-group]").forEach(b => mark(b, b.dataset.group === grp));
   document.body.dataset.group = grp;
   document.body.dataset.view = name;
   $("#addBtn").hidden = name !== "library";
-  const hash = "#" + name + (opts.cd ? "/" + opts.cd : "");
-  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (name !== "library" && state.picking) endPicking();
+  // clicking the tab you're on keeps its fuller address
+  if (was !== name || opts.cd || opts.route) viewHash = "#" + name + (opts.cd ? "/" + opts.cd : "");
+  setHash(viewHash);
   if (was && was !== name && views[was] && views[was].hide) views[was].hide();
   fitTop();
   if (views[name]) views[name].show(opts);
@@ -3123,7 +3444,7 @@ async function restartApp() {
     return toast("This copy is too old to restart itself — close its window and start it once by hand.", true);
   }
   const busy = before.busy ? `\n\n${before.busy} job${before.busy === 1 ? " is" : "s are"} still running, and will stop.` : "";
-  if (!confirm(`Restart the app now?${busy}\n\nThis page comes back by itself in a few seconds.`)) return;
+  if (!await ask(`Restart the app now?${busy}\n\nThis page comes back by itself in a few seconds.`, "Restart")) return;
   moreMenu(false);
   document.body.classList.add("restarting");
   try { await api("/api/app/restart", { method: "POST", body: {}, timeout: 5000 }); } catch (e) { /* the connection drops */ }
@@ -3149,15 +3470,42 @@ async function checkRestart() {
 }
 setTimeout(checkRestart, 2000);
 setInterval(checkRestart, 60000);
-function routeFromHash() {
-  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
-  showView(m ? m[1] : "library", m && m[2] ? { cd: +m[2] } : {});
+// show what the address says
+function applyRoute() {
+  const m = /^#(\w+)(?:\/(\d+))?(?:\?cd=(\d+))?/.exec(location.hash) || [];
+  const name = VIEWS.includes(m[1]) ? m[1] : "library", cd = +m[3] || 0;
+  if (name !== view || "#" + name + (m[2] ? "/" + m[2] : "") !== viewHash) {
+    nav.routing = true;
+    try { showView(name, { route: true, ...(m[2] ? { cd: +m[2] } : {}) }); } finally { nav.routing = false; }
+  } else if (!cd && !$("#detailOv").hidden) closeDetail();
+  if (cd && nav.loaded && !(current && current.id === cd))
+    openDetail(cd).catch(() => { closeDetail(); setHash(viewHash, "replace"); toast("That CD isn't in your library any more.", true); });
 }
-window.addEventListener("hashchange", () => {
-  const m = /^#(\w+)(?:\/(\d+))?/.exec(location.hash);
-  if (m && m[1] !== view) routeFromHash();
+window.addEventListener("popstate", () => {
+  const typed = !history.state || history.state.n == null;        // an address typed by hand, or a plain # link
+  if (nav.skip) {
+    nav.skip = false;
+    if (!typed) nav.n = history.state.n;
+    const q = nav.queued; nav.queued = null;
+    if (q) setHash(...q);
+    return;
+  }
+  const n = typed ? nav.n + 1 : history.state.n, over = OtomeFocus.top();
+  if (over && over.id !== "detailOv") {       // a window is open: Back closes it, as Esc does (and asks about typed text)
+    hop(nav.n - n);
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    return;
+  }
+  if (typed) history.replaceState({ n }, "");
+  nav.n = n;
+  applyRoute();
 });
-document.addEventListener("DOMContentLoaded", routeFromHash);   // audio.js has registered by then
+document.addEventListener("DOMContentLoaded", () => {           // audio.js has registered by then
+  nav.n = (history.state || {}).n || 0;                         // a reload keeps its place
+  history.replaceState({ ...history.state, n: nav.n }, "");
+  applyRoute();
+});
+document.addEventListener("otome:cds", () => { nav.loaded = true; applyRoute(); }, { once: true });    // a CD's page needs the library
 
 // ------------------------------------------------------------ activity panel
 // Finished jobs come from data/activity.json; running ones are read live. The badge counts what finished
@@ -3171,7 +3519,7 @@ function actAgo(t) {
   const s = Date.now() / 1000 - t;
   if (s < 50) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 function actDay(t) {
   const d = new Date(t * 1000), today = new Date();
@@ -3194,12 +3542,17 @@ function renderActivity() {
   const { running, log } = act.data;
   const open = !$("#activityPanel").hidden;
   if (open && log.length) { act.seen = Math.max(act.seen, log[0].finished); store.set("otome.activitySeen", act.seen); }
-  const fresh = log.filter(e => e.finished > act.seen).length;
-  const badge = running.length || fresh;
+  const unseen = log.filter(e => e.finished > act.seen), fresh = unseen.length;
+  const failed = unseen.filter(e => e.state === "error").length;
+  const badge = failed ? "!" : running.length || fresh;
   $("#activityBadge").hidden = !badge;
   $("#activityBadge").textContent = badge;
+  $("#activityBadge").classList.toggle("bad", failed > 0);
+  const bk = act.data.backup, alertMsg = bk && bk.failing ? bk.message || "" : "";
+  if ($("#bkAlertMsg").textContent !== alertMsg) $("#bkAlertMsg").textContent = alertMsg;
+  $("#bkAlert").hidden = !(bk && bk.failing);
   $("#activityBtn").classList.toggle("busy", running.length > 0);
-  $("#activityBtn").title = running.length ? `${running.length} running` : fresh ? `${fresh} new` : "What the app has done";
+  $("#activityBtn").title = running.length ? `${running.length} running` : failed ? `${failed} failed` : fresh ? `${fresh} new` : "What the app has done";
   $("#activityLive").hidden = !running.length;
   $("#activityLive").textContent = `${running.length} running`;
   $("#activityClear").hidden = !log.length;
@@ -3238,6 +3591,7 @@ function closeActivity() {
 }
 $("#activityBtn").addEventListener("click", () => $("#activityPanel").hidden ? openActivity() : closeActivity());
 $("#activityScrim").addEventListener("click", closeActivity);
+$("#bkAlertBtn").addEventListener("click", () => { M.tab = "backup"; showView("maintenance"); });
 $("#activityClose").addEventListener("click", closeActivity);
 $("#activityClear").addEventListener("click", async () => {
   try { await api("/api/activity/clear", { method: "POST", body: {} }); pollActivity(); } catch (e) { toast(e.message, true); }
@@ -3330,7 +3684,7 @@ views.maintenance = { show() { setMTab(M.tab); } };
 async function setMTab(t) {
   if (t === "ignored") t = "health";       // Deleted CDs is now a list on Health
   M.tab = t; M.pending = null;
-  $$(".mtabs button").forEach(b => b.classList.toggle("on", b.dataset.mtab === t));
+  $$("#viewMaintenance .mtabs button").forEach(b => { b.classList.toggle("on", b.dataset.mtab === t); b.setAttribute("aria-pressed", String(b.dataset.mtab === t)); });
   $("#maintOut").innerHTML = `<p class="hint">Loading…</p>`;
   try {
     if (t === "health") await renderHealth();
@@ -3353,7 +3707,7 @@ async function renderHealth() {
   const d = M.data = await api("/api/maintenance/integrity");
   let app = null;
   try { app = await checkRestart(); } catch (e) { /* an older copy has no /api/app/status */ }
-  const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const clock = ts => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const restartNote = app && app.code_changed
     ? `<div class="banner"><span class="ico">⏻</span><span class="what">The Python files changed since this copy started
         at ${clock(app.started)}<span class="found">restart to load them</span></span>
@@ -3390,8 +3744,9 @@ async function renderHealth() {
     </div>
     ${bad.length ? `<div class="h-list">${bad.map(([label, n, fix]) => `<div class="h-row"><span>${label}</span><b class="bad">${n}</b>
         ${fix ? btn(fix[0], fix[1]) : "<span></span>"}</div>`).join("")}</div>` : ""}
-    <p class="hint h-ok">✓ ${bad.length ? "Fine" : "Everything checks out"}: ${ok.map(c => c[0].toLowerCase()).join(" · ")}.
-      Fixes show a preview first; nothing changes until you press Apply.</p>
+    <p class="h-ok">${bad.length ? `<b>${plural(bad.length, "thing")} to look at.</b> The other ${plural(ok.length, "check")} found nothing.` : `<b>✓ Everything checks out.</b>`}
+      <span class="muted">Fixes show a preview first; nothing changes until you press Apply.</span></p>
+    <details class="h-checks"><summary>What was checked</summary><ul>${ok.map(c => `<li>${c[0]}: none</li>`).join("")}</ul></details>
     ${d.duplicate_catalog.count ? `<div class="m-box"><h3>Duplicate catalogue numbers</h3>${pre(d.duplicate_catalog.sample.map(x => `${x.catalog_no}: ${x.titles.join("  |  ")}`))}</div>` : ""}
     ${d.missing_paths.count ? `<div class="m-box"><h3>Paths that no longer exist</h3>${pre(d.missing_paths.sample.map(x => `${x.title} → ${x.path}`))}</div>` : ""}
     <div id="mOut"></div>`;
@@ -3446,8 +3801,8 @@ async function rukojiCheck() {
 
 async function mApply() {
   const act = M.pending; if (!act) return;
-  if (act === "orphans" && !confirm("Delete these transcript folders? Transcripts you made with Whisper in them can't be recovered.")) return;
-  if (act === "tracknames" && !confirm("Rename these files and folders on disk? A backup of the library data is taken first; the audio files themselves are only renamed, never changed.")) return;
+  if (act === "orphans" && !await ask("Delete these transcript folders? Transcripts you made with Whisper in them can't be recovered.", "Delete", true)) return;
+  if (act === "tracknames" && !await ask("Rename these files and folders on disk? A backup of the library data is taken first; the audio files themselves are only renamed, never changed.", "Rename")) return;
   const r = await MACTIONS[act].run(false);
   M.pending = null;
   toast(MACTIONS[act].fmt(r)[0]);
@@ -3515,7 +3870,7 @@ async function renderCv() {
       <div id="cvVndbOut"></div></div>
     <div class="m-box"><h3>Pin canon spelling</h3>
       <p class="hint">Lock a Japanese name to one romanization. Existing and future imports use it.</p>
-      <form class="m-form" id="pinForm"><input name="jp" placeholder="JP name (e.g. 茶介)" required><input name="en" placeholder="EN spelling (e.g. Chasuke)" required><button class="btn primary">Pin</button></form></div>
+      <form class="m-form" id="pinForm"><input name="jp" aria-label="Japanese name" placeholder="JP name (e.g. 茶介)" required><input name="en" aria-label="English spelling" placeholder="EN spelling (e.g. Chasuke)" required><button class="btn primary">Pin</button></form></div>
     <h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em">Suggested groups · ${d.groups.length} found</h4>
     ${d.groups.map((g, i) => `<div class="m-group" data-g="${i}"><div>
         ${g.members.map((m, j) => `<label><input type="radio" name="g${i}" value="${j}" ${j === 0 ? "checked" : ""}> ${esc(m.name)} <span class="x1">×${m.uses}</span></label>`).join("")}
@@ -3532,7 +3887,7 @@ async function cvUse(i) {
   const aliases = g.members.filter((_, j) => j !== pick).map(m => m.name);
   const body = { canonical, aliases, canonical_jp: g.jp_names.length === 1 ? g.jp_names[0] : null, dry_run: true };
   const pv = await api("/api/seiyuu/merge", { method: "POST", body });
-  if (!confirm(`Merge ${aliases.join(", ")} into "${canonical}"?\n${plural(pv.cds_changed, "CD")} will be updated.`)) return;
+  if (!await ask(`Merge ${aliases.join(", ")} into "${canonical}"?\n${plural(pv.cds_changed, "CD")} will be updated.`, "Merge")) return;
   await api("/api/seiyuu/merge", { method: "POST", body: { ...body, dry_run: false } });
   toast(`Merged into ${canonical}`);
   await renderCv(); load().catch(() => {});
@@ -3560,23 +3915,25 @@ const BK_REASON = { daily: "Daily", manual: "Made by hand", "before-restore": "B
   "before-metadata": "Before metadata Apply", "before-merge": "Before merging duplicates", "before-tidy-titles": "Before title tidy-up",
   "before-mojibake": "Before mojibake repair", "before-split-works": "Before Fix works split", "before-cv-merge": "Before a CV merge",
   "before-cv-romanizations": "Before filling romanizations", "before-rukoji-titles": "Before rukoji titles",
-  "before-restore-json": "Before a JSON import", "before-bulk-edit": "Before Edit selected", "before-bulk-delete": "Before deleting CDs" };
-const bkWhen = iso => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+  "before-restore-json": "Before a JSON import", "before-bulk-edit": "Before Edit selected", "before-bulk-delete": "Before deleting CDs", "before-delete": "Before deleting a CD" };
+const bkWhen = fmtWhen;
 async function renderBackup() {
   let st = null;
   try { st = await api("/api/backup"); } catch (e) { st = { error: e.message }; }
   const warn = !st || st.error ? `<div class="err">${esc(st && st.error || "Couldn't read the backup status")}${/not found/i.test(st && st.error || "") ? " — restart the app to get automatic backups." : ""}</div>`
-    : !st.enabled ? `<p class="bk-warn">Automatic backups are off.</p>`
+    : !st.enabled ? `<div class="bk-warn"><p><b>Automatic backups are off.</b> If the library is damaged or CDs are deleted by mistake, only backups made before now can bring them back.</p>
+        <button class="btn primary" data-m="bk-on">Turn on</button></div>`
     : !st.drive_ok ? `<p class="bk-warn">The backup drive isn't connected, so today's backup was skipped. ${st.last_ok ? `Last good backup: ${esc(bkWhen(st.last_ok))}.` : "No backup has been made yet."}</p>`
     : st.last_error && (!st.last_ok || st.last_error.at > st.last_ok) ? `<p class="bk-warn">The last backup failed: ${esc(st.last_error.message)}</p>`
     : st.stale ? `<p class="bk-warn">The last backup is more than 3 days old (${esc(bkWhen(st.last_ok))}).</p>` : "";
   const list = (st && st.backups) || [];
+  const same = st && !st.error && st.same_drive ? `<p class="bk-warn">The backups are on the same drive as the app. They cover mistakes, but not that drive failing.</p>` : "";
   $("#maintOut").innerHTML = `
     <div class="m-box"><h3>Automatic backups</h3>
       <p class="hint">Once a day, and right before bulk fixes, the library database, your settings files, covers and transcripts
         are copied to a folder on another drive. Covers and transcripts are only copied once each, so daily backups stay small.
         Kept: ${st && st.keep ? `the last ${st.keep.daily} days, one a week for ${st.keep.weeks} weeks, and the last ${st.keep.before} made before a bulk fix` : ""}.</p>
-      ${warn}
+      ${warn}${same}
       ${st && !st.error ? `
       <div class="bk-row">
         <label class="field grow"><span>Backup folder</span><input id="bkFolder" value="${esc(st.folder)}" spellcheck="false"></label>
@@ -3610,14 +3967,23 @@ async function bkAction(m, b) {
     const r = await api("/api/backup/now", { method: "POST", timeout: 600000 });
     toast(`Backed up ${plural(r.made.cds, "CD")}`);
   } else if (m === "bk-folder") {
-    await api("/api/backup/settings", { method: "POST", body: { folder: $("#bkFolder").value } });
+    const folder = $("#bkFolder").value;
+    try { await api("/api/backup/settings", { method: "POST", body: { folder } }); }
+    catch (err) {
+      if (!/same drive/i.test(err.message)) throw err;
+      if (!await ask("Keep the backups on the same drive as the app?\nThey will still bring back CDs you delete or change by mistake, but if that drive fails, the backups are lost with it. Another drive is safer.", "Use this folder")) return;
+      await api("/api/backup/settings", { method: "POST", body: { folder, same_drive_ok: true } });
+    }
     toast("Backup folder saved");
+  } else if (m === "bk-on") {
+    await api("/api/backup/settings", { method: "POST", body: { enabled: true } });
+    toast("Automatic backups on");
   } else if (m === "bk-open") {
     await api("/api/backup/open", { method: "POST" });
     return;
   } else if (m === "bk-restore") {
     const row = b.closest("tr").cells[0].textContent;
-    if (!confirm(`Put the library back as it was on ${row}?\n\nA backup of how it is now is made first, so you can undo this from the same list.`)) return;
+    if (!await ask(`Put the library back as it was on ${row}?\n\nA backup of how it is now is made first, so you can undo this from the same list.`, "Restore", true)) return;
     toast("Restoring…");
     const r = await api("/api/backup/restore", { method: "POST", body: { name: b.dataset.a }, timeout: 600000 });
     await load();
@@ -3687,7 +4053,7 @@ $("#viewMaintenance").addEventListener("click", async e => {
 });
 $("#viewMaintenance").addEventListener("change", e => {
   if (e.target.id === "bkOn") return api("/api/backup/settings", { method: "POST", body: { enabled: e.target.checked } })
-    .then(() => toast(e.target.checked ? "Automatic backups on" : "Automatic backups off"), err => toast(err.message, true));
+    .then(() => toast(e.target.checked ? "Automatic backups on" : "Automatic backups off")).then(renderBackup).catch(err => toast(err.message, true));
   const all = e.target.dataset?.fsAll;
   if (all) document.querySelectorAll(`#fixSeries input[data-fs="${all}"]`).forEach(b => { b.checked = e.target.checked; });
 });
@@ -3707,7 +4073,7 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFace
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView, ask, askText, fmtWhen };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
@@ -3758,7 +4124,7 @@ function renderSuggest() {
     const r = sug.results;
     $("#sugBody").innerHTML = head + `<div class="sug-stage"><div class="sug-top"><h3>Try these next</h3>
       <label class="hint"><input type="checkbox" data-sug="unowned" ${sug.unowned ? "checked" : ""}> Include CDs I don't own</label></div>
-      ${r.length ? r.map(x => `<div class="sug-res" data-sug-open="${x.id}" tabindex="0">
+      ${r.length ? r.map(x => `<div class="sug-res" data-sug-open="${x.id}" role="button" tabindex="0" data-kb>
         ${x.cover ? `<img src="${esc("/covers/" + encodeURIComponent(x.cover))}" alt="">` : `<span class="sug-ph">${NOTE_SVG}</span>`}
         <div><b>${esc(x.title)}</b>
         <div class="hint">${esc([x.cast.join(", "), x.runtime, x.owned ? "In your library" : "Not owned yet"].filter(Boolean).join(" · "))}</div>

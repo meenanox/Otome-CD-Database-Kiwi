@@ -1,0 +1,100 @@
+# Working notes
+
+Local changes to this copy of the app, made 23-24 December 2026 with Claude Code. For anyone picking up the work.
+
+**Committed on this PC only,** on the branch `design-review-fixes`. It is not on GitHub. `git diff main` shows the changes.
+Stay on that branch: `main` is still the original app, and switching to it takes these changes out of the app.
+`update.bat` will refuse when the original app gets a new version. Nothing breaks; run `git fetch origin` and `git merge origin/main` on this branch instead.
+
+`data/` is the real library. Don't test on it: set `OTOME_DATA_DIR` to another folder first.
+
+## Junior's own library
+- It lives in `D:\Claude\projects\otome-cd-junior`: start it with `Otome CD (Junior).bat`. It uses this app's code with its own `data` folder, on port 8790.
+- Starting `run.bat` here instead opens the main library.
+- Its backups go to `C:\Users\Public\Documents\Otome CD backups (Junior)`, apart from the main library's.
+
+## Using it from another account on this PC
+- Any account can open and edit this folder, including the real library in `data/`.
+- To start the app, that account needs its own Python 3.10 or newer: Python here is installed for the main account only. `run.bat` says so if it's missing.
+- Don't run the same library from two accounts at once. The main one and Junior's can run side by side.
+- Backups go to the Documents folder of whichever account runs the app, unless a folder is set in Maintenance.
+- If git says "dubious ownership", run `git config --global --add safe.directory D:/Claude/projects/otome-cd-collection` in that account.
+
+## What changed and why
+
+The starting point was a design review of the whole app (58 findings, F1-F59), saved in `.impeccable/critique/`.
+
+### Data safety (F1, F2, F3, F9)
+- Deleting stops with a warning if the backup before it fails. Before, the failure was ignored.
+- Every delete can be undone for 10 seconds; the CDs are only removed after that.
+- Closing the Add/Edit form with unsaved text asks first.
+- A failed backup shows as a red "!" on Activity.
+- Main code: `core/backup.py` (`before_status`, `health`), `static/app.js` (`deleteWithUndo`, `leaveAdd`).
+
+### Readability (F6, F7)
+- "100%" used to be drawn at 80%. It is now real size; choices are 80, 90, 100 and 120%. 80% is the old look.
+- The smallest text is 12px, apart from the small raised counts on listening badges.
+- Long titles wrap to three lines and keep their volume number (`cardTitle`).
+- The header folds by its own width (container queries), because `@media` ignores the page zoom.
+
+### Keyboard use (F4, F5, F12, F33, F35, F37, part of F31)
+- `static/focus.js` is shared by all screens. While a window is open, the page behind it is inert. Closing a window returns the focus to what opened it. Escape closes one thing at a time.
+- `data-kb` marks a clickable element that isn't a real button: Enter clicks it, and Space too if its role is button.
+- `OtomeFocus.keep(root, draw)` redraws part of a page without losing the keyboard's place.
+- List rows, tags, detail links, Diary days and Diary search results work with Enter.
+- A new window needs only `class="overlay"`, `hidden`, and to be a direct child of `body`. Its own Escape handler should check `OtomeFocus.escTop === ov`.
+
+### Faint text (F38, F39, F54, F55, F16)
+- The theme colours were darkened or lightened so the main text and background pairs reach 4.5:1 in all five themes.
+- Use `--rose-ink` for rose text, `--on-rose` for text on solid rose, and `--dot-bg` for small discs over covers.
+
+### Select button (F17)
+- "Select" beside the view buttons starts choosing CDs by clicking; Cancel, Esc or the button again ends it. Shift/Ctrl+click still works.
+- `state.picking` means the mode was started with the button. `selecting()` covers both ways.
+
+## Checked
+- By hand in a browser, on invented CDs: Library, CD page, delete and undo, Add form, Activity, tour, Diary, Tokuten form.
+- Tests: backup, Diary, maintenance, mobile, mobile web, Otomex and VA names pass (one mobile test skips itself on this branch). `test_activity.py` is a script: run it with `python tests/test_activity.py`, not pytest. The rest of the suite was not run.
+- Backup tests ran through a stand-in that copies folders instead of renaming them, because renames were very slow on this PC.
+- Not checked: Player, Learning, Transcription and shop pages with real content; the zip, language-model and forum-post windows; screen readers.
+
+## Still open
+- Nothing known from either review. What was not checked is listed under "The other 50 fixes".
+
+## Second review (24 December 2026)
+- Reviewed again after these changes: 25/40, 65 findings, in `.impeccable/critique/2026-12-24T13-56-16Z__static-index-html.md`.
+- Its F numbers are its own: they don't match the F numbers used above.
+- Fixed (below): the five serious ones and the ten phone-width ones. The other 50 were fixed later the same day (last section).
+
+### The five serious fixes (24 December 2026)
+- **Bulk edit (F1):** Esc, Cancel, the x and a click outside ask before typed changes are lost. `leaveBulk` in `static/app.js`; the question itself is `askDiscard`, shared with Add/Edit.
+- **Player tracks (F2, F27):** each track is a real button (Tab, Enter), and names are visible at phone width. The Learning tab uses the same list.
+- **Back button (F3):** every screen and every CD is a step in the browser's history. Addresses: `#library`, `#player/5`, `#voices/3`, and `?cd=12` while a CD is open. While another window is open, Back closes it like Esc does.
+  - Use `goHash()` for a new step inside a screen, `renameView()` to change the address without a step, and never call `history.replaceState` directly.
+  - `closeDetail()` only hides the CD; use `leaveDetail()` when nothing else opens in its place.
+- **Duplicates (F4):** adding by hand warns when the catalogue number or title is already in the library, with "Open that CD" and "Add anyway". New call: `GET /api/cds/match` in `app.py`. **Restart the app once** so it knows the call; until then there is no warning.
+- The Add window now ends above the floating mini player. The old `body.has-player` CSS rules never apply: nothing sets that class.
+- Checked in a browser on invented CDs, at desktop and phone width. Tests run without pytest (it isn't installed): Diary, duplicates, and part of Player and listening pass. The mobile web tests need pytest and were not run.
+- `tests/_run_tests.py` writes its temporary files into the real `data/pytmp`; point `TMP` elsewhere before using it.
+
+### Phone layout (24 December 2026)
+- Fixes F26, F29, F30, F31, F32, F33, F53, F56, F57 and F65 of the second review.
+- The rules are in one block at the very end of `static/app.css`, so they win over the desktop rules. Keep new phone rules there. Up to 640px wide is "phone"; the one-column CD page starts at 900px.
+- The CD page uses `display: contents` plus `order` there, to put the title above the cover and keep the x in sight.
+- The selection bar has Edit, Transcribe, More and Delete; the rest is in the More menu.
+- List view on a phone hides Label, Series, Rating, Last heard and Owned; the Transcription track list hides Length.
+- Checked at 390px on every screen, plus the Library at 360px, the CD page at 768px, and the Library and CD page at 1440px, on invented CDs. Not checked on a real phone. The separate phone app (`/mobile`) wasn't changed.
+
+### The other 50 fixes (24 December 2026)
+- **Questions:** the browser's own confirm and prompt boxes are gone. Use `await ask(text, yes, danger)` and `await askText(...)` from `window.OtomeApp` (window `#askOv`, layer 80, above side panels at 70-75). The first sentence becomes the title.
+- **Library:** Shift+click selects a range; a search with no results says so and can be cleared; list view shows rating and last heard and sorts from its headings. List columns have class names (`c-title`, `c-rate`...): never style them by number.
+- **CD page:** tabs work with arrow keys and stay in place; seasons are renamed with a pencil; closing Edit returns to the CD; a missing cover shows the empty look.
+- **Add/Edit form:** grouped, clearer title names, "In my collection", runtime is checked, Save stays in sight.
+- **Backups:** bulk edit stops and asks if its backup fails. A folder on the app's own drive is allowed after a clear yes (`same_drive_ok` in `backup.json`); a folder inside `data` never is.
+- **Subtitles:** screens say "subtitles" and "translated", not SRT and SRT-T. If Whisper is missing, a button opens `bats/install/install-whisper.bat`.
+- **Player:** a Shortcuts menu lists the keys. **Diary:** dates are always English, and clicking a CD works as well as dragging. **Tour:** 5 steps.
+- **Colours:** stars are darker in the light themes and empty ones are outlines.
+- **Blank tabs (new find, not in the review):** the server let only 5 connections wait, so some of the page's 17 scripts could be refused and their tabs stayed blank. `request_queue_size = 128` in `app.py`.
+- **Restart the app once** for the backup, installer and blank-tab changes.
+- Checked in a browser on invented CDs, desktop and 390px. The whole suite ran, `test_activity.py` included: 4 tests fail, and the same 4 fail on the original code (`main`) too (three need Whisper's packages, one compares how a path is quoted).
+- Not checked: the Whisper install itself, translating, Learning/Anki and shops with real content, reduced motion, screen readers, a real phone, `/mobile`.

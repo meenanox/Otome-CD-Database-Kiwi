@@ -4,7 +4,7 @@
 (() => {
 "use strict";
 const { $, esc, store, state, views, openDetail, showView, coverSrc, NOTE_SVG, listenStatus, listenBadge, ago,
-        filterLibrary, plural, vaShown, vaOther } = window.OtomeApp;
+        filterLibrary, plural, vaShown, vaOther, goHash, renameView } = window.OtomeApp;
 
 const root = $("#viewVoices");
 const V = { open: null, char: "", st: "",
@@ -135,7 +135,7 @@ function renderFolder() {
 
 function openVa(id) {
   V.open = id; V.char = ""; V.st = "";
-  history.replaceState(null, "", id != null ? `#voices/${id}` : "#voices");
+  goHash(id != null ? `#voices/${id}` : "#voices");
   render();
   root.scrollTop = 0; window.scrollTo(0, 0);
 }
@@ -175,7 +175,8 @@ document.addEventListener("otome:lang", live);
 views.voices = {
   show(opts = {}) {
     if (opts.cd) { V.open = opts.cd; V.char = ""; V.st = ""; }
-    if (V.open != null) history.replaceState(null, "", `#voices/${V.open}`);   // coming back keeps the open folder
+    else if (opts.route) V.open = null;          // Back to the list of voices
+    if (V.open != null) renameView(`#voices/${V.open}`);   // coming back keeps the open folder
     render();
   },
 };

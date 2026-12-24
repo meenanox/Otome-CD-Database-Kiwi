@@ -27,6 +27,7 @@ class ThreadingHTTPServer(_ThreadingHTTPServer):
     """The standard server, minus its name lookup at start-up: HTTPServer.server_bind asks the network
     for this PC's full name (socket.getfqdn), which for 0.0.0.0 can stall for many seconds on Windows
     and made Pair mobile hang. Nothing here uses server_name."""
+    request_queue_size = 128   # Python's 5 refuses some of the page's scripts when a load asks for them all at once
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -688,6 +689,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/cds":
             return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
                     "stats": db.stats(), "continue": listening.continue_listening()}
+        if path == "/api/cds/match":        # adding by hand: a CD the library already has under this number or title
+            rec = {k: (q.get(k) or "").strip() for k in ("title", "title_jp", "catalog_no")}
+            found = db.find_existing(rec)
+            cd = db.get_cd(found) if found else None
+            if not cd or cd.get("hidden"):
+                return {"match": None}
+            cat = db.norm_catalog(rec["catalog_no"])
+            return {"match": {"id": cd["id"], "title": cd["title"], "catalog_no": cd.get("catalog_no"), "owned": bool(cd.get("owned")),
+                              "by": "catalog" if cat and cat == db.norm_catalog(cd.get("catalog_no")) else "title"}}
         if path == "/api/backup":
             return backup.status()
         if path == "/api/listening/last":
@@ -765,7 +775,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stats":
             return db.stats()
         if path == "/api/activity":
-            return activity.feed()
+            return activity.feed() | {"backup": backup.health()}
         if path == "/api/suggest/options":
             cd = db.get_cd(int(q.get("cd_id") or 0))
             if not cd:
@@ -1004,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(f"Backup failed: {e}", 409)
         if path == "/api/backup/settings":
             try:
-                return backup.configure(data.get("folder"), data.get("enabled"))
+                return backup.configure(data.get("folder"), data.get("enabled"), bool(data.get("same_drive_ok")))
             except (OSError, ValueError) as e:
                 raise ApiError(str(e))
         if path == "/api/backup/restore":
@@ -1014,7 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/backup/before":
             # the page asks for one before it edits or deletes many CDs one request at a time
-            return {"made": bool(backup.before(data.get("action") or "bulk-edit"))}
+            return backup.before_status(data.get("action") or "bulk-edit")
         if path == "/api/backup/open":
             folder = backup.settings()["folder"]
             if not os.path.isdir(folder):

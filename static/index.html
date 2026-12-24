@@ -7,16 +7,16 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a0679f' d='M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&family=Mochiy+Pop+One&family=Chewy&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&family=Chewy&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/app.css">
 <script>try { const t = JSON.parse(localStorage.getItem("otome.theme") || '""'); if (t && t !== "rose") document.documentElement.dataset.theme = t === "halloween" || t === "midnight" ? "plum" : t; } catch (e) {}
-// interface size: the whole page is zoomed. The Size buttons (75/85/100%) are relative to UI_BASE, so "100%" is 0.8 zoom.
+// interface size: the whole page is zoomed. The Size buttons are true sizes: at 100% a 12px label is 12px.
 // --z lets the CSS keep full-height views filling the window
 window.uiZoom = () => +document.documentElement.style.zoom || 1;
 window.setUiZoom = z => { const r = document.documentElement; r.style.zoom = z; r.style.setProperty("--z", z); };
-window.UI_BASE = 0.8;
-window.uiSize = () => { try { return +JSON.parse(localStorage.getItem("otome.uiSize") || "1") || 1; } catch (e) { return 1; } };
-setUiZoom(uiSize() * UI_BASE);</script>
+// 0.75 and 0.85 were sizes of an earlier version
+window.uiSize = () => { try { const z = +JSON.parse(localStorage.getItem("otome.uiSize") || "1") || 1; return ({ 0.75: 0.8, 0.85: 0.9 })[z] || z; } catch (e) { return 1; } };
+setUiZoom(uiSize());</script>
 </head>
 <body>
 <header class="top">
@@ -65,9 +65,10 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <button class="theme-opt" role="menuitemradio" data-theme-opt="christmas"><i style="background: linear-gradient(135deg, #1b3b1b 50%, #b91f1c 50%)"></i>🎄 Christmas</button>
       <div class="menu-size" role="group" aria-label="Interface size">
         <span class="size-label">Size</span>
-        <button class="theme-opt" data-ui-scale="0.75" title="Everything at 75%">75%</button>
-        <button class="theme-opt" data-ui-scale="0.85" title="Everything at 85%">85%</button>
+        <button class="theme-opt" data-ui-scale="0.8" title="Compact: small text, more CDs on screen">80%</button>
+        <button class="theme-opt" data-ui-scale="0.9" title="Everything at 90%">90%</button>
         <button class="theme-opt" data-ui-scale="1" title="Full size">100%</button>
+        <button class="theme-opt" data-ui-scale="1.2" title="Larger text">120%</button>
       </div>
       <div class="menu-size" role="group" aria-label="CD detail page layout">
         <span class="size-label">CD page</span>
@@ -112,6 +113,10 @@ setUiZoom(uiSize() * UI_BASE);</script>
     <button class="btn primary big" id="addBtn">+ Add CD</button>
   </div>
 </header>
+<div class="err bk-alert" id="bkAlert" role="alert" hidden>
+  <span><b>Backups are failing.</b> <span id="bkAlertMsg"></span></span>
+  <button type="button" class="btn" id="bkAlertBtn">Open Backup</button>
+</div>
 
 <div id="viewLibrary" data-view-pane="library">
 <section class="filters">
@@ -125,13 +130,24 @@ setUiZoom(uiSize() * UI_BASE);</script>
         <option value="release">Release (oldest)</option>
         <option value="series">Series order</option>
         <option value="added">Recently added</option>
-        <option value="rating">Rating</option>
+        <option value="rating">Rating (highest)</option>
+        <option value="rating-low">Rating (lowest)</option>
         <option value="listened">Recently listened</option>
         <option value="listened-old">Least recently listened</option>
         <option value="easiest" data-diff hidden>Easiest for me</option>
         <option value="hardest" data-diff hidden>Hardest for me</option>
       </select></label>
+    <label class="field group-field"><span>Group</span>
+      <select id="group">
+        <option value="">No grouping</option>
+        <option value="series">Series</option>
+        <option value="label">Label</option>
+        <option value="va">Voice actor</option>
+        <option value="year">Release year</option>
+        <option value="type">Type</option>
+      </select></label>
     <button type="button" class="btn more-btn" id="moreBtn" aria-expanded="false" aria-controls="moreFilters">Filters <span class="more-n" id="moreN" hidden></span><span class="more-chev" aria-hidden="true">▾</span></button>
+    <button type="button" class="btn" id="selectBtn" aria-pressed="false" title="Choose several CDs to edit, delete, transcribe or zip together">Select</button>
     <div class="seg" id="viewSeg" role="group" aria-label="View">
       <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
         <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
@@ -144,28 +160,26 @@ setUiZoom(uiSize() * UI_BASE);</script>
   <div class="frow wrap more-filters" id="moreFilters" hidden>
     <label class="field"><span>Series</span><select id="fSeries"></select></label>
     <label class="field"><span>Voice actor</span><select id="fVa"></select></label>
-    <label class="field"><span>Type</span><select id="fType"></select></label>
-    <label class="field"><span>Group</span>
-      <select id="group">
-        <option value="">No grouping</option>
-        <option value="series">Series</option>
-        <option value="label">Label</option>
-        <option value="va">Voice actor</option>
-        <option value="year">Release year</option>
-        <option value="type">Type</option>
-      </select></label>
-    <label class="field"><span>Label</span><select id="fLabel"></select></label>
-    <div class="field tagfield"><span>Tag</span>
-      <button type="button" id="fTag" class="tag-btn" aria-haspopup="listbox" aria-expanded="false">All tags</button>
-      <div id="tagPop" class="tag-pop" hidden>
-        <input id="tagPopQ" type="search" placeholder="Find a tag…" autocomplete="off">
-        <div id="tagPopList" class="tag-pop-list" role="listbox"></div>
-      </div></div>
     <label class="field"><span>Owned</span>
       <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
     <label class="field" title="Finished: every story track heard (cast talks don't count). In progress: some heard. Unheard: none yet">
       <span>Listened</span>
       <select id="fListen"><option value="">All</option><option value="unheard">Unheard</option><option value="progress">In progress</option><option value="finished">Finished</option></select></label>
+    <button type="button" class="btn ghost" id="extraBtn" aria-expanded="false" aria-controls="extraFilters">More filters <span class="more-n" id="extraN" hidden></span></button>
+    <div class="spacer"></div>
+    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
+      <span class="knob"></span><span>Hide tokuten</span></button>
+    <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
+      <span class="knob"></span><span>Hide labels</span></button>
+    <div class="frow wrap extra-filters" id="extraFilters" hidden>
+    <label class="field"><span>Type</span><select id="fType"></select></label>
+    <label class="field"><span>Label</span><select id="fLabel"></select></label>
+    <div class="field tagfield"><span>Tag</span>
+      <button type="button" id="fTag" class="tag-btn" aria-haspopup="listbox" aria-expanded="false">All tags</button>
+      <div id="tagPop" class="tag-pop" hidden>
+        <input id="tagPopQ" type="search" aria-label="Find a tag" placeholder="Find a tag…" autocomplete="off">
+        <div id="tagPopList" class="tag-pop-list" role="listbox"></div>
+      </div></div>
     <label class="field" id="fDiffWrap" hidden title="How hard a CD is for you: the share of its lines where you know every word (📖 Learning)">
       <span>Difficulty</span>
       <select id="fDiff"><option value="">All</option><option value="easy">Easy</option><option value="comfortable">Comfortable</option><option value="stretch">Stretch</option><option value="hard">Hard</option><option value="none">Not rated</option></select></label>
@@ -177,11 +191,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
     <label class="field" title="Has transcription: at least one track has a transcript (.srt). No transcription: none yet, so also not difficulty-rated">
       <span>Transcription</span>
       <select id="fTr"><option value="">All</option><option value="1">Has transcription</option><option value="0">No transcription</option></select></label>
-    <div class="spacer"></div>
-    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
-      <span class="knob"></span><span>Hide tokuten</span></button>
-    <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
-      <span class="knob"></span><span>Hide labels</span></button>
+    </div>
   </div>
 </section>
 
@@ -228,7 +238,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <button data-mtab="convert">Convert audio</button>
       <button data-mtab="backup">Backup</button>
     </nav>
-    <button class="icon-btn" id="pairMobileBtn" title="Pair mobile: let the Otome Lite phone app connect to this PC over your home Wi-Fi" aria-label="Pair mobile">📱</button>
+    <button class="btn" id="pairMobileBtn" title="Let the Otome Lite phone app connect to this PC over your home Wi-Fi">Pair mobile</button>
     </div>
     <div id="maintOut"></div>
   </div>
@@ -264,14 +274,14 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <div data-pane="series">
         <form id="seriesForm" class="searchbar">
           <select id="srcSel" aria-label="Source"></select>
-          <input id="seriesQ" type="search" placeholder="Series name, e.g. Kyuuketsu Darling or BRIDE of PRINCE" autocomplete="off" required>
+          <input id="seriesQ" aria-label="Series name" type="search" placeholder="Series name, e.g. Kyuuketsu Darling or BRIDE of PRINCE" autocomplete="off" required>
           <button class="btn primary" type="submit">Search</button>
         </form>
         <div id="seriesOut"></div>
       </div>
       <div data-pane="link" hidden>
         <form id="linkForm" class="searchbar">
-          <input id="linkQ" type="url" placeholder="rukoji.com, team-e.co.jp or otomex.net link" required>
+          <input id="linkQ" aria-label="Link to a release or series page" type="url" placeholder="rukoji.com, team-e.co.jp or otomex.net link" required>
           <button class="btn primary" type="submit">Look up</button>
         </form>
         <p class="hint">A release page (rukoji.com/posts/…, team-e.co.jp/kdsd-00881/, otomex.net/cd/1050) imports one CD; a series page (rukoji.com/tag/…, team-e.co.jp/titlelist/…, otomex.net/cd/series/…) imports the whole series. otomex links are read from the Wayback Machine; archive links work too.</p>
@@ -280,7 +290,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
       <div data-pane="scan" hidden>
         <form id="scanForm" class="searchbar">
           <button class="btn" type="button" id="scanPick">Browse…</button>
-          <input id="scanPath" type="text" placeholder="Folder to scan, e.g. E:\AUDIO-CD\Drama CDs" autocomplete="off" required>
+          <input id="scanPath" aria-label="Folder to scan" type="text" placeholder="Folder to scan, e.g. E:\AUDIO-CD\Drama CDs" autocomplete="off" required>
           <button class="btn primary" type="submit">Scan</button>
         </form>
         <div id="scanSrcs" class="scan-srcs"></div>
@@ -308,28 +318,60 @@ setUiZoom(uiSize() * UI_BASE);</script>
 
 <!-- bulk edit -->
 <div class="selbar" id="selBar" hidden>
-  <b id="selCount"></b>
-  <span class="muted">click or shift+click to add more</span>
+  <b id="selCount" aria-live="polite"></b>
+  <span class="muted">Click CDs to add or remove them; Shift+click takes everything in between</span>
   <button class="link-btn" data-sel="all">Select all shown</button>
-  <button class="link-btn" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, and import-file rows and scanned-folder CDs with no entry found yet">Select unmatched</button>
-  <button class="link-btn" data-sel="clear">Clear</button>
-  <button class="btn" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">🔎 Search for metadata</button>
-  <button class="btn translate" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. If they already have subtitles it asks first: re-transcribe all of them with the current settings, or only fill the gaps. They queue on the Transcription tab and run one after another.">Transcribe selected</button>
-  <span class="btn-split"><button class="btn translate" data-sel="llm" title="Mine glossary + voice notes, then translate to English, for the selected CDs that have Japanese subtitles.">✦ Mine + Translate</button><button class="btn translate cog" data-sel="llm-cog" title="Choose which LLM mines and which translates" aria-label="Choose the language models">⚙</button></span>
-  <button class="btn" data-sel="zip" title="Pack every selected CD's folder into one .zip, each CD in its own folder inside it (optionally with a password). The folders themselves are only read.">🗜 Zip selected</button>
-  <button class="btn" data-sel="heard"title="Mark the selected CDs as finished: for CDs you heard before the app kept a listening history">✓ Mark finished</button>
-  <button class="btn primary" data-sel="edit">✏️ Edit selected</button>
-  <button class="btn primary del" data-sel="delete">🗑️ Delete</button>
+  <button class="link-btn" data-sel="clear">Cancel</button>
+  <button class="btn primary" data-sel="edit">Edit</button>
+  <button class="btn" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. If they already have subtitles it asks first: re-transcribe all of them with the current settings, or only fill the gaps. They queue on the Transcription tab and run one after another.">Transcribe</button>
+  <details class="tx-menu sel-more"><summary class="btn">More</summary><div class="tx-menu-pop">
+    <button type="button" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">Search for metadata</button>
+    <button type="button" data-sel="heard" title="Mark the selected CDs as finished: for CDs you heard before the app kept a listening history">Mark as finished</button>
+    <button type="button" data-sel="zip" title="Pack every selected CD's folder into one .zip, each CD in its own folder inside it (optionally with a password). The folders themselves are only read.">Zip and export</button>
+    <button type="button" data-sel="llm" title="Mine glossary + voice notes, then translate to English, for the selected CDs that have Japanese subtitles.">✦ Mine + Translate</button>
+    <button type="button" data-sel="llm-cog" title="Choose which LLM mines and which translates">Mine + Translate settings…</button>
+    <button type="button" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, and import-file rows and scanned-folder CDs with no entry found yet">Select CDs with no source</button>
+  </div></details>
+  <button class="btn primary del" data-sel="delete">Delete</button>
 </div>
 <div class="overlay" id="delOv" hidden>
-  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="delTitle">
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="delTitle" aria-describedby="delInfo delUndo">
     <div class="mbody">
-      <h2 id="delTitle">Are you sure you wish to remove these entries?</h2>
+      <h2 id="delTitle">Delete this CD?</h2>
       <p class="hint" id="delInfo"></p>
+      <p class="hint" id="delUndo"></p>
+      <div class="err" id="delWarn" role="alert" hidden></div>
       <label class="m-check"><input type="checkbox" id="delIgnore"> Don't bring these back when importing or rescanning folders</label>
       <div class="actions">
-        <button type="button" class="btn" data-del="no">No</button>
-        <button type="button" class="btn primary del" data-del="yes">Yes</button>
+        <button type="button" class="btn" data-del="no">Cancel</button>
+        <button type="button" class="btn primary del" data-del="yes">Delete</button>
+      </div>
+    </div>
+  </section>
+</div>
+<!-- the app's own yes/no and one-line questions: ask() and askText() in app.js -->
+<div class="overlay" id="askOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askInfo">
+    <form class="mbody" id="askForm">
+      <h2 id="askTitle"></h2>
+      <p class="hint" id="askInfo"></p>
+      <input id="askText" aria-labelledby="askTitle" autocomplete="off" hidden>
+      <div class="actions">
+        <button type="button" class="btn" id="askNo">Cancel</button>
+        <button type="submit" class="btn primary" id="askYes">OK</button>
+      </div>
+    </form>
+  </section>
+</div>
+<!-- closing Add / Edit CD with something typed in it -->
+<div class="overlay" id="discardOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="discardTitle" aria-describedby="discardInfo">
+    <div class="mbody">
+      <h2 id="discardTitle">Discard what you typed?</h2>
+      <p class="hint" id="discardInfo"></p>
+      <div class="actions">
+        <button type="button" class="btn" data-discard="no">Keep editing</button>
+        <button type="button" class="btn primary del" data-discard="yes">Discard</button>
       </div>
     </div>
   </section>
@@ -416,7 +458,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
           <option value="skitdolce">SKITDOLCE (Rejet)</option>
           <option value="yahoo">Yahoo! JAPAN Images</option>
         </select>
-        <input id="coverQ" type="search" placeholder="Japanese title works best" autocomplete="off" required>
+        <input id="coverQ" aria-label="What to search for" type="search" placeholder="Japanese title works best" autocomplete="off" required>
         <button class="btn primary" type="submit">Search</button>
       </form>
       <p class="hint">Searches Amazon JP, BOOKOFF, Suruga-ya, SKITDOLCE and Yahoo! JAPAN Images (which finds other shops). Check it's the right volume, not a bonus, goods or set image, before using it.</p>
@@ -437,6 +479,7 @@ setUiZoom(uiSize() * UI_BASE);</script>
   <div class="act-body" id="activityBody"></div>
 </aside>
 <div id="toasts" aria-live="polite"></div>
+<script src="/static/focus.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/audio.js"></script>
 <script src="/static/learning.js"></script>

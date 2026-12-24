@@ -28,11 +28,11 @@ async function fill(cd) {
   M.curAudio = cd.audio_dir || "";
   const cached = M.cache.get(key);
   if (cached) return render(el, id, cached);
-  el.innerHTML = `<div class="sec">Misc Tokutens</div><p class="hint">Looking in this CD's folder…</p>`;
+  el.innerHTML = `<div class="sec">Extras</div><p class="hint">Looking in this CD's folder…</p>`;
   let r;
   try { r = await api(`/api/cds/${id}/misc-tokuten`); }
   catch (err) {
-    if (seq === M.seq && el.isConnected) el.innerHTML = `<div class="sec">Misc Tokutens</div><p class="bad">${esc(err.message)}</p>`;
+    if (seq === M.seq && el.isConnected) el.innerHTML = `<div class="sec">Extras</div><p class="bad">${esc(err.message)}</p>`;
     return;
   }
   if (seq !== M.seq || !el.isConnected || M.cd !== id) return;   // another CD opened meanwhile
@@ -69,7 +69,7 @@ function render(el, id, r) {
   const empty = r.state !== "ok" ? `<p class="hint">${esc(STATE_TEXT[r.state] || "Nothing to show.")}</p>`
     : `<p class="hint">Everything in this folder is audio or .txt. Booklets, PDFs, images and voice tokuten will show here.</p>`;
   const has = r.items.length > 0;
-  el.innerHTML = `<div class="sec">Misc Tokutens</div>
+  el.innerHTML = `<div class="sec">Extras</div>
     <div class="mt-tools"><span class="muted">${bits.join(" · ") || "Nothing to show"}</span>
       <span class="mt-btns">${r.state === "ok" ? `<button class="link-btn" data-mt-folder>📁 Open folder</button>` : ""}
       <button class="link-btn" data-mt-refresh>↻ Refresh</button></span></div>

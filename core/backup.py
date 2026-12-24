@@ -11,7 +11,8 @@ before bulk actions that rewrite many CDs (``before(...)``). Kept: 7 daily, the 
 weeks, 10 before-actions. Pruning only removes folders this module made (its name pattern plus a manifest).
 
 If the folder can't be written (the drive isn't there), the backup is skipped and the reason kept for
-Maintenance to show; it never falls back to the app's own drive.
+Maintenance to show; it never falls back to the app's own drive. A folder on that drive is used only when it
+was chosen there on purpose (``same_drive_ok``), for a PC with a single drive.
 
 Design: docs/specs/2026-11-07-auto-backup-design.md.
 """
@@ -28,6 +29,7 @@ from core import db
 
 MIRRORS = ("covers", "tokuten_covers", "transcripts")
 KEEP_DAILY, KEEP_WEEKS, KEEP_BEFORE = 7, 4, 10
+KEEP_DELETE = 5             # single deletes are counted apart, so they never push out the others
 BEFORE_GAP_S = 600          # two bulk applies in a row make one backup
 STALE_DAYS = 3              # the page warns when the last good backup is older than this
 NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{4})(?:-\d+)? (daily|manual|before-[a-z0-9-]+)$")
@@ -64,14 +66,19 @@ def _save_settings(s):
     os.replace(tmp, _settings_path())
 
 
-def configure(folder=None, enabled=None):
+def configure(folder=None, enabled=None, same_drive_ok=False):
     s = settings()
     if folder is not None:
         folder = os.path.abspath(os.path.expandvars(os.path.expanduser(folder.strip().strip('"'))))
-        if _same_drive(folder, db.DATA_DIR):
+        inside = os.path.normcase(os.path.join(os.path.abspath(db.DATA_DIR), ""))
+        if os.path.normcase(os.path.join(folder, "")).startswith(inside):
+            raise ValueError("That folder is inside the library's own data folder. Pick one outside it.")
+        same = _same_drive(folder, db.DATA_DIR)
+        if same and not same_drive_ok and not (s.get("same_drive_ok") and folder == s["folder"]):
             raise ValueError("That folder is on the same drive as the app. Pick one on another drive, so a failing "
                              "disk doesn't take the backups with it.")
         s["folder"] = folder
+        s["same_drive_ok"] = same              # chosen knowingly on the page; a folder on another drive clears it
     if enabled is not None:
         s["enabled"] = bool(enabled)
     _save_settings(s)
@@ -133,7 +140,7 @@ def make(reason="daily", note=""):
     s = settings()
     folder = s["folder"]
     with _lock:
-        if _same_drive(folder, db.DATA_DIR):
+        if _same_drive(folder, db.DATA_DIR) and not s.get("same_drive_ok"):
             raise ValueError(f"The backup folder {folder} is on the same drive as the app; pick another drive.")
         drive = os.path.splitdrive(folder)[0]
         if drive and not os.path.isdir(drive + os.sep):
@@ -224,6 +231,28 @@ def before(action):
     return m
 
 
+def before_status(action):
+    """before(), saying what happened, so the page can stop when there is no safety copy:
+    "made", "recent" (one from the last few minutes covers it), "off" or "failed" (with the reason)."""
+    s = settings()
+    if not s.get("enabled", True):
+        return {"made": False, "state": "off"}
+    if time.time() - (s.get("last_before_at") or 0) < BEFORE_GAP_S:
+        return {"made": False, "state": "recent"}
+    if before(action):
+        return {"made": True, "state": "made"}
+    return {"made": False, "state": "failed",
+            "message": (settings().get("last_error") or {}).get("message") or "The backup couldn't be written."}
+
+
+def health():
+    """Is the newest backup attempt a failure? Read with every Activity poll, so it only looks at the settings."""
+    s = settings()
+    err = s.get("last_error")
+    failing = bool(s.get("enabled", True) and err)      # a good backup clears last_error
+    return {"failing": failing, "message": err.get("message") if failing else None}
+
+
 def daily_due():
     s = settings()
     return s.get("enabled", True) and s.get("last_daily") != date.today().isoformat()
@@ -282,8 +311,9 @@ def _prune(folder):
         y, w, _ = datetime.fromisoformat(m["made_at"]).isocalendar()
         weeks.setdefault((y, w), m["name"])
     keep.update(list(weeks.values())[:KEEP_WEEKS])
-    before_ = [m for m in items if m["reason"].startswith("before-")]
+    before_ = [m for m in items if m["reason"].startswith("before-") and m["reason"] != "before-delete"]
     keep.update(m["name"] for m in before_[:KEEP_BEFORE])
+    keep.update(m["name"] for m in [m for m in items if m["reason"] == "before-delete"][:KEEP_DELETE])
     for m in items:
         if m["name"] not in keep:
             shutil.rmtree(os.path.join(folder, m["name"]), ignore_errors=True)

@@ -27,7 +27,7 @@ function close() {
   ov.hidden = true; clearTimeout(Z.timer); clearTimeout(Z.planTimer); Z.cd = null; Z.lastPassword = "";
 }
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) close(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && OtomeFocus.escTop === ov) close(); });
 
 // Library > select CDs > 🗜 Zip selected: all their folders into one zip, one top folder per CD
 function openMany(cds) {

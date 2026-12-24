@@ -3,7 +3,7 @@
    Design: docs/specs/2026-11-09-diary-design.md */
 (() => {
 "use strict";
-const { $, $$, esc, api, toast, state, store, views, coverSrc, NOTE_SVG, openDetail, showView, plural, fmtDate } = window.OtomeApp;
+const { $, $$, esc, api, toast, state, store, views, coverSrc, NOTE_SVG, openDetail, showView, plural, fmtDate, ask } = window.OtomeApp;
 
 const root = $("#viewDiary");
 const D = {
@@ -27,8 +27,11 @@ const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || [])
 const isAdult = cd => !!cd && (cd.tags || []).includes("Adult");
 const fileName = p => (p || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
 const uid = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("");
-const longDay = s => parse(s).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long", year: "numeric" });
-const shortDay = s => parse(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+// always English, like the rest of the page, whatever language the browser is in
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const fullDay = s => { const d = parse(s); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+const longDay = s => `${DAYS[parse(s).getDay()]} ${fullDay(s)}`;
+const shortDay = fmtDate;
 const range = s => s.end_day && s.end_day !== s.day ? `${shortDay(s.day)} – ${shortDay(s.end_day)}` : shortDay(s.day);
 function cover(cd, cls = "dy-cv") {
   const src = cd && coverSrc(cd);
@@ -40,7 +43,7 @@ function titleOf(cd, fallback) {
 }
 function stars(n, act, label = "stars") {
   return `<span class="dy-stars" role="group" aria-label="${label}">${[1, 2, 3, 4, 5].map(i =>
-    `<button data-act="${act}" data-v="${i}" class="${i <= (n || 0) ? "on" : ""}" aria-label="${i} star${i > 1 ? "s" : ""}">★</button>`).join("")}</span>`;
+    `<button data-act="${act}" data-v="${i}" class="${i <= (n || 0) ? "on" : ""}" aria-pressed="${i === (n || 0)}" aria-label="${i} star${i > 1 ? "s" : ""}">★</button>`).join("")}</span>`;
 }
 // a calendar entry's CD item (entries hold one CD; older sessions may hold several)
 const cdItems = s => s.items.map((it, i) => [it, i]).filter(([it]) => it.kind === "cd" || it.kind === "track");
@@ -98,6 +101,11 @@ function title() {
   return `${s.getDate()} ${MONTHS[s.getMonth()].slice(0, 3)} – ${e.getDate()} ${MONTHS[e.getMonth()].slice(0, 3)} ${e.getFullYear()}`;
 }
 function renderCalendar() {
+  const inside = root.contains(document.activeElement);
+  OtomeFocus.keep(root, drawCalendar);
+  if (inside && document.activeElement === document.body) $(".dy-cell.sel", root)?.focus({ preventScroll: true });   // back from an entry
+}
+function drawCalendar() {
   hydrate();
   const body = $("#dyBody", root);
   if (!body) return;
@@ -115,7 +123,7 @@ function renderCalendar() {
     <div class="dy-main">
       <div class="dy-cal ${D.mode}">
         <div class="dy-grid">${WEEKDAYS.map(w => `<div class="dy-wd">${w}</div>`).join("")}${cells.join("")}</div>
-        <p class="hint dy-legend">Drag a CD onto a day to start its diary entry. Click a cover to open its diary page.
+        <p class="hint dy-legend">To write about a CD, choose a day, find the CD beside the calendar and click it. Dragging it onto a day works too. Click a cover to open its diary page.
           <span class="dy-done">✓</span> finished · <span class="dy-has">✎</span> has an entry · 📖 words learned</p>
       </div>
       <div class="dy-side">
@@ -138,7 +146,7 @@ function dayCds(d) {
 function dayCell(d, outside) {
   const x = D.days[d] || {}, cds = dayCds(d), fin = new Set(x.finished || []);
   const max = D.mode === "week" ? 12 : 4;
-  return `<div class="dy-cell${outside ? " out" : ""}${d === D.day ? " sel" : ""}${d === today() ? " now" : ""}" data-act="day" data-d="${d}" role="button" tabindex="0"
+  return `<div class="dy-cell${outside ? " out" : ""}${d === D.day ? " sel" : ""}${d === today() ? " now" : ""}" data-act="day" data-d="${d}" role="button" tabindex="0" data-kb
       aria-label="${esc(longDay(d))}${cds.length ? `, ${plural(cds.length, "CD")}` : ""}">
     <span class="dy-num">${parse(d).getDate()}<span class="dy-marks">${(x.learning || []).length ? "📖" : ""}</span></span>
     <span class="dy-covers">${cds.slice(0, max).map(c => { const cd = cdById(c.cd_id);
@@ -156,7 +164,7 @@ function foundHTML() {
     return `<div class="dy-found-head"><button class="link-btn" data-act="series-back">‹ All results</button><b>${esc(D.series)}</b><span class="muted sm">${plural(cds.length, "CD")}</span></div>
       <div class="dy-minis">${cds.map(mini).join("")}</div>`;
   }
-  if (q.length < 2) return `<p class="hint">Type part of a series or CD title, then drag a card onto the calendar.</p>`;
+  if (q.length < 2) return `<p class="hint">Type part of a series or CD title, then click a CD to add it to ${esc(shortDay(D.day))}, or drag it onto any day.</p>`;
   const hit = c => [c.title, c.title_jp, c.title_romaji, c.series, c.series_jp, c.catalog_no].some(v => v && v.toLowerCase().includes(q));
   const series = new Map();
   for (const c of state.cds) {
@@ -171,7 +179,7 @@ function foundHTML() {
 }
 function mini(cd) {
   const drag = { cd_id: cd.id };
-  return `<div class="dy-mini${isAdult(cd) ? " adult" : ""}" draggable="true" data-drag='${esc(JSON.stringify(drag))}' title="Drag onto a day — or click to add it to ${esc(shortDay(D.day))}" data-act="mini" data-cd="${cd.id}">
+  return `<div class="dy-mini${isAdult(cd) ? " adult" : ""}" role="button" tabindex="0" data-kb draggable="true" data-drag='${esc(JSON.stringify(drag))}' title="Click to add it to ${esc(shortDay(D.day))}, or drag it onto a day" data-act="mini" data-cd="${cd.id}">
     ${cover(cd, "dy-mcv")}<span class="dy-mt">${titleOf(cd)}</span></div>`;
 }
 
@@ -268,12 +276,11 @@ function dayPanel() {
   const learn = (x.learning || []).map(l => { const cd = cdById(l.cd_id);
     return `<div class="dy-chip dy-learn${isAdult(cd) ? " adult" : ""}" title="${esc((l.words || []).join("、"))}"><span class="dy-lic">📖</span>
       <span class="dy-chip-t">${l.kind === "words" ? plural(l.words.length, "word") + " mined" : "Pre-study deck · " + plural(l.cards, "card")}${cd ? ` · ${titleOf(cd)}` : ""}</span></div>`; }).join("");
-  return `<div class="dy-day-head"><div><div class="dy-eyebrow">${esc(parse(D.day).toLocaleDateString(undefined, { weekday: "long" }))}</div>
-      <h3>${esc(parse(D.day).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }))}</h3></div></div>
+  return `<div class="dy-day-head"><div><h3>${esc(longDay(D.day))}</h3></div></div>
     ${facts.length ? `<div class="dy-day-facts">${facts.join("<span>·</span>")}</div>` : ""}
     ${cardHTML ? `<div class="dy-lcs">${cardHTML}</div>` : ""}
     ${learn ? `<div class="sec sm">Learning</div><div class="dy-tray">${learn}</div>` : ""}
-    ${!cardHTML && !learn ? `<p class="hint">Nothing on this day yet. Drag a CD here from the search above.</p>` : ""}`;
+    ${!cardHTML && !learn ? `<p class="hint">Nothing on this day yet. Find a CD in the search above and click it to add it here.</p>` : ""}`;
 }
 function rerenderDay() { const box = $("#dyDay", root); if (box) box.innerHTML = dayPanel(); }
 
@@ -444,6 +451,7 @@ async function renderEntry() {
         <section class="dy-panel"><h3>Parts</h3><div id="dyParts"><p class="hint">Loading…</p></div></section>
       </div>
     </div></div>`;
+  if (document.activeElement === document.body) $(".dy-back", body)?.focus({ preventScroll: true });
   if (cd) { fillLearning(cd); fillParts(cd); }
   else { $("#dyLearn", body).innerHTML = $("#dyParts", body).innerHTML = `<p class="hint">This CD isn't in your library any more.</p>`; }
 }
@@ -497,7 +505,7 @@ async function entryClick(el, a) {
   }
   if (a === "relisten" && cd) return startEntry(cd.id, today());
   if (a === "del-entry") {
-    if (!confirm("Delete this diary entry and what you wrote in it? A listen it counted is taken back.")) return;
+    if (!await ask("Delete this diary entry and what you wrote in it? A listen it counted is taken back.", "Delete", true)) return;
     // a session holding only this CD goes; from an older multi-CD session just this CD leaves
     if (s.items.length > 1) { s.items.splice(E.i, 1); await save(s); }
     else { try { await api("/api/diary/session/delete", { method: "POST", body: { uid: s.uid } }); } catch (err) { return toast(err.message, true); } }
@@ -629,7 +637,7 @@ function summaryHTML(r, label) {
     <div class="dy-three">
       <div class="lrn-card dy-card"><h3>Franchises</h3>${bars(tally(listened, franchise))}</div>
       <div class="lrn-card dy-card"><h3>Series</h3>${bars(tally(listened, cd => [cd.series]))}</div>
-      <div class="lrn-card dy-card"><h3>Voices you heard most</h3>${bars(voiceRows.map(([k, n]) => [k, n, `<a data-voice="${esc(k)}">${esc(k)}</a>`]))}</div>
+      <div class="lrn-card dy-card"><h3>Voices you heard most</h3>${bars(voiceRows.map(([k, n]) => [k, n, `<a role="link" tabindex="0" data-kb data-voice="${esc(k)}">${esc(k)}</a>`]))}</div>
     </div>
     ${r.words || r.decks ? `<div class="lrn-card dy-card"><h3>Learning</h3><p class="hint">${plural(r.words, "word")} mined${r.decks ? ` · ${plural(r.decks, "pre-study deck")} made` : ""}.</p>
       ${learnCds.length ? `<div class="sec">Most words came from</div>${bars(learnCds)}` : ""}</div>` : ""}`;
@@ -668,9 +676,9 @@ async function fillCdPanel(cd) {
   if (+box.dataset.cd !== cd.id) return;
   const entries = (r.entries || []).filter(e => e.kind === "cd");
   const rated = entries.filter(e => e.stars).slice().reverse();
-  const history = rated.length ? `<p class="hint dy-rhist">${rated.map(e => `★${e.stars} ${esc(e.day)}`).join(" → ")} · now ${cd.rating ? "★" + cd.rating : "unrated"}</p>` : "";
+  const history = rated.length ? `<p class="hint dy-rhist">${rated.map((e, i) => `${i ? "then" : "Rated"} ${e.stars} star${e.stars === 1 ? "" : "s"} on ${esc(fmtDate(e.day))}`).join(", ")}. ${cd.rating ? `The CD's rating now is ${cd.rating} star${cd.rating === 1 ? "" : "s"}.` : "The CD has no rating now."}</p>` : "";
   box.innerHTML = `<div class="sec">Diary <button class="link-btn" data-diary-log="${cd.id}">+ New entry</button></div>
-    ${entries.length ? `<ul class="dy-entries">${entries.map(e => `<li><a data-diary-entry="${e.session}" data-cd="${cd.id}">${esc(range({ day: e.day, end_day: e.end_day }))}</a>
+    ${entries.length ? `<ul class="dy-entries">${entries.map(e => `<li><a role="link" tabindex="0" data-kb data-diary-entry="${e.session}" data-cd="${cd.id}">${esc(range({ day: e.day, end_day: e.end_day }))}</a>
       ${e.stars ? `<span class="dy-stars ro">${"★".repeat(e.stars)}</span>` : ""}
       <span class="dy-entry-n">${esc((e.notes || "").split("\n")[0].slice(0, 120))}</span></li>`).join("")}</ul>${history}`
     : `<p class="hint">No diary entries yet.</p>`}`;

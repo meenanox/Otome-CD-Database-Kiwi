@@ -2,7 +2,7 @@
    Items stand alone; the library isn't involved. Styles are shared with the Wishlist tab (.wl-*). */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, views, fmtDate, safeUrl, showView } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, views, fmtDate, safeUrl, showView } = window.OtomeApp;
 
 const STORE_NAMES = { "dlsite-girls": "DLsite", "dlsite-garumani": "DLsite", stellaplayer: "STELLA PLAYER", skitdolce: "SKiT Dolce",
   booth: "BOOTH", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
@@ -100,7 +100,7 @@ function render() {
       <label class="field"><span>Sort</span><select data-f="sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === S.sort ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <button class="btn primary" data-act="refresh" ${S.busy || !items.length ? "disabled" : ""}>↻ Refresh prices</button></div>
     <form class="sp-add" data-form="add">
-      <textarea name="text" rows="3" data-keep="add" placeholder="Paste DLsite links or RJ / BJ codes here — one per line or several at once. STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto and FANZA links work too."></textarea>
+      <textarea aria-label="Links or text to add" name="text" rows="3" data-keep="add" placeholder="Paste DLsite links or RJ / BJ codes here — one per line or several at once. STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto and FANZA links work too."></textarea>
       <button class="btn primary" type="submit" ${S.busy ? "disabled" : ""}>＋ Add to list</button></form>
     <p class="hint" role="status">${S.busy ? `Checking prices… ${S.done} of ${S.total}` : items.length ? `Prices last checked ${ago(at)}. They refresh by themselves when older than ${S.data.stale_hours} hours.` : ""}${S.msg ? " " + esc(S.msg) : ""}</p>
     ${items.length ? `<div class="wl-tiles">
@@ -145,7 +145,7 @@ root.addEventListener("click", async e => {
     case "check": return checkMany([id]);
     case "sh": return showView("secondhand", { go: { title: S.data.items.find(i => i.id === id).title } });
     case "drop":
-      if (!confirm("Take this off your shopping list? Its price history is deleted too.")) return;
+      if (!await ask("Take this off your shopping list? Its price history is deleted too.", "Remove", true)) return;
       if (await post("remove", { id })) { S.data.items = S.data.items.filter(i => i.id !== id); S.open = null; render(); }
   }
 });

@@ -325,7 +325,7 @@ transcribes Japanese speech into Japanese subtitles with
   `.lrc`, `.ass` or script `.txt` with the same name exists anywhere in the
   folder (`01 Track.srt`, `01 Track.wav.vtt`, `Script Track.wav.txt`).
   **Transcribe** / **Redo** on a row does a single track.
-- **From the Library**, Ctrl/Shift+click several CDs and press **Transcribe
+- **From the Library**, press **Select** (or Ctrl/Shift+click), choose CDs and press **Transcribe
   selected**: their tracks without a subtitle file are made as usual. If any of
   the chosen CDs already have subtitles, it asks first — **Re-transcribe all**
   redoes every track of those CDs with the current model and settings (the run
@@ -358,7 +358,7 @@ transcribes Japanese speech into Japanese subtitles with
 
 ## Search for metadata (selected CDs)
 
-Shift+click a CD to start a selection, then **Select unmatched** adds every CD
+Press **Select** (or Shift+click a CD) to start a selection, then **Select unmatched** adds every CD
 shown that isn't linked to a source yet: manual entries, rows from your import
 file and CDs made by *Scan folder to add*. **🔎 Search for metadata** looks each
 selected CD up in the local catalogs and, if ticked, every online source,
@@ -794,9 +794,9 @@ tokuten in its title), link it from the row and **▶ Play** opens it in the Pla
 Store and DLsite / situation-CD bonuses are not on this tab: they stay on each
 CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
-## Misc Tokutens tab
+## Extras tab
 
-Each CD's page has a **Misc Tokutens** tab for the non-audio things a purchase came
+Each CD's page has an **Extras** tab for the non-audio things a purchase came
 with: booklet and short-story PDFs, bromide and wallpaper images, video, the odd
 `.docx`, and any other file in the CD's own folder. It reads the whole folder, so a
 file at the root and one inside a 特典 / おまけ sub-folder both show; `.txt` files,
@@ -845,10 +845,10 @@ The **Maintenance** tab (beside Library / Player / Transcription) has these page
   same layout, or left where they are. **Preview** shows sizes before anything runs; every run writes one JSON line
   per file to `data\convert_logs`. Transcripts keep working (they're matched by file name without the extension).
   Code: `audio/convert.py`.
-- **Backup** — automatic backups to another drive, plus export/import of the whole library as one JSON file.
+- **Backup** — automatic backups to another drive (or, if you confirm it, the same one), plus export/import of the whole library as one JSON file.
   - Once a day (the first run of the day, or past midnight while the app is open) and right before bulk fixes
     (Fix series, metadata Apply, merges, title tidy-up, mojibake repair, Fix works split, CV merges, Edit selected /
-    Delete on several CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
+    deleting CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
     (change it there; a folder on the app's own drive is refused). Each snapshot holds `collection.db` (copied
     with SQLite's backup API, safe while the app runs, and including listening history, wishlist and tokuten),
     the `data\*.json` settings files and a manifest. Covers, tokuten covers and transcripts go to shared

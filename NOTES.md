@@ -97,4 +97,12 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Blank tabs (new find, not in the review):** the server let only 5 connections wait, so some of the page's 17 scripts could be refused and their tabs stayed blank. `request_queue_size = 128` in `app.py`.
 - **Restart the app once** for the backup, installer and blank-tab changes.
 - Checked in a browser on invented CDs, desktop and 390px. The whole suite ran, `test_activity.py` included: 4 tests fail, and the same 4 fail on the original code (`main`) too (three need Whisper's packages, one compares how a path is quoted).
-- Not checked: the Whisper install itself, translating, Learning/Anki and shops with real content, reduced motion, screen readers, a real phone, `/mobile`.
+- Not checked: the Whisper install itself, translating, reduced motion, screen readers, a real phone, `/mobile`.
+
+### Learning and shop pages (24 December 2026)
+- Tested on sample CDs with a stand-in for Jiten and Anki, and real public links for the shops.
+- Shopping list: DLsite, STELLA PLAYER, SKiT Dolce, BOOTH and Stellaworth give prices. animate refuses automatic visits (403).
+- Second-hand: Book-Off works. Yahoo Auctions is closed to visitors from Europe, Surugaya has a robot check, Rakuten answers with an almost empty page. These are the shops' doing, not a parsing fault; the page now says so. Don't try to get around them.
+- Fixed: bare browser boxes in Learning > Setup, Pre-study and the price limit; "Made 0 cards" shown as a success; missing labels.
+- Pre-study cards need the Jitendex dictionary (or Yomitan), and FFmpeg for the audio. Neither is installed here, so making a real card was not tested.
+- Not checked: a real Jiten or Anki account, reading Mercari, Gamers, DiGiket, Gyutto and FANZA.

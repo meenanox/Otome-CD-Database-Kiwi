@@ -185,7 +185,7 @@ function prePicker() {
   const chip = (k, label, cls = "") => `<button class="chip${cls}${p.show === k ? " on" : ""}" data-pre-show="${k}">${label} ${k ? n(k) : all.length}</button>`;
   return `<div class="lrn-card pre-pick">
     <div class="pre-pick-top">
-      <input id="preQ" class="pre-q" type="search" placeholder="Search title, cast, character, label, series…" value="${esc(p.q)}" autocomplete="off">
+      <input id="preQ" class="pre-q" aria-label="Search your CDs" type="search" placeholder="Search title, cast, character, label, series…" value="${esc(p.q)}" autocomplete="off">
       ${p.cd ? `<button class="btn" data-act="pickclose">Cancel</button>` : ""}</div>
     <div class="lrn-chips">${chip("", "All")}${chip("rated", "Rated")}
       ${Object.entries(DIFF).map(([k, l]) => chip(k, l, ` diff-chip diff-${k}`)).join("")}${chip("none", "Not rated")}</div>
@@ -299,9 +299,15 @@ async function pollDeck() {
     return;
   }
   if (j.state === "error") { box.innerHTML = `<div class="lrn-job bad">${esc(j.error)}</div>`; return; }
-  const sk = j.skipped || [];
+  const sk = j.skipped || [], why = new Map();      // the same reason is said once, with its words
+  sk.forEach(s => why.set(s.why, [...(why.get(s.why) || []), s.word]));
+  const reasons = [...why].map(([w, words]) => `<li>${esc(w)} <span class="muted">(${esc(words.join("、"))})</span></li>`).join("");
+  if (!j.made.length) {
+    box.innerHTML = `<div class="lrn-job bad"><b>No cards were made for ${esc(j.title)}.</b><ul>${reasons}</ul></div>`;
+    return;
+  }
   box.innerHTML = `<div class="lrn-job ok">Made ${j.made.length} card${j.made.length === 1 ? "" : "s"} for ${esc(j.title)} in <b>${esc(j.deck || "")}</b>.
-    ${sk.length ? `<details><summary>${sk.length} skipped</summary><ul>${sk.map(s => `<li>${esc(s.word)}: ${esc(s.why)}</li>`).join("")}</ul></details>` : ""}</div>`;
+    ${sk.length ? `<details><summary>${sk.length} skipped</summary><ul>${reasons}</ul></details>` : ""}</div>`;
   if (L.deckToast !== j.made.length + "|" + j.title && j.done === j.total) {
     if (L.deckToast !== undefined) toast(`Pre-study deck ready: ${j.made.length} cards`);
     L.deckToast = j.made.length + "|" + j.title;

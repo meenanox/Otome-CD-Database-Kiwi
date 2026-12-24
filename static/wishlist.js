@@ -89,7 +89,7 @@ function detail(i) {
   return `<div class="wl-detail" data-id="${i.cd_id}">
     <h4>Where to buy <span class="muted">${i.links.length}</span></h4>
     ${i.links.length ? i.links.map(l => offerRow(i, l)).join("") : `<p class="muted">No store linked yet. Paste a link from DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto or FANZA.</p>`}
-    <form class="wl-form" data-form="link"><input class="search" name="url" type="url" placeholder="Paste a store link" autocomplete="off" required><button class="btn" type="submit">Add link</button>
+    <form class="wl-form" data-form="link"><input class="search" name="url" aria-label="Store link" type="url" placeholder="Paste a store link" autocomplete="off" required><button class="btn" type="submit">Add link</button>
       <button class="btn" type="button" data-act="check">↻ Check prices</button></form>
     <h4>Price history</h4>
     ${hist.length ? `<ul class="wl-log">${hist.map(r => `<li>${esc(fmtDate(r.seen_at.slice(0, 10)))} · ${esc(shop(r.store))} · ${yen(r.price)}${r.pct ? ` (−${r.pct}%)` : ""}</li>`).join("")}</ul>

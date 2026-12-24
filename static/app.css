@@ -1520,7 +1520,7 @@ body.mini-pip { margin: 0; background: var(--card); }
 .pl-anki p { margin: 0; line-height: 1.5; }
 .pl-anki-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pl-anki-h .link-btn { margin-left: auto; }
-.pl-anki-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; align-items: end; }
+.pl-anki-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 8px 14px; align-items: end; }
 .pl-anki-check { display: flex; gap: 8px; align-items: center; padding-bottom: 8px; cursor: pointer; }
 .pl-anki-more summary { cursor: pointer; color: var(--ink-2); margin-bottom: 8px; }
 .pl-anki-btns { display: flex; gap: 8px; }
@@ -2381,6 +2381,15 @@ body.has-player .mt-viewer { padding-bottom: 24px; }
 .mform legend { grid-column: 1 / -1; padding: 6px 0 10px; font: 700 17px var(--serif); color: var(--ink); }
 #manualForm .actions { position: sticky; bottom: -26px; z-index: 2; margin: 0 0 -26px; padding: 12px 0; background: var(--surface); border-top: 1px solid var(--line); }
 @media (max-width: 760px) { .mform fieldset { grid-template-columns: minmax(0, 1fr); } }
+/* any boxed field without a look of its own (Learning setup, pre-study, the Anki panel) */
+:where(.field) > :where(input:not([type=checkbox], [type=radio], [type=range]), textarea) { width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); background: var(--field); color: var(--ink); font: inherit; font-size: 15px; }
+.lrn-form .field:has(#preLimit) { min-width: 0; }
+.lrn-card .hint { margin-bottom: 14px; }
+.wl-form input[name=max] { width: 110px; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--field); color: var(--ink); font: inherit; }
+.lrn-job.bad:has(ul) { display: block; }
+.lrn-job.bad ul { margin: 6px 0 0; padding-left: 20px; }
+.wl > .hint { margin: 10px 2px; }
 /* Player shortcuts */
 .pl-keys > summary { height: 100%; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--field); font-size: 14px; color: var(--ink-2); }
 .pl-keys > summary:hover { border-color: var(--rose); color: var(--rose-ink); }

@@ -29,9 +29,10 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 from audio import optional_tools as tools
+from core import db
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG_DIR = os.path.join(ROOT, "data", "convert_logs")
+LOG_DIR = os.path.join(db.DATA_DIR, "convert_logs")      # the running library's own, not always data/
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 MODES = {

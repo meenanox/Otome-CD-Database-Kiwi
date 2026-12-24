@@ -68,6 +68,7 @@ def _tone(path, seconds=1):
 
 @needs_ffmpeg
 def test_load_audio_reads_a_file_that_is_really_an_mp4(tmp_path):
+    pytest.importorskip("av")                           # comes with Whisper, not with FFmpeg
     real = tmp_path / "tone.m4a"
     _tone(str(real))
     fake = tmp_path / "tone.mp3"

@@ -64,6 +64,52 @@ function toast(msg) {
 }
 const fail = e => toast(e.message || String(e));
 
+/* A yes/no question in the app's own look; the first sentence is the title. True only for the yes button:
+   Cancel, Esc and Android's Back all mean no. */
+function ask(text, yes) {
+  const cut = text.indexOf("? ") + 1, title = cut ? text.slice(0, cut) : text, more = cut ? text.slice(cut + 1) : "";
+  const d = document.createElement("dialog");
+  d.className = "ask";
+  d.setAttribute("aria-labelledby", "askTitle");
+  d.innerHTML = `<div class="dtitle" id="askTitle">${esc(title)}</div>${more ? `<p>${esc(more)}</p>` : ""}
+    <div class="actions"><button class="btn" value="">Cancel</button><button class="btn main" value="yes">${esc(yes)}</button></div>`;
+  document.body.appendChild(d);
+  return new Promise(res => {
+    // answered here, not in "close": that event can come late while the app is in the background
+    const done = yes => { if (d.open) d.close(); d.remove(); res(yes); };
+    d.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) done(b.value === "yes"); });
+    d.addEventListener("cancel", ev => { ev.preventDefault(); done(false); });
+    d.showModal();
+  });
+}
+
+/* Rows, tracks and read-along lines are plain boxes you tap: make them reachable for VoiceOver, TalkBack and
+   keyboards too. A row with buttons of its own is only made focusable, since a button can't hold buttons. */
+const TAPPABLE = ".row[data-kind], .row[data-act], .ptrack[data-act='track'], .line[data-act], .dy-entry[data-act]";
+function reachable(root) {
+  for (const el of root.querySelectorAll(TAPPABLE)) {
+    if (el.tagName === "A" || el.hasAttribute("tabindex")) continue;
+    el.tabIndex = 0;
+    if (!el.querySelector("button, a, input, [data-act]")) el.setAttribute("role", "button");
+  }
+}
+new MutationObserver(() => { reachable(list); reachable(detail); }).observe($(".panes"), {childList: true, subtree: true});
+document.addEventListener("keydown", ev => {
+  if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches || !ev.target.matches(TAPPABLE) || ev.target.tagName === "A") return;
+  ev.preventDefault();
+  ev.target.click();
+});
+/* Redrawing a pane keeps the focus on the same button or row, if it's still there */
+function redraw(pane, html) {
+  const at = document.activeElement, had = pane.contains(at) && at !== pane;
+  const key = el => el.id || JSON.stringify([el.tagName, {...el.dataset, yes: undefined}]);
+  const was = had && (at.id || Object.keys(at.dataset).length) ? key(at) : null;
+  pane.innerHTML = html;
+  if (was === null) return;
+  const again = [...pane.querySelectorAll("[id], [data-act], [data-kind]")].find(el => key(el) === was);
+  if (again) { if (!again.matches("button, a, input, select, textarea")) again.tabIndex = 0; again.focus({preventScroll: true}); }
+}
+
 // A web cover first, else (or if that link is dead) the PC's cover file when at home, else the title's letter
 function cover(x, cls = "cover") {
   const letter = esc((x.title || "?").trim()[0] || "?");
@@ -97,17 +143,27 @@ function openItem(kind, id) {
   state.sel = {kind, id};
   app.classList.add("open");
   markSelected();
-  renderDetail();
+  const from = !wide();
+  renderDetail().then(() => {           // folded, the list is gone: go on from the opened page
+    const back = detail.querySelector(".back");
+    if (from && back && !detail.contains(document.activeElement)) back.focus({preventScroll: true});
+  });
   detail.scrollTop = 0;
 }
 function closeItem() {
+  const was = state.sel, inside = detail.contains(document.activeElement);
   state.sel = null;
   app.classList.remove("open");
   markSelected();
   renderDetail();
+  if (!was || !inside) return;
+  const row = [...list.querySelectorAll(".row[data-kind]")].find(r => r.dataset.kind === was.kind && r.dataset.id == was.id);
+  (row || (was.kind === "pc" ? $("#conn") : list.querySelector("button, .row")) || document.body).focus({preventScroll: true});
 }
 /* Called by the app for the system Back gesture: true = handled here. */
 window.appBack = () => {
+  const q = $("dialog.ask[open]");
+  if (q) { q.querySelector("button").click(); return true; }      // Cancel
   if (pk.open) { closePicker(); return true; }
   if ($("#contSheet") && !$("#contSheet").hidden) { contClose(); return true; }
   if (state.sel && !wide()) { closeItem(); return true; }
@@ -196,7 +252,10 @@ function render() {
   app.dataset.tab = state.tab;
   showConn();
   app.classList.toggle("open", !!state.sel);
-  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === state.tab));
+  document.querySelectorAll(".tab").forEach(b => {
+    b.classList.toggle("on", b.dataset.tab === state.tab);
+    if (b.dataset.tab === state.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
   $("#heading").textContent = HEADINGS[state.tab] || "";
   renderList();
   renderDetail();
@@ -209,7 +268,7 @@ async function renderList(keepScroll = false) {
   try {
     const html = await ({library: libraryList, shop: shopList, add: addList, player: playerList, diary: diaryList}[state.tab])();
     if (token !== listToken) return;     // a newer render won
-    list.innerHTML = html;
+    redraw(list, html);
     markSelected();
     if (keepScroll) list.scrollTop = top;
   } catch (e) {
@@ -218,7 +277,7 @@ async function renderList(keepScroll = false) {
 }
 
 const chips = (name, current, opts) => `<div class="bar">${opts.map(([v, l]) =>
-  `<button class="chip ${v === current ? "on" : ""}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}</div>`;
+  `<button class="chip ${v === current ? "on" : ""}" aria-pressed="${v === current}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}</div>`;
 
 async function libraryList() {
   const plain = !state.query && state.libShow === "all";       // a search or filter hides Continue listening
@@ -717,7 +776,7 @@ function showTime() {
   const shown = shownLines(n), hl = shown === n.segments ? cur : shown.findIndex(s => at >= s.start && at < s.end);
   document.querySelectorAll(".line").forEach((el, k) => {
     const on = k === hl;
-    if (on && !el.classList.contains("on")) el.scrollIntoView({block: "center", behavior: "smooth"});
+    if (on && !el.classList.contains("on")) el.scrollIntoView({block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
     el.classList.toggle("on", on);
   });
 }
@@ -1143,7 +1202,7 @@ async function renderDetail() {
     const html = await ({cd: cdDetail, wish: wishDetail, shop: shopDetail, result: resultDetail, pc: pcDetail,
                          play: playDetail, review: reviewDetail, dl: dlDetail, entry: entryDetail}[sel.kind])(sel.id);
     if (token === detailToken) {
-      detail.innerHTML = `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`;
+      redraw(detail, `<div class="d"><button class="back" data-act="back">‹ Back</button>${html}</div>`);
       if (sel.kind === "play") { showTime(); learnObserve(); }
       if (sel.kind === "entry") dyParts();
     }
@@ -1252,7 +1311,7 @@ async function cdDetail(id) {
   const awayHint = contAway === String(c.id) && !c.on_phone && !state.pc.online
     ? `<div class="bar s cont-hint">You're partway through this one. It plays when you're home, or download it to the phone next time you're home.</div>` : "";
   if (contAway === String(c.id)) contAway = null;
-  const stars = [1, 2, 3, 4, 5].map(n => `<button class="${n <= c.rating ? "on" : ""}" data-act="rate" data-v="${n}" aria-label="${n} stars">★</button>`).join("");
+  const stars = [1, 2, 3, 4, 5].map(n => `<button class="${n <= c.rating ? "on" : ""}" data-act="rate" data-v="${n}" aria-pressed="${n <= c.rating}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("");
   const tracks = (c.tracks || []).map(t => `<div class="track"><span>${esc(t.no ?? "")} ${esc(t.title)}</span><span class="s">${esc(t.duration || "")}</span></div>`).join("");
   return `${awayHint}<div class="dhead">${cover(c)}<div class="grow">
       <div class="dtitle">${esc(c.title)}</div>
@@ -1262,7 +1321,7 @@ async function cdDetail(id) {
     <div class="actions">
       <button class="btn ${c.owned ? "main" : ""}" data-act="owned">${c.owned ? "Owned ✓" : "Mark owned"}</button>
       <button class="btn ${c.wished ? "main" : ""}" data-act="wish">${c.wished ? "On wishlist" : "Add to wishlist"}</button>
-      <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
+      <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-pressed="${!!c.favorite}" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
       ${c.has_audio || c.on_phone ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
       ${c.has_audio ? `<button class="btn" data-act="openDl" data-id="${c.id}">⤓ ${c.on_phone ? "On phone" : "Download to phone"}</button>` : ""}
     </div>
@@ -1366,7 +1425,7 @@ async function act(el, ev) {
       return runDownloads();
     }
     case "dlRemove": {
-      if (!confirm("Remove this CD's files from the phone? It stays in your library and on the PC.")) return;
+      if (!(await ask("Remove this CD's files from the phone? It stays in your library and on the PC.", "Remove"))) return;
       const r = await call("dl_remove", {id: el.dataset.id});
       Py.deleteFiles(JSON.stringify(r.uris));
       if (state.now && state.now.id == el.dataset.id) { audio.pause(); state.now = null; mediaSync(); }
@@ -1399,7 +1458,9 @@ async function act(el, ev) {
       toast("Synced with your PC");
       return renderDetail();
     }
-    case "pcForget": await call("pc_forget"); await checkPc(false); return renderDetail();
+    case "pcForget":
+      if (!(await ask("Unpair from your PC? Connecting again needs a new 6-digit code.", "Unpair"))) return;
+      await call("pc_forget"); await checkPc(false); return renderDetail();
     case "webResync": {
       if (state.resyncing) return;
       state.resyncing = true; renderDetail();
@@ -1611,10 +1672,10 @@ async function entryDetail(uid) {
       <div class="dtitle">${it.kind === "track" ? esc(it.title || dyFile(it.track)) : dyTitle(meta, key, it.title)}</div>
       <div class="s">${esc([c && c.catalog_no, c && c.release_date].filter(Boolean).join(" · "))}</div></div></div>
     <div class="sect">My diary</div>
-    <div class="dy-status"><b class="${listen.status}">${status}</b>${c ? `<button class="btn sm ${c.favorite ? "main" : ""}" data-act="dyFav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>` : ""}</div>
+    <div class="dy-status"><b class="${listen.status}">${status}</b>${c ? `<button class="btn sm ${c.favorite ? "main" : ""}" data-act="dyFav" aria-pressed="${!!c.favorite}" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>` : ""}</div>
     <div class="dy-when"><label class="s">From<input class="field" type="date" value="${s.day}" data-dy="from"></label>
       <label class="s">To<input class="field" type="date" value="${s.end_day || s.day}" min="${s.day}" data-dy="to"></label></div>
-    <div class="stars">${[1, 2, 3, 4, 5].map(n => `<button class="${n <= (it.stars || 0) ? "on" : ""}" data-act="dyStar" data-v="${n}" aria-label="${n} stars">★</button>`).join("")}</div>
+    <div class="stars">${[1, 2, 3, 4, 5].map(n => `<button class="${n <= (it.stars || 0) ? "on" : ""}" data-act="dyStar" data-v="${n}" aria-pressed="${n <= (it.stars || 0)}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>
     <div class="dy-scales">${DY_SCALES.map(([k, label, ico]) => `<div class="dy-scale"><span>${label}</span><span class="dy-ico">${[1, 2, 3, 4, 5].map(n =>
       `<button class="${n <= (scales[k] || 0) ? "on" : ""}" data-act="dyScale" data-k="${k}" data-v="${n}" aria-label="${label} ${n} of 5">${ico}</button>`).join("")}</span></div>`).join("")}</div>
     ${c ? (heard ? `<div class="s">✓ played on ${esc(dyShort(s.day))}</div>`
@@ -1692,7 +1753,7 @@ async function dyAct(el, a) {
     case "dyFav": { const c = await call("cd", {id: it.cd_id}); await call("edit", {id: it.cd_id, fields: {favorite: !c.favorite}}); return renderDetail(); }
     case "dyRelisten": return dyStart(it.cd_id, dyToday(), false);
     case "dyDel":
-      if (!confirm("Delete this diary entry and what you wrote in it?")) return;
+      if (!(await ask("Delete this diary entry and what you wrote in it?", "Delete"))) return;
       await call("diary_delete", {uid: s.uid});
       toast("Entry deleted");
       dy.cur = null;

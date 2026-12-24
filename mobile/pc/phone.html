@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Phone app</title>
 <style>
-  :root { --bg:#fdfaf9; --card:#fff; --line:#eee3e2; --ink:#2f2228; --muted:#8c7d83; --rose:#c04f6d; --rose-soft:#fbe6ea; --green:#2f8a57; --green-soft:#e6f5ec; }
+  :root { --bg:#fdfaf9; --card:#fff; --line:#eee3e2; --ink:#2f2228; --muted:#6f6167; --rose:#a83e60; --rose-soft:#fbe6ea; --green:#22704a; --green-soft:#e6f5ec; }
   @media (prefers-color-scheme: dark) { :root { --bg:#2a1420; --card:#3b1f2f; --line:#55303f; --ink:#fbeef2; --muted:#c9a7b5; --rose:#ec7f9b; --rose-soft:rgba(236,127,155,.18); --green:#a9dc9a; --green-soft:rgba(169,220,154,.16); } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, "Yu Gothic UI", sans-serif; }
@@ -24,6 +24,10 @@
   .pill { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--rose-soft); color: var(--rose); }
   .pill.new { background: var(--green-soft); color: var(--green); }
   code { font-size: 14px; }
+  :focus-visible { outline: 2px solid var(--rose); outline-offset: 2px; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); padding: 20px; max-width: 420px; }
+  dialog::backdrop { background: rgba(20,8,14,.45); }
+  dialog .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -64,6 +68,20 @@
   const post = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})}).then(r => r.json());
   const LABEL = {new: ["new", "New"], changed: ["", "In library, details differ"], in_library: ["", "Already in library"], ignored: ["", "You deleted this before"]};
 
+  // the app's own yes/no question; the first sentence is the title, and Cancel and Esc mean no
+  function ask(text, yes) {
+    const cut = text.indexOf("? ") + 1, d = document.createElement("dialog");
+    d.setAttribute("aria-labelledby", "askTitle");
+    d.innerHTML = `<b id="askTitle">${esc(text.slice(0, cut))}</b><div class="muted">${esc(text.slice(cut + 1))}</div>
+      <div class="foot"><button value="">Cancel</button><button class="main" value="yes">${esc(yes)}</button></div>`;
+    document.body.appendChild(d);
+    return new Promise(res => {
+      d.addEventListener("click", ev => { ev.stopPropagation(); const b = ev.target.closest("button"); if (b) d.close(b.value); });
+      d.addEventListener("close", () => { d.remove(); res(d.returnValue === "yes"); });
+      d.showModal();
+    });
+  }
+
   async function load() {
     const s = await fetch("/mobile/pc/state").then(r => r.json());
     $("offCard").hidden = s.on; $("onPart").hidden = !s.on; $("offLine").hidden = !s.on;
@@ -101,8 +119,8 @@
     if (!b) return;
     if (b.id === "newCode") await post("/mobile/pc/code");
     else if (b.id === "turnOn") await post("/mobile/pc/on");
-    else if (b.id === "turnOff") { if (!confirm("Turn off phone access? Paired phones stay paired and reconnect when you press Pair mobile again.")) return; await post("/mobile/pc/off"); }
-    else if (b.dataset.forget) { if (!confirm("Unpair this phone? It will need a new code to connect again.")) return; await post("/mobile/pc/forget", {id: b.dataset.forget}); }
+    else if (b.id === "turnOff") { if (!(await ask("Turn off phone access? Paired phones stay paired and reconnect when you press Pair mobile again.", "Turn off"))) return; await post("/mobile/pc/off"); }
+    else if (b.dataset.forget) { if (!(await ask("Unpair this phone? It will need a new code to connect again.", "Unpair"))) return; await post("/mobile/pc/forget", {id: b.dataset.forget}); }
     else if (b.dataset.id) { b.disabled = true; await post("/mobile/pc/decide", {id: +b.dataset.id, accept: !!b.dataset.accept}); }
     load();
   });

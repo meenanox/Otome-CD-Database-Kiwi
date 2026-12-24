@@ -278,7 +278,7 @@ async function load() {
   state.hiddenCds = data.hidden_cds || [];      // game-tokuten folders: usable in Player / Transcription, not in the library
   state.stats = data.stats;
   if (pendingDel.size) {          // deleted, but still inside the Undo time: the server has them until then
-    state.cds = state.cds.filter(c => !pendingDel.has(c.id));
+    dropLocal(pendingDel);
     state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   }
   state.cont = data.continue || [];
@@ -1569,6 +1569,7 @@ const manualState = () => JSON.stringify([...new FormData($("#manualForm"))].map
 const manualDirty = () => !$("#addOv").hidden && manualState() !== manualStart;
 function leaveAdd(then = null) {
   const id = +$("#manualForm").dataset.edit;
+  if ($("#manualForm button[type=submit]")?.disabled) return toast("One moment, it's being saved.");      // too late to discard
   if (!then && id) then = () => openDetail(id);          // editing was opened from the CD's page, so go back to it
   if (!manualDirty()) { closeAdd(); then?.(); return; }
   askDiscard($("#manualForm").dataset.edit ? "Your changes to this CD haven't been saved." : "This CD hasn't been added to your library yet.",
@@ -2772,24 +2773,30 @@ $("#delOv").addEventListener("click", async e => {
   deleteWithUndo(ids, ignore);
 });
 function deleteWithUndo(ids, ignore) {
-  const want = new Set(ids), cds = state.cds.filter(c => want.has(c.id));
-  if (!cds.length) return;
+  const want = new Set(ids), cds = ids.map(cdById).filter(Boolean);
+  if (!cds.length) return toast(`${ids.length === 1 ? "That CD isn't" : "Those CDs aren't"} in your library any more.`, true);
   const batch = { left: cds.map(c => c.id), ignore };
   delBatches.add(batch);
   for (const c of cds) { pendingDel.set(c.id, c); state.sel.delete(c.id); }
   endPicking();
   if (current && want.has(current.id)) leaveDetail();
-  state.cds = state.cds.filter(c => !want.has(c.id));
+  dropLocal(want);
   recount(); redrawLibrary();
   batch.toast = toastAction(cds.length === 1 ? `Deleted “${cds[0].title}”` : `Deleted ${nCds(cds.length)}`, "Undo",
     () => { delBatches.delete(batch); putBack(batch.left); toast(cds.length === 1 ? "CD restored" : `${nCds(cds.length)} restored`); },
     UNDO_MS, () => finishDelete(batch));
   batch.toast.focus();
 }
+// a game-tokuten CD is in the hidden list, every other one in the library's
+function dropLocal(ids) {
+  state.cds = state.cds.filter(c => !ids.has(c.id));
+  state.hiddenCds = (state.hiddenCds || []).filter(c => !ids.has(c.id));
+}
 function putBack(ids) {
   const back = ids.map(id => pendingDel.get(id)).filter(Boolean);
   ids.forEach(id => pendingDel.delete(id));
-  state.cds = state.cds.filter(c => !ids.includes(c.id)).concat(back);
+  dropLocal(new Set(ids));
+  for (const c of back) (c.hidden ? state.hiddenCds : state.cds).push(c);
   recount(); redrawLibrary();
   $(`#list .card[data-id="${ids[0]}"], #list [data-row="${ids[0]}"]`)?.focus();       // Undo hands the keyboard back to the CD
 }
@@ -3101,16 +3108,26 @@ function openBulk() {
   document.body.style.overflow = "hidden";
 }
 function closeBulk() { $("#bulkOv").hidden = true; document.body.style.overflow = ""; }
+// the save under way, if any. It waits while "Discard?" is on screen, and stops when the answer is yes
+let bulkSave = null;
+function newBulkSave() {
+  return { started: false, stopped: false, asked: null,
+    hold() { let go; const wait = new Promise(r => { go = r; }); this.asked = wait; return stop => { this.stopped = stop; this.asked = null; go(); }; },
+    async goOn() { while (this.asked) await this.asked; return !this.stopped; } };
+}
 // like leaveAdd(): Esc, ✕, Cancel and a click outside ask before typed changes are lost
 let bulkStart = "";
 const bulkState = () => JSON.stringify([...new FormData($("#bulkForm"))]);
 const bulkDirty = () => !$("#bulkOv").hidden && bulkState() !== bulkStart;
 function leaveBulk() {
-  if (!bulkDirty()) return closeBulk();
-  const n = selectedCds().length, back = $("#bulkOv").contains(document.activeElement) ? document.activeElement : null;
-  askDiscard(`Your changes to ${n === 1 ? "this CD" : `these ${n} CDs`} haven't been saved.`, closeBulk,
+  const save = bulkSave;
+  if (!save && !bulkDirty()) return closeBulk();
+  const answer = save?.hold(), n = selectedCds().length, back = $("#bulkOv").contains(document.activeElement) ? document.activeElement : null;
+  askDiscard(save?.started ? "The save has started. Discarding stops it, but CDs that are already saved stay changed."
+      : `Your changes to ${n === 1 ? "this CD" : `these ${n} CDs`} haven't been saved.`,
+    () => { closeBulk(); answer?.(true); },
     // a moment later: the window is only usable again once focus.js has seen the question close
-    () => queueMicrotask(() => (back && back.isConnected ? back : $("#bulkForm input")).focus()));
+    () => { answer?.(false); queueMicrotask(() => (back && back.isConnected ? back : $("#bulkForm input")).focus()); });
 }
 $("#bulkOv").addEventListener("mousedown", e => { if (e.target.id === "bulkOv") leaveBulk(); });
 $("#bulkOv").addEventListener("click", e => { if (e.target.closest("[data-close]")) leaveBulk(); });
@@ -3148,17 +3165,21 @@ $("#bulkForm").addEventListener("submit", async e => {
   if (!jobs.length) { toast("Nothing was changed"); return; }
   btn.disabled = true;
   let done = 0;
+  const save = bulkSave = newBulkSave(), end = () => { if (bulkSave === save) bulkSave = null; };
   // a safety backup before many CDs change (core/backup.py); without one, ask first
   if (jobs.length > 1) {
     btn.textContent = "Backing up…";
     const label = `Save ${nCds(cds.length)}`;
     const b = await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit" }, timeout: 600000 }).catch(err => ({ state: "failed", message: err.message }));
+    if (!await save.goOn()) return end();
     if (b.state === "failed" && !await ask(`Save without a backup?\nNo backup could be made first: ${String(b.message).replace(/[.\s]*$/, ".")} The changes to ${nCds(jobs.length)} can't be undone in one step.`, "Save anyway", true)) {
-      btn.disabled = false; btn.textContent = label; return;
+      btn.disabled = false; btn.textContent = label; return end();
     }
   }
   try {
+    save.started = true;
     for (const [cd, p] of jobs) {
+      if (!await save.goOn()) break;
       btn.textContent = `Saving ${done + 1}/${jobs.length}…`;
       const upd = await api(`/api/cds/${cd.id}`, { method: "PATCH", body: p });
       const at = state.cds.findIndex(c => c.id === upd.id);
@@ -3166,13 +3187,15 @@ $("#bulkForm").addEventListener("submit", async e => {
       state.cds[at] = upd;
       done++;
     }
-    toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
-    if (!$("#discardOv").hidden) closeDiscard();      // asked while it was still saving; it is saved now
-    closeBulk(); state.sel.clear(); endPicking();
+    if (await save.goOn()) {
+      toast(`Updated ${done} CD${done === 1 ? "" : "s"}`);
+      closeBulk(); state.sel.clear(); endPicking();
+    } else toast(done === jobs.length ? `${nCds(done)} had already been saved` : `Stopped: ${done} of ${nCds(jobs.length)} changed`);
   } catch (err) {
     toast(`${err.message} — ${done} of ${jobs.length} saved`, true);
     btn.disabled = false; btn.textContent = "Try again";
   }
+  end();
   state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
   renderHead(); renderFacets(); renderList();
 });
@@ -3412,9 +3435,15 @@ function showView(name, opts = {}) {
   fitTop();
   if (views[name]) views[name].show(opts);
 }
-// the full-height tabs size themselves to what's left under the header
-function fitTop() { document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + "px"); }
+// the full-height tabs size themselves to what's left under the header and, while it shows, the backup alert
+function fitTop() {
+  const bar = $("#bkAlert"), css = getComputedStyle(bar);
+  const alertH = bar.hidden ? 0 : bar.offsetHeight + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
+  document.documentElement.style.setProperty("--top-h", $(".top").offsetHeight + alertH + "px");
+}
 window.addEventListener("resize", fitTop);
+const topSize = new ResizeObserver(fitTop);       // the alert comes, goes or wraps; the header folds
+topSize.observe($(".top")); topSize.observe($("#bkAlert"));
 $("#mainNav").addEventListener("click", e => { const b = e.target.closest("[data-nav]"); if (b) showView(b.dataset.nav); });
 $("#groupNav").addEventListener("click", e => {
   const b = e.target.closest("[data-group]"); if (!b) return;

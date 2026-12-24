@@ -1,12 +1,14 @@
 /* Keyboard focus, shared by every screen (loaded before app.js).
-   - While a window, the Activity panel or the tour is open, everything behind it is inert: Tab can't wander there.
+   - While a window, the Activity panel or the tour is open, the app behind it is inert: Tab can't wander there.
    - Opening one moves the focus into it; closing it hands the focus back to what opened it.
    - Escape closes one thing at a time: an open ⋯ menu first, then the top window.
    - [data-kb] marks a clickable element that isn't a real button or link: Enter (and Space for a button) clicks it. */
 (() => {
 "use strict";
 const LAYER = ".overlay, .act-panel, .tour";
-const FREE = "#toasts, .mini, .act-scrim, script";        // drawn above the windows, so never inert
+// what goes inert behind a window. Named one by one: anything else in the page isn't ours (Yomitan's popup, a
+// password manager) or is drawn above the windows (messages, the mini player), and has to stay usable
+const PAGE = ".top, #bkAlert, [data-view-pane], .selbar, " + LAYER;
 const seen = [];                                          // the last focused elements, newest last
 let stack = [], made = new Set(), escTop = null;
 
@@ -36,7 +38,7 @@ function sync() {
   stack = live.map(el => old.find(s => s.el === el) || { el, back: seen.filter(s => !el.contains(s.el)) });
   for (const el of document.body.children) {
     // a closed window stays usable: whoever opens it may focus a button in it straight away
-    const off = !!over && el !== over && !el.matches(FREE) && !(el.matches(LAYER) && el.hidden);
+    const off = !!over && el !== over && el.matches(PAGE) && !(el.matches(LAYER) && el.hidden);
     if (off && !el.inert) { el.inert = true; made.add(el); }
     else if (!off && made.has(el)) { el.inert = false; made.delete(el); }
   }

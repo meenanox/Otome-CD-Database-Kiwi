@@ -2,7 +2,7 @@
 
 Local changes to this copy of the app, made 23-24 December 2026 with Claude Code. For anyone picking up the work.
 
-**Committed on this PC only,** on the branch `design-review-fixes`. It is not on GitHub. `git diff main` shows the changes.
+**On the branch `design-review-fixes`,** on this PC and on GitHub (pushed 25 December 2026). It is not merged into `main`. `git diff main` shows the changes.
 Stay on that branch: `main` is still the original app, and switching to it takes these changes out of the app.
 `update.bat` will refuse when the original app gets a new version. Nothing breaks; run `git fetch origin` and `git merge origin/main` on this branch instead.
 
@@ -113,3 +113,23 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Reduced motion: windows, side panels and the tour appear without animation, and scrolling jumps. In scripts use `smooth()` from `window.OtomeApp`. Checked in Edge with the setting on.
 - Tests: the restart test only expects quotes when the path has a space; tests that need Whisper's packages skip themselves without them; the Anki test that failed now and then no longer leaves its request unread.
 - Run the suite in at most four parallel parts: six at once made every part time out on this PC.
+
+### Phone app (25 December 2026, Junior)
+- First check of `/mobile`: the iPhone version in a browser at 360, 390 and 800px, light and dark, on two invented CDs. Pairing, library, CD page, playing with its lines, download and remove, and the empty Shop screens work.
+- Fixed in `mobile/web` (shared by iPhone and Android) and on the PC's Phone page (`mobile/pc/phone.html`):
+  - Text reaches 4.5:1 in both themes, nothing is under 12px, and buttons are at least 40px high. Empty stars are outlines, as on the PC.
+  - CD rows, tracks and read-along lines work with a keyboard and are announced as buttons (`reachable` in `app.js`). Focus stays put when a pane redraws (`redraw`), goes to Back when a CD opens, and returns to the row.
+  - Browser confirm boxes are gone: use `await ask(text, yes)`. Unpair on the phone now asks first; before, one tap did it.
+  - The "Add to Home Screen" tip was broken over three lines. The iPhone menu keeps clear of the home bar. Reduced motion is respected.
+- **Android gets this only with a new APK** (`mobile/build_release.py`, raise `mobile/version.txt` first). Not built: it needs the signing key.
+- **Convert audio wrote its logs into the main library** (`data/convert_logs`), even when Junior's library was the one running. `LOG_DIR` in `audio/convert.py` now follows `OTOME_DATA_DIR`. The tests had written three logs there; those were removed and nothing else in `data/` changed.
+- Tests: the whole suite on the main Windows account, which has FFmpeg: 565 passed, 3 skipped (two need Whisper, one is for another branch), none failed; `test_activity.py` is ok too. `av` and fugashi were in a temporary environment. `test_load_audio_reads_a_file_that_is_really_an_mp4` now skips without `av`.
+- Four parts take 1-2 minutes if the three slow tests in `test_backup.py` go in different parts.
+- Not checked: a real phone, VoiceOver or TalkBack, the Android-only screens (Add, Diary, mining), opening offline (the built-in browser blocks service workers), and Shop screens with items in them.
+
+### Four small fixes after the project review (25 December 2026, Junior)
+- **Edit selected:** Discard now really stops the save. `bulkSave` in `static/app.js` waits while the question is open and stops between CDs; CDs already saved stay changed, and the question says so. Add / Edit CD can't be discarded while it is being saved.
+- **Player, Transcription and Learning** keep their controls in the window while the "Backups are failing" alert shows: `fitTop` counts the alert too, and measures again when it comes, goes or wraps.
+- **Yomitan's popup** works while a CD's page or another window is open. `static/focus.js` makes only the elements in its `PAGE` list inert: a new top-level part of the page has to be added there.
+- **Deleting a game-tokuten CD** works again, with Undo. `dropLocal` and `putBack` handle both lists (`state.cds`, `state.hiddenCds`).
+- Tested in a browser on made-up CDs, 1280 and 390px. The popup was a stand-in element, not the real Yomitan. Only page scripts changed: reload the page, no restart needed.

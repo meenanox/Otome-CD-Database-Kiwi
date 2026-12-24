@@ -2182,6 +2182,7 @@ body.mini-pip { margin: 0; background: var(--card); }
   .spin { animation-duration: 4s; }          /* still says "working", without racing */
   .act-bar.indet i { animation: none; width: 100% !important; opacity: .5; }
   .progress div { transition: none; }
+  .detail, .modal, .overlay, .toast, .act-scrim, .act-panel, .a-opts.slide, .tour, .tour-card, .tour-spot { animation: none; transition: none; }
 }
 
 .more-sentinel { display: flex; justify-content: center; padding: 24px 0 8px; }

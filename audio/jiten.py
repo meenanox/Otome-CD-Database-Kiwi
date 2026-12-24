@@ -672,6 +672,7 @@ def make_deck(cd_id, words):
     if not words:
         raise JitenError("Pick at least one word.")
     anki.status_or_raise()
+    anki.can_make_or_raise()         # one clear message now, not the same one for every word
     _deck.clear()
     _deck.update(id=f"prestudy{time.time_ns():x}", state="running", cd_id=cd["id"], title=cd["title"], total=len(words),
                  done=0, made=[], skipped=[], error=None, started=time.time())

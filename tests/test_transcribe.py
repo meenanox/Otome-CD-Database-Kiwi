@@ -1,5 +1,8 @@
 """Audio folder scanning, subtitle reading and .srt writing (no model needed)."""
 import os, sys, tempfile, time
+
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import db
 d = tempfile.mkdtemp()
@@ -255,7 +258,8 @@ def test_newer_stored_transcript_wins(tmp_path):
 
 
 def test_failed_model_load_forgets_the_old_one(monkeypatch):
-    import types, faster_whisper, ctranslate2
+    import types
+    faster_whisper, ctranslate2 = pytest.importorskip("faster_whisper"), pytest.importorskip("ctranslate2")
 
     class Boom:
         def __init__(self, *a, **kw):
@@ -436,6 +440,7 @@ def test_a_quiet_line_is_marked_not_thrown_away():
 
 def test_the_decoder_is_never_told_to_skip_a_line():
     """hallucination_silence_threshold drops a segment before the app can see it."""
+    pytest.importorskip("faster_whisper")
     class Seg:
         start, end, text, words = 5.0, 7.0, "こんばんは", None
 

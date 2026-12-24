@@ -1,7 +1,7 @@
 /* Player and Transcription tabs. Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { ask } = window.OtomeApp;
+const { ask, smooth } = window.OtomeApp;
 const { $, $$, esc, api, toast, state, store, coverSrc, altTitle, NOTE_SVG, showView, views, linkFolder, pickAndLink, loadOverview, trCfg, saveTr, fmtSize, renameView } = window.OtomeApp;
 
 const fmtClock = s => {
@@ -835,7 +835,7 @@ function scrollToLine(i, force) {
   if (!force && Date.now() - P.userScroll < 3000) return;     // they're reading elsewhere
   const box = $("#plLines", P.root), el = $(`.pl-line[data-i="${i}"]`, box);
   if (!el) return;
-  box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: force ? "auto" : "smooth" });
+  box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2, behavior: force ? "auto" : smooth() });
 }
 
 function tick() {
@@ -968,7 +968,7 @@ function renderTr() {
   renderEnHead();
   const s = T.tr, c = trCfg, j = s.job, running = live(j), summing = live(S.job);
   box.hidden = !s.open && !running && !summing;
-  if (!box.hidden && T.enScroll) { T.enScroll = false; requestAnimationFrame(() => $("#txEn", T.root).scrollIntoView({ block: "start", behavior: "smooth" })); }
+  if (!box.hidden && T.enScroll) { T.enScroll = false; requestAnimationFrame(() => $("#txEn", T.root).scrollIntoView({ block: "start", behavior: smooth() })); }
   if (box.hidden) { renderVoc(); return; }
   const e = s.engines || { web: [], presets: [] };
   const opts = (list, val) => list.map(o => `<option value="${esc(o.key)}" ${o.key === val ? "selected" : ""}>${esc(o.name)}</option>`).join("");

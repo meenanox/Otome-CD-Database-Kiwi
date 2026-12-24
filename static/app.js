@@ -123,6 +123,7 @@ document.addEventListener("error", e => {
   else { const t = document.createElement("template"); t.innerHTML = NOTE_SVG; img.replaceWith(t.content); }
 }, true);
 const coverThumb = (cd, w = 480) => cd.cover_path ? `${coverSrc(cd)}?w=${w}` : "";   // small cached copy for grids and lists
+const smooth = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
   : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
 // the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
@@ -1534,7 +1535,7 @@ $("#coverOv").addEventListener("click", async e => {
     coverFind.pick = +tile.dataset.pick;
     $$(".cv-tile", $("#coverOut")).forEach(t => t.classList.toggle("on", t === tile));
     renderCoverPick();
-    $("#coverOv .mbody").scrollTo({ top: 0, behavior: "smooth" });
+    $("#coverOv .mbody").scrollTo({ top: 0, behavior: smooth() });
     return;
   }
   const btn = e.target.closest("[data-act]");
@@ -3907,7 +3908,7 @@ async function renderIgnored() {
     <p class="hint" style="margin-top:0">CDs you deleted with “Don't bring these back”, and the copies merged away in Duplicates. Import previews leave them unticked and Main Collection rescans skip them. Remove an entry to allow it again.</p>
     ${ignored.length ? ignored.map(r => `<div class="m-group"><div><b>${esc(r.title || "—")}</b> <span class="x1">${esc(what(r.code))} · ${r.reason === "merged" ? "merged away · " : ""}${esc(fmtDate(r.created_at))}</span></div>
       <button class="btn" data-m="unignore" data-a="${esc(r.code)}">Allow again</button></div>`).join("") : `<p class="hint">Nothing here yet.</p>`}</div>`);
-  $("#ignoredBox")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#ignoredBox")?.scrollIntoView({ behavior: smooth(), block: "start" });
 }
 
 // --- backup: automatic snapshots to another drive (core/backup.py), then the JSON export / import
@@ -4071,7 +4072,7 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 // show the Collection narrowed to one filter value (the Voices tab's "Show in Collection")
 function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFacets(); renderList(); showView("library"); }
 
-window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
+window.OtomeApp = { smooth, $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView, ask, askText, fmtWhen };
 

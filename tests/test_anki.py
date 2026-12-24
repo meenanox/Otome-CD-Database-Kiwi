@@ -116,6 +116,7 @@ def test_something_else_on_the_port_is_reported():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))    # unread, Windows may drop the connection
             body = b'{"error": "Not found"}'
             self.send_response(404)
             self.send_header("Content-Length", str(len(body)))
@@ -258,3 +259,27 @@ def test_yomitan_api_off_says_how_to_turn_it_on(monkeypatch):
     monkeypatch.setattr(anki, "get_settings", lambda: {**anki.DEFAULTS, "yomitan_url": "http://127.0.0.1:9"})
     with pytest.raises(anki.AnkiError, match="Enable Yomitan API"):
         anki.mine_pick({"id": 7, "title": "T"}, "x.mp3", "01.mp3", SEGS, 1, 4, 8, engine="yomitan")
+
+
+@pytest.mark.parametrize("answer", [{"parseVersion": "1"}, ["text"], "text"])
+def test_something_else_on_yomitans_port_is_reported_in_words(monkeypatch, answer):
+    monkeypatch.setattr(anki, "yomitan", lambda path, body, s=None: answer)
+    with pytest.raises(anki.AnkiError, match="Yomitan"):
+        anki.card_format(anki.get_settings())
+
+
+def test_no_dictionary_or_ffmpeg_is_said_before_any_card(monkeypatch):
+    from audio import dictionary
+    monkeypatch.setattr(anki.tools, "find", lambda name: None)
+    with pytest.raises(anki.AnkiError, match="FFmpeg"):
+        anki.can_make_or_raise()
+    monkeypatch.setattr(anki.tools, "find", lambda name: name)
+    monkeypatch.setattr(dictionary, "installed", lambda pack: False)
+
+    def closed(path, body, s=None):
+        raise anki.AnkiError("Yomitan isn't answering.")
+    monkeypatch.setattr(anki, "yomitan", closed)
+    with pytest.raises(anki.AnkiError, match="needs a dictionary"):
+        anki.can_make_or_raise()
+    monkeypatch.setattr(dictionary, "installed", lambda pack: True)
+    anki.can_make_or_raise()

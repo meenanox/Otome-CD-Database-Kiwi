@@ -97,7 +97,7 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Blank tabs (new find, not in the review):** the server let only 5 connections wait, so some of the page's 17 scripts could be refused and their tabs stayed blank. `request_queue_size = 128` in `app.py`.
 - **Restart the app once** for the backup, installer and blank-tab changes.
 - Checked in a browser on invented CDs, desktop and 390px. The whole suite ran, `test_activity.py` included: 4 tests fail, and the same 4 fail on the original code (`main`) too (three need Whisper's packages, one compares how a path is quoted).
-- Not checked: the Whisper install itself, translating, reduced motion, screen readers, a real phone, `/mobile`.
+- Not checked: the Whisper install itself, translating, screen readers, a real phone, `/mobile`.
 
 ### Learning and shop pages (24 December 2026)
 - Tested on sample CDs with a stand-in for Jiten and Anki, and real public links for the shops.
@@ -106,3 +106,10 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Fixed: bare browser boxes in Learning > Setup, Pre-study and the price limit; "Made 0 cards" shown as a success; missing labels.
 - Pre-study cards need the Jitendex dictionary (or Yomitan), and FFmpeg for the audio. Neither is installed here, so making a real card was not tested.
 - Not checked: a real Jiten or Anki account, reading Mercari, Gamers, DiGiket, Gyutto and FANZA.
+
+### Loose ends (24 December 2026)
+- Pre-study checks for FFmpeg and a dictionary before it starts (`can_make_or_raise` in `audio/anki.py`), instead of failing on every word.
+- A program that isn't Yomitan answering at Yomitan's address gives a readable message, not a Python error.
+- Reduced motion: windows, side panels and the tour appear without animation, and scrolling jumps. In scripts use `smooth()` from `window.OtomeApp`. Checked in Edge with the setting on.
+- Tests: the restart test only expects quotes when the path has a space; tests that need Whisper's packages skip themselves without them; the Anki test that failed now and then no longer leaves its request unread.
+- Run the suite in at most four parallel parts: six at once made every part time out on this PC.

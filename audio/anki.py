@@ -403,6 +403,8 @@ _MARKER = re.compile(r"\{([^{}]+)\}")
 def card_format(s):
     """Yomitan's card format for words (by name, else the first term format): deck, model, field templates."""
     formats = yomitan("ankiCardFormats", {}, s) or []
+    if not isinstance(formats, list) or not all(isinstance(f, dict) for f in formats):
+        raise AnkiError("Something other than Yomitan is answering at its address. Check it in the Anki settings.")
     terms = [f for f in formats if f.get("type", "term") == "term"]
     want = (s.get("card_format") or "").strip().lower()
     fmt = next((f for f in terms if (f.get("name") or "").lower() == want), terms[0] if terms else None)
@@ -485,6 +487,26 @@ def _dict_fields(line, start, end, s, headword=None):
               "Glossary": dictionary.glossary_html(e), "Frequency": freq, "FreqSort": freq,
               "SelectionText": "", "SentenceFurigana": ""}
     return fields, s["model"], e["expr"], end
+
+
+def can_make_or_raise():
+    """Raise AnkiError when no card could be made at all: no FFmpeg to cut the audio, or nothing to look words up in."""
+    if not tools.find("ffmpeg"):
+        raise AnkiError("FFmpeg isn't installed, and it's needed to cut the line's audio (Maintenance → Tools & catalogs).")
+    from audio import dictionary
+    s = get_settings()
+    engine = s.get("engine", "auto")
+    if engine != "yomitan" and dictionary.installed("jitendex"):
+        return
+    try:
+        if engine == "builtin":
+            raise AnkiError("the built-in dictionary isn't installed")
+        card_format(s)
+    except AnkiError:
+        if engine == "yomitan":
+            raise
+        raise AnkiError("Making cards needs a dictionary. Install one in 📖 Learning → Setup → Dictionaries & mining"
+                        + ("." if engine == "builtin" else ", or open the browser with Yomitan's API on."))
 
 
 def build_pick(cd, audio_path, track_path, segments, line_index, start, end, en=None, track_index=None,

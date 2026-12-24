@@ -174,6 +174,7 @@ def test_make_deck_adds_new_notes_only_and_never_touches_existing_ones(tmp_path,
         "expression": k["headword"][0], "tags": ["CD::x", "Track01"], "deck": "", "info": {}})
     words = jiten.preview(cd["id"], common_only=False)["words"]
     assert sorted(w["spelling"] for w in words) == ["怨霊", "牙", "血"]     # 血 turns out to be a duplicate in Anki
+    monkeypatch.setattr(anki, "can_make_or_raise", lambda: None)
     jiten.make_deck(cd["id"], words)
     for _ in range(100):
         if jiten.deck_job()["state"] != "running":

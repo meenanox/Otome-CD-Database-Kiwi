@@ -62,6 +62,7 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Staff names have no romaji reading, so the JP / EN switch doesn't change them.
 - A label counts as written: "Rejet" and "REJET" are two labels, as in the Collection's filter.
 - Checked in a browser on 34 made-up CDs, at 1440 and 390px, in Classic and Plum, with the keyboard, Back and reload; speed on 3,026. Not checked: the real library, a real phone, screen readers.
+- Merged into `design-review-fixes` on 25 December 2026 (Senior). Whole suite on the combined code: 563 passed, 28 skipped (25 need FFmpeg, 2 need Whisper, 1 is for another branch), none failed; `test_activity.py` is ok too. The FFmpeg tests were skipped because this Windows account has no FFmpeg; Browse changes no Python, and those tests ran on the same Python code in d379d3f (588 passed). Tried again in a browser on six made-up CDs: all four parts, links from a CD's page, Back, old addresses, names with `/`, `&` and `<`, delete and Undo.
 - Not done: merging two spellings of a label, series or writer; a Characters part; the extra writers and illustrators that HIBIKIFORUM entries keep under other credits (role Scenario or Illustrator).
 
 ## Checked

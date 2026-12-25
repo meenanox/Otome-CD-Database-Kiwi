@@ -149,6 +149,13 @@ const vaOther = v => { const o = state.metaLang === "jp" ? v.name_en || (HAS_JP.
 const seriesShown = cd => state.metaLang === "jp" ? cd.series_jp || cd.series || ""
   : (HAS_JP.test(cd.series || "") ? cd.series_reading : cd.series) || cd.series || "";
 const labelShown = cd => (state.metaLang === "en" && HAS_JP.test(cd.label || "") && cd.label_reading) || cd.label || "";
+// the same name in the other script, or "" (as vaOther does for the cast)
+const seriesOther = cd => { const jp = HAS_JP.test(cd.series || ""), o = state.metaLang === "jp" ? (jp ? cd.series_reading : cd.series) : cd.series_jp || (jp ? cd.series : "");
+  return o && o !== seriesShown(cd) ? o : ""; };
+const labelOther = cd => { const o = !HAS_JP.test(cd.label || "") ? "" : state.metaLang === "jp" ? cd.label_reading : cd.label; return o && o !== labelShown(cd) ? o : ""; };
+// The people in a scenario or illustrator field. Importers join several with 、 (DLsite, STELLA PLAYER), and shop pages
+// do too. Only that splits, and never inside brackets: "/", "・", "," or a space can be part of one name.
+const staffNames = text => [...new Set((text || "").split(/、(?![^（(]*[)）])/).map(n => n.trim()).filter(Boolean))];
 // a pen name's owner, in the chosen language first: "pen name of 熊谷健太郎 (Kumagai Kentarou)"
 const penOwner = v => { const [a, b] = state.metaLang === "jp" ? [v.pen.jp, v.pen.en] : [v.pen.en, v.pen.jp];
   return `pen name of ${a || b}${a && b ? ` (${b})` : ""}`; };
@@ -895,6 +902,15 @@ function sgSplit(sibs, base) {
   }
   return { arcs, bases };
 }
+// a whole series in order, for its Browse page: [[season, [cds]]], seasons as in the grid below. Within one, the order
+// numbers decide when every CD has its own; otherwise the volume or the release date, as in the grid
+function seriesParts(cds) {
+  const head = cds.find(c => c.series === seriesFamily(c)) || cds[0];
+  return [...sgSplit(cds, seriesBase(head)).arcs.entries()].sort((a, b) => cmpStr(sgDate(a[1][0]), sgDate(b[1][0]))).map(([name, xs]) => {
+    const nos = new Set(xs.map(c => c.series_order).filter(n => n != null));
+    return [name, nos.size === xs.length ? [...xs].sort((a, b) => a.series_order - b.series_order) : xs];
+  });
+}
 function seriesGrid(cd) {
   if (!cd.series) return "";
   const base = seriesBase(cd);
@@ -966,7 +982,9 @@ function renderDetailBody() {
   const src = coverSrc(cd);
   const formats = cd.formats || [];
   const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
-  const filterLink = (field, val) => val ? `<a role="link" tabindex="0" data-kb data-filter="${field}" data-val="${esc(val)}">${esc(val)}</a>` : "";
+  // a name that opens its page in Browse (voices.js); "Show in Collection" there filters the Collection by it
+  const browse = (kind, key, text) => key ? `<a role="link" tabindex="0" data-kb data-browse="${kind}" data-val="${esc(key)}" title="Open ${esc(text)} in Browse">${esc(text)}</a>` : "";
+  const people = text => staffNames(text).map(n => browse("staff", n, n)).join("、");
   const subtitle = translated ? (tr.title || cd.title_en || otherTitle(cd)) : otherTitle(cd);
   const links = [];
   if (safeUrl(cd.source_url)) links.push(`<a href="${esc(safeUrl(cd.source_url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))} entry ↗</a>`);
@@ -1019,21 +1037,21 @@ function renderDetailBody() {
   const facts = `<dl class="facts">
       ${fact("Release", cd.release_date && esc(fmtDate(cd.release_date)))}
       ${fact("Catalogue no.", esc(cd.catalog_no || ""))}
-      ${fact("Label", filterLink("label", cd.label))}
-      ${fact("Series", cd.series ? `<a role="link" tabindex="0" data-kb data-filter="series" data-val="${esc(seriesFamily(cd))}" title="Show all of ${esc(seriesFamily(cd))}">${esc(cd.series)}</a>` : "")}
+      ${fact("Label", browse("label", cd.label, labelShown(cd)))}
+      ${fact("Series", browse("series", seriesFamily(cd), seriesShown(cd)))}
       ${fact("Sub-series", esc((cd.subseries || "").trim()))}
       ${fact("Runtime", esc(cd.runtime || ""))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
       ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
-      ${fact("Scenario", esc(cd.scenario || ""))}
-      ${fact("Illustrator", esc(cd.illustrator || ""))}
+      ${fact("Scenario", people(cd.scenario))}
+      ${fact("Illustrator", people(cd.illustrator))}
       ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
       ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
       ${tabs ? "" : `<dt>Notes</dt><dd><textarea class="notes" data-act="notes" aria-label="Notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>`}
     </dl>
     <p class="d-foot">Added ${esc(fmtDate((cd.added_at || "").slice(0, 10)))} · Updated ${esc(fmtDate((cd.updated_at || "").slice(0, 10)))}</p>`;
   const vas = (cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}<a role="link" tabindex="0" data-kb data-filter="va" data-val="${esc(v.name)}">${esc(vaShown(v))}</a>${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
+      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}${browse("voice", v.id, vaShown(v))}${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
   const trackList = (cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.from_folder ? ` <span class="pill planned" title="Added from the audio folder — the source page doesn't list it">file</span>` : ""}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
   const bonuses = (cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -1326,14 +1344,12 @@ function readFile(file) {
 }
 
 $("#detail").addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-filter],[data-tagid]");
+  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-browse],[data-tagid]");
   if (!t || !current) return;
   if (t.dataset.tagid) { state.f.tag = +t.dataset.tagid; saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList(); return; }
-  if (t.dataset.filter) {
-    const key = t.dataset.filter;
-    state.f[key] = t.dataset.val;
-    saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList();
-    return;
+  if (t.dataset.browse) {
+    const { browse: kind, val } = t.dataset;
+    return showView("voices", kind === "voice" ? { cd: +val } : { path: `${kind}/${encodeURIComponent(val)}` });
   }
   if (t.dataset.fmt) {
     const f = new Set(current.formats || []);
@@ -3360,7 +3376,7 @@ const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib"
 const lastInGroup = {};     // the screen to return to when a group is clicked again
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
-// ---- the address bar: #library, #player/5, #voices/3, and ?cd=12 while that CD's page is open.
+// ---- the address bar: #library, #player/5, #voices/3, #voices/series/<name>, and ?cd=12 while that CD's page is open.
 // Each screen and each CD is a step in the browser's history, so Back and Forward work. Every step knows its
 // number (n); a CD's step also knows the screen it was opened on (up), which is where closing it returns to.
 let viewHash = "#library";
@@ -3403,7 +3419,7 @@ function showView(name, opts = {}) {
   $("#addBtn").hidden = name !== "library";
   if (name !== "library" && state.picking) endPicking();
   // clicking the tab you're on keeps its fuller address
-  if (was !== name || opts.cd || opts.route) viewHash = "#" + name + (opts.cd ? "/" + opts.cd : "");
+  if (was !== name || opts.cd || opts.path || opts.route) viewHash = "#" + name + (opts.cd || opts.path ? "/" + (opts.cd || opts.path) : "");
   setHash(viewHash);
   if (was && was !== name && views[was] && views[was].hide) views[was].hide();
   fitTop();
@@ -3476,11 +3492,12 @@ setTimeout(checkRestart, 2000);
 setInterval(checkRestart, 60000);
 // show what the address says
 function applyRoute() {
-  const m = /^#(\w+)(?:\/(\d+))?(?:\?cd=(\d+))?/.exec(location.hash) || [];
+  const m = /^#(\w+)(?:\/([^?]*))?(?:\?cd=(\d+))?/.exec(location.hash) || [];
   const name = VIEWS.includes(m[1]) ? m[1] : "library", cd = +m[3] || 0;
-  if (name !== view || "#" + name + (m[2] ? "/" + m[2] : "") !== viewHash) {
+  const id = (/^\d+/.exec(m[2] || "") || [""])[0], path = !id && name === "voices" && m[2] || "";     // only Browse goes by name
+  if (name !== view || "#" + name + (id || path ? "/" + (id || path) : "") !== viewHash) {
     nav.routing = true;
-    try { showView(name, { route: true, ...(m[2] ? { cd: +m[2] } : {}) }); } finally { nav.routing = false; }
+    try { showView(name, { route: true, ...(id ? { cd: +id } : path ? { path } : {}) }); } finally { nav.routing = false; }
   } else if (!cd && !$("#detailOv").hidden) closeDetail();
   if (cd && nav.loaded && !(current && current.id === cd))
     openDetail(cd).catch(() => { closeDetail(); setHash(viewHash, "replace"); toast("That CD isn't in your library any more.", true); });
@@ -4072,12 +4089,13 @@ $("#viewMaintenance").addEventListener("submit", async e => {
   } catch (err) { toast(err.message, true); }
 });
 
-// show the Collection narrowed to one filter value (the Voices tab's "Show in Collection")
-function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFacets(); renderList(); showView("library"); }
+// show the Collection narrowed to one filter value (Browse's "Show in Collection")
+function filterLibrary(key, val) { state.f[key] = val; saveFilters(); syncControls(); renderFacets(); renderList(); showView("library"); }
 
 window.OtomeApp = { smooth, $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
-  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView, ask, askText, fmtWhen };
+  loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView,
+  vaNames, shownTitle, coverThumb, seriesFamily, seriesShown, seriesOther, seriesParts, labelShown, labelOther, staffNames, searchText, searchWords, ask, askText, fmtWhen };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

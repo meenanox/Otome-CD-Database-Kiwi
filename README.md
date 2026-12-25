@@ -286,12 +286,29 @@ Adding a tool later means adding one entry to `TOOLS` in `audio/optional_tools.p
 - Sort by title, release, series order, recently added, rating. Group by series,
   label, voice actor, year or type. Grid or list view.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
-  click label/series/tag/VA to filter, **Translate** machine-translates the
+  click a tag to filter by it, or a series, label, writer, illustrator or voice
+  actor to open their page in **Browse**. **Translate** machine-translates the
   Japanese title, tracklist and story (cached after the first time). The ⚙
   next to it picks how: a web service (Auto, Google, MyMemory, or DeepL with
   your own free API key) or a **local LLM** — LM Studio, Ollama, KoboldCpp,
   Jan, text-generation-webui or any OpenAI-compatible server. Start the
   server, pick a model from the list, press Translate.
+
+### Browse
+
+**Library → Browse** shows the library by **Voices**, **Series**, **Labels** or
+**Staff** (writers and illustrators): one card per name, with how much of it
+you've heard. Search and sort them, and count only the CDs you own or the whole
+library.
+
+- A name's page lists its works, with links to the series, labels, staff and
+  cast around it. Works you don't own are faded.
+- A series' page lists its CDs in order, season by season, gaps included.
+- **Show in Collection** filters the Collection by that name. Writers and
+  illustrators have no filter of their own there, so it searches for the name.
+- Two names in one scenario or illustrator field are two people when `、` is
+  between them. Other marks (`/`, `・`, a comma) are left alone, as they can be
+  part of a name.
 
 ## Audio and transcripts (Whisper)
 

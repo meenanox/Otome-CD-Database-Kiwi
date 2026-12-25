@@ -52,6 +52,18 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - "Select" beside the view buttons starts choosing CDs by clicking; Cancel, Esc or the button again ends it. Shift/Ctrl+click still works.
 - `state.picking` means the mode was started with the button. `selecting()` covers both ways.
 
+### Browse tab (25 December 2026, Junior)
+- The Voices tab is now **Browse**: Voices, Series, Labels and Staff, each with cards and a page per name. Beannie chose it from a demo. No database or server change: reload the page, no restart needed.
+- Main code: `static/voices.js` (it kept its file name). The four parts are the `KINDS` table; a new part is one more entry there.
+- Addresses: `#voices/3` is still a voice actor. The others go by name: `#voices/series`, `#voices/series/<name>`, and the same with `label` and `staff`. From another screen: `showView("voices", { cd: id })` or `{ path: "label/" + encodeURIComponent(name) }`.
+- On a CD's page, series, label, scenario, illustrator and cast open Browse (`data-browse` in `static/app.js`). They used to filter the Collection; **Show in Collection** on the name's page does that now, and the label and series chips on the Collection's cards still do.
+- A series is a `seriesFamily`. Its page uses the same seasons as the grid on a CD's page (`seriesParts`); within a season the order numbers decide if every CD has its own, otherwise volume or date.
+- `staffNames` splits a scenario or illustrator field on `、` only, outside brackets: DLsite and STELLA PLAYER join names with it, and shop pages write it too. No importer joins with another mark.
+- Staff names have no romaji reading, so the JP / EN switch doesn't change them.
+- A label counts as written: "Rejet" and "REJET" are two labels, as in the Collection's filter.
+- Checked in a browser on 34 made-up CDs, at 1440 and 390px, in Classic and Plum, with the keyboard, Back and reload; speed on 3,026. Not checked: the real library, a real phone, screen readers.
+- Not done: merging two spellings of a label, series or writer; a Characters part; the extra writers and illustrators that HIBIKIFORUM entries keep under other credits (role Scenario or Illustrator).
+
 ## Checked
 - By hand in a browser, on invented CDs: Library, CD page, delete and undo, Add form, Activity, tour, Diary, Tokuten form.
 - Tests: backup, Diary, maintenance, mobile, mobile web, Otomex and VA names pass (one mobile test skips itself on this branch). `test_activity.py` is a script: run it with `python tests/test_activity.py`, not pytest. The rest of the suite was not run.

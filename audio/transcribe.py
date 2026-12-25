@@ -21,9 +21,8 @@ import os
 import re
 import threading
 import time
-import uuid
 
-from core import db
+from core import db, jobs
 
 TRANSCRIPTS_DIR = os.path.join(db.DATA_DIR, "transcripts")
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "whisper.json")
@@ -74,7 +73,6 @@ DEFAULTS = {
 MAX_CONCURRENCY = 5
 DEVICES = ("auto", "cpu")
 
-_jobs = {}
 _queue_lock = threading.Lock()
 JOBS_PATH = os.path.join(db.DATA_DIR, "transcribe_jobs.json")   # unfinished jobs, so a restart can pick them up
 _persist_lock = threading.Lock()
@@ -334,14 +332,16 @@ def _convert(source, out_dir):
 # ---------------------------------------------------------------- install from the app
 # The app is otherwise a reader: a model that isn't on disk is refused by start(). This is the one place it
 # fetches one, and only because the user pressed Download beside the Model list in the Transcription tab.
-_INSTALL = {"key": None, "state": "idle", "phase": "", "done": 0, "total": 0, "error": ""}
 _install_lock = threading.Lock()
-LIVE_INSTALL = ("downloading", "converting")
 
 
 def install_view():
-    with _install_lock:
-        return dict(_INSTALL)
+    """The last download, as the Transcription tab shows it."""
+    j = jobs.latest("model")
+    if not j:
+        return {"key": None, "state": "idle", "phase": "", "done": 0, "total": 0, "error": ""}
+    return {"key": j["key"], "state": "downloading" if jobs.live(j) else j["state"], "phase": j["phase"],
+            "done": j["done"], "total": j["total"], "error": j["error"] or ""}
 
 
 def install(key):
@@ -350,44 +350,39 @@ def install(key):
     if key not in MODELS:
         raise ValueError("Unknown model")
     with _install_lock:
-        if _INSTALL["state"] in LIVE_INSTALL:
+        if jobs.active("model"):
             raise RuntimeError("A model is already being downloaded — wait for that one to finish.")
         if _is_downloaded(MODELS[key]["repo"]):
-            return dict(_INSTALL)          # already on disk: nothing to do, and no thread to start
-        _INSTALL.update({"key": key, "state": "downloading", "phase": "Preparing…", "done": 0,
-                         "total": 0, "error": ""})
-    threading.Thread(target=_install_worker, args=(key,), daemon=True).start()
+            return install_view()          # already on disk: nothing to do, and no thread to start
+        job = jobs.new("model", key=key, title=MODELS[key]["name"], phase="Preparing…", done=0, total=0)
+    jobs.launch(job, lambda: _install_worker(job))
     return install_view()
 
 
 def _phase(text):
     """Progress text for the UI while an install runs. A no-op for the CLI, which has its own bar."""
-    with _install_lock:
-        if _INSTALL["state"] in LIVE_INSTALL:
-            _INSTALL["phase"] = text
+    job = jobs.active("model")
+    if job:
+        job["phase"] = text
 
 
-def _install_worker(key):
-    m = MODELS[key]
-    with _install_lock:
-        if _INSTALL["key"] == key:
-            _INSTALL["total"] = _remote_size(m.get("source") or _hf_repo(m["repo"]),
-                                            None if m.get("source") else CACHE_FILES)
+def _install_worker(job):
+    m = MODELS[job["key"]]
+    job["total"] = _remote_size(m.get("source") or _hf_repo(m["repo"]), None if m.get("source") else CACHE_FILES)
     stop = threading.Event()
-    sampler = threading.Thread(target=_sample_install, args=(key, stop), daemon=True)
+    sampler = threading.Thread(target=_sample_install, args=(job, stop), daemon=True)
     sampler.start()
     try:
-        download(key)
-        state, err = "done", ""
+        download(job["key"])
+        state, err = "done", None
     except Exception as e:
         state, err = "error", f"{type(e).__name__}: {e}"
     finally:
         stop.set()
         sampler.join()
-    with _install_lock:
-        _INSTALL.update({"state": state, "error": err, "phase": ""})
-        if state == "done" and _INSTALL["total"]:
-            _INSTALL["done"] = _INSTALL["total"]
+    if state == "done" and job["total"]:
+        job["done"] = job["total"]
+    job.update(state=state, error=err, phase="")
 
 
 def _install_dirs(m):
@@ -403,9 +398,9 @@ def _install_dirs(m):
     return [d for d in dirs if os.path.isdir(d)]
 
 
-def _sample_install(key, stop):
+def _sample_install(job, stop):
     """Add up the bytes on disk until the download ends (the CLI's _show_progress prints; this one is for the UI)."""
-    m = MODELS[key]
+    m = MODELS[job["key"]]
     while not stop.wait(0.6):
         have = 0
         for folder in _install_dirs(m):
@@ -417,10 +412,7 @@ def _sample_install(key, stop):
                             have += os.path.getsize(path)
                     except OSError:
                         pass
-        with _install_lock:
-            if _INSTALL["state"] not in LIVE_INSTALL or _INSTALL["key"] != key:
-                return
-            _INSTALL["done"] = have
+        job["done"] = have
 
 
 _model_lock = threading.Lock()
@@ -1586,23 +1578,21 @@ def resume_interrupted():
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return jobs.active("transcribe", cd_id)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return jobs.latest("transcribe", cd_id)
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "transcribe")
 
 
-def jobs(limit=12):
+def recent_jobs(limit=12):
     """Every queued/running job first, then the most recent finished ones."""
-    live = [j for j in _jobs.values() if j["state"] in ("queued", "running")]
-    done = [j for j in reversed(list(_jobs.values())) if j["state"] not in ("queued", "running")]
-    return live + done[:limit]
+    mine = jobs.of("transcribe")
+    return [j for j in mine if jobs.live(j)] + [j for j in reversed(mine) if not jobs.live(j)][:limit]
 
 
 def overview(cds):
@@ -1652,12 +1642,9 @@ def start(cd, paths=None, overrides=None, prompt=None, force=False):
     with _queue_lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD is already being transcribed.")
-        job = {"id": uuid.uuid4().hex[:12], "kind": "transcribe", "cd_id": cd["id"], "title": cd["title"],
-               "state": "queued", "model": settings["model"], "total": len(todo), "done": 0, "track": None,
-               "track_progress": 0, "results": [], "error": None, "cancel": False, "started": time.time(),
-               "prompt": prompt}
-        _jobs[job["id"]] = job
-    job["_remaining"] = list(todo)
+        job = jobs.new("transcribe", "queued", cd_id=cd["id"], title=cd["title"], model=settings["model"],
+                       total=len(todo), done=0, track=None, track_progress=0, results=[], cancel=False, prompt=prompt,
+                       _remaining=list(todo))
 
     def save():
         # "force" here means "redo even if a transcript exists": a forced all-tracks run, or an explicit
@@ -1740,7 +1727,7 @@ def start(cd, paths=None, overrides=None, prompt=None, force=False):
             if get_settings()["free_gpu"]:
                 _unload_if_idle()
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

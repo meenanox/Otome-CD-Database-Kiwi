@@ -155,7 +155,7 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Backups are much faster here:** the finished folder is no longer renamed (that took up to a minute, probably the virus scanner). `manifest.json` is written last, and a folder without one is not a backup.
 - **Restart the app once** for all of this. The first start adds the table `deleted_cds` to the library.
 - Whole suite: 588 passed, 3 skipped. Delete, Undo and deleting several were also tried in a browser on made-up CDs. Not tried: the real library, a real phone (the phone's Python changed too, so it needs a new APK to get it).
-- Still open from the review: types for a CD, real values for audience / kind / runtime, one job registry.
+- Still open from the review: types for a CD, real values for audience / kind / runtime. (One job registry: done, see below.)
 
 ### Import speed (25 December 2026, Senior)
 - Adding a CD no longer gets slower as the library grows. On made-up libraries, same PC, without the cover download: 100 ms per new CD before and 10 ms now at 500 CDs; 660 ms before and 11 ms now at 4,000.
@@ -165,3 +165,14 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Matching gives the same answers as before: old and new code were compared on about 7,900 questions, between random edits, deletes, undos, merges and failed saves.
 - Whole suite: 565 passed, 31 skipped (FFmpeg, Whisper, `av` and fugashi are missing on this account; one is for another branch), none failed; `test_activity.py` is ok too. New: `tests/test_find_existing.py`.
 - **Restart the app once.** The phone app has the same code, but gets it only with a new APK. Not tried: a real import from a shop, the real library, a phone.
+
+### One list for background jobs (25 December 2026, Senior)
+- Everything the app does in the background is now in one list, `core/jobs.py`. Before, each part kept its own (more than ten), and **the restart warning and the Activity panel missed six kinds**: uploads, zips, track summaries, tag suggestions, dictionary installs and the Whisper model download. All of them now count, show up in Activity while they run, and stay in its log.
+- **New background work:** `job = jobs.new("kind", total=…)`, then `jobs.launch(job, run)`, and a line in `describe()` in `core/activity.py` for its name (and an icon in `ACT_ICON`, `static/app.js`). `tests/test_jobs.py` fails if a module starts a job thread of its own or a kind has no name.
+- A job that breaks off for any reason counts as failed. It used to be possible for one to show as running until the next restart.
+- Two quick presses can't start the same work twice any more (zips, conversions, folder scan, folder metadata, catalogs, dictionaries, pre-study decks).
+- Zips, uploads, dictionaries and the model show a percentage in Activity. One that was stopped or failed says "Making a zip…", not "Made". Upload keys are cut out of error messages before they are shown or logged.
+- A CD transcribed while Jiten's ratings were just finishing is now rated too; before, it could be forgotten.
+- Whole suite: 574 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser on made-up CDs: zip, its percentage, the restart warning, stopping it from Activity (7-Zip ended, no half file left), two presses at once, a folder scan, the restart itself.
+- **Restart the app once.** Not tried: a real upload, a real dictionary or model download, the real library, phone width.
+- Tests start much slower when pytest loads add-ons of other programs on this PC: set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.

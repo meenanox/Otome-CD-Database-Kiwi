@@ -13,8 +13,8 @@ import os
 import re
 import threading
 import time
-import uuid
 
+from core import jobs
 from scanning import archives
 from audio import transcribe
 from audio import translate
@@ -23,7 +23,6 @@ EXT = ".summary.json"
 MAX_CHARS = 14000       # transcript text sent per track; long tracks are cut evenly from start and end
 SYSTEM = ("You summarise Japanese drama CD tracks in English for a listener who doesn't speak Japanese. "
           "Be faithful to the transcript, keep character names in romaji, don't invent events. Reply with JSON only.")
-_jobs = {}
 _lock = threading.Lock()
 _run_lock = threading.Lock()
 
@@ -129,16 +128,15 @@ def summarize_track(cd, audio_dir, track, opts, previous):
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return jobs.active("summarize", cd_id)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return jobs.latest("summarize", cd_id)
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "summarize")
 
 
 def start(cd, opts, paths_=None, force=False):
@@ -156,10 +154,8 @@ def start(cd, opts, paths_=None, force=False):
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's tracks are already being summarised.")
-        job = {"id": uuid.uuid4().hex[:12], "kind": "summarize", "cd_id": cd["id"], "title": cd["title"],
-               "state": "queued", "total": len(wanted), "done": 0, "track": None, "results": [], "error": None,
-               "cancel": False, "started": time.time()}
-        _jobs[job["id"]] = job
+        job = jobs.new("summarize", "queued", cd_id=cd["id"], title=cd["title"], total=len(wanted), done=0, track=None,
+                       results=[], cancel=False)
 
     def run():
         with _run_lock:
@@ -191,5 +187,5 @@ def start(cd, opts, paths_=None, force=False):
             finally:
                 job["track"] = None
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

@@ -31,7 +31,7 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 
-from core import db, store_ids
+from core import db, jobs, store_ids
 from scanning import folderparts
 from core import library
 
@@ -996,9 +996,8 @@ def start_scan(root, sources=None, web=None):
     root = os.path.normpath(os.path.expanduser((root or "").strip().strip('"')))
     if not root or not os.path.isdir(root):
         raise ValueError("That folder doesn't exist — check the path.")
-    job = {"id": uuid.uuid4().hex[:12], "kind": "scan", "scan_id": uuid.uuid4().hex[:12], "state": "running",
-           "phase": "Loading catalogs…", "done": 0, "total": 0, "current": None, "cancel": False, "error": None}
-    library._jobs[job["id"]] = job
+    job = jobs.new("scan", scan_id=uuid.uuid4().hex[:12], phase="Loading catalogs…", done=0, total=0, current=None,
+                   cancel=False)
 
     def run():
         try:
@@ -1011,7 +1010,7 @@ def start_scan(root, sources=None, web=None):
         finally:
             job["current"] = None
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 
@@ -1117,9 +1116,7 @@ def created_record(scan, it):
 def start_add(scan_id, picks, set_format=True):
     """picks: [{"id": item id, "key": candidate key | "create"}]. Everything added is marked owned."""
     scan = get_scan(scan_id)
-    job = {"id": uuid.uuid4().hex[:12], "kind": "scan-add", "state": "running", "total": len(picks), "done": 0,
-           "current": None, "results": [], "error": None}
-    library._jobs[job["id"]] = job
+    job = jobs.new("scan-add", total=len(picks), done=0, current=None, results=[])
 
     def run():
         for p in picks:
@@ -1173,7 +1170,7 @@ def start_add(scan_id, picks, set_format=True):
             f"{sum(1 for r in job['results'] if r['action'] == a)} {a}" for a in ("added", "marked", "error")
             if any(r["action"] == a for r in job["results"])))
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

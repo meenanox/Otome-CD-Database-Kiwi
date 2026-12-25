@@ -4,7 +4,7 @@ import os, sys, tempfile, time
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core import db
+from core import db, jobs
 d = tempfile.mkdtemp()
 db.DATA_DIR = d
 from audio import transcribe
@@ -85,15 +85,15 @@ def test_unload_if_idle():
             @staticmethod
             def unload_model():
                 Fake.unloaded = True
-    transcribe._jobs.clear()
-    transcribe._jobs["r"] = {"id": "r", "state": "running", "cd_id": 9}
+    jobs._all.clear()
+    running = jobs.new("transcribe", cd_id=9)
     transcribe._model, transcribe._model_key = Fake, ("large-v2", "cuda")
     transcribe._unload_if_idle()                # another job still needs it
     assert transcribe._model is Fake and not Fake.unloaded
-    transcribe._jobs["r"]["state"] = "done"
+    running["state"] = "done"
     transcribe._unload_if_idle()
     assert transcribe._model is None and transcribe._model_key is None and Fake.unloaded
-    transcribe._jobs.clear()
+    jobs._all.clear()
 
 
 def test_model_not_installed():
@@ -113,14 +113,14 @@ def test_model_not_installed():
 def test_install_refuses_unknown_and_double():
     real = transcribe._is_downloaded
     transcribe._is_downloaded = lambda repo: False
-    transcribe._INSTALL.update({"key": None, "state": "idle"})
+    jobs._all.clear()
     try:
         try:
             transcribe.install("tiny")
             assert False, "an unknown model key was accepted"
         except ValueError:
             pass
-        transcribe._INSTALL.update({"key": "large-v3", "state": "downloading"})
+        jobs.new("model", key="large-v3")
         try:
             transcribe.install("large-v2")
             assert False, "a second install was accepted while one was running"
@@ -128,7 +128,7 @@ def test_install_refuses_unknown_and_double():
             pass
     finally:
         transcribe._is_downloaded = real
-        transcribe._INSTALL.update({"key": None, "state": "idle"})
+        jobs._all.clear()
 
 
 def test_install_reaches_done():
@@ -137,11 +137,11 @@ def test_install_reaches_done():
     transcribe._is_downloaded = lambda repo: False
     transcribe.download = lambda key: None
     transcribe._remote_size = lambda repo, patterns=None: 0
-    transcribe._INSTALL.update({"key": None, "state": "idle", "done": 0, "total": 0, "error": ""})
+    jobs._all.clear()
     try:
         transcribe.install("large-v3")
         for _ in range(300):                       # the worker thread, started by install()
-            if transcribe.install_view()["state"] not in transcribe.LIVE_INSTALL:
+            if transcribe.install_view()["state"] != "downloading":
                 break
             time.sleep(0.01)
         view = transcribe.install_view()
@@ -149,7 +149,7 @@ def test_install_reaches_done():
         assert transcribe.status()["install"]["state"] == "done"
     finally:
         transcribe._is_downloaded, transcribe.download, transcribe._remote_size = real
-        transcribe._INSTALL.update({"key": None, "state": "idle"})
+        jobs._all.clear()
 
 
 def test_stopped_early():
@@ -198,10 +198,11 @@ def test_overview_and_jobs():
     assert set(ov) == {1, 3}
     assert ov[1]["tracks"] == ov[1]["done"] + ov[1]["missing"] and ov[1]["error"] is None
     assert ov[3]["error"] == "Folder not found"
-    transcribe._jobs.clear()
-    transcribe._jobs.update({"a": {"id": "a", "state": "done"}, "b": {"id": "b", "state": "running"}, "c": {"id": "c", "state": "queued"}})
-    assert [j["id"] for j in transcribe.jobs()] == ["b", "c", "a"]    # live first, then recent
-    transcribe._jobs.clear()
+    jobs._all.clear()
+    a, b, c = (jobs.new("transcribe", s)["id"] for s in ("done", "running", "queued"))
+    jobs.new("vocab")
+    assert [j["id"] for j in transcribe.recent_jobs()] == [b, c, a]    # live first, then recent
+    jobs._all.clear()
 
 
 if __name__ == "__main__":
@@ -309,7 +310,7 @@ def test_same_track_in_two_formats_is_transcribed_once(tmp_path, monkeypatch):
     import json
     with open(transcribe.JOBS_PATH, encoding="utf-8") as f:
         assert json.load(f)[job["id"]]["force"] is True
-    transcribe._jobs.clear()
+    jobs._all.clear()
 
 
 def test_force_requeues_a_transcribed_track(tmp_path, monkeypatch):
@@ -324,7 +325,7 @@ def test_force_requeues_a_transcribed_track(tmp_path, monkeypatch):
     # without force: only the track with no subtitles is queued
     job = transcribe.start(cd)
     assert job["total"] == 1 and job["_remaining"] == [os.path.join("Disc1", "02 Talk.mp3")]
-    transcribe._jobs.clear()
+    jobs._all.clear()
     # force (the Library's "Re-transcribe all"): every track again, subtitled or not
     job = transcribe.start(cd, force=True)
     assert job["total"] == 2
@@ -345,7 +346,7 @@ def test_force_requeues_a_transcribed_track(tmp_path, monkeypatch):
     finally:
         transcribe.start, transcribe.db.get_cd = real_start, real_get_cd
     assert any(os.path.join("Disc1", "01 Track.mp3") in paths and force for paths, force in calls), calls
-    transcribe._jobs.clear()
+    jobs._all.clear()
 
 
 def test_format_folder_names():

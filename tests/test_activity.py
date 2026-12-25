@@ -5,14 +5,13 @@ from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 from core import activity
-from core import library
-from audio import transcribe
+from core import jobs
 activity.PATH = os.path.join(d, "activity.json")
 
 job = {"id": "t1", "kind": "transcribe", "cd_id": 7, "title": "Honey jam", "state": "running", "model": "large-v3",
        "total": 3, "done": 1, "track": "01.mp3", "results": [{"ok": True}], "started": 100.0}
-transcribe._jobs["t1"] = job
-library._jobs["i1"] = {"id": "i1", "state": "done", "total": 2, "done": 2,
+jobs._all["t1"] = job
+jobs._all["i1"] = {"id": "i1", "kind": "import", "state": "done", "total": 2, "done": 2,
                        "results": [{"action": "added"}, {"action": "updated"}]}
 
 activity._sweep()
@@ -41,11 +40,11 @@ assert activity.feed()["log"] == []
 print("ok")
 
 # the ✕ in the panel: only running jobs whose worker checks a cancel flag can be stopped
-transcribe._jobs["t2"] = {"id": "t2", "kind": "transcribe", "title": "Stop me", "state": "running", "cancel": False,
+jobs._all["t2"] = {"id": "t2", "kind": "transcribe", "title": "Stop me", "state": "running", "cancel": False,
                           "total": 2, "done": 0, "results": []}
-library._jobs["i2"] = {"id": "i2", "state": "running", "total": 1, "done": 0, "results": []}   # no cancel flag
+jobs._all["i2"] = {"id": "i2", "kind": "import", "state": "running", "total": 1, "done": 0, "results": []}   # no cancel flag
 run = {e["id"]: e for e in activity.feed()["running"]}
 assert run["t2"]["can_cancel"] and not run["t2"]["stopping"] and not run["i2"]["can_cancel"]
-assert activity.cancel("t2") and transcribe._jobs["t2"]["cancel"] is True
+assert jobs.cancel("t2") and jobs._all["t2"]["cancel"] is True
 assert {e["id"]: e for e in activity.feed()["running"]}["t2"]["stopping"]
-assert not activity.cancel("i2") and not activity.cancel("t1") and not activity.cancel("nope")
+assert not jobs.cancel("i2") and not jobs.cancel("t1") and not jobs.cancel("nope")

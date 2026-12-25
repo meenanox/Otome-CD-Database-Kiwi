@@ -10,12 +10,11 @@ typed by hand is replaced.
 """
 import os
 import re
-import threading
 import time
 import unicodedata
 import uuid
 
-from core import db
+from core import db, jobs
 from scanning import dupes
 from core import library, store_ids
 from scanning import scanner
@@ -213,7 +212,7 @@ def search_manual(job_id, cd_id, query, online=True):
     """Candidates for one CD from a typed search, for when the automatic match found nothing
     or the wrong thing. Replaces that CD's row in the search job."""
     store = _records.get(job_id)
-    job = library._jobs.get(job_id)
+    job = jobs.get(job_id)
     if store is None or job is None:
         raise KeyError("Those search results expired — search again.")
     query = (query or "").strip()
@@ -363,11 +362,9 @@ def _filled_records(ranked):
 
 def start_search(cd_ids, online=True):
     cd_ids = [int(i) for i in cd_ids]
-    job = {"id": uuid.uuid4().hex[:12], "kind": "metadata", "state": "running", "total": len(cd_ids), "done": 0,
-           "phase": "Loading the catalogs…", "current": None, "results": [], "notes": {}, "cancel": False,
-           "started": time.time(), "online": online, "sources": []}
-    library._jobs[job["id"]] = job
-    for old in [k for k in _records if time.time() - library._jobs.get(k, {}).get("started", 0) > 6 * 3600]:
+    job = jobs.new("metadata", total=len(cd_ids), done=0, phase="Loading the catalogs…", current=None, results=[],
+                   notes={}, cancel=False, online=online, sources=[])
+    for old in [k for k in _records if time.time() - (jobs.get(k) or {}).get("started", 0) > 6 * 3600]:
         _records.pop(old, None)
         _pools.pop(old, None)
     store = _records[job["id"]] = {}
@@ -410,7 +407,7 @@ def start_search(cd_ids, online=True):
             library.console(f"[metadata] searched {job['done']} CD(s): "
                             f"{sum(1 for r in job['results'] if r['candidates'])} with a match")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 
@@ -480,9 +477,7 @@ def start_apply(search_job_id, choices, merge_same=True):
             same = [r for n, r in enumerate(recs) if n != i and merge_same and r.get("source") != recs[i].get("source")
                     and scanner._same_cd(r, recs[i], recs[i].get("series"))]
             picks.append((int(c["cd_id"]), recs[i], same, c.get("fields") or {}))
-    job = {"id": uuid.uuid4().hex[:12], "kind": "metadata-apply", "state": "running", "total": len(picks),
-           "done": 0, "current": None, "results": []}
-    library._jobs[job["id"]] = job
+    job = jobs.new("metadata-apply", total=len(picks), done=0, current=None, results=[])
 
     def run():
         for cd_id, rec, same, fields in picks:
@@ -501,5 +496,5 @@ def start_apply(search_job_id, choices, merge_same=True):
         job["state"] = "done"
         library.console(f"[metadata] filled in {sum(1 for r in job['results'] if r['action'] == 'updated')} CD(s)")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

@@ -69,6 +69,7 @@ from core import collection
 from meta import cover_search
 from core import db
 from scanning import dupes
+from core import jobs
 from core import library
 from core import rescan
 from core import restart
@@ -682,8 +683,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/app/status":
             # what the page needs to offer a restart: when this copy started, and whether the .py files
             # have changed since (i.e. it is running old code)
-            running = activity.feed().get("running") or []
-            return restart.status(SERVER.get("port"), busy=len(running))
+            return restart.status(SERVER.get("port"), busy=len(jobs.running()))
         if path.startswith("/api/diary/"):
             return self.diary_get(path, q)
         if path == "/api/cds":
@@ -876,14 +876,12 @@ class Handler(BaseHTTPRequestHandler):
                     cat = catalogs.Catalog.load(src.key)
                     out.append({"source": src.key, "name": src.name,
                                 "summary": cat.summary() if cat else None})
-            job = library.active_catalog_job() or next(
-                (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
-            return {"catalogs": out, "job": job}
+            return {"catalogs": out, "job": jobs.latest("catalog")}
         if path == "/api/whisper":
             return {"status": transcribe.status(), "settings": transcribe.get_settings(),
-                    "job": transcribe.active_job()}
+                    "job": jobs.view(transcribe.active_job())}
         if path == "/api/collection":
-            return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
+            return {"settings": collection.get_settings(), "job": jobs.latest("collection"),
                     "metadata": collection.fetch_metadata_status(), "bulk": bulkmeta.status(),
                     "meta_job": bulkmeta.job_view()}
         if path == "/api/uploads/settings":    # Maintenance → Tools & catalogs → Upload hosts
@@ -912,7 +910,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dict/status":
             return dictionary.status()
         if path == "/api/transcribe/jobs":
-            return {"jobs": transcribe.jobs()}
+            return {"jobs": [jobs.view(j) for j in transcribe.recent_jobs()]}
         if path == "/api/transcription/overview":
             # ?ids=1,2,3 asks about just those CDs (the Library's re-transcribe check, when the full scan
             # hasn't finished yet); no ids keeps the whole library, which is what the tabs read.
@@ -925,11 +923,11 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             cd = self.cd(m.group(1))
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
-                   "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "job": jobs.view(transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"])),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
                    "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
                    "sjob": summarize.active_job(cd["id"]) or summarize.latest_job(cd["id"]),
-                   "busy": transcribe.active_job()}
+                   "busy": jobs.view(transcribe.active_job())}
             if cd.get("audio_dir"):
                 try:
                     archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
@@ -968,9 +966,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"lines": transcribe.read_review(cd["audio_dir"], q.get("path") or "") if cd.get("audio_dir") else []}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
-                   or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)) or uploads.get_job(m.group(1)))
+            job = jobs.view(jobs.get(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -1120,7 +1116,7 @@ class Handler(BaseHTTPRequestHandler):
             activity.clear()
             return {"ok": True}
         if path == "/api/activity/cancel":
-            return {"ok": activity.cancel(data.get("id") or "")}
+            return {"ok": jobs.cancel(data.get("id"))}
         if path == "/api/mobile/on":            # Maintenance > Pair mobile; the Phone page (/mobile) takes it from there
             mobile_on()
             return {"ok": True, "port": MOBILE["port"]}
@@ -1516,8 +1512,8 @@ class Handler(BaseHTTPRequestHandler):
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
             try:
-                return transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"),
-                                        force=bool(data.get("force")))
+                return jobs.view(transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"),
+                                                  force=bool(data.get("force"))))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except ValueError as e:

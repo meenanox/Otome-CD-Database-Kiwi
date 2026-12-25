@@ -11,7 +11,7 @@ import uuid
 
 import requests
 
-from core import db
+from core import db, jobs
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
@@ -44,7 +44,6 @@ def source_label(key):
 
 
 _previews = {}
-_jobs = {}
 _lock = threading.Lock()
 
 
@@ -341,10 +340,7 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
     if not prev:
         raise KeyError("That preview expired — search again.")
     items = [i for i in prev["items"] if keys is None or i["key"] in keys]
-    job_id = uuid.uuid4().hex[:12]
-    job = {"id": job_id, "state": "running", "total": len(items), "done": 0,
-           "current": None, "results": [], "error": None}
-    _jobs[job_id] = job
+    job = jobs.new("import", total=len(items), done=0, current=None, results=[])
 
     def run():
         console(f"[import  ] {len(items)} CDs")
@@ -374,16 +370,16 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
             f"{sum(1 for r in job['results'] if r['action'] == a)} {a}" for a in ("added", "updated", "skipped", "error")
             if any(r["action"] == a for r in job["results"])))
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id)
 
 
 def active_catalog_job():
-    return next((j for j in _jobs.values() if j.get("kind") == "catalog" and j["state"] == "running"), None)
+    return jobs.active("catalog")
 
 
 def console(msg):
@@ -402,13 +398,11 @@ def start_catalog_build(srcs, details=False, fresh=False):
     from core import catalogs
     if not isinstance(srcs, (list, tuple)):
         srcs = [srcs]
-    if active_catalog_job():
-        raise RuntimeError("A catalog is already being built — wait for it or stop it first.")
-    job = {"id": uuid.uuid4().hex[:12], "kind": "catalog", "source": srcs[0].key,
-           "queue": [s.key for s in srcs], "state": "running", "phase": "starting", "done": 0, "total": 0,
-           "current": "Starting…", "cancel": False, "started": time.time(), "details": details,
-           "records": 0, "results": {}}
-    _jobs[job["id"]] = job
+    with jobs.lock:
+        if active_catalog_job():
+            raise RuntimeError("A catalog is already being built — wait for it or stop it first.")
+        job = jobs.new("catalog", source=srcs[0].key, queue=[s.key for s in srcs], phase="starting", done=0, total=0,
+                       current="Starting…", cancel=False, details=details, records=0, results={})
 
     def log(phase, done, total, msg):
         job.update(phase=phase, done=done, total=total, current=msg)
@@ -453,7 +447,7 @@ def start_catalog_build(srcs, details=False, fresh=False):
             job["error"] = "; ".join(f"{k} {v}" for k, v in failed.items())
         console(f"Catalog build {job['state']} after {int((time.time() - job['started']) / 60)} min")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

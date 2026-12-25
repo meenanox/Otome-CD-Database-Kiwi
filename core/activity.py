@@ -1,26 +1,20 @@
 """The Activity panel: what the app has done, newest first.
 
-Background jobs live in each module's in-memory ``_jobs`` registry and vanish on restart. A watcher thread
-copies every job that finishes into data/activity.json (one line each, described below), so the panel keeps
-the history; jobs still running are read live. Quick actions (adding, deleting, merging CDs) call record().
+Background jobs live in core/jobs.py and vanish on restart. A watcher thread copies every job that finishes into
+data/activity.json (one line each, described below), so the panel keeps the history; jobs still running are read
+live. Quick actions (adding, deleting, merging CDs) call record().
 """
 import json
 import os
 import threading
 import time
 
-from meta import bulkmeta
 from core import db
+from core import jobs
 from core import library
-from audio import subtrans
-from audio import transcribe
-from audio import vocab
-from audio import jiten
-from audio import convert
 
 PATH = os.path.join(db.DATA_DIR, "activity.json")
 KEEP = 300                  # entries kept on disk
-LIVE = ("queued", "running")
 
 _lock = threading.Lock()
 _log = []                   # newest last
@@ -56,22 +50,6 @@ def record(kind, title, detail="", state="done", cd_id=None, started=None, finis
     return entry
 
 
-def _jobs():
-    seen = set()
-    for reg in (library._jobs, transcribe._jobs, subtrans._jobs, vocab._jobs, convert._jobs):
-        for j in list(reg.values()):
-            if j["id"] not in seen:
-                seen.add(j["id"])
-                yield j
-    for j in jiten.activity_jobs():     # difficulty ratings and pre-study decks: one job each
-        if j["id"] not in seen:
-            seen.add(j["id"])
-            yield j
-    j = bulkmeta.job_view()         # the folder-metadata job isn't in any registry
-    if j and j["id"] not in seen:
-        yield j
-
-
 def _count(results, action):
     return sum(1 for r in results if r.get("action") == action)
 
@@ -80,9 +58,20 @@ def _counts(results, actions=("added", "updated", "skipped", "error")):
     return " · ".join(f"{_count(results, a)} {a}" for a in actions if _count(results, a))
 
 
+def _size(b):
+    return f"{b / 1048576:,.0f} MB" if b < 1 << 30 else f"{b / (1 << 30):,.1f} GB"
+
+
+def _pct(job):
+    """Percent done, for a job that is one long thing rather than a number of items (else None)."""
+    if job["kind"] == "model":          # its done / total are bytes
+        return min(100, int(100 * job["done"] / job["total"])) if job.get("total") else 0
+    return job.get("pct")
+
+
 def describe(job):
     """(kind, title, detail) for a job dict from any module."""
-    kind = job.get("kind") or "import"
+    kind, live = job["kind"], jobs.live(job)
     res = job.get("results") or []
     n = job.get("total") or 0
     plural = lambda k, word: f"{k} {word}{'' if k == 1 else 's'}"
@@ -90,13 +79,12 @@ def describe(job):
         what = plural(len(job["cds"]), "CD") if job.get("cds") else (job.get("root") or "a folder")
         fmt = "FLAC" if job.get("mode", "flac") == "flac" else (job.get("preset") or "Opus/MP3")
         saved = (job.get("bytes_in") or 0) - (job.get("bytes_out") or 0)
-        mb = lambda b: f"{b / 1048576:,.0f} MB" if b < 1 << 30 else f"{b / (1 << 30):,.1f} GB"
         bits = [f"{job.get('converted', 0)}/{plural(n, 'file')} converted"]
         if job.get("converted"):
-            bits.append(f"{mb(saved)} saved")
+            bits.append(f"{_size(saved)} saved")
         if job.get("failed"):
             bits.append(f"{job['failed']} failed")
-        return kind, f"Converting audio to {fmt}: {what}" if job.get("state") in LIVE else f"Converted audio to {fmt}: {what}", " · ".join(bits)
+        return kind, f"Converting audio to {fmt}: {what}" if live else f"Converted audio to {fmt}: {what}", " · ".join(bits)
     if kind == "catalog":
         srcs = ", ".join(job.get("queue") or [job.get("source", "")])
         parts = [f"{k} {v}" for k, v in (job.get("results") or {}).items() if v != "done"]
@@ -122,7 +110,6 @@ def describe(job):
         return kind, f"Searched metadata for {plural(n, 'CD')}", f"{found} with matches"
     if kind == "metadata-apply":
         return kind, f"Filled in metadata for {plural(n, 'CD')}", _counts(res, ("updated", "skipped", "error"))
-    live = job.get("state") in LIVE
     if kind == "transcribe":
         ok = sum(1 for r in res if r.get("ok"))
         return kind, f"{'Transcribing' if live else 'Transcribed'} {job.get('title', '')}", f"{ok}/{plural(n, 'track')} · {job.get('model', '')}"
@@ -146,14 +133,30 @@ def describe(job):
         return kind, f"Made a pre-study deck: {job.get('title', '')}", \
             plural(len(job.get("made") or []), "card") + (f" · {sk} skipped" if sk else "") + \
             (f" · {job['deck']}" if job.get("deck") else "")
-    return kind, kind.replace("-", " ").capitalize(), ""
+    if kind == "summarize":
+        ok = sum(1 for r in res if r.get("ok"))
+        return kind, f"{'Summarising' if live else 'Summarised'} tracks: {job.get('title', '')}", f"{ok}/{plural(n, 'track')}"
+    done = job["state"] == "done"       # these are whole or nothing: one that was stopped hasn't been "made"
+    if kind == "tag_suggest":
+        return kind, f"{'Suggested' if done else 'Looking for'} tags: {job.get('title', '')}", \
+            plural(len(job.get("suggestions") or []), "suggestion")
+    if kind == "zip_export":
+        return kind, f"{'Made' if done else 'Making'} a zip: {job.get('name', '')}", \
+            f"{plural(job.get('files', 0), 'file')} · {_size(job.get('size') or job.get('bytes') or 0)}"
+    if kind == "upload":
+        return kind, f"{'Uploaded' if done else 'Uploading'} {job.get('name', '')} to {job.get('host_name', '')}", _size(job.get("size") or 0)
+    if kind == "dictionary":
+        return kind, f"{'Installed' if done else 'Installing'} {job.get('title', '')}", ""
+    if kind == "model":
+        return kind, f"{'Downloaded' if done else 'Downloading'} the Whisper model {job.get('title', '')}", _size(job.get("total") or 0)
+    return kind, kind.replace("-", " ").replace("_", " ").capitalize(), ""
 
 
 def _sweep():
     now = time.time()
-    for job in _jobs():
+    for job in jobs.of():
         first = _seen.setdefault(job["id"], job.get("started") or now)
-        if first is True or job.get("state") in LIVE:
+        if first is True or jobs.live(job):
             continue
         _seen[job["id"]] = True         # written once
         kind, title, detail = describe(job)
@@ -173,7 +176,10 @@ def _line(job):
     done, total = job.get("done", 0), job.get("total", 0)
     now = job.get("phase") or job.get("current") or job.get("track") or job.get("step") or ""
     unit = {"transcribe": "track", "subtrans": "track", "convert": "file"}.get(kind)
-    item = f"{min(done + 1, total)}/{total}" if total and unit else (f"{done}/{total}" if total else "")
+    if _pct(job) is not None:
+        item = f"{_pct(job)}%"
+    else:
+        item = f"{min(done + 1, total)}/{total}" if total and unit else (f"{done}/{total}" if total else "")
     bits = [title]
     if item:
         bits.append(f"{unit} {item}" if unit else item)
@@ -186,7 +192,7 @@ def _line(job):
 def _announce():
     """Print progress of background work to the console window (the page's polling stays out of it)."""
     t = time.time()
-    live = [j for j in _jobs() if j.get("state") in LIVE]
+    live = jobs.running()
     for job in live:
         line = _line(job)
         prev = _said.get(job["id"])
@@ -225,28 +231,17 @@ def start():
 def feed(limit=150):
     """Running jobs (with progress) and the finished log, newest first."""
     live = []
-    for job in _jobs():
-        if job.get("state") not in LIVE:
-            continue
+    for job in jobs.running():
         kind, title, detail = describe(job)
         live.append({"id": job["id"], "kind": kind, "title": title, "state": job["state"], "cd_id": job.get("cd_id"),
                      "started": job.get("started") or (_seen.get(job["id"]) if _seen.get(job["id"]) is not True else None),
-                     "done": job.get("done", 0), "total": job.get("total", 0),
+                     "done": job.get("done", 0), "total": job.get("total", 0), "pct": _pct(job),
                      # jobs whose worker checks a cancel flag can be stopped from the panel; "stopping" once asked
                      "can_cancel": "cancel" in job, "stopping": bool(job.get("cancel")),
-                     "detail": job.get("phase") or job.get("current") or job.get("track") or ""})
+                     "detail": job.get("phase") or job.get("current") or job.get("track") or job.get("step") or ""})
     with _lock:
         done = list(reversed(_log[-limit:]))
     return {"running": live, "log": done}
-
-
-def cancel(job_id):
-    """Ask a running job to stop (the ✕ in the panel). Its worker winds down and the sweep logs it as Stopped."""
-    for job in _jobs():
-        if job["id"] == job_id and job.get("state") in LIVE and "cancel" in job:
-            job["cancel"] = True
-            return True
-    return False
 
 
 def clear():

@@ -8,12 +8,10 @@ on the list fits. Every suggestion carries its evidence; nothing is saved until 
 """
 import json
 import re
-import threading
-import time
-import uuid
 
 from core import db
 from core import genre_tags
+from core import jobs
 
 # DLsite genres about the format or the product rather than the story, never suggested
 SKIP = {"073", "296", "304", "309", "310", "327", "431", "450", "451", "452", "453", "507", "508", "509", "510",
@@ -35,8 +33,6 @@ SNIPPET = 28
 CONFIDENCE = ("high", "medium", "low")
 SYSTEM = ("You tag Japanese drama CDs for a collector's library. Choose tags only when the text clearly supports them, "
           "and quote the words that do. Reply with JSON only.")
-_jobs = {}
-_lock = threading.Lock()
 
 
 def _low(s):
@@ -291,10 +287,6 @@ def clean(cd, items, custom, rejected):
     return out
 
 
-def get_job(job_id):
-    return _jobs.get(job_id)
-
-
 def start(cd, opts=None):
     """Suggest tags for a CD in the background; with no model picked only the keyword pass runs."""
     opts = opts or {}
@@ -302,11 +294,7 @@ def start(cd, opts=None):
     if not usable(ctx):
         raise ValueError("There's nothing to read for this CD yet — add a story or track titles, or summarise its tracks.")
     custom = [t for t in db.list_tags() if t["kind"] == "custom"]
-    job = {"id": uuid.uuid4().hex[:12], "kind": "tag_suggest", "cd_id": cd["id"], "title": cd["title"],
-           "state": "running", "suggestions": [], "note": None, "error": None, "started": time.time(),
-           "sources": sorted(ctx)}
-    with _lock:
-        _jobs[job["id"]] = job
+    job = jobs.new("tag_suggest", cd_id=cd["id"], title=cd["title"], suggestions=[], note=None, sources=sorted(ctx))
 
     def run():
         try:
@@ -329,5 +317,5 @@ def start(cd, opts=None):
         except Exception as e:  # pragma: no cover
             job.update(state="error", error=str(e))
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

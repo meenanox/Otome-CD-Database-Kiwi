@@ -3534,7 +3534,8 @@ document.addEventListener("otome:cds", () => { nav.loaded = true; applyRoute(); 
 // since the panel was last opened (or what's running right now).
 const ACT_ICON = { import: "⤓", "scan-add": "⤓", add: "+", delete: "🗑", merge: "⧉", catalog: "📚", collection: "📁", scan: "🔍",
   metadata: "🔎", "metadata-apply": "✎", "folder-metadata": "✎", transcribe: "🎙", subtrans: "文", vocab: "📖",
-  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫" };
+  "jiten-rate": "📊", "jiten-refresh": "↻", prestudy: "🗂", convert: "♫", summarize: "📝", tag_suggest: "🏷", zip_export: "🗜",
+  upload: "⬆", dictionary: "📖", model: "⬇" };
 const ACT_STATE = { cancelled: "Stopped", error: "Failed" };
 const act = { data: { running: [], log: [] }, timer: null, seen: store.get("otome.activitySeen", 0) };
 function actAgo(t) {
@@ -3549,14 +3550,15 @@ function actDay(t) {
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 function actRow(e, live) {
-  const pct = e.total ? Math.round(100 * e.done / e.total) : 0;
-  const time = live ? (e.total ? `${e.done}/${e.total}` : "") : actAgo(e.finished);
+  const part = e.pct != null;            // one long thing (a zip, an upload), not a number of items
+  const pct = part ? e.pct : e.total ? Math.round(100 * e.done / e.total) : 0;
+  const time = live ? (part ? `${pct}%` : e.total ? `${e.done}/${e.total}` : "") : actAgo(e.finished);
   return `<div class="act-row k-${esc(e.kind)}${live ? " running" : ""}${e.cd_id ? " link" : ""}"${e.cd_id ? ` data-act-cd="${e.cd_id}" role="button" tabindex="0"` : ""}>
     <span class="act-ico" aria-hidden="true">${ACT_ICON[e.kind] || "•"}</span>
     <span class="act-title">${esc(e.title)}</span><span class="act-time">${e.stopping ? "Stopping…" : esc(time)}${live && e.can_cancel && !e.stopping
       ? `<button class="act-x" data-act-cancel="${esc(e.id)}" title="Stop this job" aria-label="Stop ${esc(e.title)}">✕</button>` : ""}</span>
     ${e.detail ? `<span class="act-detail">${esc(e.detail)}</span>` : ""}
-    ${live ? `<span class="act-bar${e.total ? "" : " indet"}"><i style="width:${pct}%"></i></span>` : ""}
+    ${live ? `<span class="act-bar${part || e.total ? "" : " indet"}"><i style="width:${pct}%"></i></span>` : ""}
     ${ACT_STATE[e.state] ? `<span class="act-state ${esc(e.state)}">${ACT_STATE[e.state]}</span>` : ""}
   </div>`;
 }
@@ -3580,7 +3582,7 @@ function renderActivity() {
   $("#activityClear").hidden = !log.length;
   if (!open) return;
   if (!running.length && !log.length) {
-    $("#activityBody").innerHTML = `<div class="act-empty"><b>Nothing yet.</b>Imports, folder scans, metadata fetches, transcriptions and translations show up here once they finish.</div>`;
+    $("#activityBody").innerHTML = `<div class="act-empty"><b>Nothing yet.</b>Imports, folder scans, metadata fetches, transcriptions, translations, zips and uploads show up here.</div>`;
     return;
   }
   let html = running.length ? `<div class="act-day">Running now</div>` + running.map(e => actRow(e, true)).join("") : "";

@@ -12,9 +12,8 @@ import os
 import re
 import threading
 import time
-import uuid
 
-from core import db
+from core import db, jobs
 from audio import transcribe
 from audio import translate
 from audio import vocab
@@ -25,7 +24,6 @@ FALLBACK_LENGTH = 4.0   # seconds a last .lrc line is shown when the file gives 
 LINE = 42           # characters one subtitle line shows at the player's default size
 LINES = 2           # lines one cue may use
 NARRATION_RUN = 3   # a run of this many speechless cue lines in a row reads as the storyteller narrating
-_jobs = {}
 _lock = threading.Lock()
 _run_lock = threading.Lock()
 
@@ -153,16 +151,15 @@ def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, 
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return jobs.active("subtrans", cd_id)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return jobs.latest("subtrans", cd_id)
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "subtrans")
 
 
 def _wanted(audio_dir, paths):
@@ -208,17 +205,15 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
         tx_job = None
         if need_tx:      # join a transcription already running for this CD, or start one for the missing tracks
             tx_job = transcribe.active_job(cd["id"]) or transcribe.start(cd, need_tx)
-        job = {"id": uuid.uuid4().hex[:12], "kind": "subtrans", "cd_id": cd["id"], "title": cd["title"],
-               "state": "queued", "engine": translate.engine_name(engine, opts), "total": len(todo) + len(need_tx),
-               "done": 0, "track": None, "track_progress": 0, "results": [], "error": None, "cancel": False,
-               "phase": None, "mine": mine, "glossary_added": 0, "tone_added": 0, "vocab_error": None,
-               "tx_job": tx_job and tx_job["id"], "started": time.time()}
-        _jobs[job["id"]] = job
+        job = jobs.new("subtrans", "queued", cd_id=cd["id"], title=cd["title"],
+                       engine=translate.engine_name(engine, opts), total=len(todo) + len(need_tx), done=0, track=None,
+                       track_progress=0, results=[], cancel=False, phase=None, mine=mine, glossary_added=0,
+                       tone_added=0, vocab_error=None, tx_job=tx_job and tx_job["id"])
 
     def wait_for_transcripts():
         """Wait (outside the run lock, so other CDs translate meanwhile) for Japanese subtitles, then re-plan."""
         nonlocal tracks, todo
-        while tx_job["state"] in ("queued", "running"):
+        while jobs.live(tx_job):
             if job["cancel"]:
                 tx_job["cancel"] = True
                 return
@@ -283,5 +278,5 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
             finally:
                 job.update(track=None, finished=time.time())
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

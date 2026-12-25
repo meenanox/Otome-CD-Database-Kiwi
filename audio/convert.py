@@ -24,12 +24,11 @@ import shutil
 import subprocess
 import threading
 import time
-import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 from audio import optional_tools as tools
-from core import db
+from core import db, jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG_DIR = os.path.join(db.DATA_DIR, "convert_logs")      # the running library's own, not always data/
@@ -71,8 +70,6 @@ MIN_CORRELATION = 0.9
 SILENT_RMS = 30                 # 16-bit RMS of a block; about -60 dBFS
 
 ORIGINALS = ("move", "keep", "zip", "delete")
-
-_jobs = {}
 
 
 class ConvertError(Exception):
@@ -686,15 +683,20 @@ def zip_originals(root):
 # ---------------------------------------------------------------- background job
 
 def active_job():
-    return next((j for j in _jobs.values() if j["state"] == "running"), None)
+    return jobs.active("convert")
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "convert")
 
 
 def latest_job():
-    return next(reversed(_jobs.values()), None) if _jobs else None
+    return jobs.latest("convert")
+
+
+def _refuse_second():
+    if active_job():
+        raise ConvertError("A conversion is already running — wait for it or stop it first.")
 
 
 def workers():
@@ -702,8 +704,7 @@ def workers():
 
 
 def start(root, mode, preset="flac", target="replace", out_dir=None, originals="move"):
-    if active_job():
-        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    _refuse_second()
     ffmpeg, ffprobe = _ffmpeg()
     pl = plan(root, mode, preset, target, out_dir)
     _check_originals(originals, pl["preset"], pl["target"])
@@ -715,17 +716,18 @@ def start(root, mode, preset="flac", target="replace", out_dir=None, originals="
 
 def _new_job(pl, originals, todo, skipped, **extra):
     os.makedirs(LOG_DIR, exist_ok=True)
-    job = {"id": uuid.uuid4().hex[:12], "kind": "convert", "state": "running", "root": pl["root"],
-           "mode": pl["mode"], "preset": pl["preset"], "target": pl["target"], "out_dir": pl["out_dir"],
-           "originals": originals, "originals_dir": pl["originals_dir"] if originals == "move" else None, "zips": [],
-           "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": len(skipped),
-           "bytes_in": 0, "bytes_out": 0, "current": "", "cancel": False, "started": time.time(),
-           "problems": [{k: i.get(k) for k in ("src", "rel")} | {"status": "skipped", "reason": i["skip"]}
-                        for i in skipped][:200],
-           "recent": [], "cues": 0, "images": 0,
-           "log": os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}.jsonl")} | extra
-    _jobs[job["id"]] = job
-    return job
+    fields = {"root": pl["root"], "mode": pl["mode"], "preset": pl["preset"], "target": pl["target"],
+              "out_dir": pl["out_dir"], "originals": originals,
+              "originals_dir": pl["originals_dir"] if originals == "move" else None, "zips": [],
+              "total": len(todo), "done": 0, "converted": 0, "failed": 0, "skipped": len(skipped),
+              "bytes_in": 0, "bytes_out": 0, "current": "", "cancel": False,
+              "problems": [{k: i.get(k) for k in ("src", "rel")} | {"status": "skipped", "reason": i["skip"]}
+                           for i in skipped][:200],
+              "recent": [], "cues": 0, "images": 0,
+              "log": os.path.join(LOG_DIR, time.strftime("%Y%m%d-%H%M%S") + f"-{pl['preset']}.jsonl")} | extra
+    with jobs.lock:             # planning takes a while: another one may have started meanwhile
+        _refuse_second()
+        return jobs.new("convert", **fields)
 
 
 def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
@@ -790,9 +792,8 @@ def _launch(job, todo, originals, ffmpeg, ffprobe, on_converted=None):
         except Exception as e:      # shown in the page; every finished file is already in the log
             job["state"], job["error"] = "error", str(e)
         job["current"] = ""
-        job["finished"] = time.time()
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
 
 
 # ---------------------------------------------------------------- the imported library
@@ -850,8 +851,7 @@ def start_library(cds, originals="move", on_converted=None):
     then replaces its WAV. originals: "move" (to "<CD folder> (converted originals)"), "zip" (that
     folder packed into a .zip beside the CD), "delete" (the WAV goes once its FLAC matched), "keep".
     cds: [{id, title, folder}]; on_converted(cd_id, old rel path, new rel path) after each good file."""
-    if active_job():
-        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    _refuse_second()
     _check_originals(originals, "flac")
     if not cds:
         raise ConvertError("Choose at least one CD.")
@@ -886,8 +886,7 @@ def start_fix(job_id, on_converted=None):
     """Convert anyway the WAVs a finished FLAC job skipped because FLAC can't hold them as they are
     (float, u-law, ADPCM...), with the same folder, target and originals. on_converted: as for
     start_library, used when the job was a library one."""
-    if active_job():
-        raise ConvertError("A conversion is already running — wait for it or stop it first.")
+    _refuse_second()
     old = get_job(job_id)
     if not old:
         raise ConvertError("That conversion is gone (the app was restarted) — run it again.")

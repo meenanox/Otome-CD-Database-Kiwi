@@ -20,9 +20,8 @@ import os
 import re
 import threading
 import time
-import uuid
 
-from core import db
+from core import db, jobs
 from core import romaji
 from audio import transcribe
 from audio import translate
@@ -36,7 +35,6 @@ MAX_RULES = 150         # glossary lines kept per CD
 MAX_TONE = 12           # voice-note lines kept per CD (one per speaker, plus listener / narrator)
 MAX_CAST = 25           # VNDB character lines kept on top of those
 FEEDBACK_CHARS = 3000   # translated pairs shown to the model when learning names from a finished track
-_jobs = {}
 _lock = threading.Lock()
 
 SPEAKER_TAG = re.compile(r"^\s*\[[^\]\n]{1,40}\]\s*:?\s*")
@@ -531,16 +529,15 @@ def _prompt(cd, known, tone, script=None):
 
 # ------------------------------------------------------------ mining job
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "vocab")
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return jobs.active("vocab", cd_id)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return jobs.latest("vocab", cd_id)
 
 
 def _save(cd_id, glossary, tone, tone_limit=MAX_TONE):
@@ -643,11 +640,9 @@ def start(cd, opts):
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's vocabulary is already being built.")
-        job = {"id": uuid.uuid4().hex[:12], "kind": "vocab", "cd_id": cd["id"], "title": cd["title"], "state": "queued",
-               "total": plan["steps"], "done": 0, "phase": None, "glossary_added": 0, "tone_added": 0, "error": None,
-               "glossary_skipped": 0, "skipped_rules": [], "tone_skipped": 0, "skipped_notes": [],
-               "vndb_error": None, "cancel": False, "started": time.time()}
-        _jobs[job["id"]] = job
+        job = jobs.new("vocab", "queued", cd_id=cd["id"], title=cd["title"], total=plan["steps"], done=0, phase=None,
+                       glossary_added=0, tone_added=0, glossary_skipped=0, skipped_rules=[], tone_skipped=0,
+                       skipped_notes=[], vndb_error=None, cancel=False)
 
     def run():
         job["state"] = "running"
@@ -661,7 +656,7 @@ def start(cd, opts):
         finally:
             job.update(phase=None, finished=time.time())
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

@@ -2791,6 +2791,7 @@ function offerUndo(ids, gone) {
   endPicking();
   if (current && ids.includes(current.id)) leaveDetail();
   recount(); redrawLibrary();
+  document.dispatchEvent(new CustomEvent("otome:cds"));       // an open Browse page lists it no more
   if (!gone.length) return toast(`${ids.length === 1 ? "That CD wasn't" : "Those CDs weren't"} in your library any more.`, true);
   toastAction(gone.length === 1 ? `Deleted “${gone[0].title}”` : `Deleted ${nCds(gone.length)}`, "Undo", () => undoDelete(gone), UNDO_MS, () => {}).focus();
 }

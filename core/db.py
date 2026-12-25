@@ -327,12 +327,14 @@ def _prepare(con):
         con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
 
 
+_MARKS = re.compile(r"[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰\"'()\[\]【】「」『』/]+")
+
+
 def norm(s):
     """Loose key for matching titles across sources."""
     if not s:
         return ""
-    s = unicodedata.normalize("NFKC", s).lower()
-    return re.sub(r"[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰\"'()\[\]【】「」『』/]+", "", s)
+    return _MARKS.sub("", unicodedata.normalize("NFKC", s).lower())
 
 
 JAPANESE = re.compile(r"[぀-ヿ㐀-鿿]")
@@ -454,16 +456,16 @@ def find_existing(record):
         by_catalog, by_title, by_loose = _existing_index(con)
         cat = norm_catalog(record.get("catalog_no"))
         if cat and cat in by_catalog:
-            return by_catalog[cat]
+            return min((catalog_no, cd_id) for cd_id, catalog_no in by_catalog[cat].items())[1]
         def _hits(index, keys):
-            return [(pos, cd_id) for k in keys for pos, cd_id, theirs in index.get(k, ())
+            return [cd_id for k in keys for cd_id, theirs in index.get(k, {}).items()
                     # KDSD-881 vs KDSD-882; KDSD-881~2 vs KDSD-881 is still one set
                     if not (cat and theirs and not (theirs.startswith(cat) or cat.startswith(theirs)))]
         hits = _hits(by_title, {k for k in (norm(record.get("title_jp")), norm(record.get("title"))) if k})
         if not hits:
             hits = _hits(by_loose, {k for k in (shop_title_key(record.get("title_jp")),
                                                 shop_title_key(record.get("title"))) if k})
-        return min(hits)[1] if hits else None
+        return min(hits) if hits else None
 
 
 _DECOR = re.compile(r"[★☆♪♫♡♥♦◆◇●○■□▲△▽▼※]")
@@ -480,29 +482,54 @@ def shop_title_key(title):
     return norm(_DECOR.sub(" ", t))
 
 
-_existing = {"con": None, "stamp": None, "index": None}
+# find_existing's view of the library. index = ({catalogue no. key: {cd id: catalogue no.}},
+# {title key: {cd id: catalogue no. key}}, the same by shop_title_key); keys = what each CD has in there
+_existing = {"con": None, "version": None, "index": None, "keys": None}
+
+# SQLite notes the CDs whose title or number changed, whoever changes them. All of it lives in the connection's own
+# temporary space, never in the library file.
+_WATCH = """
+CREATE TEMP TABLE IF NOT EXISTS changed_cds (id INTEGER PRIMARY KEY);
+CREATE TEMP TRIGGER IF NOT EXISTS changed_cds_new AFTER INSERT ON main.cds
+    BEGIN INSERT OR IGNORE INTO changed_cds VALUES (new.id); END;
+CREATE TEMP TRIGGER IF NOT EXISTS changed_cds_edit AFTER UPDATE OF id, title, title_jp, catalog_no ON main.cds
+    BEGIN INSERT OR IGNORE INTO changed_cds VALUES (old.id), (new.id); END;
+CREATE TEMP TRIGGER IF NOT EXISTS changed_cds_gone AFTER DELETE ON main.cds
+    BEGIN INSERT OR IGNORE INTO changed_cds VALUES (old.id); END;
+"""
 
 
 def _existing_index(con):
-    """find_existing's view of the library: ({catalogue no. key: cd id}, {title key: [(row order, cd id,
-    catalogue no. key)]}). Rebuilt only after the library database changed (by this app or anything else),
-    so matching many records against the library reads it once, not once per record. Call with _lock held."""
-    stamp = (con.total_changes, con.execute("PRAGMA data_version").fetchone()[0])
-    if _existing["con"] is con and _existing["stamp"] == stamp:
-        return _existing["index"]
-    by_catalog, by_title, by_loose = {}, {}, {}
-    for cd_id, catalog_no in con.execute("SELECT id, catalog_no FROM cds WHERE catalog_no IS NOT NULL").fetchall():
-        by_catalog.setdefault(norm_catalog(catalog_no), cd_id)
-    for pos, (cd_id, title, title_jp, catalog_no) in enumerate(
-            con.execute("SELECT id, title, title_jp, catalog_no FROM cds").fetchall()):
+    """The index of _existing, up to date. The whole library is read only the first time, after an undone save and
+    after another program changed the file; otherwise only the CDs that changed since the last call are read again,
+    so an import costs about the same per CD however large the library is. Call with _lock held."""
+    version = con.execute("PRAGMA data_version").fetchone()[0]
+    if _existing["con"] is con and _existing["version"] == version:
+        changed = [r[0] for r in con.execute("SELECT id FROM temp.changed_cds")]
+        if not changed:
+            return _existing["index"]
+        index, keys, where = _existing["index"], _existing["keys"], "WHERE id IN (SELECT id FROM temp.changed_cds)"
+    else:
+        for statement in _statements(_WATCH):
+            con.execute(statement)
+        changed, index, keys, where = [], ({}, {}, {}), {}, ""
+    _existing["con"] = None             # not to be trusted if anything below fails
+    for cd_id in changed:
+        for part, k in keys.pop(cd_id, ()):
+            del index[part][k][cd_id]
+            if not index[part][k]:
+                del index[part][k]
+    for cd_id, title, title_jp, catalog_no in con.execute(f"SELECT id, title, title_jp, catalog_no FROM cds {where}"):
         theirs = norm_catalog(catalog_no)
-        for k in {norm(title), norm(title_jp)} - {""}:
-            by_title.setdefault(k, []).append((pos, cd_id, theirs))
-        for k in {shop_title_key(title), shop_title_key(title_jp)} - {""}:
-            if len(k) >= 6:         # "ドラマCD" alone is too short to say two CDs are one
-                by_loose.setdefault(k, []).append((pos, cd_id, theirs))
-    _existing.update(con=con, stamp=stamp, index=(by_catalog, by_title, by_loose))
-    return _existing["index"]
+        mine = {(0, theirs), (1, norm(title)), (1, norm(title_jp))}
+        # "ドラマCD" alone is too short to say two CDs are one
+        mine |= {(2, k) for k in (shop_title_key(title), shop_title_key(title_jp)) if len(k) >= 6}
+        keys[cd_id] = mine = [(part, k) for part, k in mine if k]
+        for part, k in mine:
+            index[part].setdefault(k, {})[cd_id] = theirs if part else catalog_no
+    con.execute("DELETE FROM temp.changed_cds")
+    _existing.update(con=con, version=version, index=index, keys=keys)
+    return index
 
 
 # ---------------------------------------------------------------- writing
@@ -620,6 +647,7 @@ def _backfill_genre_tags(con):
 
 
 _tag_pairs = None
+_unpaired = set()           # (name, name_jp, name_en) of tags the list doesn't know, so each is looked up only once
 
 
 def _tag_pair_lookup():
@@ -627,6 +655,7 @@ def _tag_pair_lookup():
     global _tag_pairs
     if _tag_pairs is None:
         _tag_pairs = {}
+        _unpaired.clear()
         try:
             with open(os.path.join(JSON_DIR, "tag_translations.json"), encoding="utf-8") as f:
                 for en, jp in json.load(f).get("pairs", []):
@@ -642,8 +671,11 @@ def _fill_tag_counterparts(con):
     switch swaps it. Only empty names are filled; names a source or you set are never changed."""
     lookup = _tag_pair_lookup()
     for tid, name, jp, en in con.execute("SELECT id, name, name_jp, name_en FROM tags WHERE name_jp IS NULL OR name_en IS NULL").fetchall():
+        if (name, jp, en) in _unpaired:
+            continue
         pair = next((lookup[k] for k in (norm(en), norm(jp), norm(name)) if k and k in lookup), None)
         if not pair:
+            _unpaired.add((name, jp, en))
             continue
         con.execute("UPDATE tags SET name_en = COALESCE(name_en, ?), name_jp = COALESCE(name_jp, ?) WHERE id = ?", (pair[0], pair[1], tid))
 

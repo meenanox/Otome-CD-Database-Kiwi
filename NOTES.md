@@ -155,4 +155,13 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Backups are much faster here:** the finished folder is no longer renamed (that took up to a minute, probably the virus scanner). `manifest.json` is written last, and a folder without one is not a backup.
 - **Restart the app once** for all of this. The first start adds the table `deleted_cds` to the library.
 - Whole suite: 588 passed, 3 skipped. Delete, Undo and deleting several were also tried in a browser on made-up CDs. Not tried: the real library, a real phone (the phone's Python changed too, so it needs a new APK to get it).
-- Still open from the review: types for a CD, real values for audience / kind / runtime, one job registry, import speed.
+- Still open from the review: types for a CD, real values for audience / kind / runtime, one job registry.
+
+### Import speed (25 December 2026, Senior)
+- Adding a CD no longer gets slower as the library grows. On made-up libraries, same PC, without the cover download: 100 ms per new CD before and 10 ms now at 500 CDs; 660 ms before and 11 ms now at 4,000.
+- **Why it was slow:** `find_existing` ("is this CD already here?") cleaned every title in the library again after each save. Now SQLite notes which CDs changed (`_WATCH` in `core/db.py`, temporary triggers) and only those are read again. A new place that writes to `cds` needs nothing extra. Nothing of it is stored in the library file.
+- The whole library is still read once: at the first import after a start, after a save that failed, and when another program changed the file. That took 0.5 to 0.9 s at 4,000 CDs.
+- Tag names without a counterpart in the shipped list are looked up once, not at every save. The list of cover fingerprints (`cache/cover_hashes.json`) is written about five times faster at 4,000 covers.
+- Matching gives the same answers as before: old and new code were compared on about 7,900 questions, between random edits, deletes, undos, merges and failed saves.
+- Whole suite: 565 passed, 31 skipped (FFmpeg, Whisper, `av` and fugashi are missing on this account; one is for another branch), none failed; `test_activity.py` is ok too. New: `tests/test_find_existing.py`.
+- **Restart the app once.** The phone app has the same code, but gets it only with a new APK. Not tried: a real import from a shop, the real library, a phone.

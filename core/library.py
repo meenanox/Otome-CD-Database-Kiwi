@@ -191,7 +191,7 @@ def is_placeholder(content, stem):
             _hashes["seen"] = dict(list(_hashes["seen"].items())[-10000:])
         os.makedirs(os.path.dirname(_hash_file()), exist_ok=True)
         with open(_hash_file(), "w", encoding="utf-8") as f:
-            json.dump(_hashes, f)
+            f.write(json.dumps(_hashes))        # json.dump(…, f) is several times slower
         return junk
 
 

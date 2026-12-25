@@ -933,6 +933,11 @@ def restore_cds(cd_ids):
             out.append({"id": cd["id"], "title": cd["title"], "again": again})
         for p in packs:
             _relink(con, p)
+            try:                    # (PC only: not on the phone)
+                from core import diary
+                diary.cd_restored(con, p["cd"]["id"])
+            except ImportError:
+                pass
             con.executemany("DELETE FROM ignored_codes WHERE code = ?", [(c,) for c in p["ignored"]])
             con.execute("DELETE FROM deleted_cds WHERE cd_id = ?", (p["cd"]["id"],))
     return out[::-1]

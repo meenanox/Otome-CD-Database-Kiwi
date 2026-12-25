@@ -283,3 +283,37 @@ def test_no_dictionary_or_ffmpeg_is_said_before_any_card(monkeypatch):
         anki.can_make_or_raise()
     monkeypatch.setattr(dictionary, "installed", lambda pack: True)
     anki.can_make_or_raise()
+
+
+# ---------------------------------------------------------------- words mined before the Diary kept a log
+
+def test_past_mining_goes_into_the_diary_once(monkeypatch):
+    from core import db, diary
+    diary._con()
+    cds = {}
+    for title, jp in (("Old Promise", "古い約束"), ("Two of a kind", None), ("Two of a kind", None)):
+        cds[title] = db.insert_cd({"title": title, "title_jp": jp, "source": "manual"})
+    cd = cds["Old Promise"]
+    diary.log_learning("mined", cd, None, "知ってる", {}, device="phone")            # mined on the phone: no card number here
+
+    def card(nid, word, *tags):
+        return {**note(nid, "だけど", Expression=word), "tags": ["yomitan", *tags]}
+
+    day = 1_700_000_000_000                                                         # 14 November 2023
+    fake = FakeAnki([card(day, "<b>囁く</b>", "CD::Old_Promise", "Track03", "OtomeAudioWeb"),
+                     card(day + 1, "吐息", "CD::古い約束", "OtomeAudioApp"),         # made while the CD had its Japanese title
+                     card(day + 2, "知ってる", "CD::Old_Promise", "OtomeAudioApp"),
+                     card(day + 3, "予習", "CD::Old_Promise", "OtomeAudioWeb", "OtomeCD::PRESTUDY::Old_Promise"),
+                     card(day + 4, "迷子", "CD::Sold_Long_Ago", "OtomeAudioWeb"),
+                     card(day + 5, "双子", "CD::Two_of_a_kind", "OtomeAudioWeb"),
+                     card(day + 6, "札なし", "OtomeAudioWeb")])
+    monkeypatch.setattr(anki, "call", fake)
+    words = lambda: {r[0]: diary.local_day(r[1]) for r in db.db().execute(
+        "SELECT word, at FROM learning_log WHERE cd_id = ? AND ext_id IS NOT NULL", (cd,))}
+    found = {"words": 2, "cds": 1, "known": 1, "unknown": 3}
+    assert anki.past_mining(dry_run=True) == found and words() == {}                # only counting
+    assert anki.past_mining() == found and set(words()) == {"囁く", "吐息"}
+    assert set(words().values()) <= {"2023-11-14", "2023-11-15"}                    # the card's own day (this PC's time zone)
+    assert anki.past_mining() == {"words": 0, "cds": 0, "known": 3, "unknown": 3}
+    assert diary.summary("month", 2023, 11)["words"] == 2 and "2023-11" in diary.months()
+    assert {a for a, _ in fake.log} == {"findNotes", "notesInfo"}                   # nothing is changed in Anki

@@ -671,7 +671,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/diary/session":
                 return {"session": diary.get_session(q.get("uid") or "")}
             if path == "/api/diary/periods":
-                return {"years": diary.periods()}
+                return {"years": diary.periods(), "months": diary.months()}
+            if path == "/api/diary/entries":
+                return diary.entries()
             m = re.fullmatch(r"/api/diary/cd/(\d+)", path)
             if m:
                 return diary.cd_page(int(m.group(1)))
@@ -1030,15 +1032,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/diary/session":
             try:
-                return {"session": diary.save_session(data.get("session"))}
+                return {"session": diary.save_session(data.get("session"), base=data.get("base"))}
+            except diary.Conflict as c:             # edited on the phone or in another window meanwhile
+                return {"conflict": c.current}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/diary/cd-notes":
             try:
-                diary.set_learning_notes(data.get("cd_id") or 0, data.get("notes"))
+                return {"ok": True, "updated_at": diary.set_learning_notes(data.get("cd_id") or 0, data.get("notes"), data.get("base"))}
+            except diary.Conflict as c:
+                return {"conflict": c.current}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
-            return {"ok": True}
         if path == "/api/diary/session/delete":
             try:
                 return {"session": diary.delete_session(data.get("uid") or "")}
@@ -1064,6 +1069,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {"settings": anki.save_settings(data)}
             except ValueError as e:
                 raise ApiError(str(e))
+        if path == "/api/anki/past":        # Learning → Setup: cards mined before the Diary kept a log
+            try:
+                return anki.past_mining(dry_run=bool(data.get("dry_run")))
+            except anki.AnkiError as e:
+                raise ApiError(str(e), 502 if "answering" in str(e) else 400)
         if path.startswith("/api/jiten/"):
             return self.jiten_post(path, data)
         if path == "/api/dict/install":     # Maintenance → Dictionaries & mining

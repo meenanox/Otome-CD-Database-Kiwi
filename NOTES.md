@@ -176,3 +176,14 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Whole suite: 574 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser on made-up CDs: zip, its percentage, the restart warning, stopping it from Activity (7-Zip ended, no half file left), two presses at once, a folder scan, the restart itself.
 - **Restart the app once.** Not tried: a real upload, a real dictionary or model download, the real library, phone width.
 - Tests start much slower when pytest loads add-ons of other programs on this PC: set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
+
+### The Diary (25 December 2026, Senior)
+- This is the **Diary tab of this app**, not the separate `otome-diary` project.
+- **Lost text was the main fault.** Notes typed just before "Back", or learning notes typed just before clicking a star, disappeared. Now every change is saved in order, kept in the browser until the PC has it, and sent again if the app was closed. If the phone changed the same entry, both texts are kept.
+- **Other faults fixed:** just looking at a played CD made an empty entry and raised "reviews written"; the same CD added twice to a day hid the second note; typing a date saved years like 0002 on the way, and dates before 1970 could stop the Diary from working; pointing at a blurred R18 cover showed its title; covers were missing when the page was opened directly on the Diary; deleting or merging CDs deleted learning notes.
+- **New:** an Entries tab to read and search everything written, a month picker, arrow keys in the calendar, Undo after deleting, addresses for entries (Back and reload work), and a clearer Summary. The old idea "import past mining from Anki" is built too: Learning, Setup, *Words you mined before*.
+- All decisions are in `docs/specs/2026-11-09-diary-design.md`, *Improvements*.
+- **For other code:** `diary.save_session` and `diary.set_learning_notes` take `base` (the `updated_at` the edit started from) and raise `diary.Conflict` when something newer is stored. Without `base` they write as before. In `diary_cd_notes` a `cd_id` below 0 is a deleted CD's.
+- **Restart the app once.** The first start adds a column `title` to the table `diary_cd_notes`.
+- Whole suite: 587 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser on made-up CDs at 1440, 1280 and 390px, light and dark: all of the above, including the app being unreachable while typing and an entry changed from outside at the same time.
+- Not tried: the real library, a real phone (its own Diary page is unchanged), the real Anki (a stand-in was used).

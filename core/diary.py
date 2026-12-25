@@ -10,6 +10,9 @@ is stored. Stars given to a CD set the CD's rating when that entry is the CD's n
 entry keeps the stars it was given. "Count as listened" writes ``listens`` rows with device 'diary', dated on
 the session's day, so CDs heard before the app tracked plays can be logged.
 
+What was written is never dropped quietly: a save says which copy it started from (``base``), so an edit made
+elsewhere in between comes back as a Conflict instead of being overwritten, and learning notes outlive their CD.
+
 Design: docs/specs/2026-11-09-diary-design.md.
 """
 import json
@@ -59,21 +62,33 @@ CREATE TABLE IF NOT EXISTS learning_log (
 );
 CREATE INDEX IF NOT EXISTS ix_learning_log_at ON learning_log(at);
 CREATE TABLE IF NOT EXISTS diary_cd_notes (     -- your learning notes on a CD, kept across its entries
-    cd_id      INTEGER PRIMARY KEY,
+    cd_id      INTEGER PRIMARY KEY,             -- below 0 once the CD is deleted: the notes stay readable
     notes      TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    title      TEXT                             -- the CD's title, kept when it is deleted
 );
 """
 SCALES = ("spice", "fluff", "angst", "comedy")     # how much you enjoyed each, 1..5, in a CD item's data
 
 KINDS = ("cd", "track", "words", "prestudy")
 DIARY_DEVICE = "diary"
+FIRST_DAY = "1980-01-01"        # a date typed here is no older (Windows can't work out local times before 1970)
+
+
+class Conflict(Exception):
+    """What is being saved was changed somewhere else since it was read; ``current`` is the copy stored now."""
+
+    def __init__(self, current):
+        super().__init__("Changed somewhere else in the meantime")
+        self.current = current
 
 
 def _upgrade(con):
     # an entry can cover several days: From = day, To = end_day (added after the first release)
     if "end_day" not in {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}:
         con.execute("ALTER TABLE diary_sessions ADD COLUMN end_day TEXT")
+    if "title" not in {r[1] for r in con.execute("PRAGMA table_info(diary_cd_notes)")}:
+        con.execute("ALTER TABLE diary_cd_notes ADD COLUMN title TEXT")
 
 
 def _con():
@@ -93,22 +108,22 @@ def local_day(ts):
         return None
     try:
         d = datetime.fromisoformat(ts)
-    except ValueError:
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone().date().isoformat()
+    except (ValueError, OSError, OverflowError):        # not a date, or one Windows has no local time for
         return ts[:10]
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone.utc)
-    return d.astimezone().date().isoformat()
 
 
 def _local_hhmm(ts):
     """'HH:MM' local time of a stored UTC timestamp, or None."""
     try:
         d = datetime.fromisoformat(ts)
-    except (TypeError, ValueError):
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone().strftime("%H:%M")
+    except (TypeError, ValueError, OSError, OverflowError):
         return None
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone.utc)
-    return d.astimezone().strftime("%H:%M")
 
 
 def _utc_for(day, hhmm=None):
@@ -119,8 +134,12 @@ def _utc_for(day, hhmm=None):
             h, m = (int(x) for x in hhmm.split(":")[:2])
         except ValueError:
             pass
-    local = datetime.combine(date.fromisoformat(day), time(h, m)).astimezone()
-    return local.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+    at = datetime.combine(date.fromisoformat(day), time(h, m))
+    try:
+        at = at.astimezone().astimezone(timezone.utc)
+    except (OSError, OverflowError):
+        at = at.replace(tzinfo=timezone.utc)
+    return at.replace(microsecond=0).isoformat()
 
 
 def _check_day(day):
@@ -128,6 +147,27 @@ def _check_day(day):
         return date.fromisoformat(str(day)).isoformat()
     except ValueError:
         raise ValueError("A session needs a date like 2026-11-09")
+
+
+def _typed_day(day):
+    """A date given in the page. A half-typed year (0002, 0202) is refused; copies from a phone or a backup are
+    never refused for their date, or they would be lost."""
+    day = _check_day(day)
+    if not FIRST_DAY <= day <= (date.today() + timedelta(days=366)).isoformat():
+        raise ValueError(f"The year {int(day[:4])} can't be right. Use a date from {FIRST_DAY[:4]} on.")
+    return day
+
+
+def _stamp(old=None):
+    """The time of an edit made here, always later than the copy it replaces (whose device's clock may be ahead),
+    so the newer edit wins everywhere and two edits in one second can be told apart."""
+    ts = db.now()
+    if old and old >= ts:
+        try:
+            ts = (datetime.fromisoformat(old) + timedelta(seconds=1)).isoformat()
+        except (ValueError, OverflowError):
+            pass
+    return ts
 
 
 def _utc_bounds(start, end):
@@ -180,15 +220,16 @@ def get_session(uid):
     return s[0] if s else None
 
 
-def save_session(data, device="pc", updated_at=None):
+def save_session(data, device="pc", updated_at=None, base=None):
     """Create or replace a whole session (its items included). With ``updated_at`` (a synced copy) it only
-    lands if it's newer than what's here. Returns the stored session, or None when an older copy lost."""
+    lands if it's newer than what's here. ``base`` is the updated_at of the copy an edit started from: when the
+    stored one is another by now, nothing is saved and Conflict carries it. Returns the stored session, or None
+    when an older copy lost."""
     if not isinstance(data, dict):
         raise ValueError("Bad session")
     day = _check_day(data.get("day"))
     uid = str(data.get("uid") or new_uid())[:40]
     end_given = "end_day" in data
-    ts = updated_at or db.now()
     hhmm = (data.get("time") or "").strip()[:5] or None
     items = data.get("items") or []
     if not isinstance(items, list):
@@ -199,10 +240,17 @@ def save_session(data, device="pc", updated_at=None):
         old = con.execute("SELECT * FROM diary_sessions WHERE uid = ?", (uid,)).fetchone()
         if old and updated_at and old["updated_at"] >= updated_at:
             return None
+        if old and base and old["updated_at"] != base:
+            raise Conflict(get_session(uid))
+        ts = updated_at or _stamp(old and old["updated_at"])
+        if not updated_at and day != (old and old["day"]):
+            _typed_day(day)
         old_items = {r["uid"]: dict(r) for r in con.execute("SELECT * FROM diary_items WHERE session_uid = ?", (uid,))}
         # a copy that doesn't know To (an older phone) keeps the one here
         if end_given:
             end = _check_day(data["end_day"]) if data.get("end_day") else None
+            if end and not updated_at and end != (old and old["end_day"]):
+                _typed_day(end)
         else:
             end = old["end_day"] if old else None
         end = end if end and end > day else None
@@ -330,14 +378,58 @@ def cd_page(cd_id):
             "learning_notes": n["notes"] if n else "", "notes_at": n["updated_at"] if n else None}
 
 
-def set_learning_notes(cd_id, notes):
+def entries():
+    """Everything written in the Diary, newest first, for the Entries tab (which searches and filters it itself):
+    a row per CD of each session, and the learning notes. The notes of a deleted CD are marked gone."""
+    with db._lock:
+        con = _con()
+        rows = [dict(r) for r in con.execute(
+            """SELECT s.uid AS session, s.day, s.end_day, s.notes AS session_notes, i.uid, i.kind, i.cd_id, i.track,
+                      i.title, i.stars, i.notes, i.data
+               FROM diary_sessions s LEFT JOIN diary_items i ON i.session_uid = s.uid AND i.kind IN ('cd', 'track')
+               WHERE s.deleted = 0
+               ORDER BY s.day DESC, COALESCE(s.time, '') DESC, s.created_at DESC, i.pos""")]
+        learn = [dict(r) for r in con.execute("SELECT cd_id, notes, updated_at, title FROM diary_cd_notes "
+                                              "WHERE TRIM(notes) != '' ORDER BY updated_at DESC")]
+    for r in rows:
+        try:
+            r["scales"] = json.loads(r.pop("data") or "{}").get("scales") or {}
+        except ValueError:
+            r["scales"] = {}
+    return {"entries": [r for r in rows if r["uid"] or r["session_notes"].strip()],
+            "learning": [dict(r, day=local_day(r["updated_at"]), gone=r["cd_id"] < 0) for r in learn]}
+
+
+def set_learning_notes(cd_id, notes, base=None):
+    """Your learning notes on a CD. ``base`` is the notes' updated_at they were edited from ("" when there were
+    none): anything else stored by now raises Conflict. A deleted CD's notes go by a number below 0 (see entries())."""
+    cd_id = int(cd_id)
     with db.transaction():
         con = _con()
-        if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
+        old = con.execute("SELECT notes, updated_at FROM diary_cd_notes WHERE cd_id = ?", (cd_id,)).fetchone()
+        if not (old if cd_id < 0 else con.execute("SELECT 1 FROM cds WHERE id = ?", (cd_id,)).fetchone()):
             raise ValueError("No such CD")
+        if base is not None and old and old["updated_at"] != base:
+            raise Conflict(dict(old))
+        ts = _stamp(old and old["updated_at"])
         con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at) VALUES (?,?,?) ON CONFLICT(cd_id) "
                     "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at",
-                    (int(cd_id), str(notes or ""), db.now()))
+                    (cd_id, str(notes or ""), ts))
+    return ts
+
+
+def _add_notes(con, cd_id, notes, title=None, at=None):
+    """Learning notes joining what a CD may have already: both texts stay, the same one isn't repeated."""
+    if not (notes or "").strip():
+        return
+    old = con.execute("SELECT notes, updated_at FROM diary_cd_notes WHERE cd_id = ?", (cd_id,)).fetchone()
+    have = old["notes"] if old else ""
+    if notes.strip() in have:
+        return
+    text = notes if not have.strip() or have.strip() in notes else f"{have.rstrip()}\n\n{notes.strip()}"
+    con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at, title) VALUES (?,?,?,?) ON CONFLICT(cd_id) DO UPDATE "
+                "SET notes = excluded.notes, updated_at = excluded.updated_at, title = COALESCE(excluded.title, title)",
+                (cd_id, text, (not old and at) or _stamp(old and old["updated_at"]), title))
 
 
 def learning_notes_synced(cd_id, notes, updated_at):
@@ -355,13 +447,14 @@ def learning_notes_synced(cd_id, notes, updated_at):
 
 def all_learning_notes():
     with db._lock:
-        return [dict(r) for r in _con().execute("SELECT cd_id, notes, updated_at FROM diary_cd_notes")]
+        return [dict(r) for r in _con().execute("SELECT cd_id, notes, updated_at FROM diary_cd_notes WHERE cd_id > 0")]
 
 
 def changed_since(since=""):
-    """Every session (tombstones included) edited after ``since``: what a phone sync takes back."""
+    """Every session (tombstones included) edited since ``since``: what a phone sync takes back. That very second
+    counts too, since an edit can land in it after the last answer went out; the phone skips what it has."""
     with db._lock:
-        return _sessions(_con(), "updated_at > ?", (since or "",), with_deleted=True)
+        return _sessions(_con(), "updated_at >= ?", (since or "",), with_deleted=True)
 
 
 # ------------------------------------------------------------------ calendar
@@ -490,7 +583,8 @@ def summary(kind, year, month=None):
     bucket = (lambda d: int(d[5:7]) - 1) if kind == "year" else (lambda d: int(d[8:10]) - 1)
     finished_n, hours = [0] * buckets, [0.0] * buckets
     finished, relistens, listened, started = [], [], set(), []
-    stars, reviews, words, decks, words_by_cd = {}, 0, 0, 0, {}
+    stars, scales, reviews, words, decks, words_by_cd = {}, {}, 0, 0, 0, {}
+    heard, heard_days = {}, set()
     inside = lambda d: d and start <= d <= end
     with db._lock:
         con = _con()
@@ -506,6 +600,9 @@ def summary(kind, year, month=None):
             listened.add(r["cd_id"])
             if r["device"] != DIARY_DEVICE:
                 hours[bucket(d)] += (r["heard_s"] or 0) / 3600
+                if r["heard_s"]:
+                    heard[r["cd_id"]] = heard.get(r["cd_id"], 0) + r["heard_s"]
+                    heard_days.add(d)
             if r["track"] == "" and r["played"]:
                 done_days.setdefault(r["cd_id"], d)
         for cd_id, ts in first_done.items():
@@ -520,7 +617,7 @@ def summary(kind, year, month=None):
         for cd_id, ts in first_any.items():
             if inside(local_day(ts)):
                 started.append(cd_id)
-        for r in con.execute("""SELECT i.cd_id, i.kind, i.stars, i.notes, s.day FROM diary_items i
+        for r in con.execute("""SELECT i.cd_id, i.kind, i.stars, i.notes, i.data, s.day FROM diary_items i
                                 JOIN diary_sessions s ON s.uid = i.session_uid
                                 WHERE s.deleted = 0 AND s.day >= ? AND s.day <= ?
                                 ORDER BY s.day, COALESCE(s.time, '')""", (start, end)):
@@ -528,6 +625,9 @@ def summary(kind, year, month=None):
                 reviews += 1
             if r["stars"] and r["cd_id"] and r["kind"] == "cd":
                 stars[r["cd_id"]] = r["stars"]          # the period's newest stars per CD
+            given = {k: v for k, v in (json.loads(r["data"] or "{}").get("scales") or {}).items() if k in SCALES and v}
+            if given and r["cd_id"]:
+                scales[r["cd_id"]] = given
         for r in con.execute("SELECT * FROM learning_log WHERE at >= ? AND at < ?", (lo, hi)):
             if not inside(local_day(r["at"])):
                 continue
@@ -540,28 +640,32 @@ def summary(kind, year, month=None):
     return {"kind": kind, "start": start, "end": end,
             "finished": finished, "relistens": relistens, "started": started, "listened": sorted(listened),
             "hours": round(sum(hours), 2), "by_bucket": {"finished": finished_n, "hours": [round(h, 2) for h in hours]},
-            "stars": {str(k): v for k, v in stars.items()}, "reviews": reviews,
+            "hours_by_cd": {str(k): round(v / 3600, 2) for k, v in heard.items()}, "days_heard": len(heard_days),
+            "stars": {str(k): v for k, v in stars.items()}, "scales": {str(k): v for k, v in scales.items()}, "reviews": reviews,
             "words": words, "decks": decks, "words_by_cd": {str(k): v for k, v in words_by_cd.items()}}
 
 
-def periods():
-    """The years with any listening, diary or learning data (newest first), for the Summary picker."""
-    years = set()
+def months():
+    """The months ('2026-11') with any listening, diary or learning data, newest first."""
+    out = set()
     with db._lock:
         con = _con()
-        for sql in ("SELECT MIN(started_at), MAX(started_at) FROM listens",
-                    "SELECT MIN(day), MAX(day) FROM diary_sessions WHERE deleted = 0",
-                    "SELECT MIN(at), MAX(at) FROM learning_log"):
-            lo, hi = con.execute(sql).fetchone()
-            if lo and hi:
-                years.update(range(int(lo[:4]), int(hi[:4]) + 1))
-    years.add(date.today().year)
-    return sorted(years, reverse=True)
+        for sql in ("SELECT DISTINCT substr(started_at, 1, 13) FROM listens", "SELECT DISTINCT substr(at, 1, 13) FROM learning_log"):
+            out |= {local_day(h + ":00:00+00:00")[:7] for (h,) in con.execute(sql) if h}
+        for r in con.execute("SELECT DISTINCT day, end_day FROM diary_sessions WHERE deleted = 0"):
+            out |= {d[:7] for d in r if d}
+    return sorted((m for m in out if m >= FIRST_DAY[:7]), reverse=True)
+
+
+def periods():
+    """The years with any listening, diary or learning data (newest first), for the pickers."""
+    return sorted({int(m[:4]) for m in months()} | {date.today().year}, reverse=True)
 
 
 # ------------------------------------------------------------------ CDs going away, backup
 def cd_deleted(con, cd_id):
-    """A deleted CD's diary entries stay, keeping their title snapshot (called inside db.delete_cd)."""
+    """A deleted CD's diary entries stay, keeping their title snapshot, and so do your learning notes on it
+    (called inside db.delete_cd)."""
     have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     if "diary_items" in have:
         for r in con.execute("SELECT uid FROM diary_items WHERE cd_id = ? AND title IS NULL", (cd_id,)).fetchall():
@@ -571,7 +675,23 @@ def cd_deleted(con, cd_id):
     if "learning_log" in have:
         con.execute("UPDATE learning_log SET cd_id = NULL WHERE cd_id = ?", (cd_id,))
     if "diary_cd_notes" in have:
-        con.execute("DELETE FROM diary_cd_notes WHERE cd_id = ?", (cd_id,))
+        _con()          # an older library's table may lack the title
+        n = con.execute("SELECT n.notes, n.updated_at, c.title FROM diary_cd_notes n LEFT JOIN cds c ON c.id = n.cd_id "
+                        "WHERE n.cd_id = ?", (cd_id,)).fetchone()
+        if n:
+            kept = con.execute("SELECT title FROM diary_cd_notes WHERE cd_id = ?", (-cd_id,)).fetchone()
+            key = -cd_id
+            if kept and kept["title"] != n["title"]:            # an earlier CD's, which had this id before it
+                key = con.execute("SELECT MIN(cd_id) FROM diary_cd_notes").fetchone()[0] - 1
+            _add_notes(con, key, n["notes"], n["title"], n["updated_at"])
+            con.execute("DELETE FROM diary_cd_notes WHERE cd_id = ?", (cd_id,))
+
+
+def cd_restored(con, cd_id):
+    """The CD is back with its learning notes: the copy kept in case it stayed away can go."""
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'diary_cd_notes'").fetchone():
+        con.execute("DELETE FROM diary_cd_notes WHERE cd_id < 0 AND title = (SELECT title FROM cds WHERE id = ?) AND notes IN "
+                    "(SELECT notes FROM diary_cd_notes WHERE cd_id = ?)", (cd_id, cd_id))
 
 
 def merge_into(con, keep_id, remove_ids):
@@ -583,7 +703,11 @@ def merge_into(con, keep_id, remove_ids):
         if "learning_log" in have:
             con.execute("UPDATE learning_log SET cd_id = ? WHERE cd_id = ?", (keep_id, i))
         if "diary_cd_notes" in have:
-            con.execute("UPDATE OR IGNORE diary_cd_notes SET cd_id = ? WHERE cd_id = ?", (keep_id, i))
+            n = con.execute("SELECT notes, updated_at FROM diary_cd_notes WHERE cd_id = ?", (i,)).fetchone()
+            if n:                               # both CDs' learning notes stay
+                _con()
+                _add_notes(con, keep_id, n["notes"], at=n["updated_at"])
+                con.execute("DELETE FROM diary_cd_notes WHERE cd_id = ?", (i,))
 
 
 def export_all():
@@ -622,10 +746,12 @@ def import_all(data, id_map):
                          json.loads(data_) if isinstance(data_, str) else data_, r.get("device") or "pc",
                          r.get("ext_id") or f"backup-{r.get('id')}-{r['at']}", r["at"])
     for r in data.get("cd_notes") or []:
-        cd = isinstance(r, dict) and id_map.get(r.get("cd_id"))
-        if cd and r.get("notes"):
+        if not isinstance(r, dict) or not r.get("notes") or not r.get("cd_id"):
+            continue
+        cd = r["cd_id"] if r["cd_id"] < 0 else id_map.get(r["cd_id"])       # below 0: a deleted CD's
+        if cd:
             with db.transaction():
                 con = _con()
-                con.execute("INSERT OR IGNORE INTO diary_cd_notes(cd_id, notes, updated_at) VALUES (?,?,?)",
-                            (cd, r["notes"], r.get("updated_at") or db.now()))
+                con.execute("INSERT OR IGNORE INTO diary_cd_notes(cd_id, notes, updated_at, title) VALUES (?,?,?,?)",
+                            (cd, r["notes"], r.get("updated_at") or db.now(), r.get("title")))
     return {"sessions": n}

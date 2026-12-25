@@ -627,7 +627,7 @@ def preview(cd_id, track=None, limit=40, common_only=True, min_count=1):
     picked.sort(key=lambda c: tuple(c["first"]))
     return {"cd": {"id": cd["id"], "title": cd["title"]}, "words": picked, "in_anki": skipped,
             "total_unknown": len(cands), "deck": s["prestudy_deck"],
-            "tag": "OtomeCD::PRESTUDY::" + anki.tag_safe(cd["title"])}
+            "tag": anki.PRESTUDY_TAG + anki.tag_safe(cd["title"])}
 
 
 def in_anki(spellings):
@@ -683,7 +683,7 @@ def _make(job, cd, words):
     from scanning import archives
     s, js = anki.get_settings(), get_settings()
     deck = js["prestudy_deck"]
-    extra = ["OtomeCD::PRESTUDY::" + anki.tag_safe(cd["title"])]
+    extra = [anki.PRESTUDY_TAG + anki.tag_safe(cd["title"])]
     subs, base = {}, archives.effective(cd["audio_dir"])
     try:
         anki.call("createDeck", s, deck=deck)

@@ -21,6 +21,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 from audio import optional_tools as tools
 from core import db
@@ -44,6 +45,7 @@ DEFAULTS = {
 FIELD_KEYS = ("field_sentence", "field_audio", "field_picture", "field_misc")
 SOURCES = {"web": "OtomeAudioWeb", "app": "OtomeAudioApp"}
 DONE_TAGS = tuple(SOURCES.values())
+PRESTUDY_TAG = "OtomeCD::PRESTUDY::"    # with the CD's title: made by Learning → Pre-study, not mined
 RECENT = {True: 180, False: 1800}       # auto / button: how many seconds back a note may have been edited
 MIN_MATCH = 3                           # characters: shorter sentences ("はい") would match too much
 
@@ -576,3 +578,46 @@ def _add_or_update(fields, model, expr, tags, first, info, s):
         _to_deck(call("findCards", s, query=f"nid:{nid}"), s)
     return {"matched": True, "note_id": nid, "expression": expr, "updated": updated, "tags": tags,
             "deck": s["deck"], **info}
+
+
+# ---------------------------------------------------------------- words mined before the Diary kept a log
+
+def past_mining(dry_run=False):
+    """Put the cards already in Anki into the Diary's learning log: those the app filled in before the log began
+    (10 November 2026). Only reads Anki. A card belongs to the CD of its CD:: tag and to the day it was made, which is
+    what its number says. A word the log already has for that CD is left alone, so pressing twice adds nothing."""
+    from core import diary
+    s = get_settings()
+    ids = sorted(call("findNotes", s, query="(" + " OR ".join(f"tag:{t}" for t in DONE_TAGS) + ")") or [])
+    by_tag = {}
+    with db._lock:
+        con = diary._con()
+        for r in con.execute("SELECT id, title, title_jp, title_romaji FROM cds"):
+            for title in filter(None, (r["title"], r["title_jp"], r["title_romaji"])):     # the title may have changed since
+                by_tag.setdefault(tag_safe(title).casefold(), set()).add(r["id"])
+        logged = {r[0] for r in con.execute("SELECT ext_id FROM learning_log WHERE ext_id IS NOT NULL")}
+        words = {(r[0], r[1]) for r in con.execute("SELECT cd_id, word FROM learning_log WHERE kind = 'mined'")}
+    new, known, unknown = [], 0, 0
+    for i in range(0, len(ids), 500):
+        for n in call("notesInfo", s, notes=ids[i:i + 500]) or []:
+            tags = (n or {}).get("tags") or []
+            if not n or any(t.startswith(PRESTUDY_TAG) for t in tags):
+                continue                                    # a pre-study card isn't a word met while listening
+            cds = set().union(*(by_tag.get(t[4:].casefold(), ()) for t in tags if t.startswith("CD::")))
+            fields = sorted((n.get("fields") or {}).items(), key=lambda f: f[1].get("order") or 0)
+            word = plain(dict(fields).get("Expression", fields[0][1] if fields else {}).get("value", "")).strip()
+            if len(cds) != 1 or not word:                   # no such CD any more, or two with one name
+                unknown += 1
+                continue
+            cd = cds.pop()
+            if f"anki-{n['noteId']}" in logged or (cd, word) in words:
+                known += 1
+                continue
+            words.add((cd, word))
+            new.append((cd, word, n["noteId"]))
+    if not dry_run:
+        with db.transaction():
+            for cd, word, nid in new:
+                at = datetime.fromtimestamp(nid / 1000, timezone.utc).isoformat(timespec="seconds")
+                diary.log_learning("mined", cd, None, word, {"note_id": nid, "past": True}, ext_id=f"anki-{nid}", at=at)
+    return {"words": len(new), "cds": len({cd for cd, _, _ in new}), "known": known, "unknown": unknown}

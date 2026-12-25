@@ -35,7 +35,7 @@ async function api(path, opts = {}) {
   // it can be newer than an app that's still running from before it
   if (r.status === 404 && data && data.error === "Not found" && path.startsWith("/api/"))
     throw new Error("Restart the app to use this — it was started before the latest update.");
-  if (!r.ok) throw new Error((data && data.error) || `Request failed (${r.status})`);
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Request failed (${r.status})`), { status: r.status });
   return data;
 }
 function toast(msg, bad = false) {
@@ -3377,7 +3377,7 @@ const GROUP_OF = { library: "lib", voices: "lib", player: "listen", diary: "lib"
 const lastInGroup = {};     // the screen to return to when a group is clicked again
 const views = {};          // audio.js registers { show(opts), hide() } for player + transcribe
 let view = null;
-// ---- the address bar: #library, #player/5, #voices/3, #voices/series/<name>, and ?cd=12 while that CD's page is open.
+// ---- the address bar: #library, #player/5, #voices/3, #voices/series/<name>, #diary/entries, and ?cd=12 while that CD's page is open.
 // Each screen and each CD is a step in the browser's history, so Back and Forward work. Every step knows its
 // number (n); a CD's step also knows the screen it was opened on (up), which is where closing it returns to.
 let viewHash = "#library";
@@ -3495,7 +3495,8 @@ setInterval(checkRestart, 60000);
 function applyRoute() {
   const m = /^#(\w+)(?:\/([^?]*))?(?:\?cd=(\d+))?/.exec(location.hash) || [];
   const name = VIEWS.includes(m[1]) ? m[1] : "library", cd = +m[3] || 0;
-  const id = (/^\d+/.exec(m[2] || "") || [""])[0], path = !id && name === "voices" && m[2] || "";     // only Browse goes by name
+  // Browse goes by name when it isn't a number; the Diary has names only ("entries", "entry/5f0c…")
+  const id = name === "diary" ? "" : (/^\d+/.exec(m[2] || "") || [""])[0], path = !id && ["voices", "diary"].includes(name) && m[2] || "";
   if (name !== view || "#" + name + (id || path ? "/" + (id || path) : "") !== viewHash) {
     nav.routing = true;
     try { showView(name, { route: true, ...(id ? { cd: +id } : path ? { path } : {}) }); } finally { nav.routing = false; }
@@ -4095,7 +4096,7 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 // show the Collection narrowed to one filter value (Browse's "Show in Collection")
 function filterLibrary(key, val) { state.f[key] = val; saveFilters(); syncControls(); renderFacets(); renderList(); showView("library"); }
 
-window.OtomeApp = { smooth, $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
+window.OtomeApp = { smooth, $, $$, esc, api, toast, toastAction, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView,
   vaNames, shownTitle, coverThumb, seriesFamily, seriesShown, seriesOther, seriesParts, labelShown, labelOther, staffNames, searchText, searchWords, ask, askText, fmtWhen };

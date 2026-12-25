@@ -346,6 +346,10 @@ async function renderSetup() {
         <button class="btn" data-act="sync">Count my Anki words…</button> <span id="jkSync" class="muted"></span></div>` : ""}
     </div>
     <div class="lrn-card" id="setupAnki"></div>
+    <div class="lrn-card"><h3 class="tools-h">Words you mined before</h3>
+      <p class="hint">The Diary notes every word you mine. Words mined earlier are still on your Anki cards: this adds them to
+        your calendar and Summary review, on the day each card was made. Anki must be open; nothing changes there.</p>
+      <div class="pl-anki-btns"><button class="btn" data-act="pastmined">Look in Anki…</button><span id="pmMsg" class="muted" role="status"></span></div></div>
     <div class="lrn-card" id="dictBox"></div>`;
   window.OtomeAudio.mountAnki($("#setupAnki", root));
   renderDicts();
@@ -374,6 +378,19 @@ async function syncAnki(btn) {
     msg.textContent = `Marked ${r.sent} words as known on Jiten. Refreshing the ratings…`;
     await api("/api/jiten/refresh", { method: "POST" }).catch(() => {});
     loadKnown(true);
+  } catch (e) { msg.textContent = ""; toast(e.message, true); }
+  finally { btn.disabled = false; }
+}
+async function pastMined(btn) {
+  const msg = $("#pmMsg", root), n = (k, one, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+  btn.disabled = true; msg.textContent = "Reading your Anki cards…";
+  try {
+    const past = dry => api("/api/anki/past", { method: "POST", timeout: 600000, body: { dry_run: dry } }), r = await past(true);
+    const left = r.unknown ? ` ${n(r.unknown, "card")} left out: ${r.unknown === 1 ? "its" : "their"} CD isn't in your library, or two CDs share its name.` : "";
+    if (!r.words) { msg.textContent = (r.known ? "The Diary has them all already." : "No cards mined with this app found in Anki.") + left; return; }
+    if (!await ask(`Add ${n(r.words, "word")} from ${n(r.cds, "CD")} to your Diary?${left ? "\n" + left.trim() : ""}`, "Add them")) { msg.textContent = ""; return; }
+    const done = await past(false);
+    msg.textContent = `Added ${n(done.words, "word")} from ${n(done.cds, "CD")} to your Diary.${left}`;
   } catch (e) { msg.textContent = ""; toast(e.message, true); }
   finally { btn.disabled = false; }
 }
@@ -446,6 +463,7 @@ async function onClick(e) {
       return renderSetup();
     }
     if (act === "sync") return syncAnki(b);
+    if (act === "pastmined") return pastMined(b);
   } catch (err) { b.disabled = false; toast(err.message, true); }
 }
 function onChange(e) {

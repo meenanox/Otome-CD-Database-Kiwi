@@ -183,10 +183,9 @@ def is_placeholder(content, stem):
                             os.remove(p)
                         except OSError:
                             pass
-                        with db._lock:
+                        with db.transaction():
                             db.db().execute("UPDATE cds SET cover_path = NULL WHERE cover_path = ?",
                                             (_safe(old) + ext,))
-                            db.db().commit()
             _hashes["seen"].pop(h, None)
         if len(_hashes["seen"]) > 20000:     # only recent hashes matter
             _hashes["seen"] = dict(list(_hashes["seen"].items())[-10000:])

@@ -192,9 +192,7 @@ def parser_version():
 # ---------------------------------------------------------------- cache
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def _store_words(con, vocabulary, now):
@@ -204,7 +202,7 @@ def _store_words(con, vocabulary, now):
                      json.dumps(v.get("partsOfSpeech") or [], ensure_ascii=False),
                      json.dumps(((v.get("meaningsChunks") or [[]])[0] or [])[:4], ensure_ascii=False),
                      json.dumps(v.get("knownState") or [0]), now))
-    with con:
+    with db.transaction():
         con.executemany("INSERT OR REPLACE INTO jiten_words (word_id, rindex, spelling, reading, freq, pos, meanings, "
                         "states, checked) VALUES (?,?,?,?,?,?,?,?,?)", rows)
 
@@ -229,7 +227,7 @@ def parse_transcript(path, lines, parser=None, force=False):
         out += [[[t["wordId"], t.get("readingIndex", 0), t.get("start", 0), t.get("end", 0)] for t in line]
                 for line in toks[:len(chunk)]]
         _store_words(con, res.get("vocabulary"), now)
-    with con:
+    with db.transaction():
         con.execute("INSERT OR REPLACE INTO jiten_parse (path, mtime, parser, lines) VALUES (?,?,?,?)",
                     (path, mtime, parser or "", json.dumps(out)))
     return out, True
@@ -245,7 +243,7 @@ def refresh_states(older_than=None, progress=None):
     for i in range(0, len(keys), LOOKUP_BATCH):
         chunk = [[k[0], k[1]] for k in keys[i:i + LOOKUP_BATCH]]
         res = (call("/api/reader/lookup-vocabulary", {"words": chunk}) or {}).get("result") or []
-        with con:
+        with db.transaction():
             con.executemany("UPDATE jiten_words SET states=?, checked=? WHERE word_id=? AND rindex=?",
                             [(json.dumps(st or [0]), now, k[0], k[1]) for k, st in zip(chunk, res)])
         if progress:
@@ -346,7 +344,7 @@ def _story_tracks(cd):
     for t in tracks:
         if not t["transcript"] or t.get("alt_mix") or t.get("format_of"):
             continue
-        u = listening.unit(t)
+        u = listening.unit(t["path"])
         if u in seen:
             continue
         seen.add(u)
@@ -384,7 +382,7 @@ def rate_cd(cd, parser=None, progress=None):
     total = len([t for t in tracks if not t.get("alt_mix") and not t.get("format_of")])
     data = dict(summarize(disc, words, s) if disc["lines"] else {"label": None}, tracks=out_tracks,
                 rated=len(out_tracks), total=total)
-    with con:
+    with db.transaction():
         con.execute("INSERT OR REPLACE INTO jiten_rating (cd_id, data, updated) VALUES (?,?,?)",
                     (cd["id"], json.dumps(data, ensure_ascii=False), time.time()))
     return data

@@ -175,7 +175,7 @@ def test_phones_with_the_old_table_get_the_new_columns(home):
         con = db.db()
         for name, _ in downloads.LATER_COLUMNS:                         # as a 0.1.6 phone has it
             con.execute(f"ALTER TABLE dl_files DROP COLUMN {name}")
-        con.commit()
+        db._ready["con"] = None                                         # the updated app starts for the first time
         cols = {r[1] for r in downloads._con().execute("PRAGMA table_info(dl_files)")}
     assert {"translation", "segments_en", "summary"} <= cols
 

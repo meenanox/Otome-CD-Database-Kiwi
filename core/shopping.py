@@ -45,9 +45,7 @@ URL_SPLIT = re.compile(r"[\s,、]+")
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def normalise(token):
@@ -82,7 +80,7 @@ def add(text):
     """Add every readable link in `text` (no network). Returns the new items, links already on the list, and rejects."""
     good, bad = parse_links(text)
     new, dupes = [], []
-    with db._lock:
+    with db.transaction():
         con = _con()
         for store, url in good:
             if con.execute("SELECT 1 FROM shop_items WHERE url = ?", (url,)).fetchone():
@@ -91,20 +89,18 @@ def add(text):
             cur = con.execute("INSERT INTO shop_items(store, url, title, added_at) VALUES (?, ?, ?, ?)",
                               (store, url, url.rstrip("/").rsplit("/", 1)[-1].replace(".html", ""), db.now()))
             new.append(cur.lastrowid)
-        con.commit()
     return {"added": [item(i) for i in new], "duplicates": dupes, "rejected": bad}
 
 
 def remove(item_id):
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("DELETE FROM shop_log WHERE item_id = ?", (item_id,))
         con.execute("DELETE FROM shop_items WHERE id = ?", (item_id,))
-        con.commit()
 
 
 def update(item_id, max_price=None, note=None):
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM shop_items WHERE id = ?", (item_id,)).fetchone():
             raise ValueError("No such item")
@@ -112,14 +108,13 @@ def update(item_id, max_price=None, note=None):
             con.execute("UPDATE shop_items SET max_price = ? WHERE id = ?", (max(0, pw._num(max_price)), item_id))
         if note is not None:
             con.execute("UPDATE shop_items SET note = ? WHERE id = ?", (str(note)[:2000], item_id))
-        con.commit()
     return item(item_id)
 
 
 def record(item_id, result=None, info=None, error=None):
     """Store one reading; a changed price is appended to the log. Failed reads keep the last price."""
     ts = db.now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         if info:
             con.execute("""UPDATE shop_items SET title = COALESCE(NULLIF(?, ''), title),
@@ -136,7 +131,6 @@ def record(item_id, result=None, info=None, error=None):
             if not last or last[0] != result["price"]:
                 con.execute("INSERT INTO shop_log(item_id, price, list_price, pct, seen_at) VALUES (?,?,?,?,?)",
                             (item_id, result["price"], result["list_price"], result["pct"], ts))
-        con.commit()
 
 
 def refresh(item_id, fetch=pw.fetch_page):

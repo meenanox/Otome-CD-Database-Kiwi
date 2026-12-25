@@ -52,9 +52,7 @@ _code = {"code": None, "until": 0.0, "tries": 0}
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 # ---------------------------------------------------------------- devices and pairing
@@ -487,7 +485,7 @@ def apply(device_id, payload):
     since = payload.get("since") or ""
     counts = {"queued": 0, "edits": 0, "skipped_edits": 0, "wish_added": 0, "wish_removed": 0,
               "prices": 0, "shop_added": 0, "shop_removed": 0}
-    with db._lock:
+    with db.transaction():
         con = _con()
         pricewatch._con()
         shopping._con()
@@ -561,7 +559,6 @@ def apply(device_id, payload):
                 con.execute("INSERT INTO shop_log(item_id, price, list_price, pct, seen_at) VALUES (?,?,?,?,?)",
                             (row[0], log["price"], log.get("list_price"), log.get("pct") or 0, log.get("seen_at")))
                 counts["prices"] += 1
-        con.commit()
     # listening on the phone: after the lock above, since a newly played track rescans the CD's folder
     from core import listening
     counts["listens"] = 0
@@ -684,20 +681,18 @@ def decide(review_id, accept):
         if user:
             db.update_cd(cd_id, user)
         extras = json.loads(row["extras"] or "{}")
-        with db._lock:
+        with db.transaction():
             con = _con()
             pricewatch._con()
             if extras.get("wish"):
                 _wish(con, cd_id, extras["wish"])
             for p in extras.get("prices") or []:
                 _price(con, cd_id, p)
-            con.commit()
     status = "accepted" if accept else "rejected"
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("UPDATE mobile_review SET status = ?, cd_id = ?, decided_at = ? WHERE id = ?",
                     (status, cd_id, db.now(), row["id"]))
-        con.commit()
     return {"status": status, "cd_id": cd_id}
 
 

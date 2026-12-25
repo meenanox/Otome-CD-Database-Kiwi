@@ -52,10 +52,7 @@ CREATE TABLE IF NOT EXISTS diary_days (     -- the PC's calendar: what was playe
 KINDS = ("cd", "track", "words", "prestudy")
 
 
-def _con():
-    from phone import store
-    con = store._con()
-    con.executescript(SCHEMA)
+def _upgrade(con):
     cols = {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}
     if "dirty" not in cols:
         con.execute("ALTER TABLE diary_sessions ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0")
@@ -63,7 +60,12 @@ def _con():
         con.execute("ALTER TABLE diary_sessions ADD COLUMN end_day TEXT")
     if "dirty" not in {r[1] for r in con.execute("PRAGMA table_info(diary_cd_notes)")}:
         con.execute("ALTER TABLE diary_cd_notes ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0")
-    return con
+
+
+def _con():
+    from phone import store
+    store._con()
+    return db.ensure_schema(SCHEMA, _upgrade)
 
 
 def local_day(ts):
@@ -129,12 +131,11 @@ def save(session):
     s = dict(session, uid=str(session.get("uid") or secrets.token_hex(8)), updated_at=db.now())
     s["items"] = [dict(it, uid=str(it.get("uid") or secrets.token_hex(8))) for it in s.get("items") or []
                   if isinstance(it, dict)]
-    with db._lock:
+    with db.transaction():
         con = _con()
         old = con.execute("SELECT created_at FROM diary_sessions WHERE uid = ?", (s["uid"],)).fetchone()
         s["created_at"] = old[0] if old else s["updated_at"]
         _write(con, s, dirty=True)
-        con.commit()
     # the CD's rating follows its newest-dated rated entry straight away; the PC does the same when it gets it
     for it in s.get("items") or []:
         if it.get("kind") == "cd" and it.get("stars") and it.get("cd_id") and newest_rated(it["cd_id"]) == it.get("uid"):
@@ -238,12 +239,11 @@ def cd_page(cd_id):
 
 
 def set_notes(cd_id, notes):
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at, dirty) VALUES (?,?,?,1) ON CONFLICT(cd_id) "
                     "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at, dirty = 1",
                     (int(cd_id), str(notes or ""), db.now()))
-        con.commit()
 
 
 def get_session(uid):
@@ -272,19 +272,18 @@ def pending_notes(con):
 
 
 def notes_sent(notes):
-    with db._lock:
+    with db.transaction():
         con = _con()
         _, to_local = _maps(con)
         for n in notes or []:
             local = to_local.get(n["pc_id"])
             if local:
                 con.execute("UPDATE diary_cd_notes SET dirty = 0 WHERE cd_id = ? AND updated_at = ?", (local, n["updated_at"]))
-        con.commit()
 
 
 def load_notes(notes):
     """The PC's learning notes (PC ids); a newer edit here that hasn't gone yet stays."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         _, to_local = _maps(con)
         for n in notes or []:
@@ -297,7 +296,6 @@ def load_notes(notes):
             con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at, dirty) VALUES (?,?,?,0) ON CONFLICT(cd_id) "
                         "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at, dirty = 0",
                         (local, n.get("notes") or "", n["updated_at"]))
-        con.commit()
 
 
 def sent(con, sessions):
@@ -309,7 +307,7 @@ def sent(con, sessions):
 def load(sessions, days=None):
     """The PC's sessions changed since the last sync (PC ids on items) and its calendar of recent days."""
     n = 0
-    with db._lock:
+    with db.transaction():
         con = _con()
         _, to_local = _maps(con)
         for s in sessions or []:
@@ -323,5 +321,4 @@ def load(sessions, days=None):
             con.execute("DELETE FROM diary_days")
             con.executemany("INSERT INTO diary_days(day, data) VALUES (?, ?)",
                             [(d, json.dumps(v, ensure_ascii=False)) for d, v in days.items()])
-        con.commit()
     return n

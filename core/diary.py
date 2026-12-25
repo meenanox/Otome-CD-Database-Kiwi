@@ -70,15 +70,16 @@ KINDS = ("cd", "track", "words", "prestudy")
 DIARY_DEVICE = "diary"
 
 
-def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
+def _upgrade(con):
     # an entry can cover several days: From = day, To = end_day (added after the first release)
     if "end_day" not in {r[1] for r in con.execute("PRAGMA table_info(diary_sessions)")}:
         con.execute("ALTER TABLE diary_sessions ADD COLUMN end_day TEXT")
+
+
+def _con():
     from core import listening
     listening._con()
-    return con
+    return db.ensure_schema(SCHEMA, _upgrade)
 
 
 def new_uid():
@@ -193,7 +194,7 @@ def save_session(data, device="pc", updated_at=None):
     if not isinstance(items, list):
         raise ValueError("Bad session items")
     touched, rated = set(), set()
-    with db._lock:
+    with db.transaction():
         con = _con()
         old = con.execute("SELECT * FROM diary_sessions WHERE uid = ?", (uid,)).fetchone()
         if old and updated_at and old["updated_at"] >= updated_at:
@@ -237,7 +238,6 @@ def save_session(data, device="pc", updated_at=None):
                 touched.add(cd_id)
         deleted = bool(data.get("deleted"))
         _sync_listens(con, uid, end or day, hhmm, [] if deleted else keep, list(old_items))
-        con.commit()
     _after_change(touched, rated)
     return get_session(uid)
 
@@ -277,11 +277,10 @@ def _after_change(cd_ids, rated=None):
     for cd_id in cd_ids:
         if not db.get_cd(cd_id):
             continue
-        with db._lock:
+        with db.transaction():
             con = _con()
             last = con.execute("SELECT MAX(started_at) FROM listens WHERE cd_id = ?", (cd_id,)).fetchone()[0]
             con.execute("UPDATE listen_state SET last_at = ? WHERE cd_id = ?", (last, cd_id))
-            con.commit()
         listening.refresh(cd_id)
         newest = newest_rated(cd_id)
         # only stars given in this save move the CD's rating, and only from its newest-dated entry: a rating
@@ -332,19 +331,18 @@ def cd_page(cd_id):
 
 
 def set_learning_notes(cd_id, notes):
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
             raise ValueError("No such CD")
         con.execute("INSERT INTO diary_cd_notes(cd_id, notes, updated_at) VALUES (?,?,?) ON CONFLICT(cd_id) "
                     "DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at",
                     (int(cd_id), str(notes or ""), db.now()))
-        con.commit()
 
 
 def learning_notes_synced(cd_id, notes, updated_at):
     """A phone's copy of a CD's learning notes: kept if it's newer than the one here."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
             return False
@@ -352,7 +350,6 @@ def learning_notes_synced(cd_id, notes, updated_at):
                            DO UPDATE SET notes = excluded.notes, updated_at = excluded.updated_at
                            WHERE excluded.updated_at > diary_cd_notes.updated_at""",
                         (int(cd_id), str(notes or ""), updated_at)).rowcount
-        con.commit()
         return n > 0
 
 
@@ -462,13 +459,12 @@ def phone_days(days=PHONE_DAYS):
 def log_learning(kind, cd_id=None, track=None, word=None, data=None, device="pc", ext_id=None, at=None):
     """Note a word mined or a pre-study deck made. Never raises: a log entry must never break mining."""
     try:
-        with db._lock:
+        with db.transaction():
             con = _con()
             con.execute("""INSERT OR IGNORE INTO learning_log(at, kind, cd_id, track, word, data, device, ext_id)
                            VALUES (?,?,?,?,?,?,?,?)""",
                         (at or db.now(), kind, int(cd_id) if cd_id else None, track, word,
                          json.dumps(data or {}, ensure_ascii=False), device, ext_id))
-            con.commit()
     except Exception:  # pragma: no cover
         pass
 
@@ -628,9 +624,8 @@ def import_all(data, id_map):
     for r in data.get("cd_notes") or []:
         cd = isinstance(r, dict) and id_map.get(r.get("cd_id"))
         if cd and r.get("notes"):
-            with db._lock:
+            with db.transaction():
                 con = _con()
                 con.execute("INSERT OR IGNORE INTO diary_cd_notes(cd_id, notes, updated_at) VALUES (?,?,?)",
                             (cd, r["notes"], r.get("updated_at") or db.now()))
-                con.commit()
     return {"sessions": n}

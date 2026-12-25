@@ -56,14 +56,16 @@ AUDIO_MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".
 SUB_MIME = {".srt": "application/x-subrip", ".vtt": "text/vtt"}
 
 
-def _con():
-    con = store._con()
-    con.executescript(SCHEMA)
+def _upgrade(con):
     have = {r[1] for r in con.execute("PRAGMA table_info(dl_files)")}
     for name, kind in LATER_COLUMNS:
         if name not in have:
             con.execute(f"ALTER TABLE dl_files ADD COLUMN {name} {kind}")
-    return con
+
+
+def _con():
+    store._con()
+    return db.ensure_schema(SCHEMA, _upgrade)
 
 
 def clean_name(text):
@@ -99,7 +101,7 @@ def queue(cd_id, paths, mode):
     chosen = [t for t in p["tracks"] if t["path"] in set(paths)]
     if not chosen:
         raise ValueError("Tick at least one track")
-    with db._lock:
+    with db.transaction():
         con = _con()
         store._set_meta(con, "dl_mode", mode)
         row = con.execute("SELECT folder FROM dl_cds WHERE cd_id = ?", (cd_id,)).fetchone()
@@ -142,7 +144,6 @@ def queue(cd_id, paths, mode):
                      t.get("translation") if audio else None, summary if audio else None,
                      _lines_key(t) if audio else stamps.get(source)))
                 added += cur.rowcount
-        con.commit()
     return status()
 
 
@@ -174,12 +175,11 @@ def done(id, uri, size):
     if row["kind"] == "audio":
         segments = _lines(row, _transcript_for(row))
         segments_en = _lines(row, _translation_for(row))
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("UPDATE dl_files SET status = 'done', uri = ?, size = ?, error = NULL, "
                     "segments = COALESCE(?, segments), segments_en = COALESCE(?, segments_en) WHERE id = ?",
                     (uri, int(size or 0), segments, segments_en, int(id)))
-        con.commit()
     return status()
 
 
@@ -248,7 +248,7 @@ def refresh(cd_id):
             continue
         stamps = t.get("stamps") or {}
         summary = json.dumps(t["summary"], ensure_ascii=False) if t.get("summary") else None
-        with db._lock:
+        with db.transaction():
             con = _con()
             have = {r["source"]: r for r in con.execute(
                 "SELECT id, source, status, stamp FROM dl_files WHERE cd_id = ? AND track = ? AND kind = 'sub'",
@@ -269,7 +269,6 @@ def refresh(cd_id):
             if summary != a["summary"]:
                 con.execute("UPDATE dl_files SET summary = ? WHERE id = ?", (summary, a["id"]))
                 changed += 1
-            con.commit()
         key = _lines_key(t)
         if key == a["stamp"] and (a["segments"] or not t.get("transcript")):
             continue
@@ -278,11 +277,10 @@ def refresh(cd_id):
         if ja is None or en is None:
             continue                      # the PC couldn't read one: tried again next time
         ja, en = (ja if ja != "[]" else None), (en if en != "[]" else None)
-        with db._lock:
+        with db.transaction():
             con = _con()
             con.execute("UPDATE dl_files SET segments = ?, segments_en = ?, translation = ?, stamp = ? WHERE id = ?",
                         (ja, en, t.get("translation"), key, a["id"]))
-            con.commit()
         if ja != a["segments"] or en != a["segments_en"]:
             changed += 1
     return {"changed": changed, "queued": queued}
@@ -302,18 +300,16 @@ def refresh_all():
 
 
 def failed(id, error):
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("UPDATE dl_files SET status = 'failed', error = ? WHERE id = ?", (str(error)[:300], int(id)))
-        con.commit()
     return status()
 
 
 def retry():
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("UPDATE dl_files SET status = 'queued', error = NULL WHERE status = 'failed'")
-        con.commit()
     return status()
 
 
@@ -349,7 +345,7 @@ def local_tracks(cd_id):
 
 def remove(cd_id, track=None):
     """Forget a CD's (or one track's) files; returns the saved files for the app to delete."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         args = (int(cd_id),) + ((track,) if track else ())
         where = "cd_id = ?" + (" AND track = ?" if track else "")
@@ -357,7 +353,6 @@ def remove(cd_id, track=None):
         con.execute(f"DELETE FROM dl_files WHERE {where}", args)
         if not con.execute("SELECT 1 FROM dl_files WHERE cd_id = ?", (int(cd_id),)).fetchone():
             con.execute("DELETE FROM dl_cds WHERE cd_id = ?", (int(cd_id),))
-        con.commit()
     return {"uris": uris, **status()}
 
 
@@ -366,11 +361,10 @@ def forget_missing(uris):
     downloaded any more; nothing is fetched again until you ask."""
     if not uris:
         return status()
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.executemany("DELETE FROM dl_files WHERE uri = ?", [(u,) for u in uris])
         con.execute("DELETE FROM dl_cds WHERE cd_id NOT IN (SELECT cd_id FROM dl_files)")
-        con.commit()
     return status()
 
 

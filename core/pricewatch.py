@@ -65,9 +65,7 @@ class WatchError(Exception):
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def _now():
@@ -256,7 +254,7 @@ def _need(con, cd_id):
 
 def add(cd_id, max_price=0):
     """Put a CD on the wishlist and link the stores it already points at. Re-adding keeps the target."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         cd = db.get_cd(cd_id)
         if not cd:
@@ -265,24 +263,21 @@ def add(cd_id, max_price=0):
                     (cd_id, max(0, _num(max_price)), _now()))
         for store, url in auto_links(cd).items():
             con.execute("INSERT OR IGNORE INTO wish_links(cd_id, store, url) VALUES (?, ?, ?)", (cd_id, store, url))
-        con.commit()
     return item(cd_id)
 
 
 def remove(cd_id):
-    with db._lock:
+    with db.transaction():
         con = _con()
         for table in ("wish_offers", "wish_links", "wishlist"):
             con.execute(f"DELETE FROM {table} WHERE cd_id = ?", (cd_id,))
-        con.commit()
 
 
 def set_max(cd_id, max_price):
-    with db._lock:
+    with db.transaction():
         con = _con()
         _need(con, cd_id)
         con.execute("UPDATE wishlist SET max_price = ? WHERE cd_id = ?", (max(0, _num(max_price)), cd_id))
-        con.commit()
     return item(cd_id)
 
 
@@ -292,28 +287,26 @@ def add_link(cd_id, url):
         raise ValueError("That link isn't from a store the watcher can read (DLsite, STELLA PLAYER, SKiT Dolce, "
                          "BOOTH, Melonbooks, animate, Gamers, Stellaworth, DiGiket, Gyutto, FANZA).")
     store, norm = hit
-    with db._lock:
+    with db.transaction():
         con = _con()
         _need(con, cd_id)
         con.execute("INSERT OR REPLACE INTO wish_links(cd_id, store, url) VALUES (?, ?, ?)", (cd_id, store, norm))
         con.execute("DELETE FROM wish_offers WHERE cd_id = ? AND store = ?", (cd_id, store))
-        con.commit()
     return item(cd_id)
 
 
 def remove_link(cd_id, store):
-    with db._lock:
+    with db.transaction():
         con = _con()
         for table in ("wish_links", "wish_offers"):
             con.execute(f"DELETE FROM {table} WHERE cd_id = ? AND store = ?", (cd_id, store))
-        con.commit()
     return item(cd_id)
 
 
 def record(cd_id, store, result=None, error=None):
     """Store one store reading; a changed price also goes into the price log."""
     ts = _now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         if error or not result:
             con.execute("""INSERT INTO wish_offers(cd_id, store, error, checked_at) VALUES (?, ?, ?, ?)
@@ -330,28 +323,25 @@ def record(cd_id, store, result=None, error=None):
             if not last or last[0] != result["price"]:
                 con.execute("INSERT INTO price_log(cd_id, store, price, list_price, pct, seen_at) VALUES (?,?,?,?,?,?)",
                             (cd_id, store, result["price"], result["list_price"], result["pct"], ts))
-        con.commit()
 
 
 def refresh(cd_id, fetch=fetch_offer):
     """Re-read every linked store of one CD; returns its updated row. `fetch` is swapped out in tests."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         _need(con, cd_id)
         cd = db.get_cd(cd_id)
         for store, url in auto_links(cd).items():       # picks up links added to the CD since
             con.execute("INSERT OR IGNORE INTO wish_links(cd_id, store, url) VALUES (?, ?, ?)", (cd_id, store, url))
-        con.commit()
         links = [tuple(r) for r in con.execute("SELECT store, url FROM wish_links WHERE cd_id = ?", (cd_id,))]
     for store, url in links:
         try:
             record(cd_id, store, fetch(store, url))
         except WatchError as e:
             record(cd_id, store, error=str(e))
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("UPDATE wishlist SET checked_at = ? WHERE cd_id = ?", (_now(), cd_id))
-        con.commit()
     return item(cd_id)
 
 

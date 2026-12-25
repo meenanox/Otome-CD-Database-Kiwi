@@ -180,15 +180,9 @@ def _update_db(cd, base, store):
         return new if new != rel and os.path.exists(os.path.join(root, new)) else rel
 
     from core import listening
-    with db._lock:
+    with db.transaction():
         con = listening._con()          # creates the tables if listening was never used
-        for (tid, track) in con.execute("SELECT id, track FROM listens WHERE cd_id = ?", (cd["id"],)).fetchall():
-            new = moved(base, track)
-            if new != track:
-                con.execute("UPDATE listens SET track = ? WHERE id = ?", (new, tid))
-        row = con.execute("SELECT resume_track FROM listen_state WHERE cd_id = ?", (cd["id"],)).fetchone()
-        if row and row[0] and moved(base, row[0]) != row[0]:
-            con.execute("UPDATE listen_state SET resume_track = ? WHERE cd_id = ?", (moved(base, row[0]), cd["id"]))
+        listening.move_tracks(cd["id"], lambda path: moved(base, path))
         try:
             for root in (base, store):
                 pre = os.path.normpath(root) + os.sep
@@ -200,7 +194,6 @@ def _update_db(cd, base, store):
                         con.execute("UPDATE jiten_parse SET path = ? WHERE path = ?", (new, p))
         except Exception:
             pass            # no Jiten cache yet
-        con.commit()
 
 
 def _rename_folder(cd, base, store, item):
@@ -230,17 +223,16 @@ def _rekey_parses(old, new):
     """The Jiten parse cache is keyed by the transcript's absolute path: carry a CD's rows along."""
     from core import listening
     pre = _like(os.path.normpath(old) + os.sep)
-    with db._lock:
+    with db.transaction():
         con = listening._con()
         if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jiten_parse'").fetchone():
             return                  # Jiten was never used, so there is no cache to move
         try:
-            con.execute("UPDATE jiten_parse SET path = ? || substr(path, ?) WHERE path LIKE ? ESCAPE '\\'",
-                        (new, len(os.path.normpath(old)) + 1, pre))
-            con.commit()
+            with db.transaction():
+                con.execute("UPDATE jiten_parse SET path = ? || substr(path, ?) WHERE path LIKE ? ESCAPE '\\'",
+                            (new, len(os.path.normpath(old)) + 1, pre))
         except Exception:
             con.execute("DELETE FROM jiten_parse WHERE path LIKE ? ESCAPE '\\'", (pre,))   # a clash: just re-parse
-            con.commit()
 
 
 def fix_track_names(dry_run=True, cd_id=None):

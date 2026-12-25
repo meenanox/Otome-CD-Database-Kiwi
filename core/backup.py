@@ -23,14 +23,17 @@ import shutil
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from core import db
 
 MIRRORS = ("covers", "tokuten_covers", "transcripts")
 KEEP_DAILY, KEEP_WEEKS, KEEP_BEFORE = 7, 4, 10
 KEEP_DELETE = 5             # single deletes are counted apart, so they never push out the others
-BEFORE_GAP_S = 600          # two bulk applies in a row make one backup
+BEFORE_GAP_S = 600          # a backup this recent is enough for the next action too, if it holds what that changes
+CACHES = ("secondhand_cache", "jiten_words", "jiten_parse")     # read again when needed: not a reason for a new backup
 STALE_DAYS = 3              # the page warns when the last good backup is older than this
 NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{4})(?:-\d+)? (daily|manual|before-[a-z0-9-]+)$")
 
@@ -106,7 +109,6 @@ def _copy_db(dest):
     out = sqlite3.connect(dest)
     try:
         with db._lock:
-            src.commit()
             src.backup(out)
     finally:
         out.close()
@@ -153,8 +155,9 @@ def make(reason="daily", note=""):
         while os.path.exists(os.path.join(folder, name)):
             k += 1
             name = f"{now:%Y-%m-%d_%H%M}-{k} {kind}"
-        work = os.path.join(folder, name + ".part")
-        shutil.rmtree(work, ignore_errors=True)
+        # The manifest is written last: without one, listing(), restore() and _holds() don't take the folder for a backup.
+        # (Not a ".part" folder renamed at the end: with a virus scanner reading the new files, that took a minute.)
+        work = os.path.join(folder, name)
         os.makedirs(work)
         try:
             _copy_db(os.path.join(work, "collection.db"))
@@ -175,7 +178,6 @@ def make(reason="daily", note=""):
                         "size": sum(os.path.getsize(os.path.join(work, f)) for f in os.listdir(work))}
             with open(os.path.join(work, "manifest.json"), "w", encoding="utf-8") as f:
                 json.dump(manifest, f, ensure_ascii=False, indent=1)
-            os.replace(work, os.path.join(folder, name))
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
             raise
@@ -214,32 +216,68 @@ def safe_make(reason="daily", note=""):
         return None
 
 
-def before(action):
-    """A safety backup right before a bulk action ("fix-series", "merge"…); skipped when one was made
-    in the last few minutes or backups are off. Never raises."""
+def _holds(snapshot, cd_ids=None):
+    """Does this backup hold these CDs (None: the whole library) exactly as they are now? Asks the two databases, so
+    nothing has to remember to say that the library changed."""
+    try:
+        with closing(sqlite3.connect(Path(db.DB_PATH).absolute().as_uri() + "?mode=ro", uri=True)) as con:
+            con.execute("ATTACH ? AS snap", (Path(snapshot).absolute().as_uri() + "?mode=ro&immutable=1",))
+            there = {r[0] for r in con.execute("SELECT name FROM snap.sqlite_master WHERE type = 'table'")}
+            links = {"cds": ["id"]}
+            for t, c in db.cd_links(con):
+                links.setdefault(t, []).append(c)
+            ids = None if cd_ids is None else ",".join(str(int(i)) for i in cd_ids) or "NULL"
+            for (table,) in con.execute("SELECT name FROM main.sqlite_master WHERE type = 'table' "
+                                        "AND name NOT LIKE 'sqlite_%'").fetchall():
+                which = ""
+                if ids is None:
+                    if table in CACHES:
+                        continue
+                elif table not in links:
+                    continue
+                else:
+                    which = " WHERE " + " OR ".join(f"{c} IN ({ids})" for c in links[table])
+                if table not in there:          # made since: only its rows would be missing
+                    if con.execute(f"SELECT 1 FROM main.{table}{which} LIMIT 1").fetchone():
+                        return False
+                    continue
+                if con.execute(f"SELECT 1 FROM (SELECT * FROM main.{table}{which} EXCEPT SELECT * FROM snap.{table}) "
+                               "LIMIT 1").fetchone():
+                    return False
+        return True
+    except sqlite3.Error:           # gone, unreadable, or from before a table existed
+        return False
+
+
+def _covered(s, cd_ids):
+    """Whether the last before-action backup is recent and still holds what is about to change."""
+    return bool(s.get("last_before")) and time.time() - (s.get("last_before_at") or 0) < BEFORE_GAP_S \
+        and _holds(os.path.join(s["folder"], s["last_before"], "collection.db"), cd_ids)
+
+
+def before(action, cd_ids=None):
+    """A safety backup right before an action that changes these CDs (None: any of them): "fix-series", "merge"…
+    Skipped when backups are off or the one from the last few minutes still holds them as they are. Never raises."""
     s = settings()
-    if not s.get("enabled", True):
-        return None
-    last = s.get("last_before_at") or 0
-    if time.time() - last < BEFORE_GAP_S:
+    if not s.get("enabled", True) or _covered(s, cd_ids):
         return None
     m = safe_make("before-" + re.sub(r"[^a-z0-9]+", "-", action.lower()).strip("-"))
     if m:
         s = settings()
-        s["last_before_at"] = time.time()
+        s["last_before_at"], s["last_before"] = time.time(), m["name"]
         _save_settings(s)
     return m
 
 
-def before_status(action):
+def before_status(action, cd_ids=None):
     """before(), saying what happened, so the page can stop when there is no safety copy:
-    "made", "recent" (one from the last few minutes covers it), "off" or "failed" (with the reason)."""
+    "made", "recent" (one from the last few minutes holds these CDs as they are), "off" or "failed" (with the reason)."""
     s = settings()
     if not s.get("enabled", True):
         return {"made": False, "state": "off"}
-    if time.time() - (s.get("last_before_at") or 0) < BEFORE_GAP_S:
+    if _covered(s, cd_ids):
         return {"made": False, "state": "recent"}
-    if before(action):
+    if before(action, cd_ids):
         return {"made": True, "state": "made"}
     return {"made": False, "state": "failed",
             "message": (settings().get("last_error") or {}).get("message") or "The backup couldn't be written."}
@@ -339,9 +377,8 @@ def restore(name):
     src = sqlite3.connect(os.path.join(snap, "collection.db"))
     try:
         with db._lock:
-            live = db.db()
-            live.commit()
-            src.backup(live)
+            src.backup(db.db())
+            db.replaced()           # it may be from an older version of the app
     finally:
         src.close()
     keep_local = {"backup.json", "activity.json"}   # where backups go is this PC's setting; the Activity log goes on

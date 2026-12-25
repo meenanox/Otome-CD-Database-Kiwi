@@ -26,9 +26,8 @@ MAX_SECONDS = 7 * 60                         # Android gives a job about ten min
 
 
 def _con():
-    con = store._con()
-    con.executescript(SCHEMA)
-    return con
+    store._con()
+    return db.ensure_schema(SCHEMA)
 
 
 def enabled():
@@ -38,10 +37,9 @@ def enabled():
 def set_enabled(on):
     """Turn alerts on or off. Turning them on counts what's true now as seen: the first
     notification is about something that changes after this."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         store._set_meta(con, "alerts", "on" if on else "off")
-        con.commit()
     if on:
         seen()
     return {"on": bool(on)}
@@ -104,10 +102,9 @@ def _told(con):
 def seen():
     """The Shop tab showed the lists: what's on them now needs no notification."""
     keys = [k for item in _current() for k in item[2]]
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.executemany("INSERT OR IGNORE INTO phone_alerts(key, seen) VALUES (?, ?)", [(k, db.now()) for k in keys])
-        con.commit()
     return {"seen": len(keys)}
 
 
@@ -144,11 +141,10 @@ def run(refresh=True):
     for kind, id, keys, title, text in _current():
         if any(k not in told for k in keys):
             alerts.append({"kind": kind, "id": id, "title": title, "text": text, "keys": keys})
-    with db._lock:
+    with db.transaction():
         con = _con()
         now = db.now()
         con.executemany("INSERT OR IGNORE INTO phone_alerts(key, seen) VALUES (?, ?)",
                         [(k, now) for a in alerts for k in a["keys"]])
         con.execute("DELETE FROM phone_alerts WHERE seen < strftime('%Y-%m-%dT%H:%M:%S', 'now', ?)", (f"-{KEEP_DAYS} days",))
-        con.commit()
     return {"checked": checked, "alerts": [{k: a[k] for k in ("kind", "id", "title", "text")} for a in alerts]}

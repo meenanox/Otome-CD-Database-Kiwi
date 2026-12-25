@@ -45,6 +45,22 @@ def test_snapshot_has_the_library_and_mirrors_covers_once(setup):
     assert backup.status()["last_ok"] and not backup.status()["due"]
 
 
+def test_a_backup_that_stopped_halfway_is_not_one(setup, monkeypatch):
+    add("Vol. 1")
+    real = backup._mirror
+
+    def full(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(backup, "_mirror", full)
+    assert backup.safe_make("manual") is None and not backup.listing() and not os.listdir(setup)
+    monkeypatch.setattr(backup, "_mirror", real)
+    m = backup.make("manual")
+    os.remove(setup / m["name"] / "manifest.json")                    # as if the PC went off before the end
+    assert not backup.listing()
+    with pytest.raises(ValueError):
+        backup.restore(m["name"])
+
+
 def test_missing_drive_is_skipped_not_moved(setup, monkeypatch):
     backup.configure(folder="Q:\nowhere\backups") if os.name == "nt" else None
     if os.name != "nt":
@@ -86,6 +102,22 @@ def test_pruning_keeps_daily_weekly_and_before_and_nothing_foreign(setup):
 def test_before_actions_are_not_doubled(setup):
     assert backup.before("fix series")["reason"] == "before-fix-series"
     assert backup.before("merge") is None                            # minutes later: the first one covers it
+
+
+def test_a_recent_backup_counts_only_while_it_holds_the_cds(setup):
+    from core import listening
+    old, other = add("Old"), add("Other")
+    assert backup.before("delete", [old])
+    assert backup.before_status("delete", [old])["state"] == "recent"
+    new = add("Added since")                                          # with notes nobody has a copy of
+    assert backup.before_status("delete", [old])["state"] == "recent"
+    listening.record(other, "01.mp3", "bk-1", heard_s=5)
+    snap = lambda ids=None: backup._holds(setup / backup.settings()["last_before"] / "collection.db", ids)
+    assert snap([old]) and not snap([new]) and not snap([other]) and not snap()
+    assert backup.before_status("delete", [new]) == {"made": True, "state": "made"}
+    assert snap([new, other]) and snap()
+    db.update_cd(old, {"notes": "changed"})
+    assert not snap([old]) and snap([new])
 
 
 def test_before_status_tells_a_failure_from_a_recent_backup(setup, monkeypatch):

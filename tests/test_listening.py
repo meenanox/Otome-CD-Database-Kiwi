@@ -40,11 +40,11 @@ def test_played_rule():
 def test_extras_and_copies():
     assert listening.is_extra("05 キャストトーク.mp3") and listening.is_extra("Bonus/Free Talk.mp3")
     assert listening.is_extra("06_cast_comment.flac") and not listening.is_extra("03 特典ドラマ.mp3")
-    t = lambda path: {"path": path, "name": os.path.basename(path), "folder": os.path.dirname(path)}
-    assert listening.unit(t("WAV/01 本編.wav")) == listening.unit(t("MP3/01 本編.mp3"))
-    assert listening.unit(t("SEあり/01 本編.mp3")) == listening.unit(t("SEなし/01 本編.mp3"))
-    assert listening.unit(t("01 Track noSE.mp3")) == listening.unit(t("01 Track.mp3"))
-    assert listening.unit(t("Disc1/01.mp3")) != listening.unit(t("Disc2/01.mp3"))
+    assert listening.unit("WAV/01 本編.wav") == listening.unit("MP3/01 本編.mp3")
+    assert listening.unit("SEあり/01 本編.mp3") == listening.unit("SEなし/01 本編.mp3")
+    assert listening.unit("01 Track noSE.mp3") == listening.unit("01 Track.mp3")
+    assert listening.unit("Disc1/01.mp3") != listening.unit("Disc2/01.mp3")
+    assert listening.unit("Disc1\\01.wav") == listening.unit("Disc1/01.flac")
 
 
 def test_status_from_folder(tmp_path):
@@ -179,3 +179,39 @@ def test_a_phone_removal_reaches_the_pc(tmp_path):
     assert cd not in listening.continue_listening()
     # the index the phone takes back says so
     assert next(r for r in ms.index() if r["pc_id"] == cd)["listen"]["cont_hidden"] == "2026-11-21T08:00:00+00:00"
+
+
+def test_progress_survives_a_change_of_format(tmp_path):
+    """Convert audio: the WAVs become FLACs, and the CD stays finished with its marks, passes and diary entries."""
+    from core import diary
+    cd = add_cd(tmp_path, ["Disc1/01 本編.wav", "Disc1/02 本編.wav"])
+    one, two = (os.path.join("Disc1", f"0{n} 本編.wav") for n in (1, 2))
+    listening.record(cd, one, "fmt-a", heard_s=2, length_s=2)
+    listening.record(cd, two, "fmt-b", heard_s=2, length_s=2, resume_t=1.5)
+    diary.log_learning("mined", cd, two, "言葉")
+    before = listening.summary(cd)
+    assert (before["status"], before["passes"]) == ("finished", 1)
+    for old in (one, two):
+        new = old[:-4] + ".flac"
+        os.rename(tmp_path / old, tmp_path / new)
+        listening.renamed_track(cd, old.replace(os.sep, "/"), new)
+    after = listening.refresh(cd)
+    assert after == {**before, "resume": {**before["resume"], "track": two[:-4] + ".flac"}}
+    assert diary.cd_page(cd)["words"][0]["track"] == two[:-4] + ".flac"
+    # a phone that still has the WAV: its next listen counts for the same track
+    s = listening.record(cd, "Disc1/01 本編.wav", "fmt-c", heard_s=2, length_s=2, device="phone")
+    s = listening.record(cd, two[:-4] + ".flac", "fmt-d", heard_s=2, length_s=2)
+    assert s["passes"] == 2
+
+
+def test_recheck_brings_back_progress_lost_in_an_earlier_conversion(tmp_path):
+    cd = add_cd(tmp_path / "cd", ["01 本編.flac", "02 本編.flac"])
+    other = add_cd(tmp_path / "other", ["01 本編.wav", "02 本編.wav"])
+    listening.record(other, "01 本編.wav", "other-1", heard_s=2, length_s=2)
+    for n in (1, 2):
+        listening.record(cd, f"0{n} 本編.wav", f"lost-{n}", heard_s=2, length_s=2)
+    db.db().execute("UPDATE listen_state SET status = 'progress', heard = 0, passes = 0 WHERE cd_id = ?", (cd,))
+    assert listening.recheck() == [cd]
+    s = listening.summary(cd)
+    assert (s["status"], s["heard"], s["passes"]) == ("finished", 2, 1)
+    assert listening.recheck() == []

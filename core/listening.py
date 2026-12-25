@@ -64,9 +64,7 @@ _SE_WORDS = re.compile(r"(?<![a-z])(?:no|non|with|without|w/?o)?[\s_\-]*(?:sfx|s
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def is_extra(track_path):
@@ -74,12 +72,14 @@ def is_extra(track_path):
     return bool(EXTRA.search(track_path.replace("\\", "/")))
 
 
-def unit(track):
-    """One key for every copy of a track: the same name in another format or folder of formats, with or
-    without sound effects. ``track`` is a transcribe.scan() track."""
+def unit(path):
+    """Which track a path (under the CD's audio folder) is: one key for every copy of it, so the same name in another
+    format or folder of formats, with or without sound effects. This, never the path itself, says whether two listens
+    are of the same track: a WAV that became a FLAC keeps its history, also on a phone that still has the WAV."""
     from audio import transcribe
-    folder = _SE_WORDS.sub("", transcribe._format_free_folder(track.get("folder") or ""))
-    name = _SE_WORDS.sub("", transcribe._base(track["name"]))
+    folder, _, name = path.replace("\\", "/").rpartition("/")
+    folder = _SE_WORDS.sub("", transcribe._format_free_folder(folder))
+    name = _SE_WORDS.sub("", transcribe._base(name))
     return (re.sub(r"[\W_]+", "", folder.lower()), re.sub(r"[\W_]+", "", name.lower()))
 
 
@@ -111,7 +111,7 @@ def record(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, star
     cd_id, heard_s = int(cd_id), max(0.0, float(heard_s or 0))
     length_s = float(length_s) if length_s else None
     ts = db.now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM cds WHERE id = ?", (cd_id,)).fetchone():
             return None
@@ -136,7 +136,6 @@ def record(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, star
                     (cd_id, ended_at or ts))
         if resume_t is not None:
             _set_resume(con, cd_id, track, resume_t, ended_at or ts)
-        con.commit()
         newly = played and not (old and old["played"])
     # the folder is scanned only when a track is newly played (or the CD has never been summed up)
     out = refresh(cd_id) if newly or not old else summary(cd_id)
@@ -144,11 +143,11 @@ def record(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, star
 
 
 def _heard_since_played(con, cd_id, track, exclude):
-    rows = con.execute("SELECT heard_s, played, device, ext_id FROM listens WHERE cd_id = ? AND track = ? "
-                       "ORDER BY started_at, id", (cd_id, track)).fetchall()
-    total = 0.0
+    rows = con.execute("SELECT track, heard_s, played, device, ext_id FROM listens WHERE cd_id = ? "
+                       "ORDER BY started_at, id", (cd_id,)).fetchall()
+    total, this = 0.0, unit(track)
     for r in rows:
-        if (r["device"], r["ext_id"]) == exclude:
+        if (r["device"], r["ext_id"]) == exclude or unit(r["track"]) != this:
             continue
         total = 0.0 if r["played"] else total + r["heard_s"]
     return total
@@ -162,23 +161,41 @@ def _set_resume(con, cd_id, track, t, at):
 
 
 def set_resume(cd_id, track, t, at=None):
-    with db._lock:
+    with db.transaction():
         con = _con()
         if con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
             _set_resume(con, int(cd_id), track, t, at or db.now())
-            con.commit()
+
+
+# every place that names a track by its path under the CD's audio folder: (table, column)
+TRACK_PATHS = (("listens", "track"), ("listen_state", "resume_track"), ("diary_items", "track"), ("learning_log", "track"))
+
+
+def move_tracks(cd_id, moved):
+    """Files in a CD's audio folder got new names: everything kept about its tracks follows. ``moved(path)`` gives a
+    stored path's new one (or the same)."""
+    with db.transaction():
+        con = _con()
+        have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table, col in TRACK_PATHS:
+            if table not in have:       # the phone and new libraries have no diary
+                continue
+            for (path,) in con.execute(f"SELECT DISTINCT {col} FROM {table} WHERE cd_id = ? AND {col} != ''",
+                                       (int(cd_id),)).fetchall():
+                new = moved(path)
+                if new != path:
+                    con.execute(f"UPDATE {table} SET {col} = ? WHERE cd_id = ? AND {col} = ?", (new, int(cd_id), path))
 
 
 def renamed_track(cd_id, old, new):
-    """A track file got a new name (WAV -> FLAC): the resume spot follows it. Listens need nothing,
-    they match tracks by name without the extension."""
-    with db._lock:
-        con = _con()
-        for sep in ("\\", "/"):       # keep whichever separators the stored spot used
-            o, n = old.replace("\\", "/").replace("/", sep), new.replace("\\", "/").replace("/", sep)
-            con.execute("UPDATE listen_state SET resume_track = ? WHERE cd_id = ? AND resume_track = ?",
-                        (n, int(cd_id), o))
-        con.commit()
+    """One file got a new name (WAV -> FLAC)."""
+    old, new = old.replace("\\", "/"), new.replace("\\", "/")
+
+    def moved(path):
+        if path.replace("\\", "/") != old:
+            return path
+        return new.replace("/", "\\") if "\\" in path else new       # keep whichever separators it used
+    move_tracks(cd_id, moved)
 
 
 def hide_continue(cd_id, at=None):
@@ -186,14 +203,13 @@ def hide_continue(cd_id, at=None):
     Ignored when the CD was listened to at or after ``at``: that listen keeps it on the row (a tie goes to the listen,
     as it does on the phone)."""
     at = at or db.now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM cds WHERE id = ?", (int(cd_id),)).fetchone():
             return None
         con.execute("INSERT OR IGNORE INTO listen_state(cd_id) VALUES (?)", (int(cd_id),))
         con.execute("UPDATE listen_state SET cont_hidden = ? WHERE cd_id = ? AND COALESCE(last_at, '') < ? "
                     "AND COALESCE(cont_hidden, '') < ?", (at, int(cd_id), at, at))
-        con.commit()
     return summary(cd_id)
 
 
@@ -205,7 +221,7 @@ def set_override(cd_ids, value):
     value = None if value == "auto" else value
     ts = db.now()
     ids = [int(i) for i in cd_ids]
-    with db._lock:
+    with db.transaction():
         con = _con()
         ids = [i for i in ids if con.execute("SELECT 1 FROM cds WHERE id = ?", (i,)).fetchone()]
         for i in ids:
@@ -222,7 +238,6 @@ def set_override(cd_ids, value):
             else:
                 # Auto / Mark unheard take back an earlier Mark finished; real listens stay
                 con.execute("DELETE FROM listens WHERE cd_id = ? AND track = ''", (i,))
-        con.commit()
     out = {}
     for i in ids:
         # a pile of backlog CDs marked at once shouldn't scan every folder: finished needs no track count
@@ -240,14 +255,9 @@ def compute(rows, tracks, override=None, override_at=None):
     marks = sum(1 for r in rows if r["track"] == "" and r["played"])
     story = {}
     if tracks:
-        by_path = {}
-        for t in tracks:
-            u = unit(t)
-            by_path[t["path"]] = u
-            if not is_extra(t["path"]):
-                story.setdefault(u, 0)
+        story = {unit(t["path"]): 0 for t in tracks if not is_extra(t["path"])}
         for r in rows:
-            u = by_path.get(r["track"])
+            u = unit(r["track"])
             if r["played"] and u in story:
                 story[u] += 1
     total = len(story)
@@ -274,10 +284,9 @@ def _first_done(rows, tracks):
     first_mark = (marks[0].get("ended_at") or marks[0]["started_at"]) if marks else None
     done = None
     if tracks:
-        by_path = {t["path"]: unit(t) for t in tracks}
-        left = {unit(t) for t in tracks if not is_extra(t["path"])}
+        left = {unit(t["path"]) for t in tracks if not is_extra(t["path"])}
         for r in rows:
-            left.discard(by_path.get(r["track"]))
+            left.discard(unit(r["track"]))
             if not left:
                 done = r.get("ended_at") or r["started_at"]
                 break
@@ -290,7 +299,7 @@ def refresh(cd_id, scan=True):
     if not cd:
         return None
     tracks = _folder_tracks(cd) if scan else None
-    with db._lock:
+    with db.transaction():
         con = _con()
         st = con.execute("SELECT * FROM listen_state WHERE cd_id = ?", (cd["id"],)).fetchone()
         rows = con.execute("SELECT * FROM listens WHERE cd_id = ?", (cd["id"],)).fetchall()
@@ -307,8 +316,25 @@ def refresh(cd_id, scan=True):
                     "first_done = COALESCE(first_done, ?) WHERE cd_id = ?",
                     (res["status"], res["heard"], res["total"], res["passes"],
                      _first_done(rows, tracks) if res["status"] == "finished" else None, cd["id"]))
-        con.commit()
     return summary(cd["id"])
+
+
+def recheck():
+    """Work out again the CDs whose saved status counts fewer tracks than their log has: until December 2026 a CD lost
+    its progress when its WAVs were converted to FLAC. Reads only those CDs' folders. Returns their ids."""
+    with db._lock:
+        rows = _con().execute("""SELECT l.cd_id, l.track, s.heard FROM listens l JOIN listen_state s ON s.cd_id = l.cd_id
+                                 WHERE l.played = 1 AND l.track != '' AND s.status = 'progress'
+                                   AND s.override IS NULL""").fetchall()
+    units, heard = {}, {}
+    for r in rows:
+        if not is_extra(r["track"]):
+            units.setdefault(r["cd_id"], set()).add(unit(r["track"]))
+            heard[r["cd_id"]] = r["heard"]
+    ids = [i for i, u in units.items() if len(u) > heard[i]]
+    for i in ids:
+        refresh(i)
+    return ids
 
 
 # ------------------------------------------------------------------ reading
@@ -350,12 +376,10 @@ def track_marks(cd_id, tracks):
                                              (int(cd_id),))]
     if st and st["override"] == "unheard" and st["override_at"]:
         rows = [r for r in rows if r["started_at"] > st["override_at"]]
-    units = {t["path"]: unit(t) for t in tracks}
+    units = {t["path"]: unit(t["path"]) for t in tracks}
     played, part = {}, {}
     for r in rows:
-        u = units.get(r["track"])
-        if u is None:
-            continue
+        u = unit(r["track"])
         if r["played"]:
             played[u] = played.get(u, 0) + 1
             part[u] = 0.0
@@ -424,7 +448,7 @@ def export_by_cd():
 
 
 def import_for_cd(cd_id, data):
-    with db._lock:
+    with db.transaction():
         con = _con()
         for r in data.get("listens") or []:
             if isinstance(r, dict) and r.get("device") and r.get("ext_id") and r.get("started_at"):
@@ -437,4 +461,3 @@ def import_for_cd(cd_id, data):
             con.execute(f"INSERT INTO listen_state(cd_id, {', '.join(_STATE_COLS)}) VALUES (?, {','.join('?' * len(_STATE_COLS))})",
                         [cd_id] + [st.get(c) if st.get(c) is not None else
                                    ({"status": "unheard", "heard": 0, "total": 0, "passes": 0}.get(c)) for c in _STATE_COLS])
-        con.commit()

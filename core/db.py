@@ -8,7 +8,8 @@ import re
 import sqlite3
 import threading
 import unicodedata
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 
 from core import romaji, va_names
 
@@ -119,6 +120,13 @@ CREATE TABLE IF NOT EXISTS tag_rejections (      -- tag suggestions you turned d
     PRIMARY KEY (cd_id, tag)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_tags_key ON tags(key);
+CREATE TABLE IF NOT EXISTS deleted_cds (         -- deleted CDs that can still be put back (delete_cds, restore_cds)
+    cd_id      INTEGER PRIMARY KEY,
+    title      TEXT,
+    deleted_at TEXT NOT NULL,
+    cover_path TEXT,                             -- the picture file stays as long as this row does
+    data       TEXT NOT NULL                     -- everything restore_cds() needs (see _pack)
+);
 """
 
 # Columns added after the first release; older databases get them on start-up.
@@ -147,6 +155,8 @@ USER_FIELDS = ("owned", "favorite", "formats", "rating", "notes", "title_en", "t
                "glossary", "tone_notes", "whisper_prompt", "subseries")      # glossary: 日本語=English lines; tone_notes: voice notes, how each speaker talks
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
 
+KEEP_DELETED_H = 24         # how long a deleted CD can be put back; the page offers Undo for a few seconds
+
 _lock = threading.RLock()
 
 
@@ -154,9 +164,32 @@ def now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+class Connection(sqlite3.Connection):
+    """The library's connection. It saves in one of two ways, so a failed save never leaves something behind for the
+    next one to store: a single statement outside transaction() is saved at once, and everything done inside one is
+    saved together when it ends. Nothing may end a transaction early, so commit() and the like refuse to."""
+
+    def _refuse(self, what):
+        if self.in_transaction:
+            raise RuntimeError(f"{what} inside db.transaction(): it saves by itself when it ends")
+
+    def commit(self):
+        self._refuse("commit()")
+
+    def rollback(self):
+        self._refuse("rollback()")
+
+    def __enter__(self):                    # sqlite3's `with con:` commits when it ends
+        raise RuntimeError("use db.transaction()")
+
+    def executescript(self, script):        # sqlite3's own version commits first
+        self._refuse("executescript()")
+        return super().executescript(script)
+
+
 def connect():
     os.makedirs(COVERS_DIR, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, check_same_thread=False)
+    con = sqlite3.connect(DB_PATH, check_same_thread=False, isolation_level=None, factory=Connection)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")
@@ -164,30 +197,134 @@ def connect():
 
 
 _con = None
+_tx = {"depth": 0, "after": []}         # the transaction under way; only touched with _lock held
+_ready = {"con": None, "scripts": set()}        # the tables other modules asked for, already made on this connection
 
 
 def db():
     global _con
     with _lock:
         if _con is None:
-            _con = connect()
-            for table, col, typ in ADDED_COLUMNS:
-                have = {r[1] for r in _con.execute(f"PRAGMA table_info({table})")}
-                if have and col not in have:
-                    _con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-            _con.executescript(SCHEMA)
-            _repair_va_names(_con)
-            _con.executemany("UPDATE tags SET kind = 'system' WHERE name = ? AND kind IS NOT 'genre'",
-                             [(t,) for t in SYSTEM_TAGS])
-            _backfill_genre_tags(_con)
-            _fill_tag_counterparts(_con)
-            cols = {r[1] for r in _con.execute("PRAGMA table_info(cds)")}
-            if "audio_dir" not in cols:      # libraries made before transcription
-                _con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
-            # folders linked by Scan folder to add also feed the Player / Transcription tabs
-            _con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
-            _con.commit()
+            con = connect()
+            try:
+                _prepare(con)
+            except BaseException:
+                con.close()
+                raise
+            _con = con
         return _con
+
+
+@contextmanager
+def _atomic(con, savepoint=None):
+    """Everything done on con inside this is saved together, or not at all when it raises."""
+    con.execute(f"SAVEPOINT {savepoint}" if savepoint else "BEGIN IMMEDIATE")
+    try:
+        yield con
+        con.execute(f"RELEASE {savepoint}" if savepoint else "COMMIT")
+    except BaseException:
+        if con.in_transaction:          # SQLite ends it by itself after some errors (a full disk)
+            if savepoint:
+                con.execute(f"ROLLBACK TO {savepoint}")
+                con.execute(f"RELEASE {savepoint}")
+            else:
+                con.execute("ROLLBACK")
+        raise
+
+
+@contextmanager
+def transaction():
+    """The one way to change the library: `with db.transaction() as con:`. Holds the lock, saves when the block ends and
+    undoes all of it when the block raises. One inside another belongs to the outer one: an inner failure that is caught
+    undoes only the inner part, and nothing is stored before the outermost ends."""
+    done = []
+    with _lock:
+        con, depth, waiting = db(), _tx["depth"], len(_tx["after"])
+        _tx["depth"] += 1
+        try:
+            with _atomic(con, f"level{depth}" if depth else None):
+                yield con
+        except BaseException:
+            del _tx["after"][waiting:]
+            _forget()
+            raise
+        finally:
+            _tx["depth"] -= 1
+        if not depth:
+            done, _tx["after"] = _tx["after"], []
+    for fn in done:
+        fn()
+
+
+def after_commit(fn):
+    """Run fn() once the transaction under way is really saved (right away without one): for what can't be undone, such
+    as deleting a file or telling other modules."""
+    with _lock:
+        if _tx["depth"]:
+            _tx["after"].append(fn)
+            return
+    fn()
+
+
+def _forget():
+    """What was remembered about the database may no longer be true (a rollback, a restored backup)."""
+    _ready["con"] = _existing["con"] = None
+
+
+def _statements(script):
+    part = ""
+    for line in script.splitlines(keepends=True):
+        part += line
+        if sqlite3.complete_statement(part):
+            yield part
+            part = ""
+    if part.strip():
+        yield part
+
+
+def ensure_schema(script, upgrade=None):
+    """The connection, with a module's own tables on it. upgrade(con) may add what older libraries lack. Both run once
+    per connection, and safely inside a transaction."""
+    with _lock:
+        con = db()
+        if _ready["con"] is not con:
+            _ready.update(con=con, scripts=set())
+        if script not in _ready["scripts"]:
+            with transaction():
+                for statement in _statements(script):
+                    con.execute(statement)
+                if upgrade:
+                    upgrade(con)
+            _ready["scripts"].add(script)
+        return con
+
+
+def replaced():
+    """The database's contents were swapped for another's (a restored backup): bring those up to date too."""
+    with _lock:
+        _forget()
+        _prepare(db())
+
+
+def _prepare(con):
+    """Make or update the library's tables."""
+    with _atomic(con):
+        for table, col, typ in ADDED_COLUMNS:
+            have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+            if have and col not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        for statement in _statements(SCHEMA):
+            con.execute(statement)
+        _repair_va_names(con)
+        con.executemany("UPDATE tags SET kind = 'system' WHERE name = ? AND kind IS NOT 'genre'",
+                        [(t,) for t in SYSTEM_TAGS])
+        _backfill_genre_tags(con)
+        _fill_tag_counterparts(con)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(cds)")}
+        if "audio_dir" not in cols:      # libraries made before transcription
+            con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
+        # folders linked by Scan folder to add also feed the Player / Transcription tabs
+        con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
 
 
 def norm(s):
@@ -480,8 +617,6 @@ def _backfill_genre_tags(con):
         except ValueError:
             continue
         _set_genre_tags(con, cd_id, [genre_tags.from_name(g) for g in names])
-    if todo:
-        con.commit()
 
 
 _tag_pairs = None
@@ -506,15 +641,11 @@ def _fill_tag_counterparts(con):
     """Give each tag the other language's name when the shipped list knows it (Adult <-> 大人), so the EN/JP
     switch swaps it. Only empty names are filled; names a source or you set are never changed."""
     lookup = _tag_pair_lookup()
-    changed = False
     for tid, name, jp, en in con.execute("SELECT id, name, name_jp, name_en FROM tags WHERE name_jp IS NULL OR name_en IS NULL").fetchall():
         pair = next((lookup[k] for k in (norm(en), norm(jp), norm(name)) if k and k in lookup), None)
         if not pair:
             continue
         con.execute("UPDATE tags SET name_en = COALESCE(name_en, ?), name_jp = COALESCE(name_jp, ?) WHERE id = ?", (pair[0], pair[1], tid))
-        changed = True
-    if changed:
-        con.commit()
 
 
 def _repair_va_names(con):
@@ -538,19 +669,23 @@ def _encode(field, value):
     return value
 
 
+def _new_id(con):
+    """The next CD's id: never that of a deleted CD that can still come back."""
+    return 1 + max(con.execute("SELECT COALESCE(MAX(id), 0) FROM cds").fetchone()[0],
+                   con.execute("SELECT COALESCE(MAX(cd_id), 0) FROM deleted_cds").fetchone()[0])
+
+
 def insert_cd(data):
-    with _lock:
-        con = db()
+    with transaction() as con:
         fields = [f for f in EDITABLE_FIELDS if f in data]
         extra = ["source", "source_id", "cover_path", "source_checked", "local_path"]
         fields += [f for f in extra if f in data]
         ts = now()
-        cols = fields + ["added_at", "updated_at"]
-        vals = [_encode(f, data[f]) for f in fields] + [ts, ts]
+        cols = ["id"] + fields + ["added_at", "updated_at"]
+        vals = [_new_id(con)] + [_encode(f, data[f]) for f in fields] + [ts, ts]
         cd_id = con.execute(
             f"INSERT INTO cds({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals).lastrowid
         _set_relations(con, cd_id, data.get("voice_actors") or [], data.get("tags") or [], _genre_items(data))
-        con.commit()
         return cd_id
 
 
@@ -560,8 +695,7 @@ def mark_edited(cd_id, fields):
     fields = {f for f in fields if f}
     if not fields:
         return
-    with _lock:
-        con = db()
+    with transaction() as con:
         row = con.execute("SELECT edited FROM cds WHERE id = ?", (cd_id,)).fetchone()
         if not row:
             return
@@ -571,19 +705,15 @@ def mark_edited(cd_id, fields):
             have = set()
         if fields - have:
             con.execute("UPDATE cds SET edited = ? WHERE id = ?", (json.dumps(sorted(have | fields)), cd_id))
-            con.commit()
 
 
 def set_hidden(cd_id, flag):
-    with _lock:
-        con = db()
+    with transaction() as con:
         con.execute("UPDATE cds SET hidden = ? WHERE id = ?", (1 if flag else 0, cd_id))
-        con.commit()
 
 
 def update_cd(cd_id, data):
-    with _lock:
-        con = db()
+    with transaction() as con:
         fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked", "local_path")
                   if f in data]
         if fields:
@@ -591,12 +721,12 @@ def update_cd(cd_id, data):
             con.execute(f"UPDATE cds SET {sets}, updated_at = ? WHERE id = ?",
                         [_encode(f, data[f]) for f in fields] + [now(), cd_id])
         _set_relations(con, cd_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
-        con.commit()
 
 
-def _remove_unused_covers(con, names):
+def _remove_unused_covers(names):
     for name in names:
-        if not name or con.execute("SELECT 1 FROM cds WHERE cover_path = ?", (name,)).fetchone():
+        if not name or db().execute("SELECT 1 FROM cds WHERE cover_path = ? UNION ALL "
+                                    "SELECT 1 FROM deleted_cds WHERE cover_path = ?", (name, name)).fetchone():
             continue
         p = os.path.join(COVERS_DIR, name)
         if os.path.exists(p):
@@ -643,10 +773,8 @@ def ignored_reasons(record):
 def unignore_merged(record):
     """A merged-away copy's folder turned out to be where the kept CD now lives: allow it again."""
     keys = ignore_keys(record)
-    with _lock:
-        con = db()
+    with transaction() as con:
         con.executemany("DELETE FROM ignored_codes WHERE code = ? AND reason = 'merged'", [(k,) for k in keys])
-        con.commit()
 
 
 def list_ignored():
@@ -655,10 +783,8 @@ def list_ignored():
 
 
 def unignore(code):
-    with _lock:
-        con = db()
+    with transaction() as con:
         n = con.execute("DELETE FROM ignored_codes WHERE code = ?", (code,)).rowcount
-        con.commit()
         return n > 0
 
 
@@ -680,34 +806,172 @@ def _removed(ids):
             pass
 
 
+def cd_links(con):
+    """Every (table, column) that points at a CD, asked from the database itself, so a new table is never forgotten."""
+    out = []
+    for (table,) in con.execute("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+                                "AND name NOT IN ('cds', 'deleted_cds')").fetchall():
+        cols = {r["from"] for r in map(dict, _rows(con, f"PRAGMA main.foreign_key_list({table})")) if r["table"] == "cds"}
+        cols |= {r["name"] for r in map(dict, _rows(con, f"PRAGMA main.table_info({table})")) if r["name"] == "cd_id"}
+        out += [(table, c) for c in sorted(cols)]
+    return out
+
+
+def _rows(con, sql, args=()):
+    cur = con.execute(sql, args)
+    names = [c[0] for c in cur.description or ()]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def _find(con, table, row):
+    """This row in the table by its primary key, or None."""
+    keys = [r["name"] for r in _rows(con, f"PRAGMA table_info({table})") if r["pk"]]
+    where, args = " AND ".join(f"{k} = ?" for k in keys), [row[k] for k in keys]
+    found = _rows(con, f"SELECT * FROM {table} WHERE {where}", args)
+    return (found[0], where, args) if found else None
+
+
+def _pack(con, cd_id, delete):
+    """Run delete() and return everything it took away or unlinked, for restore_cds()."""
+    links = [{"table": t, "column": c, "row": r} for t, c in cd_links(con)
+             for r in _rows(con, f"SELECT * FROM {t} WHERE {c} = ?", (cd_id,))]
+    out = {"cd": _rows(con, "SELECT * FROM cds WHERE id = ?", (cd_id,))[0], "links": links,
+           "voice_actors": _rows(con, "SELECT * FROM voice_actors WHERE id IN (SELECT va_id FROM cd_voice_actors WHERE cd_id = ?)", (cd_id,)),
+           "tags": _rows(con, "SELECT * FROM tags WHERE id IN (SELECT tag_id FROM cd_tags WHERE cd_id = ?)", (cd_id,)),
+           "ignored": delete()}
+    for link in links:      # a diary entry outlives its CD and is only unlinked; a listen goes with it
+        link["stays"] = _find(con, link["table"], link["row"]) is not None
+    return out
+
+
+def _delete(con, cd_id, ignore):
+    """Take a CD and what belongs to it out of the tables. Returns the codes newly put on the ignore list."""
+    codes = []
+    if ignore:
+        cd = dict(con.execute("SELECT * FROM cds WHERE id = ?", (cd_id,)).fetchone())
+        ts = now()
+        codes = [k for k in sorted(ignore_keys(cd)) if con.execute(
+            "INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)",
+            (k, cd["title"], "deleted", ts)).rowcount]
+    try:                        # what was written about it stays in the Diary (PC only: not on the phone)
+        from core import diary
+        diary.cd_deleted(con, cd_id)
+    except ImportError:
+        pass
+    con.execute("DELETE FROM cds WHERE id = ?", (cd_id,))
+    con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
+    con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
+    return codes
+
+
+def delete_cds(cd_ids, ignore=False):
+    """Delete CDs, all or none; restore_cds() can put them back for a day. With ignore=True imports and folder rescans
+    won't bring them back. Returns [{"id", "title"}] of those that were there."""
+    out = []
+    with transaction() as con:
+        purge_deleted()
+        for cd_id in dict.fromkeys(int(i) for i in cd_ids):
+            row = con.execute("SELECT title, cover_path FROM cds WHERE id = ?", (cd_id,)).fetchone()
+            if not row:
+                continue
+            data = _pack(con, cd_id, lambda: _delete(con, cd_id, ignore))
+            con.execute("INSERT INTO deleted_cds(cd_id, title, deleted_at, cover_path, data) VALUES (?,?,?,?,?)",
+                        (cd_id, row["title"], now(), row["cover_path"], json.dumps(data, ensure_ascii=False)))
+            out.append({"id": cd_id, "title": row["title"]})
+    return out
+
+
+def restore_cds(cd_ids):
+    """Put deleted CDs back as they were, with their listening history, diary links, prices and the rest.
+    Returns [{"id", "title", "again"}]; "again" = the same online entry was imported anew in the meantime, so the CD
+    comes back without that entry and both stay."""
+    with transaction() as con:
+        packs = []
+        for cd_id in dict.fromkeys(int(i) for i in cd_ids):
+            row = con.execute("SELECT data FROM deleted_cds WHERE cd_id = ?", (cd_id,)).fetchone()
+            if row:
+                packs.append(json.loads(row[0]))
+        packs.reverse()                 # the last one deleted first, so links between them fit again
+        out = []
+        for p in packs:
+            cd = p["cd"]
+            again = bool(cd.get("source") and cd.get("source_id") and con.execute(
+                "SELECT 1 FROM cds WHERE source = ? AND source_id = ?", (cd["source"], cd["source_id"])).fetchone())
+            _put_back(con, "cds", {**cd, "source": None, "source_id": None} if again else cd)
+            out.append({"id": cd["id"], "title": cd["title"], "again": again})
+        for p in packs:
+            _relink(con, p)
+            con.executemany("DELETE FROM ignored_codes WHERE code = ?", [(c,) for c in p["ignored"]])
+            con.execute("DELETE FROM deleted_cds WHERE cd_id = ?", (p["cd"]["id"],))
+    return out[::-1]
+
+
+def _put_back(con, table, row):
+    have = {r["name"] for r in _rows(con, f"PRAGMA table_info({table})")}
+    row = {k: v for k, v in row.items() if k in have}
+    con.execute(f"INSERT OR IGNORE INTO {table}({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+
+
+def _relink(con, pack):
+    """The part of restore_cds() for the rows that belong to a CD, or only name it."""
+    cd_id = pack["cd"]["id"]
+    ids = {"va_id": {}, "tag_id": {}}       # a voice actor or tag may have come back under another id since
+    for col, table in (("va_id", "voice_actors"), ("tag_id", "tags")):
+        for r in pack[table]:
+            same = lambda: con.execute(f"SELECT id FROM {table} WHERE name = ?", (r["name"],)).fetchone()  # noqa: B023,E731
+            if not same():
+                _put_back(con, table, r)
+            if not same():              # its old number is someone else's now
+                _put_back(con, table, {k: v for k, v in r.items() if k != "id"})
+            found = same()
+            if found:
+                ids[col][r["id"]] = found[0]
+    links = cd_links(con)
+    for link in pack["links"]:
+        table, col, row = link["table"], link["column"], dict(link["row"])
+        if (table, col) not in links:
+            continue
+        found = _find(con, table, row)
+        if link["stays"]:
+            if found and found[0][col] is None:
+                con.execute(f"UPDATE {table} SET {col} = ? WHERE {found[1]}", [cd_id, *found[2]])
+            continue
+        if found and "id" in row:
+            del row["id"]               # its number was given to a new row in the meantime
+        for other in (c for t, c in links if t == table and c != col):
+            if row.get(other) and not con.execute("SELECT 1 FROM cds WHERE id = ?", (row[other],)).fetchone():
+                row[other] = None       # that CD is gone too
+        for key, new in ids.items():
+            if key in row:
+                row[key] = new.get(row[key], row[key])
+        _put_back(con, table, row)
+
+
+def purge_deleted(older_than_h=KEEP_DELETED_H):
+    """Deleted CDs nobody put back in time go for good, with their picture and what other modules remember of them."""
+    limit = (datetime.now(timezone.utc) - timedelta(hours=older_than_h)).replace(microsecond=0).isoformat()
+    with transaction() as con:
+        rows = con.execute("SELECT cd_id, cover_path FROM deleted_cds WHERE deleted_at <= ?", (limit,)).fetchall()
+        if rows:
+            con.executemany("DELETE FROM deleted_cds WHERE cd_id = ?", [(r["cd_id"],) for r in rows])
+            after_commit(lambda: _remove_unused_covers([r["cover_path"] for r in rows]))
+            after_commit(lambda: _removed([r["cd_id"] for r in rows]))
+
+
 def delete_cd(cd_id, ignore=False):
-    """Delete a CD; with ignore=True imports and folder rescans won't bring it back."""
-    with _lock:
-        con = db()
-        if ignore:
-            cd = con.execute("SELECT * FROM cds WHERE id = ?", (cd_id,)).fetchone()
-            if cd:
-                ts = now()
-                con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)",
-                                [(k, cd["title"], "deleted", ts) for k in ignore_keys(dict(cd))])
+    """Delete one CD for good, with no way back; for a CD the user deletes there is delete_cds()."""
+    with transaction() as con:
         row = con.execute("SELECT cover_path FROM cds WHERE id = ?", (cd_id,)).fetchone()
-        try:                        # what was written about it stays in the Diary (PC only: not on the phone)
-            from core import diary
-            diary.cd_deleted(con, cd_id)
-        except ImportError:
-            pass
-        con.execute("DELETE FROM cds WHERE id = ?", (cd_id,))
-        con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
-        con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
-        con.commit()
-        _remove_unused_covers(con, [row and row[0]])
-    _removed([cd_id])
+        if not row:
+            return
+        _delete(con, cd_id, ignore)
+        after_commit(lambda: _remove_unused_covers([row[0]]))
+        after_commit(lambda: _removed([cd_id]))
 
 
 def merge_cds(keep_id, remove_ids, data):
     """Save the merged CD and remove the other copies, in one transaction."""
-    with _lock:
-        con = db()
+    with transaction() as con:
         covers = [r[0] for r in con.execute(
             f"SELECT cover_path FROM cds WHERE id IN ({','.join('?' * (len(remove_ids) + 1))})",
             [keep_id, *remove_ids])]
@@ -718,31 +982,26 @@ def merge_cds(keep_id, remove_ids, data):
         gone = [(k, r["title"], "merged", ts)
                 for r in con.execute(f"SELECT * FROM cds WHERE id IN ({','.join('?' * len(remove_ids))})", list(remove_ids))
                 for k in ignore_keys(dict(r)) - kept if not k.startswith("cat:")]
+        con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)", gone)
+        # the removed copies' listening history moves to the kept CD before they go
+        from core import listening
+        listening.merge_into(con, keep_id, remove_ids)
         try:
-            con.executemany("INSERT OR IGNORE INTO ignored_codes(code, title, reason, created_at) VALUES (?,?,?,?)", gone)
-            # the removed copies' listening history moves to the kept CD before they go
-            from core import listening
-            listening.merge_into(con, keep_id, remove_ids)
-            try:
-                from core import diary
-                diary.merge_into(con, keep_id, remove_ids)
-            except ImportError:     # the phone has no core/diary.py
-                pass
-            # first, so the kept CD can take over a removed copy's (source, source_id)
-            con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
-            fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]
-            fields = list(dict.fromkeys(fields))
-            con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
-                        [_encode(f, data[f]) for f in fields] + [now(), keep_id])
-            _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
-            con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
-            con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-        _remove_unused_covers(con, covers)
-    _removed(remove_ids)
+            from core import diary
+            diary.merge_into(con, keep_id, remove_ids)
+        except ImportError:     # the phone has no core/diary.py
+            pass
+        # first, so the kept CD can take over a removed copy's (source, source_id)
+        con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
+        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]
+        fields = list(dict.fromkeys(fields))
+        con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
+                    [_encode(f, data[f]) for f in fields] + [now(), keep_id])
+        _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
+        con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
+        con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")
+        after_commit(lambda: _remove_unused_covers(covers))
+        after_commit(lambda: _removed(remove_ids))
 
 
 def list_tags():
@@ -757,8 +1016,7 @@ def list_tags():
 def add_suggested_tags(cd_id, items):
     """Accepted tag suggestions: {"key", "name_jp", "name_en"} for a genre, {"name", "name_jp", "name_en"} for your own
     kind of tag (made when it's new). They're kept with origin 'suggested', which a re-import leaves alone."""
-    with _lock:
-        con = db()
+    with transaction() as con:
         for item in items:
             if item.get("key"):
                 if not (item.get("name_jp") or item.get("name_en")):
@@ -775,23 +1033,18 @@ def add_suggested_tags(cd_id, items):
             con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, 'suggested')", (cd_id, tag_id))
         con.execute("UPDATE cds SET updated_at = ? WHERE id = ?", (now(), cd_id))
         _fill_tag_counterparts(con)
-        con.commit()
 
 
 def remove_suggested_tag(cd_id, tag_id):
     """Undo an accepted suggestion; tags from a source or typed by you aren't touched here."""
-    with _lock:
-        con = db()
+    with transaction() as con:
         con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id = ? AND origin = 'suggested'", (cd_id, tag_id))
-        con.commit()
 
 
 def reject_tags(cd_id, keys):
-    with _lock:
-        con = db()
+    with transaction() as con:
         con.executemany("INSERT OR IGNORE INTO tag_rejections(cd_id, tag) VALUES (?, ?)",
                         [(cd_id, k.casefold()) for k in keys if k])
-        con.commit()
 
 
 def tag_rejections(cd_id):

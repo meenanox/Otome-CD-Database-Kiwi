@@ -131,5 +131,15 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Edit selected:** Discard now really stops the save. `bulkSave` in `static/app.js` waits while the question is open and stops between CDs; CDs already saved stay changed, and the question says so. Add / Edit CD can't be discarded while it is being saved.
 - **Player, Transcription and Learning** keep their controls in the window while the "Backups are failing" alert shows: `fitTop` counts the alert too, and measures again when it comes, goes or wraps.
 - **Yomitan's popup** works while a CD's page or another window is open. `static/focus.js` makes only the elements in its `PAGE` list inert: a new top-level part of the page has to be added there.
-- **Deleting a game-tokuten CD** works again, with Undo. `dropLocal` and `putBack` handle both lists (`state.cds`, `state.hiddenCds`).
+- **Deleting a game-tokuten CD** works again, with Undo. `dropLocal` handles both lists (`state.cds`, `state.hiddenCds`).
 - Tested in a browser on made-up CDs, 1280 and 390px. The popup was a stand-in element, not the real Yomitan. Only page scripts changed: reload the page, no restart needed.
+
+### The findings that could lose data (25 December 2026, Junior)
+- **Saving is all or nothing.** Every change of the library goes through `with db.transaction() as con:`; nothing commits by itself any more (a test checks that, `tests/test_transactions.py`). `db.after_commit(fn)` is for what can't be undone, such as deleting a picture. A module's own tables: `db.ensure_schema(SCHEMA)`.
+- **Listening progress survives a change of format.** `listening.unit(path)` says which track a path is; paths themselves are never compared. Renaming files goes through `listening.move_tracks` (Convert audio and Fix track names), which also moves diary entries and mined words. CDs that lost progress in an earlier conversion get it back at the next start (`listening.recheck`).
+- **A backup counts as recent only if it holds the CDs** exactly as they are now (`backup._holds` compares the two databases). So there are more backups than before when you change things quickly.
+- **Delete and Undo are on the server.** `db.delete_cds` takes the CD out at once and keeps everything needed in `deleted_cds` for a day; `db.restore_cds` puts it back. A new table that points at a CD is included by itself if its column is a foreign key to `cds` or named `cd_id`. Importing the CD again during Undo makes a new CD; Undo then keeps both.
+- **Backups are much faster here:** the finished folder is no longer renamed (that took up to a minute, probably the virus scanner). `manifest.json` is written last, and a folder without one is not a backup.
+- **Restart the app once** for all of this. The first start adds the table `deleted_cds` to the library.
+- Whole suite: 588 passed, 3 skipped. Delete, Undo and deleting several were also tried in a browser on made-up CDs. Not tried: the real library, a real phone (the phone's Python changed too, so it needs a new APK to get it).
+- Still open from the review: types for a CD, real values for audience / kind / runtime, one job registry, import speed.

@@ -277,10 +277,6 @@ async function load() {
   state.cds = data.cds;
   state.hiddenCds = data.hidden_cds || [];      // game-tokuten folders: usable in Player / Transcription, not in the library
   state.stats = data.stats;
-  if (pendingDel.size) {          // deleted, but still inside the Undo time: the server has them until then
-    dropLocal(pendingDel);
-    state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length };
-  }
   state.cont = data.continue || [];
   renderHead();
   renderFacets();
@@ -2392,7 +2388,7 @@ async function checkDup() {
   let m = null;
   try { m = (await api(`/api/cds/match?${q}`)).match; } catch { /* the check is a help; it never blocks adding */ }
   if (seq !== addDup.seq || !note.isConnected) return null;
-  if (m && (m.id === addDup.ok || pendingDel.has(m.id))) m = null;
+  if (m && m.id === addDup.ok) m = null;
   const html = m ? `<p>${m.by === "catalog" ? "This catalogue number is already in your library:" : "You may already have this CD:"}
       <b>${esc(m.title)}</b>${m.catalog_no ? ` · ${esc(m.catalog_no)}` : ""}${m.owned ? " · owned" : ""}</p>
     <span><button type="button" class="btn" data-dup="open">Open that CD</button>
@@ -2717,12 +2713,10 @@ $("#selBar").addEventListener("click", e => {
   if (act === "delete") openDel();
 });
 
-// Deleting: a safety backup first (no backup = ask again), then the CDs leave the page at once but the server only
-// deletes them when the Undo time is over. Closing the page ends that time early.
+// Deleting: a safety backup first (no backup = ask again), then the server deletes them at once. It keeps what it needs
+// to put them back (db.delete_cds), which is what Undo asks for.
 let delIds = [], delNoBackup = false;
 const UNDO_MS = 10000;
-const pendingDel = new Map();       // id → the CD, from "Delete" until the server has deleted it
-const delBatches = new Set();
 const recount = () => { state.stats = { total: state.cds.length, owned: state.cds.filter(c => c.owned).length }; };
 const redrawLibrary = () => { renderSelBar(); renderHead(); renderFacets(); renderList(); };
 const nCds = n => `${n} CD${n === 1 ? "" : "s"}`;
@@ -2756,7 +2750,7 @@ $("#delOv").addEventListener("click", async e => {
   if (!delNoBackup) {
     btn.disabled = true; btn.textContent = "Backing up…";
     let r;
-    try { r = await api("/api/backup/before", { method: "POST", body: { action: ids.length > 1 ? "bulk-delete" : "delete" }, timeout: 600000 }); }
+    try { r = await api("/api/backup/before", { method: "POST", body: { action: ids.length > 1 ? "bulk-delete" : "delete", ids }, timeout: 600000 }); }
     catch (err) { r = { state: "failed", message: err.message }; }
     if ($("#delOv").hidden || delIds !== ids) return;        // cancelled while the backup ran
     btn.disabled = false;
@@ -2768,59 +2762,39 @@ $("#delOv").addEventListener("click", async e => {
       return $('#delOv [data-del="no"]').focus();
     }
   }
-  const ignore = $("#delIgnore").checked ? "?ignore=1" : "";
-  closeDel();
-  deleteWithUndo(ids, ignore);
+  btn.disabled = true; btn.textContent = "Deleting…";
+  let gone;
+  try { gone = (await api("/api/cds/delete", { method: "POST", body: { ids, ignore: $("#delIgnore").checked } })).deleted; }
+  catch (err) { btn.disabled = false; btn.textContent = "Try again"; return toast(`${err.message} — nothing was deleted`, true); }
+  if (delIds === ids) closeDel();
+  offerUndo(ids, gone);
 });
-function deleteWithUndo(ids, ignore) {
-  const want = new Set(ids), cds = ids.map(cdById).filter(Boolean);
-  if (!cds.length) return toast(`${ids.length === 1 ? "That CD isn't" : "Those CDs aren't"} in your library any more.`, true);
-  const batch = { left: cds.map(c => c.id), ignore };
-  delBatches.add(batch);
-  for (const c of cds) { pendingDel.set(c.id, c); state.sel.delete(c.id); }
+function offerUndo(ids, gone) {
+  dropLocal(new Set(ids));
+  ids.forEach(id => state.sel.delete(id));
   endPicking();
-  if (current && want.has(current.id)) leaveDetail();
-  dropLocal(want);
+  if (current && ids.includes(current.id)) leaveDetail();
   recount(); redrawLibrary();
-  batch.toast = toastAction(cds.length === 1 ? `Deleted “${cds[0].title}”` : `Deleted ${nCds(cds.length)}`, "Undo",
-    () => { delBatches.delete(batch); putBack(batch.left); toast(cds.length === 1 ? "CD restored" : `${nCds(cds.length)} restored`); },
-    UNDO_MS, () => finishDelete(batch));
-  batch.toast.focus();
+  if (!gone.length) return toast(`${ids.length === 1 ? "That CD wasn't" : "Those CDs weren't"} in your library any more.`, true);
+  toastAction(gone.length === 1 ? `Deleted “${gone[0].title}”` : `Deleted ${nCds(gone.length)}`, "Undo", () => undoDelete(gone), UNDO_MS, () => {}).focus();
+}
+async function undoDelete(gone) {
+  let back;
+  try {
+    back = (await api("/api/cds/restore", { method: "POST", body: { ids: gone.map(c => c.id) } })).restored;
+    await load();
+  } catch (err) { return toastAction(`${err.message} — not restored yet`, "Try again", () => undoDelete(gone), UNDO_MS * 3, () => {}); }
+  const twice = back.filter(c => c.again).length;
+  if (!back.length) toast("It's too late to undo that. Maintenance → Backup can restore the library from a backup.", true);
+  else toast((back.length === 1 ? "CD restored" : `${nCds(back.length)} restored`)
+    + (twice ? `. ${back.length === 1 ? "You had imported it again, so it's" : `You had imported ${twice} again, so ${twice === 1 ? "that one is" : "those are"}`} in your library twice now` : ""));
+  $(`#list .card[data-id="${gone[0].id}"], #list [data-row="${gone[0].id}"]`)?.focus();       // Undo hands the keyboard back to the CD
 }
 // a game-tokuten CD is in the hidden list, every other one in the library's
 function dropLocal(ids) {
   state.cds = state.cds.filter(c => !ids.has(c.id));
   state.hiddenCds = (state.hiddenCds || []).filter(c => !ids.has(c.id));
 }
-function putBack(ids) {
-  const back = ids.map(id => pendingDel.get(id)).filter(Boolean);
-  ids.forEach(id => pendingDel.delete(id));
-  dropLocal(new Set(ids));
-  for (const c of back) (c.hidden ? state.hiddenCds : state.cds).push(c);
-  recount(); redrawLibrary();
-  $(`#list .card[data-id="${ids[0]}"], #list [data-row="${ids[0]}"]`)?.focus();       // Undo hands the keyboard back to the CD
-}
-async function finishDelete(batch) {
-  try {
-    while (batch.left.length) {
-      const id = batch.left[0];
-      await api(`/api/cds/${id}${batch.ignore}`, { method: "DELETE" });
-      batch.left.shift(); pendingDel.delete(id);
-    }
-  } catch (err) {
-    const left = batch.left;
-    putBack(left);
-    toast(`${err.message} — ${nCds(left.length)} not deleted, back in the library`, true);
-  }
-  delBatches.delete(batch);
-}
-window.addEventListener("pagehide", () => {
-  for (const b of delBatches) {
-    b.toast.close();
-    for (const id of b.left) fetch(`/api/cds/${id}${b.ignore}`, { method: "DELETE", keepalive: true }).catch(() => {});
-  }
-  delBatches.clear();
-});
 
 // ------------------------------------------------------------ search for metadata (selected CDs)
 // "Unmatched": typed in by hand, an import-file row, or made from a scanned folder — no online entry linked.
@@ -3170,7 +3144,7 @@ $("#bulkForm").addEventListener("submit", async e => {
   if (jobs.length > 1) {
     btn.textContent = "Backing up…";
     const label = `Save ${nCds(cds.length)}`;
-    const b = await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit" }, timeout: 600000 }).catch(err => ({ state: "failed", message: err.message }));
+    const b = await api("/api/backup/before", { method: "POST", body: { action: "bulk-edit", ids: jobs.map(([cd]) => cd.id) }, timeout: 600000 }).catch(err => ({ state: "failed", message: err.message }));
     if (!await save.goOn()) return end();
     if (b.state === "failed" && !await ask(`Save without a backup?\nNo backup could be made first: ${String(b.message).replace(/[.\s]*$/, ".")} The changes to ${nCds(jobs.length)} can't be undone in one step.`, "Save anyway", true)) {
       btn.disabled = false; btn.textContent = label; return end();

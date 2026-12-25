@@ -1024,7 +1024,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/backup/before":
             # the page asks for one before it edits or deletes many CDs one request at a time
-            return backup.before_status(data.get("action") or "bulk-edit")
+            ids = data.get("ids")
+            return backup.before_status(data.get("action") or "bulk-edit", [int(i) for i in ids] if ids else None)
         if path == "/api/backup/open":
             folder = backup.settings()["folder"]
             if not os.path.isdir(folder):
@@ -1415,7 +1416,7 @@ class Handler(BaseHTTPRequestHandler):
             dupes.forget_decisions()
             return {"decided": 0}
         if path == "/api/duplicates/merge":
-            backup.before("merge")
+            backup.before("merge", [int(i) for i in data.get("ids") or []])
             try:
                 kept, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
                                                data.get("delete_folders"))
@@ -1423,6 +1424,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
             activity.record("merge", f"Merged {len(data.get('ids') or [])} duplicates", kept["title"], cd_id=kept["id"])
             return dict(kept, folder_report=folders)
+        if path == "/api/cds/delete":
+            gone = db.delete_cds(data.get("ids") or [], ignore=bool(data.get("ignore")))
+            for cd in gone:
+                activity.record("delete", "Deleted a CD", cd["title"])
+            return {"deleted": gone}
+        if path == "/api/cds/restore":          # Undo
+            back = db.restore_cds(data.get("ids") or [])
+            for cd in back:
+                activity.record("delete", "Put a deleted CD back", cd["title"], cd_id=cd["id"])
+            return {"restored": back}
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")
@@ -1801,14 +1812,7 @@ class Handler(BaseHTTPRequestHandler):
             if not db.unignore(unquote(m.group(1))):
                 raise ApiError("Not on the ignore list", 404)
             return {"ok": True}
-        m = re.fullmatch(r"/api/cds/(\d+)", path)
-        if not m:
-            return None
-        cd = db.get_cd(int(m.group(1)))
-        db.delete_cd(int(m.group(1)), ignore=q.get("ignore") == "1")
-        if cd:
-            activity.record("delete", "Deleted a CD", cd["title"])
-        return {"ok": True}
+        return None
 
 
 def save_data_url(data_url):
@@ -1958,6 +1962,8 @@ def main():
     SERVER.update(host=host, port=port)
     activity.start()
     threading.Thread(target=transcribe.resume_interrupted, daemon=True).start()   # jobs the last run didn't finish
+    threading.Thread(target=listening.recheck, daemon=True).start()
+    db.purge_deleted()
     backup.start()          # the day's backup, a few seconds after start-up, to another drive
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     from core import mobile_sync

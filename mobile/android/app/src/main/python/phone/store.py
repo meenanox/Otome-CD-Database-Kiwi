@@ -75,9 +75,7 @@ CREATE TABLE IF NOT EXISTS jiten_index (     -- each library CD's difficulty for
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def meta(key, default=None):
@@ -111,7 +109,7 @@ def load_index(rows, synced_at=None):
     and its add leaves the outbox. CDs the PC no longer has are removed.
     """
     counts = {"added": 0, "updated": 0, "adopted": 0, "removed": 0}
-    with db._lock:
+    with db.transaction():
         con = _con()
         have = dict(con.execute("SELECT pc_id, cd_id FROM pc_ids").fetchall())
         mapped = set(have.values())
@@ -171,14 +169,12 @@ def load_index(rows, synced_at=None):
         gone = sorted(stale)
         for cd_id in gone:
             con.execute("DELETE FROM outbox WHERE cd_id = ?", (cd_id,))
-        con.commit()
     for cd_id in gone:
         db.delete_cd(cd_id)
     counts["removed"] = len(gone)
-    with db._lock:
+    with db.transaction():
         con = _con()
         _set_meta(con, "index_synced_at", synced_at or db.now())
-        con.commit()
     return counts
 
 
@@ -191,7 +187,7 @@ def load_lists(lists, sent_at):
     The PC's "≤ your ¥" targets win (the phone can't change them); a store's latest reading
     is whichever side checked it last; price history is merged."""
     counts = {"wish_added": 0, "wish_removed": 0, "shop_added": 0, "shop_removed": 0, "prices": 0}
-    with db._lock:
+    with db.transaction():
         con = _con()
         pricewatch._con()
         shopping._con()
@@ -265,14 +261,13 @@ def load_lists(lists, sent_at):
                 con.execute("INSERT INTO shop_log(item_id, price, list_price, pct, seen_at) VALUES (?,?,?,?,?)",
                             (item_id, r["price"], r.get("list_price"), r.get("pct") or 0, r.get("seen_at")))
                 counts["prices"] += 1
-        con.commit()
     return counts
 
 
 def listen(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, started_at=None, resume_t=None):
     """Record (or grow) one stretch of the phone's Player playing a track; it goes to the PC on the next sync."""
     ts = db.now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("""INSERT INTO listens_out(ext_id, cd_id, track, heard_s, length_s, reached_end, started_at,
                                                ended_at, resume_t) VALUES (?,?,?,?,?,?,?,?,?)
@@ -282,7 +277,6 @@ def listen(cd_id, track, ext_id, heard_s, length_s=None, reached_end=False, star
                          ended_at = excluded.ended_at, resume_t = COALESCE(excluded.resume_t, resume_t)""",
                     (str(ext_id), int(cd_id), track, float(heard_s or 0), length_s, int(bool(reached_end)),
                      started_at or ts, ts, resume_t))
-        con.commit()
 
 
 def listen_states():
@@ -313,14 +307,13 @@ def cont_hides():
 def cont_hide(cd_id):
     """Take a CD off Continue listening; the PC does the same at the next sync (CDs added here stay phone-only)."""
     at = db.now()
-    with db._lock:
+    with db.transaction():
         con = _con()
         con.execute("INSERT INTO cont_hides(cd_id, at) VALUES (?, ?) ON CONFLICT(cd_id) DO UPDATE SET at = excluded.at",
                     (int(cd_id), at))
         pc_id = _pc_id(con, int(cd_id))
         if pc_id is not None:
             _outbox(con, "cont_hide", cd_id=int(cd_id), pc_id=pc_id, data={"at": at})
-        con.commit()
     return at
 
 
@@ -358,11 +351,10 @@ def add(record):
     if state["status"] != "new":
         return state
     cd_id = db.insert_cd(record)
-    with db._lock:
+    with db.transaction():
         con = _con()
         # the importer's own record travels, so the PC imports it exactly as its own Add CD would
         _outbox(con, "add", cd_id=cd_id, data={"record": record})
-        con.commit()
     return {"status": "added", "cd_id": cd_id}
 
 
@@ -374,7 +366,7 @@ def edit(cd_id, fields):
     if not db.get_cd(cd_id):
         raise ValueError("No such CD")
     db.update_cd(cd_id, fields)
-    with db._lock:
+    with db.transaction():
         con = _con()
         pc_id = _pc_id(con, cd_id)
         if pc_id is not None:          # a CD added here travels whole with its add instead
@@ -387,18 +379,16 @@ def edit(cd_id, fields):
                             (json.dumps(data, ensure_ascii=False), ts, row[0]))
             else:
                 _outbox(con, "edit", cd_id=cd_id, pc_id=pc_id, data=data)
-        con.commit()
     return db.get_cd(cd_id)
 
 
 def wish_remove(cd_id):
     pricewatch.remove(cd_id)
-    with db._lock:
+    with db.transaction():
         con = _con()
         pc_id = _pc_id(con, cd_id)
         if pc_id is not None:
             _outbox(con, "wish_remove", cd_id=cd_id, pc_id=pc_id)
-            con.commit()
 
 
 def bought(cd_id):
@@ -412,10 +402,9 @@ def shop_remove(item_id):
         row = shopping._con().execute("SELECT url FROM shop_items WHERE id = ?", (item_id,)).fetchone()
     shopping.remove(item_id)
     if row:
-        with db._lock:
+        with db.transaction():
             con = _con()
             _outbox(con, "shop_remove", data={"url": row[0]})
-            con.commit()
 
 
 # ---------------------------------------------------------------- what the PC needs to hear
@@ -484,7 +473,7 @@ def ack(outbox_ids, synced_at=None, listens=None, diary_sessions=None):
     listens / diary_sessions: the payload's listens and diary sessions, now on the PC."""
     if not outbox_ids:
         outbox_ids = []
-    with db._lock:
+    with db.transaction():
         con = _con()
         for r in listens or []:
             con.execute("UPDATE listens_out SET sent_heard = MAX(sent_heard, ?), sent_end = MAX(sent_end, ?) "
@@ -501,7 +490,6 @@ def ack(outbox_ids, synced_at=None, listens=None, diary_sessions=None):
         con.execute(f"UPDATE outbox SET sent_at = ? WHERE kind = 'add' AND id IN ({marks})", [ts, *outbox_ids])
         con.execute(f"DELETE FROM outbox WHERE kind != 'add' AND id IN ({marks})", outbox_ids)
         _set_meta(con, "synced_at", ts)
-        con.commit()
 
 
 def settle(reviewed):
@@ -510,13 +498,12 @@ def settle(reviewed):
     for r in reviewed:
         if r.get("status") != "rejected":
             continue
-        with db._lock:
+        with db.transaction():
             con = _con()
             row = con.execute("SELECT cd_id FROM outbox WHERE kind = 'add' AND cd_id = ?", (int(r["ref"]),)).fetchone()
             if not row or _pc_id(con, row[0]) is not None:
                 continue
             con.execute("DELETE FROM outbox WHERE cd_id = ?", (row[0],))
-            con.commit()
         db.delete_cd(row[0])
         dropped.append(row[0])
     return dropped

@@ -88,12 +88,10 @@ def invalid_paths(dry_run=True):
     audio folder falls back to the CD's linked path when that one still exists."""
     gone, offline = _scan_paths()
     if not dry_run and gone:
-        with db._lock:
-            con = db.db()
+        with db.transaction() as con:
             for g in gone:
                 con.execute(f"UPDATE cds SET {g['field']} = NULL WHERE id = ?", (g["id"],))
             con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
-            con.commit()
     return {"dry_run": dry_run, "count": len(gone), "cds": len({g["id"] for g in gone}),
             "items": gone, "offline": offline}
 
@@ -140,36 +138,35 @@ def integrity():
 def cleanup_covers(dry_run=True):
     """Delete cover files nothing points at and forget cover refs whose file is gone
     (cover_url stays, so a re-check can fetch them again)."""
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         rows = con.execute("SELECT id, title, cover_path FROM cds WHERE cover_path IS NOT NULL AND cover_path != ''").fetchall()
         files = _cover_files()
         refs = {r["cover_path"] for r in rows}
+        refs |= {r[0] for r in con.execute("SELECT cover_path FROM deleted_cds")}       # they can still be put back
         stale = sorted(files - refs)
         missing = [r for r in rows if r["cover_path"] not in files]
         if not dry_run:
-            for n in stale:
-                try:
-                    os.remove(os.path.join(db.COVERS_DIR, n))
-                except OSError:
-                    pass
             for r in missing:
                 con.execute("UPDATE cds SET cover_path = NULL WHERE id = ?", (r["id"],))
-            con.commit()
+
+            def remove_stale():
+                for n in stale:
+                    try:
+                        os.remove(os.path.join(db.COVERS_DIR, n))
+                    except OSError:
+                        pass
+            db.after_commit(remove_stale)
     return {"dry_run": dry_run, "stale_files": len(stale), "cleared_refs": len(missing),
             "sample": stale[:SAMPLE], "sample_missing": [r["title"] for r in missing[:SAMPLE]]}
 
 
 def rebuild_indexes():
     """Drop voice actors / tags nothing uses, rebuild indexes, refresh query stats."""
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         va = con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)").rowcount
         tg = con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)").rowcount
-        con.commit()
         con.execute("REINDEX")
         con.execute("ANALYZE")
-        con.commit()
     return {"removed_voice_actors": va, "removed_tags": tg}
 
 
@@ -328,8 +325,7 @@ def _tidy(s):
 def fix_titles(dry_run=True):
     """Strip stray/double spaces, zero-width characters and non-breaking spaces from titles."""
     changes = []
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         for r in con.execute(f"SELECT id, {', '.join(TITLE_FIELDS)} FROM cds").fetchall():
             fix = {f: _tidy(r[f]) for f in TITLE_FIELDS if r[f] and _tidy(r[f]) != r[f]}
             if fix:
@@ -337,8 +333,6 @@ def fix_titles(dry_run=True):
                 if not dry_run:
                     sets = ", ".join(f"{f} = ?" for f in fix)
                     con.execute(f"UPDATE cds SET {sets} WHERE id = ?", [*fix.values(), r["id"]])
-        if not dry_run:
-            con.commit()
     return {"dry_run": dry_run, "count": len(changes), "sample": changes[:SAMPLE]}
 
 
@@ -446,8 +440,7 @@ def scan_mojibake(apply=False):
     """Fields that look like text read with the wrong code page (縺ゅ＞… / ã‚ã„… / πÇÉ… / é╠…), with the
     repair. Garbled track titles and bonus lines are repaired inside their JSON too."""
     items = []
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         rows = con.execute("SELECT id, title, " + ", ".join(TEXT_FIELDS[1:] + JSON_FIELDS) + " FROM cds").fetchall()
         for r in rows:
             for f in TEXT_FIELDS:
@@ -472,8 +465,6 @@ def scan_mojibake(apply=False):
                             con.execute(f"UPDATE voice_actors SET {f} = ? WHERE id = ?", (fixed, r["id"]))
                         except Exception:
                             pass            # the fixed spelling already exists; merge it in CV names instead
-        if apply:
-            con.commit()
     return {"applied": apply, "items": items, "count": len(items)}
 
 
@@ -583,11 +574,8 @@ def _merge(con, canonical, aliases, canonical_jp, dry_run, record=True):
 
 
 def merge(canonical, aliases, canonical_jp=None, dry_run=True):
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         out = _merge(con, canonical, aliases, canonical_jp, dry_run)
-        if not dry_run:
-            con.commit()
         return out
 
 
@@ -607,8 +595,7 @@ def _romaji_map(con):
 def backfill_romanizations(dry_run=True):
     """Voice actors saved under their Japanese name get the romanization the library already uses
     for that exact name."""
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         rmap = _romaji_map(con)
         plan = []
         for r in con.execute("SELECT id, name, name_jp FROM voice_actors").fetchall():
@@ -623,8 +610,6 @@ def backfill_romanizations(dry_run=True):
             res = _merge(con, en, [jp_name], jp, dry_run)
             cds.update(p["cd_id"] for p in res["preview"])
             preview += res["preview"]
-        if not dry_run:
-            con.commit()
         return {"dry_run": dry_run, "names": len(plan), "cds_changed": len(cds), "preview": preview[:SAMPLE]}
 
 
@@ -634,8 +619,7 @@ def pin(canonical_jp, canonical_en):
     en = (canonical_en or "").strip()
     if not jp or not en:
         raise ValueError("Give both the Japanese name and the spelling to use.")
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         con.execute("""INSERT INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)
                        ON CONFLICT(alias) DO UPDATE SET canonical_en = excluded.canonical_en,
                        canonical_jp = excluded.canonical_jp""", (en, en, jp))
@@ -643,7 +627,6 @@ def pin(canonical_jp, canonical_en):
             "SELECT name FROM voice_actors WHERE (REPLACE(name_jp, ' ', '') = ? OR name = ?) AND name != ?",
             (jp, jp, en))]
         res = _merge(con, en, others, jp, False)
-        con.commit()
         return {"canonical_jp": jp, "canonical_en": en, "cds_changed": res["cds_changed"]}
 
 
@@ -654,10 +637,8 @@ def aliases():
 
 
 def delete_alias(alias):
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         n = con.execute("DELETE FROM va_aliases WHERE alias = ?", (alias,)).rowcount
-        con.commit()
         return n > 0
 
 
@@ -682,13 +663,11 @@ def import_library(data, replace=False):
         raise ValueError("That isn't an Otome CD backup file.")
     added = updated = skipped = 0
     id_map = {}
-    with db._lock:
-        con = db.db()
+    with db.transaction() as con:
         for a in data.get("va_aliases") or []:
             if a.get("alias") and a.get("canonical_en"):
                 con.execute("""INSERT OR IGNORE INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)""",
                             (a["alias"], a["canonical_en"], a.get("canonical_jp")))
-        con.commit()
     for cd in data["cds"]:
         if not isinstance(cd, dict) or not (cd.get("title") or "").strip():
             skipped += 1

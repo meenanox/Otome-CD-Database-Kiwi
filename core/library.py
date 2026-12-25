@@ -11,16 +11,16 @@ import uuid
 
 import requests
 
-from core import db, jobs
+from core import db, facts, jobs
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
-                  "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
+                  "cd_type", "audience", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
 PROSE_FIELDS = ("synopsis", "characters")     # compared too, unless the caller asks for the short check
 FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
-                "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
+                "cd_type": "Type", "audience": "Audience", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
                 "runtime": "Runtime", "genres": "Genre", "original_work": "Based on",
                 "original_author": "Original author", "dummy_head": "Dummy-head mic",
@@ -60,6 +60,8 @@ def _cmp_value(field, v):
         return sorted(((x.get("role") or "").lower(), (x.get("name") or "").strip()) for x in v or [])
     if field == "dummy_head":
         return bool(v)
+    if field == "runtime":         # 64:12 and 1:04:12 are the same length
+        return facts.seconds(v) or facts.tidy({"runtime": v})["runtime"]
     if field in PROSE_FIELDS:      # a site's <br> vs newlines isn't a change, and long text is abbreviated
         return re.sub(r"\s+", " ", str(v or "")).strip() or None
     return (str(v).strip() if v not in (None, "") else None)
@@ -87,6 +89,7 @@ def compare(record, prose=True):
 
     `prose` adds the story and the characters block to the comparison (an import can fill those in);
     the phone's review asks only whether a CD is already here, so it leaves them out."""
+    record = facts.tidy(record)
     existing_id = db.find_existing(record)
     if not existing_id:
         # deleted with "don't bring back": shown, but left unticked
@@ -100,7 +103,10 @@ def compare(record, prose=True):
         if theirs in (None, "", []):
             continue
         ours = cd.get(f)
-        if (cross or f in mine) and f != "tags" and ours not in (None, "", []):
+        if f == "audience":
+            if not _new_audience(cd, record):
+                continue
+        elif (cross or f in mine) and f != "tags" and ours not in (None, "", []):
             continue        # another source owns this field, or you set it yourself; only fill gaps
         if f == "tags":   # only report tags we don't have yet
             if not {(t or "").lower() for t in theirs} - {(t or "").lower() for t in ours or []}:
@@ -120,10 +126,19 @@ def is_cross_source(cd, record):
     return bool(cd.get("source")) and cd.get("source") != record.get("source")
 
 
+def _new_audience(cd, record):
+    """The audience an import may give this CD, or None. Shops call a CD all-ages when it simply isn't marked, so Adult
+    from any source beats an All-Ages you didn't choose yourself, and an import never makes an Adult CD All-Ages."""
+    ours, theirs = cd.get("audience"), record.get("audience")
+    if not ours:
+        return theirs
+    return theirs if theirs == "Adult" != ours and "audience" not in (cd.get("edited") or []) else None
+
+
 def make_preview(series, records, kind="series"):
     pid = uuid.uuid4().hex[:12]
     items, seen = [], set()
-    for n, r in enumerate(records):
+    for n, r in enumerate(facts.tidy(r) for r in records):
         c = compare(r)
         key = f"{r['source']}:{r['source_id']}"
         if key in seen:     # no source id, or listed twice: each row is still ticked on its own
@@ -252,6 +267,7 @@ def _download_one(url, stem, picked=False):
 
 def save_record(record, update_existing=True):
     """Insert a new CD or refresh an existing one. Returns (action, cd_id)."""
+    record = facts.tidy(record)
     existing_id = db.find_existing(record)
     stem = f"{record.get('source') or 'manual'}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
     if existing_id is None:
@@ -274,8 +290,10 @@ def save_record(record, update_existing=True):
     cross = is_cross_source(cd, record)
     mine = set(cd.get("edited") or [])     # fields you set yourself stay as they are
     data = {k: record[k] for k in db.SOURCE_FIELDS if record.get(k) not in (None, "", [])
-            and k not in ("source_url", "links") and not (cross and cd.get(k) not in (None, "", []))
+            and k not in ("source_url", "links", "audience") and not (cross and cd.get(k) not in (None, "", []))
             and not (k in mine and cd.get(k) not in (None, "", []))}
+    if _new_audience(cd, record):
+        data["audience"] = record["audience"]
     if record.get("title_en") and not cd.get("title_en"):
         data["title_en"] = record["title_en"]
     if not cross:

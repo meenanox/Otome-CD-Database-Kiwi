@@ -282,9 +282,15 @@ Adding a tool later means adding one entry to `TOOLS` in `audio/optional_tools.p
 
 - Search matches title, Japanese title, VA (romaji or Japanese), label, series,
   catalogue number, scenario writer, illustrator, notes.
-- Filters: label, series, voice actor, type (tags: All-Ages / Adult / BL), owned.
-- Sort by title, release, series order, recently added, rating. Group by series,
-  label, voice actor, year or type. Grid or list view.
+- Filters: label, series, voice actor, type, audience (All-Ages / Adult), length,
+  tag, owned and more.
+- Sort by title, release, series order, recently added, rating, length. Group by
+  series, label, voice actor, year, type or audience. Grid or list view.
+- Type and audience are fixed lists, and a runtime is a real length ("64:12",
+  "64 min", "63:52 / 62:00" for two discs). Whatever a source or an older library
+  calls them is translated when it is saved (`core/facts.py`): "Bonus CD" is
+  Tokuten, "BLCD" is Drama CD with the tag BL, "R-18" is Adult. Words that fit
+  nowhere become a tag.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
   click a tag to filter by it, or a series, label, writer, illustrator or voice
   actor to open their page in **Browse**. **Translate** machine-translates the
@@ -419,7 +425,7 @@ and `archive/` too to keep the offline catalogs without ever re-downloading.
 rukoji.com is WordPress, so the importer uses its JSON API
 (`/wp-json/wp/v2/tags`, `/posts?tags=<series id>`) rather than scraping pages.
 Series, label, VA, scenario and illustrator come from rukoji's tags (VA tag
-descriptions give the Japanese names), the content tag (All-Ages / Adult / BL)
+descriptions give the Japanese names), the audience and the BL tag
 from its categories, and the CD Info / tracklist / bonuses / links / story are
 parsed from each entry by `importers/rukoji.py`.
 

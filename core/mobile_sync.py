@@ -158,7 +158,7 @@ def index():
     states = listening.all_states()
     rated = jiten.ratings() if jiten.has_key() else {}
     return [{"pc_id": cd["id"], **{f: cd.get(f) for f in INDEX_FIELDS}, "listen": states.get(cd["id"]),
-             "jiten": _badge(rated.get(cd["id"])), "adult": "Adult" in (cd.get("tags") or [])}
+             "jiten": _badge(rated.get(cd["id"])), "adult": cd.get("audience") == "Adult"}
             for cd in db.list_cds()]
 
 

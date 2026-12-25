@@ -67,7 +67,7 @@ def test_everything_about_a_cd_comes_back():
         assert mine == before[t] or after[t] == before[t], t
     cd = db.get_cd(i)
     assert cd["voice_actors"][0]["name"] == "Actor of Rose Tea" and cd["voice_actors"][0]["character"] == "Lord"
-    assert sorted(cd["tags"]) == ["Adult", "Cosy"] and [t["name"] for t in cd["tag_items"] if t["kind"] == "genre"]
+    assert cd["audience"] == "Adult" and cd["tags"] == ["Cosy"] and [t["name"] for t in cd["tag_items"] if t["kind"] == "genre"]
     assert not db.db().execute("SELECT * FROM deleted_cds").fetchall()
 
 

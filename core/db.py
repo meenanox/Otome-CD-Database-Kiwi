@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from core import romaji, va_names
+from core import facts, romaji, va_names
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The phone app (mobile/) points these at its own storage; on the PC they're never set.
@@ -36,12 +36,14 @@ CREATE TABLE IF NOT EXISTS cds (
     series_jp       TEXT,
     series_order    REAL,
     subseries       TEXT,                   -- season / arc name typed by the user; blank = read from the title
-    cd_type         TEXT,                   -- Situation CD, Drama CD, BLCD...
+    cd_type         TEXT,                   -- one of facts.KINDS: Situation CD, Drama CD...
+    audience        TEXT,                   -- All-Ages | Adult; blank = not known
     scenario        TEXT,
     illustrator     TEXT,
     synopsis        TEXT,
     characters      TEXT,
-    runtime         TEXT,                   -- "64:12"
+    runtime         TEXT,                   -- as it was written: "64:12", "63:52 / ~62:00"
+    runtime_s       INTEGER,                -- the same in seconds, made from runtime when it is saved
     genres          TEXT DEFAULT '[]',      -- ["Comedy","Romance"]
     original_work   TEXT,                   -- what it's based on: Manga, Novel, Game…
     original_author TEXT,
@@ -138,16 +140,17 @@ ADDED_COLUMNS = (("cds", "title_romaji", "TEXT"), ("cds", "runtime", "TEXT"), ("
                  ("tags", "kind", "TEXT DEFAULT 'custom'"), ("cd_tags", "origin", "TEXT DEFAULT 'user'"),
                  ("cds", "favorite", "INTEGER DEFAULT 0"), ("cds", "hidden", "INTEGER DEFAULT 0"),
                  ("cds", "edited", "TEXT DEFAULT '[]'"), ("cds", "whisper_prompt", "TEXT"), ("cds", "subseries", "TEXT"),
+                 ("cds", "audience", "TEXT"), ("cds", "runtime_s", "INTEGER"),
                  ("listen_state", "cont_hidden", "TEXT"))
-# tags that mark what a CD is rather than describe it; the Type filter and importers use them
-SYSTEM_TAGS = ("Adult", "All-Ages", "Music", "BL", "Otome", "Folder import")
+# tags that mark what a CD is rather than describe it. Adult and All-Ages are no tags: they become the audience (core/facts.py)
+SYSTEM_TAGS = ("Music", "BL", "Otome", "Folder import")
 
 JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits", "edited")
 # Fields that come from an online source. User fields (owned, rating, notes,
 # formats, translations) are never overwritten by an import.
 SOURCE_FIELDS = (
     "title", "title_jp", "title_romaji", "release_date", "catalog_no", "jan", "label",
-    "series", "series_jp", "series_order", "cd_type", "scenario", "illustrator",
+    "series", "series_jp", "series_order", "cd_type", "audience", "scenario", "illustrator",
     "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
     "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
 )
@@ -325,6 +328,29 @@ def _prepare(con):
             con.execute("ALTER TABLE cds ADD COLUMN audio_dir TEXT")
         # folders linked by Scan folder to add also feed the Player / Transcription tabs
         con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
+        _settle_facts(con)
+
+
+def _settle_facts(con, ids=None):
+    """Audience, kind and length as real values (core/facts.py) for CDs saved before they were: a library or a backup
+    from an older version, or a CD deleted back then and put back now. CDs that have them are left alone."""
+    marks = "" if ids is None else f"IN ({','.join('?' * len(ids))})"
+    tags = {}
+    for cd_id, name in con.execute(f"""SELECT ct.cd_id, t.name FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
+                                       WHERE t.kind IS NOT 'genre' {marks and f"AND ct.cd_id {marks}"} ORDER BY t.name""", ids or []):
+        tags.setdefault(cd_id, []).append(name)
+    retagged = False
+    for cd_id, *old in con.execute(f"SELECT id, cd_type, audience, runtime, runtime_s FROM cds {marks and f'WHERE id {marks}'}",
+                                   ids or []).fetchall():
+        new = facts.tidy({"cd_type": old[0], "audience": facts.audience_of(old[1]), "runtime": old[2], "tags": tags.get(cd_id, [])})
+        values = [new["cd_type"], new["audience"], new["runtime"], new["runtime_s"]]
+        if values != old:
+            con.execute("UPDATE cds SET cd_type = ?, audience = ?, runtime = ?, runtime_s = ? WHERE id = ?", [*values, cd_id])
+        if new["tags"] != tags.get(cd_id, []):
+            _set_tags(con, cd_id, new["tags"])
+            retagged = True
+    if retagged:
+        _fill_tag_counterparts(con)
 
 
 _MARKS = re.compile(r"[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰\"'()\[\]【】「」『』/]+")
@@ -376,6 +402,7 @@ def _row_to_cd(row):
     d["owned"] = bool(d.get("owned"))
     d["favorite"] = bool(d.get("favorite"))
     d["hidden"] = bool(d.get("hidden"))
+    d["length_s"] = facts.length(d)         # runtime_s, else the tracklist added up
     return d
 
 
@@ -579,25 +606,40 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
             con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
                         " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
     if tags is not None:                # your tags and the type marks; genre tags are managed below
-        # tags that stay keep where they came from (an accepted suggestion stays marked as one)
-        kept = {r[0].casefold(): r[1] for r in con.execute(
-            "SELECT t.name, ct.origin FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.cd_id = ? AND t.kind IS NOT 'genre'",
-            (cd_id,))}
-        con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id IN (SELECT id FROM tags WHERE kind IS NOT 'genre')",
-                    (cd_id,))
-        for t in tags:
-            t = (t or "").strip()
-            if not t:
-                continue
-            row = con.execute("SELECT id FROM tags WHERE name = ?", (t,)).fetchone()
-            tag_id = row[0] if row else con.execute(
-                "INSERT INTO tags(name, kind) VALUES (?, ?)", (t, "system" if t in SYSTEM_TAGS else "custom")).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, ?)",
-                        (cd_id, tag_id, kept.get(t.casefold(), "user")))
+        _set_tags(con, cd_id, tags)
     if genre_tags is not None:
         _set_genre_tags(con, cd_id, genre_tags)
     if tags is not None or genre_tags is not None:
         _fill_tag_counterparts(con)
+
+
+def _set_tags(con, cd_id, tags):
+    # tags that stay keep where they came from (an accepted suggestion stays marked as one)
+    kept = {r[0].casefold(): r[1] for r in con.execute(
+        "SELECT t.name, ct.origin FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id WHERE ct.cd_id = ? AND t.kind IS NOT 'genre'",
+        (cd_id,))}
+    con.execute("DELETE FROM cd_tags WHERE cd_id = ? AND tag_id IN (SELECT id FROM tags WHERE kind IS NOT 'genre')",
+                (cd_id,))
+    for t in tags:
+        t = (t or "").strip()
+        if not t:
+            continue
+        row = con.execute("SELECT id FROM tags WHERE name = ?", (t,)).fetchone()
+        tag_id = row[0] if row else con.execute(
+            "INSERT INTO tags(name, kind) VALUES (?, ?)", (t, "system" if t in SYSTEM_TAGS else "custom")).lastrowid
+        con.execute("INSERT OR IGNORE INTO cd_tags(cd_id, tag_id, origin) VALUES (?, ?, ?)",
+                    (cd_id, tag_id, kept.get(t.casefold(), "user")))
+
+
+def _tidied(con, data, cd_id=None):
+    """What is about to be saved, with audience, kind and length as real values. Every save goes through here."""
+    data = facts.tidy(data if cd_id is not None else {"cd_type": None, **data})
+    add = data.pop("add_tags", None)
+    if add:                             # words of the type that aren't a kind, on an edit without tags of its own
+        have = [r[0] for r in con.execute("""SELECT t.name FROM cd_tags ct JOIN tags t ON t.id = ct.tag_id
+                                             WHERE ct.cd_id = ? AND t.kind IS NOT 'genre'""", (cd_id,))]
+        data["tags"] = have + [t for t in add if t.casefold() not in {h.casefold() for h in have}]
+    return data
 
 
 def _genre_items(data):
@@ -709,7 +751,8 @@ def _new_id(con):
 
 def insert_cd(data):
     with transaction() as con:
-        fields = [f for f in EDITABLE_FIELDS if f in data]
+        data = _tidied(con, data)
+        fields = [f for f in EDITABLE_FIELDS + ("runtime_s",) if f in data]
         extra = ["source", "source_id", "cover_path", "source_checked", "local_path"]
         fields += [f for f in extra if f in data]
         ts = now()
@@ -746,7 +789,8 @@ def set_hidden(cd_id, flag):
 
 def update_cd(cd_id, data):
     with transaction() as con:
-        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "cover_path", "source_checked", "local_path")
+        data = _tidied(con, data, cd_id)
+        fields = [f for f in EDITABLE_FIELDS + ("runtime_s", "source", "source_id", "cover_path", "source_checked", "local_path")
                   if f in data]
         if fields:
             sets = ", ".join(f"{f} = ?" for f in fields)
@@ -940,6 +984,7 @@ def restore_cds(cd_ids):
                 pass
             con.executemany("DELETE FROM ignored_codes WHERE code = ?", [(c,) for c in p["ignored"]])
             con.execute("DELETE FROM deleted_cds WHERE cd_id = ?", (p["cd"]["id"],))
+        _settle_facts(con, [p["cd"]["id"] for p in packs])
     return out[::-1]
 
 
@@ -1030,7 +1075,8 @@ def merge_cds(keep_id, remove_ids, data):
             pass
         # first, so the kept CD can take over a removed copy's (source, source_id)
         con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
-        fields = [f for f in EDITABLE_FIELDS + ("source", "source_id", "source_url", "cover_path", "local_path") if f in data]
+        data = _tidied(con, data, keep_id)
+        fields = [f for f in EDITABLE_FIELDS + ("runtime_s", "source", "source_id", "source_url", "cover_path", "local_path") if f in data]
         fields = list(dict.fromkeys(fields))
         con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
                     [_encode(f, data[f]) for f in fields] + [now(), keep_id])
@@ -1062,6 +1108,10 @@ def add_suggested_tags(cd_id, items):
             else:
                 name = (item.get("name") or item.get("name_en") or item.get("name_jp") or "").strip()[:60]
                 if not name:
+                    continue
+                if facts.audience_of(name):         # "R18" says who the CD is for; you accepted it, so it's yours
+                    con.execute("UPDATE cds SET audience = ? WHERE id = ?", (facts.audience_of(name), cd_id))
+                    mark_edited(cd_id, ["audience"])
                     continue
                 row = con.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()
                 tag_id = row[0] if row else con.execute(

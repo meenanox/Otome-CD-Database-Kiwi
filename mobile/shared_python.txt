@@ -5,6 +5,7 @@
 
 core/__init__.py
 core/db.py
+core/facts.py
 core/genre_tags.py
 core/va_names.py
 # romaji readings for the JP / EN switch; without fugashi (not on the phone) it gives none

@@ -187,3 +187,17 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Restart the app once.** The first start adds a column `title` to the table `diary_cd_notes`.
 - Whole suite: 587 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser on made-up CDs at 1440, 1280 and 390px, light and dark: all of the above, including the app being unreachable while typing and an entry changed from outside at the same time.
 - Not tried: the real library, a real phone (its own Diary page is unchanged), the real Anki (a stand-in was used).
+
+### Audience, type and running time are real values (25 December 2026, Senior)
+- Item 5 of the whole-project review, at Beannie's word. A CD used to be "Adult" and "All-Ages" at once, "Bonus CD" and "Tokuten (特典)" were two types, and "64 min" was only text.
+- **Audience** is a field of its own: All-Ages, Adult or not set. Adult and All-Ages are no tags any more; the Diary's Blur R18 and the phone use the field.
+- **Type** is one of eight: Situation, Drama, Character, Reading, Radio / Talk, Music, Tokuten, Other. BLCD is a Drama CD with the tag BL, as the importers already did it.
+- **Running time** keeps the text of the source (`runtime`) and gets its seconds beside it (`runtime_s`). Two discs are added up. Without a runtime, the tracklist counts when every track has a time (`length_s`, made when a CD is read).
+- **All the rules are in `core/facts.py`.** `db.insert_cd`, `update_cd`, `merge_cds`, Undo and every start go through its `tidy()`, so importers may keep writing "R-18" or "Talk CD". Words that fit nowhere become a tag, nothing is dropped. `CD_TYPES` and `AUDIENCES` in `static/app.js` must match; `tests/test_facts.py` checks it.
+- **Imports:** shops say All-Ages when a CD simply isn't marked, so an import may turn All-Ages into Adult (unless you set it yourself), never the other way round.
+- **Page:** menus instead of free text in the form and in bulk edit; filters Audience and Length; sort by shortest / longest; group by audience; the type and audience on a CD's page can be clicked to filter.
+- **Old libraries** are converted at the first start, also old backups and CDs deleted before the update. A version from before today would not show the audience of a library that was converted: go back only with a backup.
+- Also fixed: a length could read "1 h 60 min"; opening `#diary/new/...` directly went to the calendar.
+- Whole suite: 639 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser with 419 made-up CDs saved by the old version and opened with the new one: filters, sorting, form, bulk edit, Undo, suggestions, Diary blur, 1280 and 390px, dark theme.
+- **Restart the app once.** The phone app needs a new build before it has `core/facts.py`; the one in use keeps working with this version, because what they exchange hasn't changed.
+- Not tried: the real library, a live import from a shop, a real phone.

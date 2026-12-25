@@ -4,7 +4,7 @@
 (() => {
 "use strict";
 const { $, $$, esc, api, toast, toastAction, state, store, views, coverSrc, NOTE_SVG, openDetail, showView, plural, fmtDate, ask,
-        shownTitle, vaShown, seriesShown, labelShown, searchText, searchWords, goHash, renameView } = window.OtomeApp;
+        shownTitle, fmtSecs, vaShown, seriesShown, labelShown, searchText, searchWords, goHash, renameView } = window.OtomeApp;
 
 const root = $("#viewDiary");
 const TABS = [["calendar", "Calendar"], ["entries", "Entries"], ["summary", "Summary review"]];
@@ -35,7 +35,7 @@ function monday(s) { const d = parse(s); return addDays(s, -((d.getDay() + 6) % 
 const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && iso(parse(s)) === s;
 const clone = x => JSON.parse(JSON.stringify(x));
 const cdById = id => state.cds.find(c => c.id === id) || (state.hiddenCds || []).find(c => c.id === id);
-const isAdult = cd => !!cd && (cd.tags || []).includes("Adult");
+const isAdult = cd => !!cd && cd.audience === "Adult";
 // a hover text that would give away what Blur R18 hides stays empty
 const tip = (cd, text) => D.r18 && isAdult(cd) ? "" : text;
 const fileName = p => (p || "").split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
@@ -785,7 +785,7 @@ function paintEntry() {
         ${series.length ? `<div class="dy-crumbs">${series.map(esc).join(" <span>›</span> ")}</div>` : ""}
         <h2>${it ? nameOf(it, cd) : "Session notes"}</h2>
         <div class="dy-pills">${cd && cd.owned ? `<span class="pill ok">✓ Owned</span>` : ""}${isAdult(cd) ? `<span class="pill">R18</span>` : ""}
-          ${cd && cd.release_date ? `<span class="muted sm">${esc(fmtDate(cd.release_date))}</span>` : ""}${cd && cd.runtime ? `<span class="muted sm"> · ${esc(cd.runtime)}</span>` : ""}</div>
+          ${cd && cd.release_date ? `<span class="muted sm">${esc(fmtDate(cd.release_date))}</span>` : ""}${cd && cd.length_s ? `<span class="muted sm"> · ${esc(fmtSecs(cd.length_s))}</span>` : ""}</div>
         ${cast ? `<div class="dy-cast">${cast}</div>` : ""}
         ${cd ? `<button class="btn ghost sm" data-act="open-cd">Open in library</button>` : ""}
       </div>`);
@@ -1210,6 +1210,11 @@ views.diary = {
     if (opts.addCd) { D.tab = "calendar"; await dayData(today()); return addEntry(opts.addCd, today(), true, true); }
     const [what, key, day] = (opts.path || "").split("/");
     if (what === "entry" && key) return openByUid(key, { routed: true });
+    if (what === "new" && !state.cds.length) {      // opened by its address: the library is still on its way
+      const at = location.hash;
+      await new Promise(done => { document.addEventListener("otome:cds", done, { once: true }); setTimeout(done, 5000); });
+      if (location.hash !== at) return;
+    }
     if (what === "new" && cdById(+key) && isDay(day)) { await dayData(day); return openDraft(+key, day, true); }
     if (opts.day) { leaveEntry(); D.day = opts.day; D.tab = "calendar"; }
     else if (opts.route || opts.path) { leaveEntry(); D.tab = isTab(what) ? what : "calendar"; }

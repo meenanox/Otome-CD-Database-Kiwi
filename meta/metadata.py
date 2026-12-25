@@ -16,13 +16,13 @@ import uuid
 
 from core import db, jobs
 from scanning import dupes
-from core import library, store_ids
+from core import facts, library, store_ids
 from scanning import scanner
 from importers import SOURCES, source_for_url
 from meta import series_fill
 
 FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",
-               "cd_type", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
+               "cd_type", "audience", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
                "genres", "original_work", "original_author", "dummy_head", "credits")
 FILL_LABELS = dict(library.FIELD_LABELS, jan="JAN", series_jp="Japanese series", series_order="Series no.",
                    synopsis="Story", characters="Characters", bonuses="Bonuses")
@@ -269,7 +269,7 @@ def search_manual(job_id, cd_id, query, online=True):
 
 def conflicts(cd, rec):
     """[{field, label, ours, theirs}] where both have a value and they differ."""
-    out = []
+    rec, out = facts.tidy(rec), []
     for f in PICKABLE:
         if f == "cover":
             ours = cd.get("cover_path") if cd.get("cover_path") and                 os.path.exists(os.path.join(db.COVERS_DIR, cd["cover_path"])) else None
@@ -287,6 +287,7 @@ def conflicts(cd, rec):
 def plan(cd, rec, picks=None):
     """What applying rec to cd would change: (update dict, [human-readable change]).
     Empty fields are filled; a field that already has a value only changes when picks[field] == "theirs"."""
+    rec = facts.tidy(rec)
     data, changes = {}, []
     picks = {f: v for f, v in (picks or {}).items() if v == "theirs"}
     for f in FILL_FIELDS:

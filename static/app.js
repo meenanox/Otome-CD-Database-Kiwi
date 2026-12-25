@@ -11,7 +11,7 @@ const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov
 const state = {
   cds: [], stats: { total: 0, owned: 0 }, view: "grid", sources: [], sel: new Set(), picking: false, hideTokuten: false, wish: new Set(),
   jiten: { enabled: false, ratings: {} },
-  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
+  f: { q: "", sort: "title", group: "", label: "", series: "", va: "", type: "", audience: "", len: "", tag: 0, owned: "", fav: "", data: "", listen: "" },
   tagList: [], tagLang: "en", tagPlace: "notes", tagAdding: false, tagsAll: false, detailTab: "details", detailLayout: "classic", metaLang: "en",
 };
 
@@ -126,10 +126,14 @@ const coverThumb = (cd, w = 480) => cd.cover_path ? `${coverSrc(cd)}?w=${w}` : "
 const smooth = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 const altTitle = cd => (cd.title_jp && cd.title_jp !== cd.title) ? cd.title_jp
   : (cd.title_romaji && cd.title_romaji !== cd.title) ? cd.title_romaji : "";
-// the Type filter only offers these tags; others (Otome, BL…) stay on the CD but aren't listed
-const TYPE_TAGS = ["All-Ages", "Adult", "Music"];
-const NO_SERIES = "__none__";  // series filter value for CDs with no series
-const CD_TYPES = ["Situation CD", "Drama CD", "BLCD", "Character CD", "Tokuten (特典)"];
+// the only values a CD's type and audience can have (core/facts.py has the same lists and reads other spellings)
+const CD_TYPES = ["Situation CD", "Drama CD", "Character CD", "Reading CD", "Radio / Talk CD", "Music", "Tokuten (特典)", "Other"];
+const AUDIENCES = ["All-Ages", "Adult"];
+const NOT_SET = "__none__";  // filter value for CDs where it isn't filled in
+const NO_SERIES = NOT_SET;
+// the Length filter; cd.length_s is the runtime, or the tracklist added up
+const LENGTHS = [["lt30", "Under 30 min"], ["30", "30 to 60 min"], ["60", "60 to 90 min"], ["90", "90 min and longer"]];
+const lengthBand = cd => { const m = (cd.length_s || 0) / 60; return !m ? NOT_SET : m < 30 ? "lt30" : m < 60 ? "30" : m < 90 ? "60" : "90"; };
 // store-bonus CDs: typed as Tokuten, tagged 特典, or with 特典 / Tokuten in the title
 const TOKUTEN_RE = /特典|tokuten/i;
 // a bonus bundled into a normal release ("…特典付き", "(+ステラワース特典)", 購入特典) is not a CD of its own
@@ -324,8 +328,13 @@ function renderFacets() {
   fillSelect($("#fSeries"), "All series", facetCounts(c => [seriesFamily(c)]), f.series,
     [[NO_SERIES, "No series", state.cds.filter(c => !c.series).length]]);
   fillSelect($("#fVa"), "All voice actors", facetCounts(c => (c.voice_actors || []).map(v => v.name)), f.va);
-  if (!TYPE_TAGS.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
-  fillSelect($("#fType"), "All types", TYPE_TAGS.map(t => [t, state.cds.filter(c => (c.tags || []).includes(t)).length]), f.type);
+  // [value, text, how many CDs], without the values no CD has
+  const counted = (values, get, picked, blank = "Not set") => [...values, [NOT_SET, blank]].map(([v, t]) => [v, t, state.cds.filter(c => get(c) === v).length])
+    .filter(([v, , n]) => n || v === picked);
+  if (f.type && f.type !== NOT_SET && !CD_TYPES.includes(f.type)) f.type = "";  // e.g. a saved "Otome" filter from before
+  fillSelect($("#fType"), "All types", [], f.type, counted(CD_TYPES.map(t => [t, t]), c => c.cd_type || NOT_SET, f.type));
+  fillSelect($("#fAudience"), "All audiences", [], f.audience, counted(AUDIENCES.map(t => [t, t]), c => c.audience || NOT_SET, f.audience));
+  fillSelect($("#fLen"), "Any length", [], f.len, counted(LENGTHS, lengthBand, f.len, "Not known"));
   $("#fOwned").classList.toggle("active", !!f.owned);
   $("#fListen").classList.toggle("active", !!f.listen);
   $("#fDiff").classList.toggle("active", !!f.diff);
@@ -339,10 +348,10 @@ function renderFacets() {
   $("#fTag").classList.toggle("active", !!picked);
   if (!$("#tagPop").hidden) renderTagPop();
   // "Filters" button: how many of the tucked-away filters are on
-  const n = [f.series, f.va, f.type, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
+  const n = [f.series, f.va, f.type, f.audience, f.len, f.label, f.tag, f.owned, f.listen, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
   $("#moreN").textContent = n; $("#moreN").hidden = !n;
   $("#moreBtn").classList.toggle("active", n > 0);
-  const nx = [f.type, f.label, f.tag, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
+  const nx = [f.type, f.audience, f.len, f.label, f.tag, state.jiten && state.jiten.enabled ? f.diff : "", f.fav, f.data, f.tr].filter(Boolean).length;
   $("#extraN").textContent = nx; $("#extraN").hidden = !nx;
   renderActiveChips();
 }
@@ -353,7 +362,9 @@ function renderActiveChips() {
   const add = (key, text, blank) => chips.push({ key, text, blank });
   if (f.series) add("series", "Series: " + sel("#fSeries"), "");
   if (f.va) add("va", "Voice: " + sel("#fVa"), "");
-  if (f.type) add("type", "Type: " + f.type, "");
+  if (f.type) add("type", "Type: " + sel("#fType"), "");
+  if (f.audience) add("audience", "Audience: " + sel("#fAudience"), "");
+  if (f.len) add("len", "Length: " + sel("#fLen"), "");
   if (f.label) add("label", "Label: " + sel("#fLabel"), "");
   if (f.tag) { const t = state.tagList.find(x => x.id === f.tag); add("tag", "Tag: " + (t ? tagLabel(t) : f.tag), 0); }
   if (f.owned) add("owned", f.owned === "1" ? "Owned" : "Not owned", "");
@@ -420,7 +431,9 @@ function matches(cd) {
   if (f.label && cd.label !== f.label) return false;
   if (f.series && (f.series === NO_SERIES ? !!cd.series : seriesFamily(cd) !== f.series)) return false;
   if (f.va && !(cd.voice_actors || []).some(v => v.name === f.va)) return false;
-  if (f.type && !(cd.tags || []).includes(f.type)) return false;
+  if (f.type && (cd.cd_type || NOT_SET) !== f.type) return false;
+  if (f.audience && (cd.audience || NOT_SET) !== f.audience) return false;
+  if (f.len && lengthBand(cd) !== f.len) return false;
   if (f.tag && !(cd.tag_items || []).some(t => t.id === f.tag)) return false;
   if (f.owned && String(+cd.owned) !== f.owned) return false;
   if (f.fav && String(+!!cd.favorite) !== f.fav) return false;
@@ -433,7 +446,7 @@ function matches(cd) {
 }
 // the Collection's search: every word of q somewhere in a CD's titles, label, series, tags, cast, credits...
 function cdMatches(cd, q) {
-  const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.title_reading, cd.series_reading, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type,
+  const hay = [cd.title, cd.title_jp, cd.title_romaji, cd.title_en, cd.title_reading, cd.series_reading, cd.label, cd.series, cd.series_jp, cd.catalog_no, cd.cd_type, cd.audience === "Adult" ? "Adult R18" : cd.audience,
     cd.scenario, cd.illustrator, cd.original_author, cd.notes, ...(cd.tags || []), ...(cd.genres || []),
     ...(cd.tag_items || []).flatMap(t => [t.name, t.name_jp, t.name_en]),
     ...(cd.credits || []).map(c => c.name),
@@ -457,6 +470,9 @@ function sorted(list) {
     // never-heard CDs go last in both
     "listened": (a, b) => cmpStr(lastHeard(b) || "", lastHeard(a) || "") || cmpStr(a.title, b.title),
     "listened-old": (a, b) => cmpStr(lastHeard(a) || "~", lastHeard(b) || "~") || cmpStr(a.title, b.title),
+    // CDs without a length go last in both
+    "shortest": (a, b) => (a.length_s || 1e9) - (b.length_s || 1e9) || cmpStr(a.title, b.title),
+    "longest": (a, b) => (b.length_s || 0) - (a.length_s || 0) || cmpStr(a.title, b.title),
     // unrated CDs go last in both
     "easiest": (a, b) => diffKey(b) - diffKey(a) || cmpStr(a.title, b.title),
     "hardest": (a, b) => (diffKey(a) < 0) - (diffKey(b) < 0) || diffKey(a) - diffKey(b) || cmpStr(a.title, b.title),
@@ -506,7 +522,8 @@ function groupKeys(cd) {
     case "label": return [cd.label || "No label"];
     case "va": return (cd.voice_actors || []).length ? cd.voice_actors.map(v => v.name) : ["Unknown"];
     case "year": return [(cd.release_date || "").slice(0, 4) || "Unknown"];
-    case "type": { const t = (cd.tags || []).filter(x => TYPE_TAGS.includes(x)); return t.length ? t : ["No type"]; }
+    case "type": return [cd.cd_type || "No type"];
+    case "audience": return [cd.audience || "Audience not set"];
     default: return [""];
   }
 }
@@ -1010,7 +1027,7 @@ function renderDetailBody() {
     ${cd.owned && !wished ? "" : `<button type="button" class="btn wish-btn${wished ? " on" : ""}" data-act="wish" aria-pressed="${wished}"
       title="${wished ? "On your wishlist: its price is watched in the Wishlist tab. Click to remove it." : "Watch this CD's price in the Wishlist tab"}">${wished ? "🛍️ On my wishlist ✓" : "🛍️ Add to wishlist"}</button>`}
     <div class="badges">
-      ${cd.cd_type ? `<span class="badge">${esc(cd.cd_type)}</span>` : ""}
+      ${["cd_type", "audience"].filter(k => cd[k]).map(k => `<button class="badge" data-only="${k === "cd_type" ? "type" : k}" data-val="${esc(cd[k])}" title="Show every CD like this: ${esc(cd[k])}">${esc(cd[k])}</button>`).join("")}
       ${cd.source ? `<a class="badge src" href="${esc(safeUrl(cd.source_url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(sourceName(cd.source))}</a>` : `<span class="badge">Added by hand</span>`}
     </div>
     <div class="collect">
@@ -1040,7 +1057,7 @@ function renderDetailBody() {
       ${fact("Label", browse("label", cd.label, labelShown(cd)))}
       ${fact("Series", browse("series", seriesFamily(cd), seriesShown(cd)))}
       ${fact("Sub-series", esc((cd.subseries || "").trim()))}
-      ${fact("Runtime", esc(cd.runtime || ""))}
+      ${fact("Runtime", runtimeHTML(cd))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
       ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
       ${fact("Scenario", people(cd.scenario))}
@@ -1344,9 +1361,12 @@ function readFile(file) {
 }
 
 $("#detail").addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-browse],[data-tagid]");
+  const t = e.target.closest("[data-act],[data-mode],[data-fmt],[data-star],[data-browse],[data-tagid],[data-only]");
   if (!t || !current) return;
-  if (t.dataset.tagid) { state.f.tag = +t.dataset.tagid; saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList(); return; }
+  if (t.dataset.tagid || t.dataset.only) {
+    if (t.dataset.only) state.f[t.dataset.only] = t.dataset.val; else state.f.tag = +t.dataset.tagid;
+    saveFilters(); closeDetail(); setHash(viewHash); renderFacets(); renderList(); return;
+  }
   if (t.dataset.browse) {
     const { browse: kind, val } = t.dataset;
     return showView("voices", kind === "voice" ? { cd: +val } : { path: `${kind}/${encodeURIComponent(val)}` });
@@ -1983,8 +2003,14 @@ function scanState(it) {
 }
 function fmtSecs(s) {
   if (!s) return "";
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
+  const all = Math.max(1, Math.round(s / 60)), h = Math.floor(all / 60), m = all % 60;
+  return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
+}
+// "1 h 4 min (64:12)": the times as the source gave them stand behind it when they say more than the minutes do
+function runtimeHTML(cd) {
+  if (!cd.length_s) return esc(cd.runtime || "");
+  const more = cd.runtime ? (!cd.runtime_s || cd.runtime.includes(":") ? cd.runtime : "") : "tracklist added up";
+  return esc(fmtSecs(cd.length_s)) + (more ? ` <span class="muted">(${esc(more)})</span>` : "");
 }
 function scanFiles(it) {
   const i = it.info;
@@ -2277,7 +2303,7 @@ function renderPreview(out, p, opts = {}) {
         <input type="checkbox" data-key="${esc(it.key)}" ${selectable(it) ? "checked" : ""} aria-label="Select ${esc(r.title)}">
         ${safeUrl(r.cover_url) ? `<img loading="lazy" src="${esc(safeUrl(r.cover_url))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
         <div><div class="t">${esc(r.title)}</div>
-          <div class="m">${esc([fmtDate(r.release_date), r.label, r.catalog_no, r.cd_type].filter(Boolean).join(" · "))}
+          <div class="m">${esc([fmtDate(r.release_date), r.label, r.catalog_no, r.cd_type, r.audience].filter(Boolean).join(" · "))}
           ${(r.voice_actors || []).length ? ` · <span class="va">${esc(r.voice_actors.map(v => v.name).join(", "))}</span>` : ""}
           ${(r.tags || []).length ? ` · ${esc(r.tags.join(", "))}` : ""}</div></div>
         ${it.status === "changed" ? `<button class="st changed" data-diff="${n}" title="${it.cross_source ? `Already in your library from ${esc(sourceName(it.existing_source))}; this adds the missing details` : ""}">${it.cross_source ? "Adds details" : STATUS.changed} ▾</button>` : `<span class="st ${it.status}">${STATUS[it.status]}</span>`}
@@ -2361,8 +2387,9 @@ function buildManual(cd = null) {
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
     <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
-    <label>Type<input name="cd_type" value="${v("cd_type")}" list="dlType" placeholder="Situation CD, Drama CD…"></label>
-    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12"></label>
+    ${[["cd_type", "Type", CD_TYPES], ["audience", "Audience", AUDIENCES]].map(([k, label, values]) => `<label>${label}<select name="${k}"><option value="">Not set</option>
+      ${values.map(x => `<option ${cd && cd[k] === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`).join("")}
+    <label>Runtime<input name="runtime" value="${v("runtime")}" placeholder="e.g. 64:12 or 64 min"></label>
     <label class="check"><input name="owned" type="checkbox" ${cd && cd.owned ? "checked" : ""}> In my collection (I own it)</label>
     <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
     </fieldset>
@@ -2375,7 +2402,7 @@ function buildManual(cd = null) {
     </fieldset>
     <fieldset><legend>Contents</legend>
     <label class="full">Tracklist <span class="hint">one per line — “Title (12:34)”</span><textarea name="tracks">${esc(tracks)}</textarea></label>
-    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="All-Ages, Adult, Music"></label>
+    <label>Tags<input name="tags" value="${esc(cd ? (cd.tags || []).join(", ") : "")}" placeholder="BL, or your own"></label>
     <label>Genre<input name="genres" value="${esc(cd ? (cd.genres || []).join(", ") : "")}" placeholder="Comedy, Romance"></label>
     <label class="full">Bonus content (特典) <span class="hint">one per line — “Store: item”, e.g. “ポケドラ: 嘘つき悪魔に愛をこめて”</span><textarea name="bonuses">${esc(bonuses)}</textarea></label>
     </fieldset>
@@ -2389,8 +2416,7 @@ function buildManual(cd = null) {
       <button class="btn primary" type="submit">${cd ? "Save changes" : "Add CD"}</button></div>
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlSeason">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="dlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+    <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>`;
   manualStart = manualState();
   addDup.seq++; addDup.ok = null;
 }
@@ -2413,12 +2439,14 @@ async function checkDup() {
   return m;
 }
 $("#manualForm").addEventListener("change", e => { if (["title", "title_jp", "catalog_no"].includes(e.target.name)) checkDup(); });
-// a runtime is a time: 64:12, 1:04:12, 64 min, 約64分. One that came from a source is left as it is until you change it
-const RUNTIME = /^(?:約|approx\.?|~)?\s*(?:\d{1,3}(?::[0-5]\d){1,2}|\d{1,4}\s*(?:min(?:ute)?s?\.?|m|分)?(?:\s*\d{1,2}\s*(?:s|sec|秒))?|\d{1,2}\s*(?:h|時間)\s*(?:\d{1,2}\s*(?:m|min|分)?)?)\s*$/i;
+// a runtime is a time: 64:12, 1:04:12, 64 min, 約64分, or one per disc: 63:52 / 62:00 (core/facts.py reads it).
+// One that came from a source is left as it is until you change it
+const ONE_TIME = String.raw`(?:約|approx\.?|~)?\s*(?:\d{1,3}(?::[0-5]\d){1,2}|\d{1,2}\s*(?:h|時間)(?:\s*\d{1,2}\s*(?:min|m|分)?)?|\d{1,4}(?:\s*(?:min(?:ute)?s?\.?|m|分)(?:\s*\d{1,2}\s*(?:sec|s|秒))?)?)`;
+const RUNTIME = new RegExp(String.raw`^${ONE_TIME}(?:\s*[/+]\s*${ONE_TIME})*\s*$`, "i");
 $("#manualForm").addEventListener("input", e => {
   if (e.target.name !== "runtime") return;
   const v = e.target.value.trim();
-  e.target.setCustomValidity(!v || v === e.target.defaultValue || RUNTIME.test(v) ? "" : "Write the runtime like 64:12, 1:04:12 or 64 min.");
+  e.target.setCustomValidity(!v || v === e.target.defaultValue || RUNTIME.test(v) ? "" : "Write the runtime like 64:12, 1:04:12 or 64 min; two discs like 63:52 / 62:00.");
 });
 $("#manualForm").addEventListener("click", e => {
   const b = e.target.closest("[data-dup]"); if (!b) return;
@@ -2439,7 +2467,7 @@ $("#manualForm").addEventListener("submit", async e => {
 async function saveManual(f) {
   const fd = new FormData(f);
   const body = {};
-  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "subseries", "label", "release_date", "catalog_no", "cd_type", "scenario", "illustrator",
+  for (const k of ["title", "title_jp", "title_romaji", "title_en", "series", "subseries", "label", "release_date", "catalog_no", "cd_type", "audience", "scenario", "illustrator",
                    "original_work", "original_author", "runtime", "cover_url", "notes"])
     body[k] = (fd.get(k) || "").trim() || null;
   body.notes = body.notes || "";
@@ -2490,7 +2518,7 @@ function syncControls() {
 }
 const bind = (sel, key) => $(sel).addEventListener("change", e => { state.f[key] = e.target.value; saveFilters(); renderFacets(); renderList(); });
 bind("#sort", "sort"); bind("#group", "group"); bind("#fLabel", "label"); bind("#fSeries", "series");
-bind("#fVa", "va"); bind("#fType", "type"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data"); bind("#fTr", "tr");
+bind("#fVa", "va"); bind("#fType", "type"); bind("#fAudience", "audience"); bind("#fLen", "len"); bind("#fOwned", "owned"); bind("#fListen", "listen"); bind("#fDiff", "diff"); bind("#fFav", "fav"); bind("#fData", "data"); bind("#fTr", "tr");
 let qTimer;
 $("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.f.q = e.target.value; saveFilters(); renderList(); }, 120); });
 $("#viewSeg").addEventListener("click", e => {
@@ -2520,7 +2548,7 @@ $("#tokutenBtn").addEventListener("click", () => {
   store.set("otome.hideTokuten", hide); applyTokuten(hide); renderList();
 });
 function resetFilters() {
-  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", tag: 0, owned: "", fav: "", data: "", listen: "", diff: "", tr: "" };
+  state.f = { q: "", sort: state.f.sort, group: "", label: "", series: "", va: "", type: "", audience: "", len: "", tag: 0, owned: "", fav: "", data: "", listen: "", diff: "", tr: "" };
   saveFilters(); syncControls(); renderFacets(); renderList();
 }
 $("#resetBtn").addEventListener("click", resetFilters);
@@ -3053,9 +3081,10 @@ async function applyMeta() {
 
 const BULK_TEXT = [["series", "Series", "bdlSeries"], ["subseries", "Sub-series", "bdlSubseries"],
   ["label", "Label", "bdlLabel"], ["release_date", "Release date", "", "YYYY-MM-DD"],
-  ["cd_type", "Type", "bdlType"], ["scenario", "Scenario"], ["illustrator", "Illustrator"],
+  ["scenario", "Scenario"], ["illustrator", "Illustrator"],
   ["original_work", "Based on"], ["original_author", "Original author"]];
-const BULK_LISTS = [["tags", "Tags", "All-Ages, Adult, Music"], ["genres", "Genre", "Comedy, Romance"],
+const BULK_PICKS = [["cd_type", "Type", CD_TYPES], ["audience", "Audience", AUDIENCES]];
+const BULK_LISTS = [["tags", "Tags", "BL, or your own"], ["genres", "Genre", "Comedy, Romance"],
   ["voice_actors", "Voice actors", "Name / 日本語名, …"]];
 const selectedCds = () => state.cds.filter(c => state.sel.has(c.id));
 // the one value every selected CD shares, or undefined when they differ
@@ -3072,6 +3101,11 @@ function openBulk() {
     return `<label>${label}<input name="${k}" ${list ? `list="${list}"` : ""} value="${esc(v ?? "")}"
       ${v === undefined ? `class="mixed" placeholder="Mixed — leave to keep"` : ph ? `placeholder="${ph}"` : ""}></label>`;
   };
+  const picks = ([k, label, values]) => {
+    const v = common(cds, c => c[k]);
+    return `<label>${label}<select name="${k}"><option value="">${v === undefined ? "Mixed — keep" : `Keep (${esc(v || "not set")})`}</option>
+      ${values.map(x => `<option>${esc(x)}</option>`).join("")}<option value="${NOT_SET}">Not set</option></select></label>`;
+  };
   const lists = ([k, label, ph]) => `<label>${label} <span class="hint">comma-separated</span><div class="bulk-list">
       <select name="${k}_mode"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace with</option></select>
       <input name="${k}" placeholder="${esc(ph)}"></div></label>`;
@@ -3081,6 +3115,7 @@ function openBulk() {
       <option value="1">${yes}</option><option value="0">${no}</option></select></label>`;
   };
   $("#bulkForm").innerHTML = `${BULK_TEXT.map(text).join("")}
+    ${BULK_PICKS.map(picks).join("")}
     ${BULK_LISTS.map(lists).join("")}
     ${tri("owned", "In my collection", "Owned", "Not owned")}
     ${tri("dummy_head", "Dummy-head mic", "Yes", "No")}
@@ -3092,8 +3127,7 @@ function openBulk() {
       <button class="btn primary" type="submit">Save ${cds.length} CD${cds.length === 1 ? "" : "s"}</button></div>
     <datalist id="bdlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="bdlSubseries">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
-    <datalist id="bdlType">${CD_TYPES.map(s => `<option value="${s}">`).join("")}</datalist>`;
+    <datalist id="bdlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>`;
   bulkStart = bulkState();
   $("#bulkOv").hidden = false;
   document.body.style.overflow = "hidden";
@@ -3127,6 +3161,7 @@ $("#bulkForm").addEventListener("input", e => { if (e.target.name) e.target.data
 function bulkPatch(cd, f) {
   const p = {}, split = s => s.split(",").map(x => x.trim()).filter(Boolean);
   for (const [k] of BULK_TEXT) if (f[k].dataset.dirty) p[k] = f[k].value.trim() || null;
+  for (const [k] of BULK_PICKS) if (f[k].value) p[k] = f[k].value === NOT_SET ? null : f[k].value;
   for (const [k] of BULK_LISTS) {
     const mode = f[`${k}_mode`].value, vals = split(f[k].value);
     if (!vals.length && mode !== "replace") continue;
@@ -4096,13 +4131,14 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 // show the Collection narrowed to one filter value (Browse's "Show in Collection")
 function filterLibrary(key, val) { state.f[key] = val; saveFilters(); syncControls(); renderFacets(); renderList(); showView("library"); }
 
-window.OtomeApp = { smooth, $, $$, esc, api, toast, toastAction, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
+window.OtomeApp = { smooth, $, $$, esc, api, toast, toastAction, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl, fmtSecs,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView,
   vaNames, shownTitle, coverThumb, seriesFamily, seriesShown, seriesOther, seriesParts, labelShown, labelOther, staffNames, searchText, searchWords, ask, askText, fmtWhen };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));
+if (AUDIENCES.includes(state.f.type)) { state.f.audience = state.f.type; state.f.type = ""; }      // a filter saved when these were types
 state.tagLang = store.get("otome.tagLang", "en") === "jp" ? "jp" : "en";
 state.tagPlace = TAG_PLACES.includes(store.get("otome.tagPlace", "notes")) ? store.get("otome.tagPlace", "notes") : "notes";   // an old "both" setting becomes Notes
 state.view = store.get("otome.view", "grid");
@@ -4145,7 +4181,7 @@ function renderSuggest() {
   const cd = sug.cd, cover = coverSrc(cd);
   const head = `<div class="sug-head">${cover ? `<img src="${esc(cover)}" alt="">` : `<span class="sug-ph">${NOTE_SVG}</span>`}
     <div><div class="hint">You just listened to</div><b>${esc(cd.title)}</b>
-    <div class="hint">${esc([cd.cd_type, cd.runtime, cd.series].filter(Boolean).join(" · "))}</div></div>${sugDots()}</div>`;
+    <div class="hint">${esc([cd.cd_type, fmtSecs(cd.length_s), cd.series].filter(Boolean).join(" · "))}</div></div>${sugDots()}</div>`;
   if (sug.results) {
     const r = sug.results;
     $("#sugBody").innerHTML = head + `<div class="sug-stage"><div class="sug-top"><h3>Try these next</h3>
@@ -4153,7 +4189,7 @@ function renderSuggest() {
       ${r.length ? r.map(x => `<div class="sug-res" data-sug-open="${x.id}" role="button" tabindex="0" data-kb>
         ${x.cover ? `<img src="${esc("/covers/" + encodeURIComponent(x.cover))}" alt="">` : `<span class="sug-ph">${NOTE_SVG}</span>`}
         <div><b>${esc(x.title)}</b>
-        <div class="hint">${esc([x.cast.join(", "), x.runtime, x.owned ? "In your library" : "Not owned yet"].filter(Boolean).join(" · "))}</div>
+        <div class="hint">${esc([x.cast.join(", "), fmtSecs(x.length_s), x.owned ? "In your library" : "Not owned yet"].filter(Boolean).join(" · "))}</div>
         <div>${x.why.map(w => `<span class="sug-why">${esc(w)}</span>`).join("")}</div></div></div>`).join("")
         : `<p class="hint">Nothing matched those answers. Try skipping a question or including CDs you don't own.</p>`}
       <div class="actions"><button class="btn" data-sug="redo">Start over</button><button class="btn" data-sug="tune">Adjust answers</button></div></div>`;

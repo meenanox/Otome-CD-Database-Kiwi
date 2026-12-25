@@ -438,7 +438,7 @@ def _meta_block(cd):
         cast.append(f"{who} — {va['character']}" if va.get("character") else who)
     rows = [("Title", cd.get("title")), ("Japanese title", cd.get("title_jp")), ("English title", cd.get("title_en")),
             ("Series", " / ".join(x for x in (cd.get("series_jp"), cd.get("series")) if x)),
-            ("Type", cd.get("cd_type")), ("Based on", " ".join(x for x in (cd.get("original_work"), cd.get("original_author")) if x)),
+            ("Type", cd.get("cd_type")), ("Audience", cd.get("audience")), ("Based on", " ".join(x for x in (cd.get("original_work"), cd.get("original_author")) if x)),
             ("Scenario", cd.get("scenario")), ("Characters", cd.get("characters")),
             ("Cast", "; ".join(cast)), ("Genres", ", ".join(cd.get("genres") or [])),
             ("Tags", ", ".join((cd.get("tags") or [])[:25])),

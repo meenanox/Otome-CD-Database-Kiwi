@@ -11,7 +11,7 @@ import re
 import shutil
 import unicodedata
 
-from core import db
+from core import db, facts
 from audio import transcribe
 
 CJK = re.compile(r"[぀-ヿ㐀-鿿]")
@@ -283,6 +283,7 @@ def split_works(dry_run=True):
                 "notes": "\n".join(dict.fromkeys(c["notes"] for c in everyone if (c.get("notes") or "").strip())),
                 "formats": list(dict.fromkeys(f for c in everyone for f in c.get("formats") or [])),
                 "tags": list(dict.fromkeys(t for c in everyone for t in c.get("tags") or [])),
+                "audience": facts.strictest(c.get("audience") for c in everyone),
                 "voice_actors": keep.get("voice_actors") or []}
         if keep.get("local_path") or any(c.get("local_path") for c in remove):
             data["local_path"] = os.path.abspath(work)

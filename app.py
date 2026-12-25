@@ -1451,7 +1451,10 @@ class Handler(BaseHTTPRequestHandler):
                 # typed in by you, so never treated as a repeated "no image" placeholder
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8],
                                                            picked=True)
-            cd = db.get_cd(db.insert_cd(rec))
+            try:
+                cd = db.get_cd(db.insert_cd(rec))
+            except ValueError as e:         # an audience that is neither All-Ages nor Adult
+                raise ApiError(str(e))
             activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
             return cd
         if path == "/api/whisper/install":     # Transcription → Model → Download
@@ -1745,10 +1748,13 @@ class Handler(BaseHTTPRequestHandler):
             if k in data:
                 upd[k] = data[k]
         before = db.get_cd(cd_id)
-        db.update_cd(cd_id, upd)
+        try:
+            db.update_cd(cd_id, upd)
+        except ValueError as e:
+            raise ApiError(str(e))
         after = db.get_cd(cd_id)
         same = lambda f: library._cmp_value(f, before.get(f)) == library._cmp_value(f, after.get(f))
-        db.mark_edited(cd_id, [f for f in upd if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
+        db.mark_edited(cd_id, [f for f in {*upd, "audience", "cd_type"} if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
         return after
 
     # bulk actions that rewrite many CDs: a safety backup (core/backup.py) right before they apply

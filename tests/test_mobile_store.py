@@ -45,6 +45,17 @@ def test_index_answers_already_in_library():
     assert store.check(record("RJ01000001", "Snowfall Shrine"))["status"] == "new"
 
 
+def test_index_keeps_the_pc_added_date_and_sort_fields():
+    when = "2026-01-02T03:04:05+00:00"
+    store.load_index([pc(1, "Midnight Tea Party", title_jp="夜会", title_romaji="Yakai", title_en="Midnight Tea",
+                         series="Tea", series_order=2, label="Lune", added_at=when)])
+    cd = db.get_cd(cd_for(1))
+    assert (cd["title_romaji"], cd["title_en"], cd["series_order"], cd["label"], cd["added_at"]) == \
+        ("Yakai", "Midnight Tea", 2, "Lune", when)
+    store.load_index([pc(1, "Midnight Tea Party", added_at=when)])       # a later sync keeps it too
+    assert db.get_cd(cd["id"])["added_at"] == when
+
+
 def test_add_away_waits_for_review_and_is_not_added_twice():
     store.load_index([pc(1, "Midnight Tea Party")])
     res = store.add(record("RJ01000001", "Snowfall Shrine"))

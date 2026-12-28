@@ -3,10 +3,8 @@ short English summary — what happens, who is in it, the mood, and any terms wo
 knowing — as ``<track>.summary.json`` beside the audio (or under data/transcripts/
 when that folder can't be written to).
 
-The Player shows the summary for the track you're on, and subtitle translation
-passes it to the model as context, so lines are translated knowing the scene
-(idea from dramacd-browser's track summarizer). Each track also sees the last two
-tracks' summaries, so the story carries over. Jobs run one at a time.
+The Player shows the summary for the track you're on. Each track also sees the last two
+tracks' summaries when it is summarised, so the story carries over. Jobs run one at a time.
 """
 import json
 import os

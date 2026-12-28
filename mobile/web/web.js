@@ -139,14 +139,17 @@
   }
   function row(raw) {
     const c = withEdits(raw), id = c.pc_id;
-    return {listen: c.listen || null, jiten: c.jiten || null, id, title: c.title, title_jp: c.title_jp, series: c.series,
-            catalog_no: c.catalog_no, cover_url: urls["c:" + id] || c.cover_url, owned: !!c.owned, favorite: !!c.favorite,
+    return {listen: c.listen || null, jiten: c.jiten || null, id, title: c.title, title_jp: c.title_jp,
+            title_romaji: c.title_romaji, title_en: c.title_en, series: c.series, series_jp: c.series_jp,
+            series_order: c.series_order, label: c.label, catalog_no: c.catalog_no, added_at: c.added_at,
+            cover_url: urls["c:" + id] || c.cover_url, owned: !!c.owned, favorite: !!c.favorite,
             rating: c.rating || 0, cast: [], pc_id: id, added_here: false, wished: wished(id)};
   }
   const byId = id => S.index.find(c => c.pc_id === Number(id));
   function library({query = "", show = "all"} = {}) {
     const q = norm(query);
-    return S.index.filter(c => !q || ["title", "title_jp", "series", "catalog_no"].some(f => norm(c[f]).includes(q)))
+    return S.index.filter(c => !q || ["title", "title_jp", "title_romaji", "title_en", "series", "series_jp",
+      "label", "catalog_no"].some(f => norm(c[f]).includes(q)))
       .map(row).filter(r => !((show === "owned" && !r.owned) || (show === "wanted" && r.owned) || show === "added"));
   }
   function cd({id}) {
@@ -488,6 +491,10 @@
     pc_reviews: () => [],
     pc_decide: () => { throw new Error("Reviews are on the PC's Phone page"); },
     pc_app: () => ({newer: false}),
+    pc_tasks: () => pc("/mobile/tasks"),
+    pc_task_cds: () => pc("/mobile/tasks/cds", undefined, 60000),
+    pc_task_start: ({pc_id, task}) => pc("/mobile/tasks/start", {cd_id: Number(pc_id), task}, 60000),
+    pc_task_cancel: ({id}) => pc("/mobile/tasks/cancel", {id}),
     library, cd, edit, wish,
     bought({id}) { edit({id, fields: {owned: true}}); return wish({id, on: false}); },
     listen,

@@ -79,6 +79,7 @@ from core import tag_suggest
 from core import pricewatch
 from core import secondhand
 from core import shopping
+from core import mobile_tasks
 from scanning import maintenance
 from scanning import misc_tokuten
 from scanning import fixnames
@@ -96,6 +97,7 @@ from meta import tokuten
 from audio import translate
 from audio import subtrans
 from audio import summarize
+from audio import proofread
 from audio import vocab
 from audio import anki
 from audio import dictionary
@@ -470,6 +472,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/mobile/app":
                 rel = ms.app_release()
                 return {k: v for k, v in rel.items() if k != "path"} if rel else {"version": None, "code": 0}
+            if path == "/mobile/tasks":
+                return mobile_tasks.status()
+            if path == "/mobile/tasks/cds":
+                return mobile_tasks.candidates()
+            if path == "/mobile/tasks/start" and method == "POST":
+                try:
+                    return mobile_tasks.start(data.get("cd_id"), data.get("task"))
+                except FileNotFoundError as e:
+                    raise ApiError(str(e), 404)
+                except translate.TranslateError as e:
+                    raise ApiError(str(e))
+                except RuntimeError as e:
+                    raise ApiError(str(e), 409)
+            if path == "/mobile/tasks/cancel" and method == "POST":
+                return mobile_tasks.cancel(data.get("id"))
             if path == "/mobile/dict/line" and method == "POST":
                 return ms.dict_line(data.get("text"))
             if path == "/mobile/dict/lines" and method == "POST":
@@ -917,6 +934,7 @@ class Handler(BaseHTTPRequestHandler):
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
                    "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
+                   "pjob": proofread.active_job(cd["id"]) or proofread.latest_job(cd["id"]),
                    "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
                    "sjob": summarize.active_job(cd["id"]) or summarize.latest_job(cd["id"]),
                    "busy": transcribe.active_job()}
@@ -959,6 +977,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
             job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
+                   or proofread.get_job(m.group(1))
                    or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
                    or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)) or uploads.get_job(m.group(1)))
             if not job:
@@ -1584,9 +1603,25 @@ class Handler(BaseHTTPRequestHandler):
             opts = {k: data.get(k) for k in ("api_key", "base_url", "model") if data.get(k)}
             mine_opts = {"base_url": data.get("mine_base_url") or opts.get("base_url"), "model": data.get("mine_model")}                 if data.get("mine_model") else None          # a separate LLM for the mining step
             try:
-                return subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
-                                      data.get("learn") is not False, bool(data.get("mine")),
-                                      bool(data.get("transcribe")), mine_opts)
+                job = subtrans.start(cd, data.get("engine") or "llm", opts, data.get("paths"), bool(data.get("force")),
+                                     data.get("learn") is not False, bool(data.get("mine")),
+                                     bool(data.get("transcribe")), mine_opts)
+            except FileNotFoundError as e:
+                raise ApiError(str(e), 404)
+            except (ValueError, translate.TranslateError) as e:
+                raise ApiError(str(e))
+            except RuntimeError as e:
+                raise ApiError(str(e), 409)
+            mobile_tasks.remember_translate(data.get("engine") or "llm", opts)     # the phone's next Translate uses this
+            return job
+        m = re.fullmatch(r"/api/cds/(\d+)/proofread", path)
+        if m:
+            cd = self.cd(m.group(1))
+            if not cd.get("audio_dir"):
+                raise ApiError("Choose this CD's audio folder first.")
+            opts = {k: data.get(k) for k in ("base_url", "model") if data.get(k)}
+            try:
+                return proofread.start(cd, opts, data.get("paths"))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except (ValueError, translate.TranslateError) as e:
@@ -1656,6 +1691,12 @@ class Handler(BaseHTTPRequestHandler):
             if job:
                 job["cancel"] = True
             return {"ok": True}
+        m = re.fullmatch(r"/api/proofread/(\w+)/cancel", path)
+        if m:
+            job = proofread.get_job(m.group(1))
+            if job:
+                job["cancel"] = True
+            return {"ok": True}
         m = re.fullmatch(r"/api/cds/(\d+)/translate", path)
         if m:
             cd = db.get_cd(int(m.group(1)))
@@ -1675,6 +1716,7 @@ class Handler(BaseHTTPRequestHandler):
             db.update_cd(cd["id"], {"translations": {"title": tr[0], "tracks": tr[1:1 + n],
                                                      "synopsis": tr[1 + n],
                                                      "engine": translate.engine_name(engine, opts)}})
+            mobile_tasks.remember_translate(engine, opts)     # the phone's next Translate uses this
             return db.get_cd(cd["id"])
         m = re.fullmatch(r"/api/cds/(\d+)/check", path)
         if m:

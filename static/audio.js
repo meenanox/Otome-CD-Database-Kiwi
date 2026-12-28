@@ -63,6 +63,7 @@ const P = { root: $("#viewPlayer"), built: false, cdId: null, path: null, lines:
 // the vocabulary the translator is given: this CD's glossary + voice notes (mined by the LLM, editable) and a global glossary
 const S = { job: null, timer: 0 };      // track summaries (summarize.py), started from the English subtitles section
 const V = { job: null, timer: 0, global: null, globalOpen: false, learn: store.get("otome.learnNames", true) !== false };
+const PR = { job: null, timer: 0 };     // Japanese proofreading (proofread.py), a separate action before translating
 
 function buildPlayer() {
   P.built = true;
@@ -961,6 +962,7 @@ function renderTr() {
   if (!box) return;
   renderEnHead();
   const s = T.tr, c = trCfg, j = s.job, running = live(j), summing = live(S.job);
+  const proving = live(PR.job) && PR.job.cd_id === T.enCd;
   box.hidden = !s.open && !running && !summing;
   if (!box.hidden && T.enScroll) { T.enScroll = false; requestAnimationFrame(() => $("#txEn", T.root).scrollIntoView({ block: "start", behavior: "smooth" })); }
   if (box.hidden) { renderVoc(); return; }
@@ -992,7 +994,7 @@ function renderTr() {
     <div class="pl-tr-row">
       <label>Translate <select data-tr="scope"><option value="missing" ${s.scope === "missing" ? "selected" : ""}>every track without English</option><option value="selected" ${s.scope === "selected" ? "selected" : ""}>only the ticked tracks</option></select></label>
       <label><input type="checkbox" data-tr="force" ${s.force ? "checked" : ""}> Redo ones that already have English</label>
-      <button class="btn primary" data-act="tr-run" ${running ? "disabled" : ""}>Translate</button>
+      <button class="btn primary" data-act="tr-run" ${running || proving ? "disabled" : ""}>Translate</button>
       ${running ? `<button class="btn ghost" data-act="tr-cancel">Stop</button>` : `<button class="link-btn" data-act="tr-close">Close</button>`}
     </div>
     ${status ? `<div class="pl-tr-status">${status}</div>` : ""}
@@ -1227,6 +1229,9 @@ function trBody(mine) {
 const STALE_TR = "Restart the app so Translate can transcribe CDs without subtitles first (it was started before this update).";
 // quick = Translate selection: the ticked tracks, with glossary + voice notes collected first
 async function startTr(quick = false) {
+  if (live(PR.job) && PR.job.cd_id === T.cdId) {
+    return toast("Proofreading this CD is still running — wait for it to finish.", true);
+  }
   const s = T.tr, body = trBody(quick);
   if (!body) return;
   if (quick) {
@@ -1269,6 +1274,73 @@ function pollTr() {
     if (!live(j)) renderTxActions();
     if (live(j)) pollTr();
     else toast(j.state === "error" ? j.error : `English subtitles: ${j.results.filter(r => r.ok).length} track${j.results.filter(r => r.ok).length === 1 ? "" : "s"} done`, j.state === "error");
+  }, 1500);
+}
+
+// ---- Japanese proofreading (proofread.py): separate from translation, uses the Translate options' local LLM
+function proofreadOpts() {
+  const c = trCfg, s = T.tr;
+  if (c.kind !== "llm") {
+    toast("Proofreading needs the local LLM — choose Local LLM in Translate options.", true);
+    return null;
+  }
+  if (!c.model || (s.models && !s.models.includes(c.model))) {
+    toast("Pick a model first — open Translate… below, start your LLM server and press Refresh.", true);
+    return null;
+  }
+  return { base_url: c.base_url, model: c.model };
+}
+async function startProofread(paths) {
+  const opts = proofreadOpts();
+  if (!opts) return;
+  if (!paths || !paths.length) return toast("Tick tracks that have Japanese subtitles first.", true);
+  if (live(PR.job) && PR.job.cd_id === T.cdId) return toast("This CD is already being proofread.", true);
+  try {
+    PR.job = await api(`/api/cds/${T.cdId}/proofread`, { method: "POST", body: { ...opts, paths } });
+    renderTxActions();
+    pollProofread();
+  } catch (err) { toast(err.message, true); }
+}
+function pollProofread() {
+  const before = PR.job, cdId = before && before.cd_id;
+  clearTimeout(PR.timer);
+  if (!before) return;
+  PR.timer = setTimeout(async () => {
+    let j;
+    try { j = await api(`/api/jobs/${before.id}`, { timeout: 20000 }); } catch { return; }
+    if (T.cdId !== cdId || !PR.job || PR.job.id !== before.id) return;
+    PR.job = j;
+    const settled = !live(j);
+    if (j.done !== before.done || settled) {
+      await loadTxData();
+      if (T.cdId !== cdId) return;
+      if (P.built && P.cdId === cdId) {
+        renderPlayerTracks();
+        const changed = new Set(j.results.filter(r => r.ok && r.changes).map(r => r.path));
+        if (changed.has(P.path)) loadLines();
+      }
+    }
+    renderTxActions();
+    if (live(j)) return pollProofread();
+    const done = j.results.filter(r => r.ok);
+    const changed = done.reduce((n, r) => n + (r.changes || 0), 0);
+    const changedTracks = done.filter(r => r.changes).length;
+    const stale = done.filter(r => r.english_stale).length;
+    const failed = j.results.filter(r => !r.ok).length;
+    const skipped = (j.skipped || []).length;
+    let msg;
+    if (j.state === "error") msg = j.error || "Proofreading failed.";
+    else if (j.state === "cancelled") msg = "Proofreading stopped.";
+    else {
+      msg = changed ? `Proofreading: ${changed} line${changed === 1 ? "" : "s"} changed in ${changedTracks} track${changedTracks === 1 ? "" : "s"}`
+                    : "Proofreading: no changes";
+      if (stale) msg += ` · ${stale} English track${stale === 1 ? "" : "s"} need re-translating`;
+      if (skipped) msg += ` · ${skipped} skipped${j.skipped && j.skipped[0] ? ` (${j.skipped[0].reason})` : ""}`;
+      if (failed) msg += ` · ${failed} failed`;
+    }
+    toast(msg, j.state === "error" || failed > 0);
+    PR.job = null;
+    renderTxActions();
   }, 1500);
 }
 
@@ -1471,6 +1543,7 @@ function buildTranscribe() {
     closeTrackMenu();
     const path = $("#txMenu", T.root).dataset.path;
     if (b.dataset.menu === "compare") openCompare(path);
+    else if (b.dataset.menu === "proofread") startProofread([path]);
     else if (b.dataset.menu === "redo") transcribePaths(cdById(T.cdId), [path]);
     else if (b.dataset.menu === "delete") deleteTranscript(path);
   });
@@ -1671,7 +1744,9 @@ async function loadTxData(preselect) {
       T.tr.job = null; clearTimeout(T.tr.timer);
       S.job = null; clearTimeout(S.timer);
       V.job = null; clearTimeout(V.timer);
+      PR.job = null; clearTimeout(PR.timer);
       if (live(d.tjob)) { T.tr.job = d.tjob; pollTr(); }
+      if (live(d.pjob)) { PR.job = d.pjob; pollProofread(); }
       if (live(d.vjob)) { V.job = d.vjob; pollVoc(); }
       if (live(d.sjob)) { S.job = d.sjob; pollSum(); }
     }
@@ -1836,6 +1911,7 @@ function renderTxWork() {
   if (!d.tracks.length) { box.innerHTML = head + `<p class="hint">No audio files found in this folder.</p>`; hideEn(); return; }
 
   const job = liveJobFor(cd.id) || null, last = job || jobsFor(cd.id)[0];
+  const pj = d.pjob && !live(d.pjob) && (d.pjob.results.length || d.pjob.error) ? d.pjob : null;
   const rows = d.tracks.map(t => {
     const here = job && job.track === t.path;
     const queued = job && !here && !t.transcript;   // approximate: part of a running job's todo list
@@ -1862,22 +1938,46 @@ function renderTxWork() {
         <span class="muted">${last.done}/${last.total}</span></div>
       ${last.results.filter(r => r.ok).map(r => `<p class="hint">${esc(r.path)}: ${r.segments} lines in ${r.seconds} s</p>`).join("")}
       ${last.error ? `<p class="err">${esc(last.error)}</p>` : ""}
-      ${last.results.filter(r => !r.ok).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}</div>` : ""}`;
+      ${last.results.filter(r => !r.ok).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}</div>` : ""}
+    ${pj ? `<div class="crawl a-job"><div class="crawl-h"><b>${pj.state === "done" ? "Last proofreading finished" : pj.state === "cancelled" ? "Last proofreading stopped" : "Last proofreading failed"}</b>
+        <span class="muted">${pj.done}/${pj.total}</span></div>
+      ${pj.results.filter(r => r.ok).map(r => `<p class="hint">${esc(r.path)}: ${r.changes ? `${r.changes} of ${r.lines} line${r.lines === 1 ? "" : "s"} changed` : "no changes"}${r.skipped_chunks ? ` · ${r.skipped_chunks} chunk${r.skipped_chunks === 1 ? "" : "s"} skipped` : ""}${r.english_stale ? " · English now stale" : ""}</p>${proofChanges(r)}`).join("")}
+      ${pj.skipped && pj.skipped.length ? `<p class="hint">Skipped: ${pj.skipped.map(s => `${esc(s.path)} (${esc(s.reason)})`).join("; ")}</p>` : ""}
+      ${pj.error ? `<p class="err">${esc(pj.error)}</p>` : ""}
+      ${pj.results.filter(r => !r.ok).map(r => `<p class="err">${esc(r.path)}: ${esc(r.error)}</p>`).join("")}</div>` : ""}`;
   renderTxActions();
+}
+function proofChanges(r) {
+  const edits = r.edits || [];
+  if (!edits.length) return "";
+  const rows = edits.map(e => `<li class="pf-item">
+      <span class="pf-at">${esc(fmtClock(e.start))}</span>
+      <div class="pf-text">
+        <div class="pf-before"><span class="pf-tag">Before</span>${esc(e.before)}</div>
+        <div class="pf-after"><span class="pf-tag">After</span>${esc(e.after)}</div>
+      </div></li>`).join("");
+  return `<details class="pf-diff" open><summary>Before / after <span class="muted">${edits.length} changed line${edits.length === 1 ? "" : "s"}</span></summary>
+      <ol class="pf-list">${rows}</ol></details>`;
 }
 function renderTxActions() {
   const box = $("#txActions", T.root), d = T.data, cd = cdById(T.cdId);
   if (!box || !d || !cd) return;
   const job = liveJobFor(cd.id), rd = whisperReady();
+  const prf = live(PR.job) && PR.job.cd_id === cd.id ? PR.job : null;
+  const trRunning = live(T.tr.job) && T.tr.job.cd_id === cd.id;
   const n = T.sel.size;
   const missing = d.tracks.filter(t => !t.transcript && !t.alt_mix).length;
-  if (!job && T.pr && T.pr.cd === cd.id) { box.innerHTML = promptPanel(cd); return; }
+  const proofSel = d.tracks.filter(t => T.sel.has(t.path) && t.transcript && /\.srt$/i.test(t.transcript) && !t.format_of && !t.alt_mix).length;
+  if (!job && !prf && T.pr && T.pr.cd === cd.id) { box.innerHTML = promptPanel(cd); return; }
   box.innerHTML = job ? `<button class="btn ghost" data-act="stop" data-job="${esc(job.id)}">Stop</button>
       <span class="hint" style="margin:0">${job.state === "queued" ? "Waiting for the other transcription to finish…" : esc(job.phase || `Transcribing ${job.track || ""}`)}</span>` :
+    prf ? `<button class="btn ghost" data-act="prf-stop" data-job="${esc(prf.id)}">Stop</button>
+      <span class="hint" style="margin:0">${prf.state === "queued" ? "Proofreading queued…" : prf.track ? `Proofreading ${esc(prf.track)} · ${Math.round(100 * (prf.track_progress || 0))}% · track ${Math.min(prf.done + 1, prf.total)}/${prf.total}` : "Proofreading…"}</span>` :
     !n ? (missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : "") :
     `<div class="tx-selbar"><b>${n} selected</b>
       <button class="btn primary" data-act="run" ${rd.ok ? "" : "disabled"}>Transcribe</button>
-      <button class="btn translate" data-act="tr-sel" ${live(T.tr.job) ? "disabled" : ""} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and voice notes are collected">${live(T.tr.job) ? "Translating…" : "Translate"}</button>
+      <button class="btn translate" data-act="tr-sel" ${trRunning ? "disabled" : ""} title="Translate the ticked tracks with the Translate options below: tracks without Japanese subtitles are transcribed first, then this CD's glossary and voice notes are collected">${trRunning ? "Translating…" : "Translate"}</button>
+      <button class="btn" data-act="prf-sel" ${trRunning || !proofSel ? "disabled" : ""} title="Proofread the ticked tracks' Japanese subtitles with the local LLM selected below: fixes clear misheard kanji and names, keeps the old version in Compare">Proofread</button>
       ${missing ? `<button class="link-btn" data-act="sel-missing">Select ${missing} without SRT</button>` : ""}
       <button class="link-btn" data-act="sel-none">Clear</button></div>`;
   const cb = $("input[data-all]", T.root);
@@ -1916,6 +2016,12 @@ async function onWorkClick(e) {
     case "sel-missing": T.sel = new Set(T.data.tracks.filter(t => !t.transcript && !t.alt_mix).map(t => t.path)); return renderTxWork();
     case "sel-none": T.sel = new Set(); return renderTxWork();
     case "tr-sel": T.enScroll = true; await startTr(true); return renderTxActions();
+    case "prf-sel": {
+      const paths = T.data.tracks.filter(t => T.sel.has(t.path) && t.transcript && /\.srt$/i.test(t.transcript) && !t.format_of && !t.alt_mix).map(t => t.path);
+      if (!paths.length) return toast("Tick tracks that have Japanese subtitles first.", true);
+      return startProofread(paths);
+    }
+    case "prf-stop": if (b.dataset.job) await api(`/api/proofread/${b.dataset.job}/cancel`, { method: "POST", body: {} }).catch(() => {}); return;
     case "stop": await api(`/api/transcribe/${b.dataset.job}/cancel`, { method: "POST", body: {} }); return pollJobs();
     case "run": {
       const paths = [...T.sel];
@@ -1942,7 +2048,7 @@ async function onWorkClick(e) {
 }
 
 // ---- Compare SRTs: a track's Japanese and English subtitles side by side, cue by cue, editable by hand
-const C = { open: false, cdId: null, path: "", t: null, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: false,
+const C = { open: false, cdId: null, path: "", t: null, shown: "", subOf: "", ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: false,
   q: "", audio: null, stopAt: null };
 const cueTime = s => s == null ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}.${String(Math.floor((s % 1) * 10))}`;
 // pair the cues: translations are made cue for cue, so equal counts pair by position; otherwise by start time
@@ -1963,9 +2069,13 @@ function trackMenu(btn) {
   if (!menu || !t) return;
   if (!menu.hidden && menu.dataset.path === t.path) return closeTrackMenu();
   menu.dataset.path = t.path;
-  const busy = !!liveJobFor(T.cdId), own = t.transcript && !t.format_of;
+  const busy = !!liveJobFor(T.cdId) || (live(PR.job) && PR.job.cd_id === T.cdId);
+  const translating = live(T.tr.job) && T.tr.job.cd_id === T.cdId;
+  const own = t.transcript && !t.format_of;
+  const isSrt = /\.srt$/i.test(t.transcript || "");
   menu.innerHTML = `<button data-menu="compare" ${t.transcript ? "" : "disabled"}>⇆ Compare / switch subtitles${t.transcript ? "<small>Every kept run, by model</small>" : "<small>No subtitles yet</small>"}</button>
-    <button data-menu="redo" ${busy ? "disabled" : ""}>↻ ${t.transcript ? "Re-transcribe" : "Transcribe"}${busy ? "<small>Wait for this CD's transcription to finish</small>" : t.transcript ? "<small>Writes a new .srt over this one</small>" : ""}</button>
+    <button data-menu="proofread" ${own && isSrt && !busy && !translating ? "" : "disabled"}>✎ Proofread Japanese${!own || !isSrt ? `<small>${t.format_of ? "Shared with another format of this track" : "Needs a standard Japanese .srt"}</small>` : busy || translating ? "<small>Wait for the current job to finish</small>" : "<small>LLM fixes clear misheard kanji and names</small>"}</button>
+    <button data-menu="redo" ${busy ? "disabled" : ""}>↻ ${t.transcript ? "Re-transcribe" : "Transcribe"}${busy ? "<small>Wait for the current job to finish</small>" : t.transcript ? "<small>Writes a new .srt over this one</small>" : ""}</button>
     <button data-menu="delete" class="danger" ${own && !busy ? "" : "disabled"}>✕ Delete transcript${!t.transcript ? "<small>No subtitles yet</small>" : t.format_of ? "<small>Shared with another format of this track</small>" : ""}</button>`;
   menu.hidden = false;
   const r = btn.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
@@ -1975,19 +2085,26 @@ function trackMenu(btn) {
 }
 function closeTrackMenu() { const m = $("#txMenu", T.root); if (m) m.hidden = true; }
 async function openCompare(path) {
-  const t = ((T.data || {}).tracks || []).find(x => x.path === path);
+  const tracks = (T.data || {}).tracks || [];
+  const t = tracks.find(x => x.path === path);
   if (!t || !t.transcript) return;
-  Object.assign(C, { open: true, cdId: T.cdId, path, t, ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true,
+  // A format copy (the .mp3 of a .wav) shows the subtitles of the copy it follows (format_of) when it has none of
+  // its own: the English .en.srt and the kept runs live beside that copy, not beside the mp3. Compare, edit, Use
+  // and drop on the path that owns the subtitles, else the English side is looked for in the wrong folder.
+  const base = t.format_of && tracks.find(x => x.path === t.format_of);
+  const owner = base && t.transcript === base.transcript ? base : t;
+  Object.assign(C, { open: true, cdId: T.cdId, path: owner.path, t, shown: t.path, subOf: owner === t ? "" : owner.name,
+    ja: [], en: [], rows: [], dirty: { ja: false, en: false }, busy: true, q: "", slide: true,
     review: [], onlyUnsure: false, variants: [], side: { ja: t.transcript, en: t.translation || null } });
   renderCompare();
   try {          // the kept runs: keeper first, so "what the app uses" is the default on both sides
-    const r = await api(`/api/cds/${C.cdId}/variants?path=${encodeURIComponent(path)}`);
-    if (C.path !== path) return;
+    const r = await api(`/api/cds/${C.cdId}/variants?path=${encodeURIComponent(owner.path)}`);
+    if (C.path !== owner.path) return;
     C.variants = r.variants || [];
     const keeperJp = C.variants.find(v => v.primary && v.kind === "jp");
     const keeperEn = C.variants.find(v => v.primary && v.kind === "en");
-    C.side.ja = keeperJp ? keeperJp.file : t.transcript;
-    C.side.en = keeperEn ? keeperEn.file : null;
+    C.side.ja = keeperJp ? keeperJp.file : (owner.transcript || t.transcript);
+    C.side.en = keeperEn ? keeperEn.file : (owner.translation || t.translation || null);
   } catch { /* no variants (older subtitles, or an unreadable folder): the keeper alone still compares */ }
   await loadSides();
 }
@@ -2083,7 +2200,7 @@ function renderCompare() {
   box.innerHTML = `<div class="a-scrim" data-cmp="close"></div>
   <aside class="a-opts srt-cmp ${anim ? "slide" : ""}" role="dialog" aria-label="Compare subtitles">
     <div class="a-opts-h"><b>Compare SRTs</b><button class="icon-btn" data-cmp="close" aria-label="Close">✕</button></div>
-    <p class="cmp-track" title="${esc(t.path)}">${esc(t.name)}</p>
+    <p class="cmp-track" title="${esc(t.path)}">${esc(t.name)}${C.subOf ? ` <small class="muted" title="${esc(C.path)}">· subtitles of ${esc(C.subOf)}</small>` : ""}</p>
     ${cmpSourceBar()}
     <div class="cmp-bar">
       <input type="search" data-cmp="q" placeholder="Find in either language…" value="${esc(C.q)}" autocomplete="off">
@@ -2135,7 +2252,7 @@ function playCue(b) {
 async function saveCompare() {
   if (C.busy) return;
   C.busy = true; cmpSaveLabel();
-  const cdId = C.cdId, path = C.path;
+  const cdId = C.cdId, path = C.path, shown = C.shown;
   try {
     for (const side of ["ja", "en"]) {
       if (!C.dirty[side] || !C.side[side]) continue;
@@ -2146,7 +2263,7 @@ async function saveCompare() {
     }
     C.rows = pairCues(C.ja, C.en);
     toast("Subtitles saved.");
-    if (P.cdId === cdId && P.path === path) loadLines();       // the player shows the edited lines
+    if (P.cdId === cdId && (P.path === path || P.path === shown)) loadLines();       // the player shows the edited lines
   } catch (err) { toast(err.message, true); }
   C.busy = false;
   if (C.open && C.path === path) renderCompare();

@@ -685,6 +685,9 @@ for every source automatically.
 ## Troubleshooting
 
 - **"Couldn't reach rukoji.com"** — check your connection; the site may be down.
+- **"Couldn't reach Send.now: Remote end closed connection without response"** — Send.now's upload node dropped
+  the connection. The app retries Send.now's API calls and each upload part; if it still happens, try again or
+  upload to another host.
 - **Wayback Machine slow or refusing** — archive.org rate-limits busy clients; the
   importer waits and retries. If it keeps failing, try again later.
 - **Covers missing** — the import still succeeds; use *Change cover* (hover the
@@ -694,6 +697,27 @@ for every source automatically.
   check the parsers against saved sample pages. If a site changes its layout,
   these are the files to update.
 
+## Japanese proofreading (local LLM)
+
+Before translating, an LLM can check the Japanese subtitle itself for transcription
+errors. In the Transcription tab, tick tracks and press **Proofread**, or use
+**✎ Proofread Japanese** in a track's **⋯** menu. The local LLM selected in the
+Translate options reads the current Japanese `.srt` together with the CD's details
+(title, cast, characters, synopsis, track list, name hints) and its glossary. The
+glossary's English side is useful here: it can show that a Japanese homophone
+(for example `証人` where the intended word is `商人`) is a mis-transcription.
+
+The pass fixes only clear transcription errors — wrong kanji, misheard names and
+places, split words. It does not translate, reword, add or remove punctuation, or
+change timing, cue count or cue order. A track with no change is not saved. A
+changed track gets a new Japanese run with a timestamped `proofread (model) …`
+label, the previous run stays in **Compare / switch subtitles**, and the English
+made from the old Japanese is flagged for re-translation. Only standard Japanese `.srt` tracks
+are eligible. Code: `audio/proofread.py`; the local LLM runs with thinking off for
+this pass. After a run, the **Last proofreading finished** panel lists every changed
+line with its **Before** and **After** text; that list is for the current app session,
+while the runs themselves stay in Compare.
+
 ## English subtitles (web service or local LLM)
 
 **🌐 English subs** in the Player (or **🌐 Subtitle Translation → Translate…** on the
@@ -701,8 +725,8 @@ Transcription tab) translates each transcribed track cue by cue into
 `track.en.srt` beside the audio; the Player then shows the English under the
 Japanese, or instead of it. Timings are never touched: every English cue keeps the
 start and end of the Japanese cue it came from. The CD's glossary and tone notes
-are sent with every request (see **Glossary & tone**), and a track summary, when
-there is one, tells the model what the scene is.
+are sent with every request (see **Glossary & tone**); recent dialogue lines
+provide the scene context (the whole-track summary is not sent).
 
 Cues that Whisper cut in the middle of a sentence are trimmed to fit: a long line
 is broken into at most two lines of about 42 characters (breaks at punctuation
@@ -768,8 +792,8 @@ to be a woman, the heroine: lines said to "you" are said to her, and the summary
 adds her situation and how the characters treat her (CDs typed or tagged BL are
 left out of this). The summary shows above
 the subtitles for the track you're on, and a **Summary** pill marks summarised
-tracks. Subtitle translation done afterwards passes the summary to the model, so
-it knows the scene. Based on dramacd-browser's track summarizer.
+tracks. Subtitle translation is not given the whole-track summary; it uses the
+surrounding dialogue lines for context. Based on dramacd-browser's track summarizer.
 
 ## Tokuten tab
 
@@ -820,6 +844,7 @@ missing, and an archive that hasn't been unpacked yet each say so plainly. Code:
 The **Maintenance** tab (beside Library / Player / Transcription) has these pages:
 
 - **Health & fixes** — counts duplicate catalogue numbers, missing/unused cover files, audio folders that no longer exist, unused voice actors/tags, orphan transcript folders and garbled (mojibake) text. Cover cleanup, title tidy-up, mojibake repair, orphan-transcript removal and **Fix works split into sub-folders** (one CD per work instead of one per SE version / bonus / image folder; ratings, notes and tags kept) show a preview and wait for **Apply**. *Mojibake repair* covers text read with the wrong code page — UTF-8 seen as Shift-JIS (`縺ゅ＞…`), UTF-8 seen as Latin-1 (`ã‚ã„…`) and the Windows-zip kind, Shift-JIS or UTF-8 seen as cp437 (`é╠…`, `πÇÉ…`) — in titles, shop text and track titles. *Fix track names* repairs the same garbling in file, folder and CD-folder names on disk, and the library follows the renamed folder.
+- **Check all folders for subtitles** (on Health & fixes) looks in every CD's linked audio folder again for subtitle files added outside the app (for example by another player) and updates the Needs SRT / Has SRT list in Transcription. The same check for one CD is under its folder menu (`⋯` → **Check for subtitles**).
 - **Fix series** (on Health & fixes) gathers three kinds of series fixes into one preview with a tick box per item:
   - *Missing series*: the same CD on another site, its folder, DLsite's own series for an RJ / BJ code, a series in your
     library (or with 2+ CDs in a catalog) that the title starts with, or other CDs without a series that share the title
@@ -874,7 +899,7 @@ The **Maintenance** tab (beside Library / Player / Transcription) has these page
 - `core/` — database, library, catalogs, collection, activity, genre tags, VA names
 - `scanning/` — folder scanner, folder parts, duplicates, maintenance, archives
 - `meta/` — metadata, bulk metadata, cover search, VNDB, tokuten
-- `audio/` — player, transcribe/translate/subtitles/summaries/vocab, optional tools
+- `audio/` — player, transcribe/translate/proofread/subtitles/summaries/vocab, optional tools
 - `importers/` — one module per metadata source; `tools/` — scrape/build scripts; `bats/` — launchers
 
 Modules import each other as `from core import db`; run module entry points with `python -m audio.transcribe`.

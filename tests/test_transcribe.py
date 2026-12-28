@@ -201,6 +201,18 @@ def test_overview_and_jobs():
     transcribe._jobs.clear()
 
 
+def test_overview_rescans_for_subtitles_added_outside_the_app(tmp_path):
+    folder = tmp_path / "cd"
+    folder.mkdir()
+    (folder / "01.mp3").write_bytes(b"x")
+    cds = [{"id": 1, "audio_dir": str(folder)}]
+    before = transcribe.overview(cds)[1]
+    assert (before["tracks"], before["done"], before["missing"]) == (1, 0, 1)
+    (folder / "01.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nおはよう\n", encoding="utf-8")
+    after = transcribe.overview(cds)[1]
+    assert (after["tracks"], after["done"], after["missing"]) == (1, 1, 0)
+
+
 if __name__ == "__main__":
     test_scan(); test_subtitles_and_paths(); test_settings(); test_unload_if_idle(); test_model_not_installed()
     test_install_refuses_unknown_and_double(); test_install_reaches_done(); test_overview_and_jobs()
@@ -418,6 +430,20 @@ def test_suspect_lines():
     assert transcribe._suspect({"text": "ああもう", "words": words(0.36)}, srcs) is None
     assert transcribe._suspect({"text": "ありがとう、ソナタ", "words": words(0.9)}, srcs) is None
     assert transcribe._suspect({"text": "どうして？", "words": words(0.05)}, srcs, guards=False) is None
+
+
+def test_a_youtube_end_card_is_junk_not_dialogue():
+    """Whisper was trained on YouTube: on a quiet gap it writes the video's end card as a subtitle."""
+    words = lambda p: [{"w": "あ", "s": 0, "e": 1, "p": p}]
+    for text in ("【はじめしゃちょーエンディング】", "【チャンネル登録よろしくお願いします】",
+                 "【ご視聴ありがとうございました】"):
+        assert transcribe.is_junk_line(text)
+        assert transcribe._suspect({"text": text, "words": words(0.9)}, []) == "junk"
+    # a drama's own caption and a character saying the word are not video credits
+    for text in ("【オープニング】", "【電話の切り替え音】", "エンディングはまだある"):
+        assert not transcribe.is_junk_line(text)
+    assert transcribe._suspect({"text": "【はじめしゃちょーエンディング】", "words": words(0.9)}, [],
+                               guards=False) is None
 
 
 def test_a_quiet_line_is_marked_not_thrown_away():

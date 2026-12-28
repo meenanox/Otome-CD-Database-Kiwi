@@ -444,6 +444,24 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** The page's background colour, so the bars around the WebView match the chosen theme. */
+        @JavascriptInterface
+        public void setChrome(String bg, boolean dark) {
+            runOnUiThread(() -> {
+                int color;
+                try { color = Color.parseColor(bg); } catch (Exception e) { return; }
+                web.setBackgroundColor(color);
+                frame.setBackgroundColor(color);
+                getWindow().getDecorView().setBackgroundColor(color);
+                WindowInsetsController c = getWindow().getInsetsController();
+                if (c != null) {
+                    int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    c.setSystemBarsAppearance(dark ? 0 : light, light);
+                }
+            });
+        }
+
         /** Android 17+ keeps apps off the home network unless the user allows it. */
         @JavascriptInterface
         public boolean hasLocalNetwork() {

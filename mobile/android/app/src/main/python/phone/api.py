@@ -49,8 +49,12 @@ def status():
 def _cd_row(cd, pc_ids, wished, listens=None, jitens=None):
     # pc_id: at home the list loads the PC's cover file for it (many CDs have no web cover, only the PC's file)
     return {"listen": (listens or {}).get(cd["id"]), "jiten": (jitens or {}).get(cd["id"]),
-            "id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"), "series": cd.get("series"),
-            "catalog_no": cd.get("catalog_no"), "cover_url": cd.get("cover_url"), "owned": cd["owned"],
+            "id": cd["id"], "title": cd["title"], "title_jp": cd.get("title_jp"),
+            "title_romaji": cd.get("title_romaji"), "title_en": cd.get("title_en"),
+            "series": cd.get("series"), "series_jp": cd.get("series_jp"),
+            "series_order": cd.get("series_order"), "label": cd.get("label"),
+            "catalog_no": cd.get("catalog_no"), "added_at": cd.get("added_at"),
+            "cover_url": cd.get("cover_url"), "owned": cd["owned"],
             "favorite": cd["favorite"], "rating": cd.get("rating") or 0,
             "cast": [v["name"] for v in cd.get("voice_actors") or []][:4],
             "pc_id": pc_ids.get(cd["id"]),
@@ -74,7 +78,8 @@ def library(query="", show="all"):
     q = db.norm(query) if query else ""
     rows = []
     for cd in db.list_cds():
-        if q and not any(q in db.norm(cd.get(f) or "") for f in ("title", "title_jp", "series", "catalog_no")):
+        if q and not any(q in db.norm(cd.get(f) or "") for f in (
+                "title", "title_jp", "title_romaji", "title_en", "series", "series_jp", "label", "catalog_no")):
             continue
         row = _cd_row(cd, pc_ids, wished, listens, jitens)
         if (show == "owned" and not row["owned"]) or (show == "wanted" and row["owned"]) \
@@ -381,6 +386,30 @@ def pc_app(code=0):
     return out
 
 
+def pc_tasks():
+    """The PC's transcription/translation jobs, and which engines are ready for new ones."""
+    from phone import pc
+    return pc.call("/mobile/tasks")
+
+
+def pc_task_cds():
+    """CDs on the PC with an audio folder linked: the ones a command can start."""
+    from phone import pc
+    return pc.call("/mobile/tasks/cds", timeout=pc.SLOW)
+
+
+def pc_task_start(pc_id, task):
+    """Start filling in a CD's missing Japanese or English subtitles on the PC."""
+    from phone import pc
+    return pc.call("/mobile/tasks/start", {"cd_id": int(pc_id), "task": task}, timeout=pc.SLOW)
+
+
+def pc_task_cancel(id):
+    """Ask a running PC transcription or translation to stop."""
+    from phone import pc
+    return pc.call("/mobile/tasks/cancel", {"id": id})
+
+
 def pc_transcript(id, path):
     from urllib.parse import quote
     pc, pc_id = _on_pc(id)
@@ -632,6 +661,7 @@ status, library, cd, edit, wish, bought, wishlist, refresh_wish, shopping_list,
                                     refresh_shop, shop_add, shop_remove, secondhand, search, link, series,
                                     add_result, add_all_new, pc_status, pc_find, pc_connect, pc_forget, pc_sync,
                                     pc_cd, player_list, pc_tracks, pc_transcript, pc_reviews, pc_decide, pc_app,
+                                    pc_tasks, pc_task_cds, pc_task_start, pc_task_cancel,
                                     anki_status, dict_line, dict_lines, anki_mine, later_add, later_list, later_remove,
                                     listen, diary_month, diary_save, diary_delete, diary_cd,
                                     diary_notes, diary_session,

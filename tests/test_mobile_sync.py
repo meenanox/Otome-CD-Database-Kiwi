@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mobile", "android", "app", "src", "main", "python"))
 
 import app  # noqa: E402
-from core import db, mobile_sync as ms, pricewatch, shopping  # noqa: E402
+from core import db, mobile_sync as ms, mobile_tasks, pricewatch, shopping  # noqa: E402
 from phone import store  # noqa: E402
 
 
@@ -79,6 +79,23 @@ def test_other_devices_reach_only_the_phone_calls(server, monkeypatch):
     assert http(server, "/api/cds")[0] == 403
     assert http(server, "/mobile/pc/state")[0] == 403
     assert http(server, "/mobile/hello", token=token)[0] == 200
+
+
+def test_task_calls_need_the_paired_phone_and_reach_the_task_service(server, monkeypatch):
+    assert http(server, "/mobile/tasks")[0] == 401
+    token = paired(server)
+    monkeypatch.setattr(mobile_tasks, "status", lambda: {"jobs": [], "transcribe": {"ready": True},
+                                                         "translate": {"ready": False}})
+    assert http(server, "/mobile/tasks", token=token) == (200, {"jobs": [], "transcribe": {"ready": True},
+                                                                "translate": {"ready": False}})
+    monkeypatch.setattr(mobile_tasks, "candidates", lambda: {"cds": [{"id": 1, "title": "Tea"}]})
+    assert http(server, "/mobile/tasks/cds", token=token)[1] == {"cds": [{"id": 1, "title": "Tea"}]}
+    seen = []
+    monkeypatch.setattr(mobile_tasks, "start", lambda cd_id, task: seen.append((cd_id, task)) or {"job": {"id": "x"}})
+    assert http(server, "/mobile/tasks/start", {"cd_id": 7, "task": "translate"}, token=token)[1] == {"job": {"id": "x"}}
+    assert seen == [(7, "translate")]
+    monkeypatch.setattr(mobile_tasks, "cancel", lambda job_id: {"ok": True, "id": job_id})
+    assert http(server, "/mobile/tasks/cancel", {"id": "abc"}, token=token)[1] == {"ok": True, "id": "abc"}
 
 
 def test_without_mobile_nothing_changes(server, monkeypatch):

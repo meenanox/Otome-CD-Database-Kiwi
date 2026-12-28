@@ -38,11 +38,14 @@ function call(method, args = {}) {
 /* ---------------- state (tab, filters and source survive a restart; the open item survives folding) */
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("lite") || "{}"); } catch (e) { saved = {}; }
+const LIB_SORTS = [["title", "Title A–Z"], ["added", "Newest added"], ["series", "Series"], ["label", "Label"]];
 const state = {
   tab: saved.tab || "library", libShow: saved.libShow || "all", shopView: saved.shopView || "wish",
+  libSort: LIB_SORTS.some(([v]) => v === saved.libSort) ? saved.libSort : "title",
   src: saved.src || "rukoji", learn: saved.learn === true,
   lang: ["ja", "both", "en"].includes(saved.lang) ? saved.lang : "both",      // subtitle language in the Player
   query: "", q: "", sel: null, sources: [], results: null,
+  pcPick: null, pcQuery: "", pcCands: null, pcCandsErr: null, pcPicking: null, pcHasLive: false,
   pc: {paired: false, online: false},       // the PC at home (Maintenance > Pair mobile)
   now: null,                                // what the Player is playing: {id, title, tracks, idx, segments}
 };
@@ -51,8 +54,31 @@ if (WEB) {
   state.learn = false;
 }
 function persist() {
-  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, shopView: state.shopView, src: state.src, learn: state.learn, lang: state.lang})); } catch (e) { /* storage off */ }
+  try { localStorage.setItem("lite", JSON.stringify({tab: state.tab, libShow: state.libShow, libSort: state.libSort, shopView: state.shopView, src: state.src, learn: state.learn, lang: state.lang})); } catch (e) { /* storage off */ }
 }
+
+/* ---------------- colour themes (Appearance, on the Connect screen) */
+const THEMES = [["rose", "Rose"], ["wisteria", "Wisteria"], ["ocean", "Ocean"], ["matcha", "Matcha"], ["ember", "Ember"], ["nocturne", "Nocturne"]];
+try { state.theme = localStorage.getItem("lite.theme") || "rose"; } catch (e) { state.theme = "rose"; }
+if (!THEMES.some(([id]) => id === state.theme)) state.theme = "rose";
+function setTheme(id) {
+  if (!THEMES.some(([t]) => t === id)) id = "rose";
+  state.theme = id;
+  if (id === "rose") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = id;
+  try { localStorage.setItem("lite.theme", id); } catch (e) { /* storage off */ }
+  syncChrome();
+}
+/* keep the phone's status/navigation bars (and the browser's theme colour) in step with the page */
+function syncChrome() {
+  let bg = "";
+  try { bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(); } catch (e) { /* not ready */ }
+  if (!bg) return;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", bg);
+  if (window.Py && Py.setChrome) { try { Py.setChrome(bg, matchMedia("(prefers-color-scheme: dark)").matches); } catch (e) { /* older app */ } }
+}
+setTheme(state.theme);
 
 let toastTimer;
 function toast(msg) {
@@ -83,12 +109,13 @@ document.addEventListener("error", e => {          // capture: <img> errors don'
 }, true);
 
 /* ---------------- navigation */
-const HEADINGS = {shop: "Shopping", add: "Add a CD", player: "Player", diary: "Diary"};
+const HEADINGS = {shop: "Shopping", add: "Add a CD", player: "Player", diary: "Diary", pc: "PC command"};
 
 function setTab(tab) {
   state.tab = tab;
   state.sel = null;
   state.shopData = null;      // opening Shop again re-checks stale prices, like the PC's tab
+  state.pcPick = null; state.pcQuery = ""; state.pcCands = null; state.pcCandsErr = null; state.pcPicking = null;
   persist();
   render();
   list.scrollTop = 0;
@@ -110,6 +137,7 @@ function closeItem() {
 window.appBack = () => {
   if (pk.open) { closePicker(); return true; }
   if ($("#contSheet") && !$("#contSheet").hidden) { contClose(); return true; }
+  if (state.tab === "pc" && state.pcPick) { state.pcPick = null; renderList(); return true; }
   if (state.sel && !wide()) { closeItem(); return true; }
   if (state.sel) { closeItem(); return true; }
   if (state.tab !== "library") { setTab("library"); return true; }
@@ -207,7 +235,8 @@ let listToken = 0;
 async function renderList(keepScroll = false) {
   const token = ++listToken, top = list.scrollTop;
   try {
-    const html = await ({library: libraryList, shop: shopList, add: addList, player: playerList, diary: diaryList}[state.tab])();
+    const html = await ({library: libraryList, shop: shopList, add: addList, player: playerList, diary: diaryList,
+                         pc: pcList}[state.tab])();
     if (token !== listToken) return;     // a newer render won
     list.innerHTML = html;
     markSelected();
@@ -217,8 +246,23 @@ async function renderList(keepScroll = false) {
   }
 }
 
-const chips = (name, current, opts) => `<div class="bar">${opts.map(([v, l]) =>
-  `<button class="chip ${v === current ? "on" : ""}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}</div>`;
+const chips = (name, current, opts, extra = "") => `<div class="bar">${opts.map(([v, l]) =>
+  `<button class="chip ${v === current ? "on" : ""}" data-act="${name}" data-v="${v}">${l}</button>`).join("")}${extra}</div>`;
+
+/* ---------------- Library order (the list is already on the phone, so this is instant and offline) */
+const libCmp = (a, b) => String(a ?? "").localeCompare(String(b ?? ""), "en", {numeric: true, sensitivity: "base"});
+const libText = (a, b) => (a && b ? libCmp(a, b) : (a ? -1 : b ? 1 : 0));      // an empty series/label goes last
+function sortLibrary(rows) {
+  const by = {
+    title: (a, b) => libCmp(a.title, b.title),
+    added: (a, b) => libCmp(b.added_at, a.added_at) || libCmp(a.title, b.title),
+    series: (a, b) => libText(a.series, b.series)
+      || (Number(a.series_order) || 1e9) - (Number(b.series_order) || 1e9)
+      || libCmp(a.release_date || "", b.release_date || "") || libCmp(a.title, b.title),
+    label: (a, b) => libText(a.label, b.label) || libCmp(a.title, b.title),
+  }[state.libSort] || ((a, b) => libCmp(a.title, b.title));
+  return [...rows].sort(by);
+}
 
 async function libraryList() {
   const plain = !state.query && state.libShow === "all";       // a search or filter hides Continue listening
@@ -226,17 +270,20 @@ async function libraryList() {
                                           plain ? call("continue_list").catch(() => []) : []]);
   contRows = Object.fromEntries(cont.map(c => [String(c.id), c]));
   const waitingN = state.pc.online ? (state.reviews || []).length : 0;
+  const sortSel = `<label class="libsort"><span>Sort</span>
+    <select id="libSort" aria-label="Sort the library">${LIB_SORTS.map(([v, l]) =>
+      `<option value="${v}"${v === state.libSort ? " selected" : ""}>${l}</option>`).join("")}</select></label>`;
   const bar = (waitingN ? `<div class="row" data-act="openReview"><div class="cover">✓</div><div class="grow">
       <div class="t">${waitingN} CD${waitingN > 1 ? "s" : ""} you added ${waitingN > 1 ? "are" : "is"} waiting for review</div>
       <div class="s">Decide here or on the PC's Phone page</div></div></div>` : "")
-    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ...(WEB ? [] : [["added", "Added here"]])])
+    + chips("libShow", state.libShow, [["all", "All"], ["owned", "Owned"], ["wanted", "Not owned"], ...(WEB ? [] : [["added", "Added here"]])], sortSel)
     + contHtml(cont);
   if (!rows.length) {
     return bar + (state.query || state.libShow !== "all"
       ? `<div class="empty"><b>Nothing matches</b>Try another search or filter.</div>`
       : `<div class="empty"><b>Your library shows up here</b>${WEB ? "It comes from your PC: tap Connect (top right) at home and type the code from the PC's Phone page." : "It comes from your PC when the phone syncs at home. CDs you add on the phone appear here straight away."}</div>`);
   }
-  return bar + rows.map(c => `
+  return bar + sortLibrary(rows).map(c => `
     <div class="row" data-kind="cd" data-id="${c.id}">${cover(c)}
       <div class="grow"><div class="t">${esc(c.title)}</div>
         <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div>
@@ -1134,6 +1181,96 @@ async function nextLater() {
   if (items.length) openPicker(-1, items[0]);
 }
 
+/* ---------------- PC command: start Transcribe / Translate on the PC and watch its queue */
+const pcLive = j => j.state === "queued" || j.state === "running";
+const pcTaskName = t => t === "translate" ? "Translate" : "Transcribe";
+function pcProgress(j) {
+  const total = Number(j.total) || 0;
+  if (!total) return 0;
+  const part = j.track ? (Number(j.track_progress) || 0) : 0;
+  return Math.max(0, Math.min(1, ((Number(j.done) || 0) + part) / total));
+}
+function pcJobText(j) {
+  if (j.state === "queued") return j.phase || "Waiting";
+  if (j.state === "running") {
+    if (j.phase) return j.phase;
+    if (j.track) return `Track ${Math.min((j.done || 0) + 1, j.total || 0)}/${j.total || 0} · ${Math.round((j.track_progress || 0) * 100)}%`;
+    return `Track ${j.done || 0}/${j.total || 0}`;
+  }
+  if (j.state === "done") {
+    const what = j.task === "translate" ? "translated" : "transcribed";
+    return `Done · ${j.ok || 0} ${what}${j.failed ? ` · ${j.failed} failed` : ""}`;
+  }
+  if (j.state === "cancelled") return "Stopped";
+  return `Error${j.error ? `: ${j.error}` : ""}`;
+}
+function pcJobHtml(j) {
+  const live = pcLive(j), pct = Math.round(pcProgress(j) * 100);
+  return `<div class="row pc-job">
+    <div class="pc-ico" aria-hidden="true">${j.task === "translate" ? "🌐" : "🎙"}</div>
+    <div class="grow"><div class="t">${esc(j.title || "CD")}</div>
+      <div class="s">${pcTaskName(j.task)}${j.engine ? ` · ${esc(j.engine)}` : ""} · ${esc(pcJobText(j))}</div>
+      ${live ? `<div class="pc-prog" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ""}</div>
+    ${live ? `<button class="btn" data-act="pcCancel" data-id="${esc(j.id)}">Stop</button>` : ""}
+  </div>`;
+}
+function pcChoicesHtml() {
+  const all = state.pcCands || [];
+  const q = state.pcQuery.toLowerCase();
+  const match = all.filter(c => !q || [c.title, c.series, c.catalog_no].some(f => String(f || "").toLowerCase().includes(q)));
+  if (!match.length) {
+    return all.length ? `<div class="empty"><b>No CD matches</b>Try another search.</div>`
+      : `<div class="empty"><b>No CDs with audio on the PC</b>Link an audio folder to a CD on the PC first (Scan folder, or its page in the PC app).</div>`;
+  }
+  const LIMIT = 80, show = match.slice(0, LIMIT);
+  return show.map(c => `<div class="row" data-act="pcPickCd" data-pc="${c.id}">
+      ${cover({title: c.title, pc_id: c.id})}
+      <div class="grow"><div class="t">${esc(c.title)}</div>
+        <div class="s">${esc([c.series, c.catalog_no].filter(Boolean).join(" · "))}</div></div>
+      <span class="pill">${state.pcPicking === c.id ? "Starting…" : "Start"}</span></div>`).join("")
+    + (match.length > show.length ? `<div class="s pc-more">Showing ${show.length} of ${match.length} — type to narrow the list.</div>` : "");
+}
+async function pcList() {
+  const off = state.pc.paired
+    ? `<div class="empty"><b>Your PC isn't reachable</b>Commands need the PC on, with <b>Pair mobile</b> on in its Maintenance tab, and this phone on the same Wi-Fi.
+         <p><button class="btn main" data-act="openPc">Check the connection</button></p></div>`
+    : `<div class="empty"><b>Connect to your PC</b>Pair the phone once, then you can start Transcribe and Translate from here at home.
+         <p><button class="btn main" data-act="openPc">Connect to PC</button></p></div>`;
+  if (!state.pc.paired || !state.pc.online) return off;
+  if (state.pcPick) {
+    let body;
+    if (state.pcCandsErr) body = `<div class="empty"><b>Couldn't load the PC's CDs</b>${esc(state.pcCandsErr)}</div>`;
+    else if (!state.pcCands) body = `<div class="empty"><b>Loading CDs from your PC…</b></div>`;
+    else body = `<div id="pcChoices">${pcChoicesHtml()}</div>`;
+    return `<div class="bar"><button class="btn" data-act="pcPickBack">‹ Tasks</button></div>
+      <div class="s pc-note">Choose a CD to ${state.pcPick === "translate" ? "translate" : "transcribe"} on your PC${state.pcPicking ? " · starting…" : ""}.</div>
+      <div class="searchrow" style="padding-top:8px"><input class="field" id="pcSearch" type="search" placeholder="Search this PC's CDs" value="${esc(state.pcQuery)}" autocomplete="off" aria-label="Search the PC's CDs"></div>${body}`;
+  }
+  let st;
+  try { st = await call("pc_tasks"); }
+  catch (e) {
+    if (/not found|answered 404/i.test(e.message))
+      return `<div class="empty"><b>The PC's app needs restarting</b>It was started before PC commands were added. Restart it once, then come back here.</div>`;
+    if (/reach|connect|pair/i.test(e.message) && state.pc.paired) { state.pc.online = false; showConn(); return off; }
+    throw e;
+  }
+  const jobs = st.jobs || [], live = jobs.filter(pcLive), done = jobs.filter(j => !pcLive(j));
+  state.pcHasLive = live.length > 0;
+  const tr = st.transcribe || {}, tl = st.translate || {};
+  return `<div class="s pc-note">Sends jobs to <b>${esc(state.pc.pc_name || "your PC")}</b>. They keep running if you close the app.</div>
+    <div class="sect pc-sect">Run on your PC</div>
+    <div class="bar" style="padding-top:2px">
+      <button class="btn" data-act="pcCmd" data-task="transcribe" ${tr.ready === false ? "disabled" : ""}>🎙 Transcribe a CD…</button>
+      <button class="btn" data-act="pcCmd" data-task="translate" ${tl.ready === false ? "disabled" : ""}>🌐 Translate a CD…</button>
+    </div>
+    ${tr.ready === false ? `<div class="s pc-note">${esc(tr.label || "Whisper")} isn't installed on the PC. Choose a model in the PC's Transcription tab first.</div>` : ""}
+    ${tl.ready === false ? `<div class="s pc-note">${esc(tl.hint || "Translation isn't set up on the PC yet.")}</div>`
+      : `<div class="s pc-note">Translation uses ${esc(tl.label)} — the last setup used on the PC. Missing Japanese is transcribed first.</div>`}
+    <div class="sect pc-sect">Running now</div>
+    ${live.length ? live.map(pcJobHtml).join("") : `<div class="s pc-note">Nothing is running on the PC.</div>`}
+    ${done.length ? `<div class="sect pc-sect">Recent</div>${done.slice(0, 8).map(pcJobHtml).join("")}` : ""}`;
+}
+
 /* ---------------- detail pane */
 let detailToken = 0;
 async function renderDetail() {
@@ -1153,7 +1290,8 @@ async function renderDetail() {
 }
 function placeholder() {
   return {library: "Pick a CD to see it here", shop: "Pick an item to see its prices", add: "Search a source, then add what you find",
-          player: state.pc.online ? "Pick a CD to play" : "", diary: "Tap a cover or an entry to open its diary page"}[state.tab] || "";
+          player: state.pc.online ? "Pick a CD to play" : "", diary: "Tap a cover or an entry to open its diary page",
+          pc: state.pc.online ? "Start a Transcribe or Translate task on your PC" : ""}[state.tab] || "";
 }
 
 /* CDs added on the phone, waiting for a yes (the PC imports them) or a no (they leave the phone) */
@@ -1177,6 +1315,13 @@ async function reviewDetail() {
 /* Connect to PC: find it, type the code from its Phone page; once paired, sync or unpair */
 const appVersion = (() => { try { return JSON.parse(Py.appVersion()); } catch (e) { return {name: "?", code: 0}; } })();
 
+function themePicker() {
+  return `<div class="sect">Appearance</div>
+    <div class="s">Colours for the app. Light and dark still follow your phone.</div>
+    <div class="theme-grid">${THEMES.map(([id, name]) => `<button class="theme-opt ${id === state.theme ? "on" : ""}" data-act="theme" data-v="${id}" aria-pressed="${id === state.theme}">
+      <span class="theme-swatch sw-${id}" aria-hidden="true"><i></i><i></i><i></i></span><span>${esc(name)}</span></button>`).join("")}</div>`;
+}
+
 async function pcDetail() {
   if (WEB) return webPcDetail();
   const p = state.pc;
@@ -1197,7 +1342,8 @@ async function pcDetail() {
       <div class="actions">${p.online ? `<button class="btn main" data-act="pcSync">Sync now</button>` : `<button class="btn main" data-act="pcCheck">Try again</button>`}
         <button class="btn" data-act="pcForget">Unpair</button></div>
       <div class="s">Address: ${esc(p.url)}</div>
-      <div class="s">Otome Lite ${esc(appVersion.name)}</div>`;
+      <div class="s">Otome Lite ${esc(appVersion.name)}</div>
+      ${themePicker()}`;
   }
   const found = state.found || [];
   return `<div class="dtitle">Connect to your PC</div>
@@ -1207,7 +1353,8 @@ async function pcDetail() {
     <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
       <input class="field" id="pcAddr" placeholder="PC address, like 192.168.1.20:8779" value="${esc(state.pcAddr || "")}" autocomplete="off" aria-label="PC address">
       <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Pairing code" style="flex:0 0 7.5em">
-      <button class="btn main">Connect</button></form>`;
+      <button class="btn main">Connect</button></form>
+      ${themePicker()}`;
 }
 
 /* iPhone: the PC is the address this app was opened from, so only the code is asked for. Resync sends
@@ -1227,13 +1374,15 @@ async function webPcDetail() {
       <div class="s">Resync sends your listening progress and changes to the PC, brings the library and lists back, re-copies any saved track that's missing, and updates read-along lines changed on the PC.</div>
       ${state.lastResync ? `<div class="s"><b>Last resync:</b> ${esc(state.lastResync)}</div>` : ""}
       ${storage}${install}
-      <div class="s">Otome Lite for iPhone (${esc(info.version || "web")})${info.canOgg === false ? " · this iOS can't play Ogg, so saved tracks come as .m4a" : ""}</div>`;
+      <div class="s">Otome Lite for iPhone (${esc(info.version || "web")})${info.canOgg === false ? " · this iOS can't play Ogg, so saved tracks come as .m4a" : ""}</div>
+      ${themePicker()}`;
   }
   return `<div class="dtitle">Connect to your PC</div>
     <div class="s">On the PC, open the <b>Phone page</b> (Maintenance › Pair mobile) for a 6-digit code.</div>
     <form class="searchrow" style="padding:12px 0" data-act="pcConnect">
       <input class="field" id="pcCode" inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" aria-label="Pairing code">
-      <button class="btn main">Connect</button></form>${install}`;
+      <button class="btn main">Connect</button></form>${install}
+      ${themePicker()}`;
 }
 
 async function cdDetail(id) {
@@ -1265,6 +1414,8 @@ async function cdDetail(id) {
       <button class="btn ${c.favorite ? "main" : ""}" data-act="fav" aria-label="Favourite">${c.favorite ? "♥" : "♡"}</button>
       ${c.has_audio || c.on_phone ? `<button class="btn" data-act="playCd" data-id="${c.id}">▶ Play</button>` : ""}
       ${c.has_audio ? `<button class="btn" data-act="openDl" data-id="${c.id}">⤓ ${c.on_phone ? "On phone" : "Download to phone"}</button>` : ""}
+      ${state.pc.online && c.pc_id != null && c.has_audio ? `<button class="btn" data-act="pcTask" data-pc="${c.pc_id}" data-task="transcribe">🎙 Transcribe on PC</button>
+        <button class="btn" data-act="pcTask" data-pc="${c.pc_id}" data-task="translate">🌐 Translate on PC</button>` : ""}
     </div>
     ${c.jiten && DIFF[c.jiten.label] ? `<div class="sect">Difficulty for you ${diffPill(c.jiten)}</div><div class="diff-tiles">
       <div><span class="s">Words</span><b>${c.jiten.word_cov}%</b></div><div><span class="s">Lines</span><b>${c.jiten.line_comp}%</b></div>
@@ -1348,6 +1499,48 @@ async function act(el, ev) {
     case "unwish": await call("wish", {id: el.dataset.id, on: false}); toast("Removed from wishlist"); state.sel = null; return render();
     case "toCd": state.tab = "library"; persist(); render(); return openItem("cd", el.dataset.id);
     case "shopRemove": await call("shop_remove", {id: el.dataset.id}); toast("Removed"); state.sel = null; return render();
+    case "pcCmd": {
+      const task = el.dataset.task;
+      state.pcPick = task; state.pcQuery = ""; state.pcCands = null; state.pcCandsErr = null; state.pcPicking = null;
+      renderList();
+      list.scrollTop = 0;
+      try { state.pcCands = (await call("pc_task_cds")).cds || []; }
+      catch (e) { state.pcCandsErr = e.message; }
+      if (state.tab === "pc" && state.pcPick === task) return renderList();
+      return;
+    }
+    case "pcPickCd": {
+      if (state.pcPicking || !state.pcPick) return;
+      const pcId = +el.dataset.pc, task = state.pcPick;
+      state.pcPicking = pcId;
+      renderList(true);
+      try {
+        await call("pc_task_start", {pc_id: pcId, task});
+        state.pcPick = null; state.pcPicking = null; state.pcCands = null; state.pcCandsErr = null; state.pcQuery = "";
+        toast(`${pcTaskName(task)} started on ${state.pc.pc_name || "your PC"}`);
+        return renderList();
+      } catch (e) {
+        state.pcPicking = null;
+        toast(e.message, true);
+        return renderList(true);
+      }
+    }
+    case "pcPickBack": state.pcPick = null; state.pcPicking = null; return renderList();
+    case "pcCancel": {
+      try { await call("pc_task_cancel", {id: el.dataset.id}); toast("Stopping on the PC…"); }
+      catch (e) { toast(e.message, true); }
+      return renderList(true);
+    }
+    case "pcTask": {
+      const task = el.dataset.task;
+      el.disabled = true;
+      try {
+        await call("pc_task_start", {pc_id: +el.dataset.pc, task});
+        toast(`${pcTaskName(task)} started on ${state.pc.pc_name || "your PC"} · see the PC tab`);
+      } catch (e) { toast(e.message, true); }
+      el.disabled = false;
+      return;
+    }
     case "openPc": state.tab = state.tab || "library"; return openItem("pc", 0);
     case "openReview": return openItem("review", 0);
     case "openDl":
@@ -1423,6 +1616,7 @@ async function act(el, ev) {
     case "autoNext": if (state.now) setAutoNext(state.now.id, !autoNext(state.now.id)); return;
     case "learn": state.learn = el.dataset.v === "1"; persist(); await renderDetail(); return learnStart();
     case "lang": state.lang = el.dataset.v; persist(); await renderDetail(); return showTime();
+    case "theme": setTheme(el.dataset.v); return renderDetail();
     case "lw": { const ln = el.closest(".line[data-k]"); return ln && openPicker(+ln.dataset.k, null, +el.dataset.n); }
     case "line": audio.currentTime = +el.dataset.t; if (audio.paused) audio.play(); return;
     case "checkPrices": return checkPrices(true);
@@ -1803,12 +1997,25 @@ $("#libSearch").addEventListener("input", ev => {
 
 /* folding/unfolding: the layout changes, the open item doesn't; only the empty-pane hint needs redrawing */
 matchMedia("(min-width: 600px)").addEventListener("change", () => { if (!state.sel) renderDetail(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncChrome);
 
 /* the player's seek bar and speed */
 document.addEventListener("input", ev => {
   if (ev.target.id === "seek") audio.currentTime = +ev.target.value;
+  if (ev.target.id === "pcSearch") {
+    state.pcQuery = ev.target.value.trim();
+    const box = $("#pcChoices");
+    if (box) box.innerHTML = pcChoicesHtml();
+  }
 });
 document.addEventListener("change", ev => {
+  if (ev.target.id === "libSort") {
+    state.libSort = LIB_SORTS.some(([v]) => v === ev.target.value) ? ev.target.value : "title";
+    persist();
+    list.scrollTop = 0;
+    renderList();
+    return;
+  }
   if (ev.target.id === "rate" && state.now) { state.now.rate = +ev.target.value; audio.playbackRate = state.now.rate; }
   if (ev.target.name === "dlmode") {
     state.dlMode = ev.target.value;
@@ -1826,6 +2033,14 @@ setInterval(() => {
   const wasHome = state.pc.online;
   checkPc(!wasHome || ticks % 5 === 0);
 }, 60000);
+
+/* the PC tab keeps its queue fresh while it is on screen: every 3 s with a live job, else every 6 s */
+let pcTicks = 0;
+setInterval(() => {
+  if (document.hidden || state.tab !== "pc" || state.pcPick || !state.pc.online) return;
+  pcTicks++;
+  if (state.pcHasLive || pcTicks % 2 === 0) renderList(true);
+}, 3000);
 
 render();
 checkSavedFiles().then(() => checkPc(true));

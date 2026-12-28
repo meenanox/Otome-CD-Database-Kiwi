@@ -22,9 +22,9 @@ import time
 from core import db, library, pricewatch, shopping
 
 # What the phone keeps of each library CD; the phone's store.py has the same list (tests check).
-INDEX_FIELDS = ("title", "title_jp", "title_romaji", "series", "series_jp", "series_order", "catalog_no",
-                "jan", "release_date", "source", "source_id", "source_url", "links", "cover_url",
-                "owned", "favorite", "rating", "notes", "formats")
+INDEX_FIELDS = ("title", "title_jp", "title_romaji", "title_en", "series", "series_jp", "series_order",
+                "label", "catalog_no", "jan", "release_date", "added_at", "source", "source_id",
+                "source_url", "links", "cover_url", "owned", "favorite", "rating", "notes", "formats")
 PHONE_EDITABLE = ("owned", "favorite", "rating", "notes", "formats")
 CODE_MINUTES = 15
 MAX_TRIES = 5

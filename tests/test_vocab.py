@@ -160,6 +160,20 @@ def test_hotwords_include_glossary_names():
     assert "ヒロ" in hot and "ユウ" in hot and "plain" not in hot
 
 
+def test_a_video_end_card_is_not_mined_or_learned_as_a_name():
+    """【はじめしゃちょーエンディング】 is Whisper's YouTube memory: it must not become a glossary name."""
+    library()
+    audio = tempfile.mkdtemp()
+    with open(os.path.join(audio, "01 Hello.srt"), "w", encoding="utf-8") as f:
+        f.write("1\n00:00:01,000 --> 00:00:02,000\nユウ、おはよう\n\n"
+                "2\n00:00:08,000 --> 00:00:09,000\n【はじめしゃちょーエンディング】\n\n")
+    open(os.path.join(audio, "01 Hello.mp3"), "wb").close()
+    cd_id = db.insert_cd({"title": "Test", "audio_dir": audio})
+    assert vocab._script(db.get_cd(cd_id)) == "【01 Hello.mp3】\nユウ、おはよう"
+    assert vocab.learn(cd_id, [("【はじめしゃちょーエンディング】", "[Hajime Shacho Ending]")],
+                       "http://x", "m") == 0
+
+
 def test_a_mined_kanji_term_reaches_whisper_only_when_the_catalogue_spells_it():
     """Feeding a mined term back as a Whisper prompt teaches it the mishearing (急行車 for 旧校舎)."""
     from audio import whisper_prompt

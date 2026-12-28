@@ -83,7 +83,7 @@ for bad in ({"base_url": "nope", "model": "m"}, {"base_url": "http://x"}):
     except (ValueError, translate.TranslateError):
         pass
 
-# subtitle translation gets the track's summary with the CD's tone notes
+# subtitle translation keeps only the recent lines and glossary/tone, not a whole-track summary
 from audio import subtrans
 seen = []
 real_tr = translate.translate
@@ -97,5 +97,5 @@ try:
     assert sj["state"] == "done", sj
 finally:
     translate.translate = real_tr
-assert any(t and "What happens in this track: Yuki wakes the listener." in t for t in seen), seen
+assert seen and not any(t and "What happens in this track" in t for t in seen), seen
 print("ok")

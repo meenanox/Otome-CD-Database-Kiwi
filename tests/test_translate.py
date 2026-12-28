@@ -148,6 +148,47 @@ def test_narration_lines_are_numbered_within_the_batch_sent():
         restore()
 
 
+def test_subtitle_translation_turns_thinking_off():
+    sent = []
+
+    def post(url, **kw):
+        sent.append(kw["json"])
+        user = kw["json"]["messages"][1]["content"]
+        if "JSON array" in user:
+            reply = '["Hello", "Goodbye"]'
+        else:
+            reply = "Prologue"
+        return Resp({"choices": [{"message": {"content": reply}}]})
+
+    fake(post=post)
+    try:
+        assert T.translate(["こんにちは", "さようなら"], "llm", base_url="http://x", model="m",
+                           style="subtitles") == ["Hello", "Goodbye"]
+        assert sent[0]["reasoning_effort"] == "none"             # subtitles skip hidden thinking
+        assert T.translate(["プロローグ"], "llm", base_url="http://x", model="m") == ["Prologue"]
+        assert "reasoning_effort" not in sent[1]                  # metadata keeps the model default
+    finally:
+        restore()
+
+
+def test_server_that_rejects_reasoning_gets_one_retry_without_it():
+    sent = []
+
+    def post(url, **kw):
+        sent.append(kw["json"].copy())          # _chat removes the field in place before its retry
+        if "reasoning_effort" in kw["json"]:
+            return Resp({"error": {"message": "Unknown parameter: reasoning_effort"}}, 400)
+        return Resp({"choices": [{"message": {"content": "Hello"}}]})
+
+    fake(post=post)
+    try:
+        assert T.translate(["こんにちは"], "llm", base_url="http://x", model="m", style="subtitles") == ["Hello"]
+        assert len(sent) == 2
+        assert sent[0]["reasoning_effort"] == "none" and "reasoning_effort" not in sent[1]
+    finally:
+        restore()
+
+
 def test_llm_batch_then_single_fallback():
     replies = []
     def post(url, **kw):

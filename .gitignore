@@ -12,3 +12,6 @@ version.json
 pytmp/
 *.lnk
 docs/screenshots/
+.superpowers/
+.tmp/
+.srt_review/

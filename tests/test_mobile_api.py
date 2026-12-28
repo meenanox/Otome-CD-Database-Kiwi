@@ -42,6 +42,19 @@ def test_screens_round_trip():
     assert p["edits"][0]["fields"]["owned"][0] is True and p["wish_removes"] == [1] and p["shop_removes"]
 
 
+def test_library_search_finds_every_title_spelling_and_the_label():
+    store.load_index([{"pc_id": 901, "title": "夜会", "title_jp": "夜会", "title_romaji": "Yakai",
+                       "title_en": "Midnight Tea", "series": "Tea", "series_jp": "ティー",
+                       "series_order": 2, "label": "Lune", "catalog_no": "LUNE-1",
+                       "added_at": "2026-01-02T03:04:05+00:00"}])
+    for q in ("夜会", "yakai", "midnight", "lune"):
+        rows = [r for r in call("library", query=q) if r["pc_id"] == 901]
+        assert rows, q
+    row = [r for r in call("library", query="lune") if r["pc_id"] == 901][0]
+    assert row["title_romaji"] == "Yakai" and row["title_en"] == "Midnight Tea"
+    assert (row["label"], row["series_order"], row["added_at"]) == ("Lune", 2, "2026-01-02T03:04:05+00:00")
+
+
 class FakeSource:
     key = "dlsite-girls"
 
@@ -114,3 +127,21 @@ def test_errors_come_back_as_messages():
     assert r == {"ok": False, "error": "That CD isn't on the phone any more", "kind": "ValueError", "ms": r["ms"]}
     assert json.loads(api.call("no_such_call"))["error"] == "Unknown call no_such_call"
     assert db.get_cd(999999) is None
+
+
+def test_pc_command_calls_forward_to_the_pc(monkeypatch):
+    from phone import pc as pcmod
+    seen = []
+
+    def fake(path, body=None, timeout=None):
+        seen.append((path, body))
+        return {"ok": True}
+
+    monkeypatch.setattr(pcmod, "call", fake)
+    assert call("pc_tasks") == {"ok": True}
+    assert call("pc_task_cds") == {"ok": True}
+    assert call("pc_task_start", pc_id=12, task="translate") == {"ok": True}
+    assert call("pc_task_cancel", id="abc") == {"ok": True}
+    assert seen == [("/mobile/tasks", None), ("/mobile/tasks/cds", None),
+                    ("/mobile/tasks/start", {"cd_id": 12, "task": "translate"}),
+                    ("/mobile/tasks/cancel", {"id": "abc"})]

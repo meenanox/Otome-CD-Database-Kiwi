@@ -1110,12 +1110,16 @@ async function runTr() {
 // Playing and transcribing live in the Player / Transcription tabs (audio.js).
 // The drawer only links a CD to its audio folder and jumps to those tabs.
 state.overview = {};     // cd id -> { tracks, done, missing, error }
-async function loadOverview() {
-  try { state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds; }
-  catch { /* folders on a drive that's offline; the tabs report it themselves */ }
+async function refreshOverview() {
+  state.overview = (await api("/api/transcription/overview", { timeout: 120000 })).cds;
   document.dispatchEvent(new CustomEvent("otome:overview"));
   if (state.f && state.f.tr && typeof renderList === "function") renderList();
   if (current) renderAudioBox();
+  return state.overview;
+}
+async function loadOverview() {
+  try { return await refreshOverview(); }
+  catch { /* folders on a drive that's offline; the tabs report it themselves */ }
 }
 const ARCHIVE_RE = /\.(zip|7z|rar|cbz|cb7|cbr|tar|gz|tgz)$/i;
 async function linkFolder(cdId, dir, password) {
@@ -3381,6 +3385,7 @@ async function renderHealth() {
         ${d.offline_drives.length ? ` · <span class="muted">drives not connected (skipped): ${esc(d.offline_drives.map(o => o.root).join(" "))}</span>` : ""}</p>
       <div class="m-btns">
         ${btn("titles", "Fix titles")}${btn("series", "Fix series")}${btn("rukoji", "Check rukoji for updates")}
+        ${btn("subcheck", "Check all folders for subtitles", "", "Look in every CD's linked audio folder again for subtitle files added outside the app (.srt, .vtt, .lrc, .ass/.ssa or script .txt)")}
         <details class="tx-menu"><summary class="icon-btn" title="More fixes" aria-label="More fixes">⋯</summary><div class="tx-menu-pop">
           ${item("rktitles", "Japanese titles for rukoji CDs")}${item("rebuild", "Rebuild indexes", "Also drops voice actors and tags no CD uses")}
           ${item("tracknames", "Fix track names", "Garbled file, folder and CD-folder names (πÇÉπâñ… / é╠…) back to Japanese")}${item("mojibake", "Scan mojibake")}${item("orphans", "Find orphan transcripts")}${item("archives", "Find unused unpacked archives")}
@@ -3405,6 +3410,7 @@ async function mAction(act) {
   if (act === "series") return fixSeries();
   if (act === "rukoji") return rukojiUpdates();
   if (act === "rk-check") return rukojiCheck();
+  if (act === "subcheck") return checkSubtitles();
   if (act === "rebuild") {
     const r = await api("/api/maintenance/rebuild-indexes", { method: "POST", body: {} });
     toast(`Indexes rebuilt · removed ${plural(r.removed_voice_actors, "voice actor")}, ${plural(r.removed_tags, "tag")}`);
@@ -3414,6 +3420,42 @@ async function mAction(act) {
   const r = await a.run(true);
   M.pending = a.has(r) ? act : null;
   mOut(`<div class="m-box">${pre(a.fmt(r))}${M.pending ? `<p style="margin:10px 0 0"><button class="btn primary" data-m="apply">Apply</button></p>` : ""}</div>`);
+}
+// Maintenance → Health: look through every linked audio folder again for subtitles added outside the app.
+async function checkSubtitles() {
+  const before = state.overview;
+  mOut(`<p class="hint">Checking every linked audio folder for subtitles…</p>`);
+  let after;
+  try { after = await refreshOverview(); }
+  catch (err) {
+    mOut(`<div class="err">${esc(err.message)}</div>`);
+    throw err;
+  }
+  let folders = 0, gained = 0, lost = 0, unreadable = 0;
+  const lines = [];
+  for (const cd of state.cds) {
+    if (!cd.audio_dir) continue;
+    folders++;
+    const b = before[cd.id], a = after[cd.id];
+    if (a && a.error) {
+      unreadable++;
+      lines.push(`${cd.title}: ${a.error}`);
+      continue;
+    }
+    if (!b || !a) continue;
+    const d = (a.done || 0) - (b.done || 0);
+    if (d > 0) gained += d;
+    else if (d < 0) lost -= d;
+    if (d) lines.push(`${cd.title} — ${a.done || 0}/${a.tracks || 0} SRT`);
+  }
+  const parts = [];
+  if (gained) parts.push(`found subtitles for ${plural(gained, "more track")}`);
+  if (lost) parts.push(`${plural(lost, "track")} no longer have subtitles`);
+  if (unreadable) parts.push(`${plural(unreadable, "folder")} couldn't be read`);
+  const msg = parts.length ? `Checked ${plural(folders, "folder")} — ${parts.join(" · ")}.`
+    : `No new subtitles — checked ${plural(folders, "folder")}.`;
+  toast(msg, !!unreadable);
+  mOut(`<div class="m-box"><h3>Subtitles</h3><p class="hint">${esc(msg)}</p>${lines.length ? pre(lines) : ""}</div>`);
 }
 // --- rukoji: releases posted or edited since the last check, through the usual import preview
 async function rukojiUpdates() {
@@ -3706,7 +3748,7 @@ $("#viewMaintenance").addEventListener("submit", async e => {
 function filterLibrary(key, val) { state.f[key] = val; saveFilters(); renderFacets(); renderList(); showView("library"); }
 
 window.OtomeApp = { $, $$, esc, api, toast, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl,
-  listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
+  listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, refreshOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther };
 
 // ------------------------------------------------------------ boot

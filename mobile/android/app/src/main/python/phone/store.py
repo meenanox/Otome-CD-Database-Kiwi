@@ -20,9 +20,9 @@ import json
 from core import db, pricewatch, shopping
 
 # What the PC sends for each library CD: enough to recognise it and to show it in a list.
-INDEX_FIELDS = ("title", "title_jp", "title_romaji", "series", "series_jp", "series_order", "catalog_no",
-                "jan", "release_date", "source", "source_id", "source_url", "links", "cover_url",
-                "owned", "favorite", "rating", "notes", "formats")
+INDEX_FIELDS = ("title", "title_jp", "title_romaji", "title_en", "series", "series_jp", "series_order",
+                "label", "catalog_no", "jan", "release_date", "added_at", "source", "source_id",
+                "source_url", "links", "cover_url", "owned", "favorite", "rating", "notes", "formats")
 # What you can change on the phone (the design's quick edits).
 PHONE_EDITABLE = ("owned", "favorite", "rating", "notes", "formats")
 
@@ -154,6 +154,8 @@ def load_index(rows, synced_at=None):
             else:
                 db.update_cd(cd_id, data)
                 counts["updated"] += 1
+            if data.get("added_at"):          # keep the PC's added date for "Newest added" sorting
+                con.execute("UPDATE cds SET added_at = ? WHERE id = ?", (data["added_at"], cd_id))
             con.execute("INSERT OR REPLACE INTO pc_ids(cd_id, pc_id) VALUES (?, ?)", (cd_id, pc_id))
             mapped.add(cd_id)
             if row.get("listen"):

@@ -35,6 +35,21 @@ the `cryptography` Python package for this; the app installs it by itself the fi
 is on (the Phone page shows if that failed, and why). No Add tab, Diary or Anki mining on iPhone.
 Design: `docs/specs/2026-11-25-iphone-web-version-design.md`.
 
+## PC commands (Transcribe / Translate)
+
+At home (the pill says **Home**) with the PC on, the **PC** tab starts jobs on the PC. The phone is
+only the remote: the jobs keep running if you close the app or leave the Wi-Fi.
+
+- **Transcribe a CD…** fills in the Japanese subtitles of tracks that have none, with the PC's
+  saved Whisper settings.
+- **Translate a CD…** fills in the English subtitles, transcribing any missing Japanese first and
+  mining the CD's glossary / voice notes on the way. It uses the engine and model of the **last
+  translation you ran on the PC**, so translate something on the PC once after updating.
+- Both are also on a CD's page in the phone Library (**Transcribe on PC** / **Translate on PC**).
+- They only fill what is missing; use the PC for a redo. Running and recent jobs show on the PC
+  tab, with **Stop** for a live job and nothing running while the PC is off.
+Design: `docs/specs/2026-12-28-mobile-pc-command-design.md`.
+
 ## Anki mining (AnkiDroid)
 
 In the Player, **hold a subtitle line**: it opens as words. Tap one (hold another to join it), then

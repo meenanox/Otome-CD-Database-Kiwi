@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fdfaf9">
 <title>Otome Lite</title>
 <!-- iPhone version (web.js): added to the Home Screen it opens full-screen, like an app -->
 <link rel="manifest" href="manifest.json">
@@ -12,6 +13,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Otome">
+<script>
+/* set the saved colour theme before the first paint, so the app doesn't flash Rose on open */
+try { const t = localStorage.getItem("lite.theme"); if (["wisteria", "ocean", "matcha", "ember", "nocturne"].indexOf(t) >= 0) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -20,7 +25,7 @@
     <span class="brand">Otome</span>
     <label class="search" id="searchWrap">
       <span class="ico" aria-hidden="true">⌕</span>
-      <input id="libSearch" type="search" placeholder="Search your CDs" autocomplete="off" aria-label="Search your CDs">
+      <input id="libSearch" type="search" placeholder="Search JP / romaji / EN" autocomplete="off" aria-label="Search Japanese, romaji or English titles, series and labels">
     </label>
     <span class="heading" id="heading"></span>
     <button class="conn" id="conn" data-act="openPc">Connect</button>
@@ -32,6 +37,7 @@
     <button class="tab" data-tab="add"><span class="gel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="lbl">Add</span></button>
     <button class="tab" data-tab="diary"><span class="gel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h3"/></svg></span><span class="lbl">Diary</span></button>
     <button class="tab" data-tab="player"><span class="gel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span><span class="lbl">Player</span></button>
+    <button class="tab" data-tab="pc"><span class="gel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7.5 9l3 2.5-3 2.5M12.5 14H16M9 21h6M12 17v4"/></svg></span><span class="lbl">PC</span></button>
   </nav>
 
   <main class="panes">

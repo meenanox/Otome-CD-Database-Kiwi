@@ -53,7 +53,7 @@ const TOURS = {
     { sel: "#txActions", title: "5. Transcribe",
       body: "Press <b>Transcribe … selected</b>. Each track shows its progress, and you can keep using the app meanwhile. <b>Stop</b> cancels; finished tracks keep their .srt." },
     { sel: "#txEn", title: "6. Subtitle Translation (optional)",
-      body: "Once tracks have Japanese subtitles, press <b>Translate…</b> to make English ones with a web service or a local LLM (LM Studio, Ollama). They're saved as <i>track.en.srt</i>. With a local LLM you can also write track summaries and keep a glossary of names." },
+      body: "Once tracks have Japanese subtitles, press <b>Translate…</b> to make English ones with a web service or a local LLM (LM Studio, Ollama). They're saved as <i>track.en.srt</i>. With a local LLM you can proofread the Japanese first (<b>Proofread</b> on ticked tracks or <b>✎ Proofread Japanese</b> in a track's ⋯ menu); the last proofreading panel then shows every changed line before and after. You can also write track summaries and keep a glossary of names." },
     { sel: "#txQueue", title: "Queue & recent runs",
       body: "Everything running or waiting, plus how the last runs went. Click a title to jump to that CD." },
     { sel: "#viewTranscribe .tx-batch", title: "Lots of CDs at once",

@@ -878,6 +878,24 @@ body.restarting::after {
 .a-num input[type=range] { accent-color: var(--rose); }
 .a-num input[type=number] { width: 80px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 5px 8px; }
 .a-job { margin-top: 12px; }
+/* proofreading results: the exact lines changed, before and after (audio.js proofChanges) */
+.pf-diff { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); overflow: hidden; }
+.pf-diff > summary { display: flex; align-items: center; gap: 6px; padding: 7px 12px; background: var(--hover); color: var(--ink-2);
+  font-size: 13.5px; font-weight: 600; cursor: pointer; list-style: none; }
+.pf-diff > summary::-webkit-details-marker { display: none; }
+.pf-diff > summary::before { content: "▸"; width: 12px; color: var(--rose); font-size: 12px; }
+.pf-diff[open] > summary::before { content: "▾"; }
+.pf-diff > summary .muted { font-weight: 400; }
+.pf-list { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow: auto; }
+.pf-item { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.pf-at { color: var(--muted); font-size: 12px; line-height: 1.9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-before, .pf-after { border-left: 3px solid; border-radius: 0 var(--r-sm) var(--r-sm) 0; padding: 5px 10px; color: var(--ink);
+  font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pf-before { margin-bottom: 4px; background: var(--bad-bg); border-left-color: var(--bad); }
+.pf-after { background: var(--green-soft); border-left-color: var(--green); }
+.pf-tag { display: inline-block; margin-right: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.pf-before .pf-tag { color: var(--bad); }
+.pf-after .pf-tag { color: var(--green); }
 
 /* ---------- Player ---------- */
 body[data-view=player], body[data-view=transcribe] { overflow: hidden; height: calc(100vh / var(--z, 1)); }

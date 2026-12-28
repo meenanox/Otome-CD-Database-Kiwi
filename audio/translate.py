@@ -238,10 +238,18 @@ def _strip_reasoning(text):
     return text.strip().strip('"“”').strip()
 
 
-def _chat(base, model, user, max_tokens=2048, system=SYSTEM_PROMPT):
-    r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json={
+def _chat(base, model, user, max_tokens=2048, system=SYSTEM_PROMPT, reasoning=None):
+    payload = {
         "model": model, "temperature": 0.2, "max_tokens": max_tokens, "stream": False,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    if reasoning:
+        payload["reasoning_effort"] = reasoning
+    r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json=payload)
+    if reasoning and r.status_code in (400, 422):
+        # Servers differ on this field; one that doesn't know it should still be able to translate. Retry once
+        # without it instead of turning a supported model into an error. A 400/422 hasn't started generating.
+        payload.pop("reasoning_effort", None)
+        r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json=payload)
     if r.status_code >= 400:
         try:
             msg = r.json().get("error")
@@ -309,7 +317,8 @@ def _ranges(nums):
     return ", ".join(r for r in runs)
 
 
-def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=None, tone=None, narration=None, **_):
+def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=None, tone=None, narration=None,
+         reasoning=None, **_):
     """style="subtitles" switches to the dialogue prompt; context is the lines just before texts (not translated).
     glossary ("日本語=English" lines) and tone (voice notes: how each speaker talks) are the CD's vocabulary, added to
     the system prompt.
@@ -317,6 +326,10 @@ def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=No
     base = clean_base(base_url)
     if not model:
         raise TranslateError("Pick a model for the local LLM first.")
+    # A thinking model otherwise spends most of its reply budget on hidden reasoning and can return no translation
+    # at all (the 2048-token cap is easy to hit). Dialogue lines don't need it; other callers keep the model default.
+    if reasoning is None and style == "subtitles":
+        reasoning = "none"
     system = SUBTITLE_PROMPT if style == "subtitles" else SYSTEM_PROMPT
     if narration:
         system += "\n\n" + NARRATION_PROMPT.format(lines=_ranges(narration),
@@ -336,13 +349,14 @@ def _llm(texts, base_url=None, model=None, style=None, context=None, glossary=No
         if style == "subtitles":
             ask += (" Item 3 is the translation of line 3 and nothing else: never fold two lines into one, and never "
                     "move part of a line into its neighbour, even when a line is unfinished.")
-        reply = _chat(base, model, ctx + ask + "\n" + json.dumps(short, ensure_ascii=False), system=system)
+        reply = _chat(base, model, ctx + ask + "\n" + json.dumps(short, ensure_ascii=False), system=system,
+                      reasoning=reasoning)
         items = _parse_list(reply, len(short))
         if items:
             done = dict(zip(short, items))
     out = []
     for t in texts:
         if t not in done:
-            done[t] = _chat(base, model, ctx + "Translate into English:\n" + t, system=system)
+            done[t] = _chat(base, model, ctx + "Translate into English:\n" + t, system=system, reasoning=reasoning)
         out.append(done[t])
     return out

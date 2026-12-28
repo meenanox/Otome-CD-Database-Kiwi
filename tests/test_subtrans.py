@@ -80,6 +80,19 @@ def test_track_is_written_beside_audio_and_scan_finds_it():
         restore()
 
 
+def test_names_are_not_learned_from_unsure_lines():
+    old = transcribe.read_review
+    transcribe.read_review = lambda audio_dir, path: [{"start": 1.0, "text": "アッデル……。", "p": 0.39}]
+    try:
+        cues = [{"start": 1.0, "end": 2.0, "text": "アッデル……。"},
+                {"start": 3.0, "end": 4.0, "text": "桜庭君、待って"}]
+        english = [{"text": "Adel..."}, {"text": "Sakuraba-kun, wait"}]
+        assert subtrans._learning_pairs("d", {"path": "01.mp3"}, cues, english) == \
+            [("桜庭君、待って", "Sakuraba-kun, wait")]
+    finally:
+        transcribe.read_review = old
+
+
 def test_plain_script_without_timing_is_refused():
     try:
         subtrans.timed_cues([{"start": None, "end": None, "text": "あ"}])

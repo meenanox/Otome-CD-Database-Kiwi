@@ -227,6 +227,16 @@ def test_variant_paths_cannot_escape_the_cd_and_the_index_is_not_a_run():
     assert read(keeper()).lstrip().startswith("1\n")        # still a subtitle, never the JSON index
 
 
+def test_model_ids_with_slashes_are_safe_run_labels():
+    name = "10 Slash.mp3"
+    open(os.path.join(AUDIO, name), "wb").close()
+    p = transcribe._transcript_paths(os.path.join(AUDIO, name), AUDIO)
+    transcribe.save_run(AUDIO, name, "jp", "qwen/qwen3-14b", p, text=srt("一"))
+    assert primary(transcribe.variants(AUDIO, name))["model"] == "qwen-qwen3-14b"
+    transcribe.save_run(AUDIO, name, "jp", "elsewhere", p, text=srt("二"))
+    assert os.path.isfile(os.path.join(transcribe._vdir(AUDIO, name), "qwen-qwen3-14b.srt"))
+
+
 if __name__ == "__main__":
     for fn in (test_a_run_becomes_the_keeper_and_the_one_it_replaces_is_kept, test_promote_swaps_the_keeper_and_keeps_both,
                test_model_names_with_dots_survive_the_filename, test_english_remembers_its_source_and_goes_stale_when_japanese_changes,
@@ -234,6 +244,7 @@ if __name__ == "__main__":
                test_a_same_model_rerun_does_not_duplicate_a_kept_run, test_a_broken_index_still_lists_the_files,
                test_an_archive_cd_is_keyed_by_its_unpacked_folder, test_deleting_the_japanese_transcript_keeps_the_english_runs,
                test_when_both_copies_exist_the_newer_one_is_the_keeper, test_kept_runs_are_listed_newest_first,
-               test_variant_paths_cannot_escape_the_cd_and_the_index_is_not_a_run):
+               test_variant_paths_cannot_escape_the_cd_and_the_index_is_not_a_run,
+               test_model_ids_with_slashes_are_safe_run_labels):
         fn()
     print("ok")

@@ -469,7 +469,8 @@ def _script(cd):
         except (OSError, ValueError):
             continue
         lines = [SPEAKER_TAG.sub("", re.sub(r"\s*\n\s*", " ", s["text"]).strip(), count=1) for s in segs]
-        lines = [l for l in lines if l]
+        # video cards and credits are not dialogue; a name mined from one would be Whisper's invention
+        lines = [l for l in lines if l and not transcribe.is_junk_line(l)]
         if lines:
             parts.append(f"【{t['name']}】\n" + "\n".join(lines))
     return "\n".join(parts)
@@ -669,7 +670,7 @@ def start(cd, opts):
 def learn(cd_id, pairs, base_url, model):
     """Names the translator has just used, from [(japanese, english)] lines → merged into the CD's glossary.
     Best effort: a model that rambles or a server that hiccups just means nothing is learned this time."""
-    hinted = [p for p in pairs if NAME_HINT.search(p[0])]
+    hinted = [p for p in pairs if NAME_HINT.search(p[0]) and not transcribe.is_junk_line(p[0])]
     chosen, used = [], 0
     for ja, en in hinted:
         if used + len(ja) + len(en) > FEEDBACK_CHARS:

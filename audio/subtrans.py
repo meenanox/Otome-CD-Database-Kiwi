@@ -7,7 +7,6 @@ Timing is never touched: every English cue keeps the start/end of the Japanese c
 Jobs queue up and run one at a time, like transcription.
 """
 from scanning import archives
-from audio import summarize
 import os
 import re
 import threading
@@ -131,6 +130,12 @@ def translate_cues(cues, engine, opts, on_progress=lambda f: None, should_stop=l
     return [{"start": c["start"], "end": c["end"], "text": t} for c, t in zip(cues, out)]
 
 
+def _learning_pairs(audio_dir, track, cues, english):
+    """(Japanese, English) pairs for learning names, leaving out the lines the transcription was unsure of."""
+    unsure = {round(f["start"], 2) for f in transcribe.read_review(audio_dir, track["path"])}
+    return [(_line(c), e["text"]) for c, e in zip(cues, english) if round(c["start"], 2) not in unsure]
+
+
 def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, should_stop=lambda: False,
                     on_pairs=lambda pairs: None):
     """Translate one scanned track's transcript and write its .en.srt. on_pairs gets [(japanese, english)] once done."""
@@ -141,7 +146,7 @@ def translate_track(audio_dir, track, engine, opts, on_progress=lambda f: None, 
     if not cues:
         raise ValueError("the transcript has no lines")
     english = translate_cues(cues, engine, opts, on_progress, should_stop)
-    on_pairs([(_line(c), e["text"]) for c, e in zip(cues, english)])
+    on_pairs(_learning_pairs(audio_dir, track, cues, english))
     srt = transcribe.to_srt(english)
     audio = os.path.join(audio_dir, track["path"])
     # the run becomes the keeper .en.srt; the translation it replaces is kept, and the index remembers which
@@ -165,6 +170,13 @@ def get_job(job_id):
     return _jobs.get(job_id)
 
 
+def jobs(limit=12):
+    """Every queued/running job first, then the most recent finished ones."""
+    live = [j for j in _jobs.values() if j["state"] in ("queued", "running")]
+    done = [j for j in reversed(list(_jobs.values())) if j["state"] not in ("queued", "running")]
+    return live + done[:limit]
+
+
 def _wanted(audio_dir, paths):
     """The tracks to work on: the given relative paths, or every track that isn't the other mix of one."""
     tracks = [t for t in transcribe.scan(audio_dir) if not t["alt_mix"]]
@@ -179,6 +191,9 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
     first reads the CD's details and whole script for glossary + tone (once the job's turn comes, not when queued).
     `transcribe_first` makes Japanese subtitles for the tracks that have none, waits for them, then goes on.
     `mine_opts` ({base_url, model}) is a different LLM for the mining step; without it mining uses the translator's."""
+    from audio import proofread
+    if proofread.active_job(cd.get("id")):
+        raise RuntimeError("This CD's Japanese subtitles are being proofread — wait for that to finish.")
     learn = learn and engine == "llm"
     mine = mine and engine == "llm"
     if engine == "llm":
@@ -256,10 +271,6 @@ def start(cd, engine, opts, paths=None, force=False, learn=True, mine=False, tra
                     track_opts = dict(opts)
                     if engine == "llm":      # re-read every track, so names learned from the last one are used on this one
                         track_opts["glossary"], track_opts["tone"] = vocab.for_cd(db.get_cd(cd["id"]) or cd)
-                        summ = summarize.read(audio_dir, rel)      # what happens in this track, if summarised
-                        if summ:
-                            track_opts["tone"] = "\n".join(x for x in (track_opts["tone"], "What happens in this track: "
-                                                                       + summ["summary"]) if x)
                     learned = []
                     try:
                         res = translate_track(audio_dir, tracks[rel], engine, track_opts,

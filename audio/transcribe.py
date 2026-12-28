@@ -797,8 +797,17 @@ def _variant_model(name):
     return from_name[:-len(".en.srt")] if _variant_kind(from_name) == "en" else from_name[:-len(".srt")]
 
 
+def _safe_run_label(name):
+    """A model label that is safe as a file name: LM Studio ids can contain '/', which would otherwise
+    become a folder inside the variants directory instead of one kept run."""
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", str(name or "").strip())
+    text = re.sub(r"\s+", " ", text).strip(" .")
+    return text[:120] or "unknown"
+
+
 def _run_name(model, kind):
     """The name a run gets in the variants folder — the same name once the keeper is demoted."""
+    model = _safe_run_label(model)
     return f"{model}.en.srt" if kind == "en" else f"{model}.srt"
 
 
@@ -864,6 +873,7 @@ def save_run(audio_dir, track_rel, kind, model, candidates, text=None, src=None)
     """Save one run as the track's keeper, keeping the one it replaces. `candidates` are the keeper's possible
     paths, best first (beside the audio, then the store); the first writable one wins. Returns that path.
     Pass `text` for a fresh run, or `src` to promote a kept file byte for byte."""
+    model = _safe_run_label(model)
     _demote(audio_dir, track_rel, kind, model)
     target = None
     for path in candidates:
@@ -1263,6 +1273,15 @@ REVIEW_P = 0.5          # …below this it is kept but marked for review (mumble
 # what Whisper writes on quiet audio because it learned Japanese from YouTube subtitles
 JUNK = re.compile(r"ご視聴(いただき|頂き)?(まして)?(ありがとう|有難う)|チャンネル登録|高評価|字幕(作成|提供|制作|：|:)|"
                   r"(提供|翻訳|作成)\s*[:：]|amara\.org|^[\s♪～〜・…\-()（）音楽]*$", re.I)
+# A video's end card is a whole bracketed line with a channel's words in it: 【はじめしゃちょーエンディング】.
+# A sound caption (【水の音】) or the drama's own 【オープニング】 has none of these, so it is left alone.
+VIDEO_CARD = re.compile(r"^【[^】]*(?:はじめしゃちょー|ご視聴|チャンネル|高評価|概要欄|再生リスト)[^】]*】$", re.I)
+
+
+def is_junk_line(text):
+    """Non-speech that Whisper writes as a line: video credits, an end card, or a pure music note."""
+    text = str(text or "").strip()
+    return bool(JUNK.search(text) or VIDEO_CARD.match(text))
 
 
 def supports_words(key):
@@ -1356,7 +1375,7 @@ def _suspect(seg, sources, guards=True):
     words average under DOUBT_P), or None."""
     if _is_echo(seg["text"], sources):
         return "echo"
-    if guards and JUNK.search(seg["text"]):
+    if guards and is_junk_line(seg["text"]):
         return "junk"
     p = _conf(seg)
     if guards and p is not None and p < DOUBT_P:
@@ -1418,7 +1437,7 @@ def _recheck(model, audio, settings, segs, sources, should_stop):
             # no prompt this time, so a title that comes out again was really said (free talks do)
             if not new["text"] or re.search(r"★|特典付", new["text"]):
                 continue
-            if guards and (JUNK.search(new["text"]) or (_conf(new) is not None and _conf(new) < DOUBT_P)):
+            if guards and (is_junk_line(new["text"]) or (_conf(new) is not None and _conf(new) < DOUBT_P)):
                 continue
             got.append(new)
         out.extend(got or _keep(seg, why))
@@ -1586,12 +1605,12 @@ def resume_interrupted():
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return next((j for j in _jobs.values() if j.get("state") in ("queued", "running")
+                 and (cd_id is None or j.get("cd_id") == cd_id)), None)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return next((j for j in reversed(list(_jobs.values())) if j.get("cd_id") == cd_id), None)
 
 
 def get_job(job_id):
@@ -1629,6 +1648,9 @@ def start(cd, paths=None, overrides=None, prompt=None, force=False):
     """Transcribe the given tracks (relative paths), or every track without a
     transcript. `force` queues every track again, transcript or not (the Library's
     "Re-transcribe all"). Up to `concurrency` tracks decode at once (default 1), across all jobs."""
+    from audio import proofread
+    if proofread.active_job(cd.get("id")):
+        raise RuntimeError("This CD's Japanese subtitles are being proofread — wait for that to finish.")
     audio_dir = archives.folder(cd.get("audio_dir"), unpack=True)
     settings = get_settings()
     settings.update({k: v for k, v in (overrides or {}).items() if k in DEFAULTS})

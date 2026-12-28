@@ -10,38 +10,22 @@ const DONE_KEY = "otome.tourDone";
 // view: the tab the tour talks about, switched to when it starts; done: a key set once it's finished or skipped
 const TOURS = {
   main: { view: "library", done: DONE_KEY, steps: [
-    { title: "Welcome to Otome MyCD ♡",
-      body: "This is your drama CD collection: what you own, what you want, and what you're listening to. Here's a quick look around — it takes about a minute." },
-    { sel: "#addBtn", title: "Add CDs",
-      body: "Start here. Search a series by name, paste a shop or wiki link, scan a folder of CDs already on your PC, or type one in by hand." },
-    { sel: "#addBtn", title: "Main Collection",
-      body: "Inside <b>+ Add CD</b>, top right, you'll find <b>Main Collection</b> (and a ⧉ duplicate scanner). Point the app at the folder where your CDs live. It keeps an eye on it, so new folders show up as owned and can be played straight away." },
-    { sel: "#q", title: "Search",
-      body: "Find anything by title, voice actor, label, series or catalogue number. Japanese and romaji both work." },
-    { sel: ".filters .main-row", title: "Sort and filter",
-      body: "Sort the list and switch between grid and list here. <b>Filters</b> opens series, voice actor, type, label, tag, owned, listened, favorites, grouping and more. Whatever is on shows as a chip you can remove, and <b>Reset</b> clears them all." },
+    { sel: "#addBtn", title: "Welcome! Start by adding CDs",
+      body: "Search a series by name, paste a shop or wiki link, scan a folder, or type one in by hand. Already have CDs on this PC? <b>Main Collection</b>, inside this window, watches the folder they live in." },
+    { sel: ".filters .main-row", title: "Find them again",
+      body: "Search by title, voice actor, label, series or catalogue number, in Japanese or romaji. Sort, group and filter here too." },
     { sel: "#list", title: "Your CDs",
-      body: "Click a cover to open its details — tracks, cast, rating, notes and links. <b>Shift+click</b> several covers to edit or delete them together." },
-    { sel: '[data-nav="voices"]', title: "Voices",
-      body: "Every voice actor in your collection, with how many characters they play and how much of their work you've heard. Click one to open a folder of all their CDs." },
-    { sel: '#groupNav [data-group="listen"]', title: "Listen",
-      body: "The <b>Player</b> plays owned CDs with the transcript following along. It stays at the bottom while you browse. Your listening <b>Diary</b> lives under <b>Library</b>." },
-    { sel: '#groupNav [data-group="study"]', title: "Study",
-      body: "<b>Learning</b> rates how hard each CD is and builds Anki cards. <b>Transcription</b> makes subtitles with Whisper (and translates them) and saves them next to the audio. The <b>?</b> on that page shows you how, step by step." },
-    { sel: '#groupNav [data-group="shop"]', title: "Shop",
-      body: "<b>Shopping</b> holds your wishlist, second-hand finds and shop links watched for price drops. <b>Tokuten</b> lists every store bonus CD grouped by game, marked as have or want." },
-    { sel: '[data-nav="maintenance"]', title: "Maintenance ⚙",
-      body: "Library health checks and fixes, voice-actor name cleanup, deleted CDs, backups, optional tools like FFmpeg and the local catalogs." },
-    { sel: "#activityBtn", title: "Activity",
-      body: "Imports, scans and other long jobs run in the background. This shows what's running and what has finished." },
+      body: "Click a cover for its tracks, cast, rating and notes. Press <b>Select</b> to choose several and edit or delete them together." },
+    { sel: "#groupNav", title: "Everything else",
+      body: "<b>Listen</b> plays your CDs with the transcript following along. <b>Study</b> makes subtitles and Anki cards. <b>Shop</b> watches prices and store bonuses. <b>⚙</b> has backups and fixes." },
     { sel: "#themeBtn", title: "Make it yours",
-      body: "This button, next to the tabs, picks a colour theme, the interface size and the CD page layout from any tab. That's it — enjoy your collection! You can replay this tour any time from the <b>⋯</b> menu at the top." },
+      body: "Pick a colour theme, the text size and the CD page layout. You can see this tour again from the <b>⋯</b> menu at the top." },
   ] },
   transcribe: { view: "transcribe", steps: [
     { title: "How to make subtitles (.srt)",
       body: "Whisper listens to each track on your PC and writes timed Japanese subtitles as an <b>.srt</b> file. The Player shows them as a transcript that follows the audio. Here's how, step by step." },
     { sel: "#viewTranscribe .tx-lib", title: "1. Pick a CD",
-      body: "Choose a CD from your library on the left. It starts on <b>Needs SRT</b> (CDs with audio still missing subtitles); <b>Has SRT</b> shows the finished ones. <b>All</b> shows the whole library." },
+      body: "Choose a CD from your library. It starts on <b>Needs subtitles</b> (CDs with audio still missing subtitles); <b>Has subtitles</b> shows the finished ones. <b>All</b> shows the whole library." },
     { sel: "#viewTranscribe .tx-head", title: "2. Link its audio folder",
       body: "Whisper needs the CD's audio files. Press <b>Choose folder…</b> or paste the folder path. Already linked? The folder is shown here, and you can open or change it." },
     { sel: "#txBar .field", title: "3. Choose a model",
@@ -49,7 +33,7 @@ const TOURS = {
     { sel: "#txBar [data-opts]", title: "Options (optional)",
       body: "The defaults work well. Keep <b>Save .srt next to the audio</b> on so other players find the subtitles too, and <b>Hint names from this CD</b> on so character names are spelled right." },
     { sel: "#viewTranscribe .tx-tracks", title: "4. Tick the tracks",
-      body: "Tracks marked <b>No SRT</b> are ticked for you. Tick or untick any track, or use <b>Select … without SRT</b>. A track's subtitles are shown as language tags: <b>JP</b> for Japanese subtitles, <b>EN</b> when it has English ones too." },
+      body: "Tracks marked <b>No subtitles</b> are ticked for you. Tick or untick any track, or use <b>Select … without subtitles</b>. A track's subtitles are shown as language tags: <b>JP</b> for Japanese subtitles, <b>EN</b> when it has English ones too." },
     { sel: "#txActions", title: "5. Transcribe",
       body: "Press <b>Transcribe … selected</b>. Each track shows its progress, and you can keep using the app meanwhile. <b>Stop</b> cancels; finished tracks keep their .srt." },
     { sel: "#txEn", title: "6. Subtitle Translation (optional)",
@@ -57,7 +41,7 @@ const TOURS = {
     { sel: "#txQueue", title: "Queue & recent runs",
       body: "Everything running or waiting, plus how the last runs went. Click a title to jump to that CD." },
     { sel: "#viewTranscribe .tx-batch", title: "Lots of CDs at once",
-      body: "Tick the boxes beside several CDs on the left, then press <b>Transcribe missing in … CDs</b>. They're queued and done one after another." },
+      body: "Tick the boxes beside several CDs in the list, then press <b>Transcribe missing in … CDs</b>. They're queued and done one after another." },
     { title: "7. Listen with subtitles",
       body: "When a track has a <b>JP</b> tag, press <b>▶ Play</b> to hear it in the Player with the transcript following along — in Japanese, English or both. The .srt also works in VLC and other media players." },
   ] },
@@ -125,7 +109,7 @@ function end() {
   root.remove();
   root = spot = card = null;
   const back = tour === TOURS.main ? $("#moreMenuBtn") : visible(opener) ? opener : null;
-  if (back) back.focus();
+  if (back) queueMicrotask(() => back.focus());      // after focus.js has let go of the page
 }
 async function go(n) {
   if (moving || !root) return;

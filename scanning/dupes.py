@@ -18,7 +18,7 @@ import os
 import re
 import unicodedata
 
-from core import db
+from core import db, facts
 
 CV_TAG = re.compile(r"[(（]?\bCV\s*[.:．：]\s*[^\s,、/)）]+[)）]?", re.I)
 
@@ -27,7 +27,7 @@ SCALARS = (
     ("title", "Title"), ("title_jp", "Japanese title"), ("title_romaji", "Romaji title"), ("title_en", "English title"),
     ("release_date", "Release date"), ("catalog_no", "Catalogue no."), ("jan", "JAN"),
     ("label", "Label"), ("series", "Series"), ("series_jp", "Series (Japanese)"),
-    ("series_order", "Series order"), ("cd_type", "Type"), ("scenario", "Scenario"),
+    ("series_order", "Series order"), ("cd_type", "Type"), ("audience", "Audience"), ("scenario", "Scenario"),
     ("illustrator", "Illustrator"), ("synopsis", "Synopsis"), ("characters", "Characters"),
     ("runtime", "Runtime"), ("original_work", "Based on"), ("original_author", "Original author"),
     ("dummy_head", "Dummy-head mic"),
@@ -338,6 +338,8 @@ def _same(field, a, b):
         return key(a) == key(b)
     if field == "release_date":     # "2025" and "2025-04-24" agree; the fuller one is used
         return str(a).startswith(str(b)) or str(b).startswith(str(a))
+    if field == "runtime" and facts.seconds(a) and facts.seconds(b):    # 64:12, 1:04:12 and 64 min agree
+        return abs(facts.seconds(a) - facts.seconds(b)) < 60
     if isinstance(a, str) and isinstance(b, str):
         return db.norm(a) == db.norm(b)
     return a == b

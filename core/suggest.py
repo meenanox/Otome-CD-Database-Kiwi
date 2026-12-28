@@ -3,7 +3,7 @@
 The questionnaire sends the chosen cast, themes, tags, length and setting answers; every skipped
 question is simply absent, so it adds nothing. Each match is returned with the reasons that earned it.
 """
-from core import db
+from core import db, facts
 
 W_CV, W_THEME, W_TAG, W_SERIES, W_SOURCE, W_TYPE, W_LENGTH = 3, 2, 2, 2, 2, 1, 1
 LOW_RATING = 2          # CDs rated this or lower are pushed down
@@ -12,12 +12,12 @@ LIMIT = 3
 
 
 def minutes(runtime):
-    """"64:12" -> 64.2, "1:02:30" -> 62.5, anything else -> None."""
-    parts = (runtime or "").strip().split(":")
-    if len(parts) not in (2, 3) or not all(p.isdigit() for p in parts):
-        return None
-    h, m, s = ([0] + [int(p) for p in parts])[-3:]
-    return h * 60 + m + s / 60
+    """"64:12" -> 64.2, "1:02:30" -> 62.5, "64 min" -> 64; no length -> None."""
+    return (facts.seconds(runtime) or 0) / 60 or None
+
+
+def _minutes(cd):
+    return (facts.length(cd) or 0) / 60 or None
 
 
 def _low(s):
@@ -38,7 +38,7 @@ def _themes(cd):
 
 
 def _tags(cd):
-    return {_low(t): t for t in cd.get("tags") or []}
+    return {_low(t): t for t in [*(cd.get("tags") or []), cd.get("audience")] if t}
 
 
 def options(cd):
@@ -47,7 +47,7 @@ def options(cd):
     return {"cast": [{"id": i, "name": n} for i, n in _cast(cd).items()],
             "themes": sorted(_themes(cd).values(), key=str.casefold),
             "tags": sorted(set(_tags(cd).values()) | set(flag.values()), key=str.casefold),
-            "minutes": minutes(cd.get("runtime"))}
+            "minutes": _minutes(cd)}
 
 
 def score(base, cd, ans):
@@ -80,7 +80,7 @@ def score(base, cd, ans):
         elif pick == "type" and _low(base.get("cd_type")) and _low(cd.get("cd_type")) == _low(base.get("cd_type")):
             pts += W_TYPE
             why.append("Same type: " + cd["cd_type"])
-    want, mine, theirs = ans.get("length"), minutes(base.get("runtime")), minutes(cd.get("runtime"))
+    want, mine, theirs = ans.get("length"), _minutes(base), _minutes(cd)
     if want in ("shorter", "similar", "longer") and mine and theirs:
         r = theirs / mine
         if (want == "similar" and abs(r - 1) <= LENGTH_BAND) or (want == "shorter" and r < 1 - LENGTH_BAND) \
@@ -116,5 +116,5 @@ def suggest(cd_id, ans, include_unowned=True, cds=None):
         if len(picked) < LIMIT and item not in picked:
             picked.append(item)
     return [{"id": c["id"], "title": c["title"], "owned": c["owned"], "cover": c.get("cover_path"),
-             "cover_url": c.get("cover_url"), "runtime": c.get("runtime"), "cast": [v["name"] for v in c.get("voice_actors") or []][:3],
+             "cover_url": c.get("cover_url"), "length_s": facts.length(c), "cast": [v["name"] for v in c.get("voice_actors") or []][:3],
              "points": pts, "why": why} for pts, why, c in picked]

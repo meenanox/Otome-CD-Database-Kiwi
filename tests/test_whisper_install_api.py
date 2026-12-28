@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from http.server import ThreadingHTTPServer
 import app
 from audio import transcribe
+from core import jobs
 
 
 def serve():
@@ -43,7 +44,7 @@ def test_installed_model_starts_nothing_and_status_carries_the_install_state():
     httpd, base = serve()
     real = transcribe._is_downloaded
     transcribe._is_downloaded = lambda repo: True
-    transcribe._INSTALL.update({"key": None, "state": "idle", "error": ""})
+    jobs._all.clear()
     try:
         status, body = post(base + "/api/whisper/install", {"key": "large-v2"})
         assert status == 200

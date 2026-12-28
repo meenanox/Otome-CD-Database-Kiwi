@@ -27,6 +27,7 @@ class ThreadingHTTPServer(_ThreadingHTTPServer):
     """The standard server, minus its name lookup at start-up: HTTPServer.server_bind asks the network
     for this PC's full name (socket.getfqdn), which for 0.0.0.0 can stall for many seconds on Windows
     and made Pair mobile hang. Nothing here uses server_name."""
+    request_queue_size = 128   # Python's 5 refuses some of the page's scripts when a load asks for them all at once
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
@@ -68,6 +69,7 @@ from core import collection
 from meta import cover_search
 from core import db
 from scanning import dupes
+from core import jobs
 from core import library
 from core import rescan
 from core import restart
@@ -686,7 +688,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/diary/session":
                 return {"session": diary.get_session(q.get("uid") or "")}
             if path == "/api/diary/periods":
-                return {"years": diary.periods()}
+                return {"years": diary.periods(), "months": diary.months()}
+            if path == "/api/diary/entries":
+                return diary.entries()
             m = re.fullmatch(r"/api/diary/cd/(\d+)", path)
             if m:
                 return diary.cd_page(int(m.group(1)))
@@ -698,13 +702,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/app/status":
             # what the page needs to offer a restart: when this copy started, and whether the .py files
             # have changed since (i.e. it is running old code)
-            running = activity.feed().get("running") or []
-            return restart.status(SERVER.get("port"), busy=len(running))
+            return restart.status(SERVER.get("port"), busy=len(jobs.running()))
         if path.startswith("/api/diary/"):
             return self.diary_get(path, q)
         if path == "/api/cds":
             return {"cds": listening.attach(db.list_cds()), "hidden_cds": listening.attach(db.list_cds(hidden=True)),
                     "stats": db.stats(), "continue": listening.continue_listening()}
+        if path == "/api/cds/match":        # adding by hand: a CD the library already has under this number or title
+            rec = {k: (q.get(k) or "").strip() for k in ("title", "title_jp", "catalog_no")}
+            found = db.find_existing(rec)
+            cd = db.get_cd(found) if found else None
+            if not cd or cd.get("hidden"):
+                return {"match": None}
+            cat = db.norm_catalog(rec["catalog_no"])
+            return {"match": {"id": cd["id"], "title": cd["title"], "catalog_no": cd.get("catalog_no"), "owned": bool(cd.get("owned")),
+                              "by": "catalog" if cat and cat == db.norm_catalog(cd.get("catalog_no")) else "title"}}
         if path == "/api/backup":
             return backup.status()
         if path == "/api/listening/last":
@@ -782,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stats":
             return db.stats()
         if path == "/api/activity":
-            return activity.feed()
+            return activity.feed() | {"backup": backup.health()}
         if path == "/api/suggest/options":
             cd = db.get_cd(int(q.get("cd_id") or 0))
             if not cd:
@@ -883,14 +895,12 @@ class Handler(BaseHTTPRequestHandler):
                     cat = catalogs.Catalog.load(src.key)
                     out.append({"source": src.key, "name": src.name,
                                 "summary": cat.summary() if cat else None})
-            job = library.active_catalog_job() or next(
-                (j for j in reversed(list(library._jobs.values())) if j.get("kind") == "catalog"), None)
-            return {"catalogs": out, "job": job}
+            return {"catalogs": out, "job": jobs.latest("catalog")}
         if path == "/api/whisper":
             return {"status": transcribe.status(), "settings": transcribe.get_settings(),
-                    "job": transcribe.active_job()}
+                    "job": jobs.view(transcribe.active_job())}
         if path == "/api/collection":
-            return {"settings": collection.get_settings(), "job": collection.active_job() or collection._state["job"],
+            return {"settings": collection.get_settings(), "job": jobs.latest("collection"),
                     "metadata": collection.fetch_metadata_status(), "bulk": bulkmeta.status(),
                     "meta_job": bulkmeta.job_view()}
         if path == "/api/uploads/settings":    # Maintenance → Tools & catalogs → Upload hosts
@@ -919,7 +929,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dict/status":
             return dictionary.status()
         if path == "/api/transcribe/jobs":
-            return {"jobs": transcribe.jobs()}
+            return {"jobs": [jobs.view(j) for j in transcribe.recent_jobs()]}
         if path == "/api/transcription/overview":
             # ?ids=1,2,3 asks about just those CDs (the Library's re-transcribe check, when the full scan
             # hasn't finished yet); no ids keeps the whole library, which is what the tabs read.
@@ -932,12 +942,12 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             cd = self.cd(m.group(1))
             out = {"audio_dir": cd.get("audio_dir"), "tracks": [], "error": None,
-                   "job": transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"]),
+                   "job": jobs.view(transcribe.active_job(cd["id"]) or transcribe.latest_job(cd["id"])),
                    "tjob": subtrans.active_job(cd["id"]) or subtrans.latest_job(cd["id"]),
                    "pjob": proofread.active_job(cd["id"]) or proofread.latest_job(cd["id"]),
                    "vjob": vocab.active_job(cd["id"]) or vocab.latest_job(cd["id"]),
                    "sjob": summarize.active_job(cd["id"]) or summarize.latest_job(cd["id"]),
-                   "busy": transcribe.active_job()}
+                   "busy": jobs.view(transcribe.active_job())}
             if cd.get("audio_dir"):
                 try:
                     archives.folder(cd["audio_dir"], unpack=True)    # an archive is unpacked once, on first open
@@ -976,10 +986,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"lines": transcribe.read_review(cd["audio_dir"], q.get("path") or "") if cd.get("audio_dir") else []}
         m = re.fullmatch(r"/api/jobs/(\w+)", path)
         if m:
-            job = (library.get_job(m.group(1)) or transcribe.get_job(m.group(1)) or subtrans.get_job(m.group(1))
-                   or proofread.get_job(m.group(1))
-                   or vocab.get_job(m.group(1)) or summarize.get_job(m.group(1)) or tag_suggest.get_job(m.group(1))
-                   or convert.get_job(m.group(1)) or zip_export.get_job(m.group(1)) or uploads.get_job(m.group(1)))
+            job = jobs.view(jobs.get(m.group(1)))
             if not job:
                 raise ApiError("No such job", 404)
             return job
@@ -1023,7 +1030,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(f"Backup failed: {e}", 409)
         if path == "/api/backup/settings":
             try:
-                return backup.configure(data.get("folder"), data.get("enabled"))
+                return backup.configure(data.get("folder"), data.get("enabled"), bool(data.get("same_drive_ok")))
             except (OSError, ValueError) as e:
                 raise ApiError(str(e))
         if path == "/api/backup/restore":
@@ -1033,7 +1040,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
         if path == "/api/backup/before":
             # the page asks for one before it edits or deletes many CDs one request at a time
-            return {"made": bool(backup.before(data.get("action") or "bulk-edit"))}
+            ids = data.get("ids")
+            return backup.before_status(data.get("action") or "bulk-edit", [int(i) for i in ids] if ids else None)
         if path == "/api/backup/open":
             folder = backup.settings()["folder"]
             if not os.path.isdir(folder):
@@ -1042,15 +1050,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/diary/session":
             try:
-                return {"session": diary.save_session(data.get("session"))}
+                return {"session": diary.save_session(data.get("session"), base=data.get("base"))}
+            except diary.Conflict as c:             # edited on the phone or in another window meanwhile
+                return {"conflict": c.current}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
         if path == "/api/diary/cd-notes":
             try:
-                diary.set_learning_notes(data.get("cd_id") or 0, data.get("notes"))
+                return {"ok": True, "updated_at": diary.set_learning_notes(data.get("cd_id") or 0, data.get("notes"), data.get("base"))}
+            except diary.Conflict as c:
+                return {"conflict": c.current}
             except (ValueError, TypeError) as e:
                 raise ApiError(str(e))
-            return {"ok": True}
         if path == "/api/diary/session/delete":
             try:
                 return {"session": diary.delete_session(data.get("uid") or "")}
@@ -1076,6 +1087,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {"settings": anki.save_settings(data)}
             except ValueError as e:
                 raise ApiError(str(e))
+        if path == "/api/anki/past":        # Learning → Setup: cards mined before the Diary kept a log
+            try:
+                return anki.past_mining(dry_run=bool(data.get("dry_run")))
+            except anki.AnkiError as e:
+                raise ApiError(str(e), 502 if "answering" in str(e) else 400)
         if path.startswith("/api/jiten/"):
             return self.jiten_post(path, data)
         if path == "/api/dict/install":     # Maintenance → Dictionaries & mining
@@ -1128,7 +1144,7 @@ class Handler(BaseHTTPRequestHandler):
             activity.clear()
             return {"ok": True}
         if path == "/api/activity/cancel":
-            return {"ok": activity.cancel(data.get("id") or "")}
+            return {"ok": jobs.cancel(data.get("id"))}
         if path == "/api/mobile/on":            # Maintenance > Pair mobile; the Phone page (/mobile) takes it from there
             mobile_on()
             return {"ok": True, "port": MOBILE["port"]}
@@ -1424,7 +1440,7 @@ class Handler(BaseHTTPRequestHandler):
             dupes.forget_decisions()
             return {"decided": 0}
         if path == "/api/duplicates/merge":
-            backup.before("merge")
+            backup.before("merge", [int(i) for i in data.get("ids") or []])
             try:
                 kept, folders = dupes.merge_ex(data.get("ids") or [], data.get("keep"), data.get("choices"),
                                                data.get("delete_folders"))
@@ -1432,6 +1448,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(str(e), 409)
             activity.record("merge", f"Merged {len(data.get('ids') or [])} duplicates", kept["title"], cd_id=kept["id"])
             return dict(kept, folder_report=folders)
+        if path == "/api/cds/delete":
+            gone = db.delete_cds(data.get("ids") or [], ignore=bool(data.get("ignore")))
+            for cd in gone:
+                activity.record("delete", "Deleted a CD", cd["title"])
+            return {"deleted": gone}
+        if path == "/api/cds/restore":          # Undo
+            back = db.restore_cds(data.get("ids") or [])
+            for cd in back:
+                activity.record("delete", "Put a deleted CD back", cd["title"], cd_id=cd["id"])
+            return {"restored": back}
         if path == "/api/cds":
             if not (data.get("title") or "").strip():
                 raise ApiError("A title is required.")
@@ -1443,7 +1469,10 @@ class Handler(BaseHTTPRequestHandler):
                 # typed in by you, so never treated as a repeated "no image" placeholder
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8],
                                                            picked=True)
-            cd = db.get_cd(db.insert_cd(rec))
+            try:
+                cd = db.get_cd(db.insert_cd(rec))
+            except ValueError as e:         # an audience that is neither All-Ages nor Adult
+                raise ApiError(str(e))
             activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
             return cd
         if path == "/api/whisper/install":     # Transcription → Model → Download
@@ -1514,8 +1543,8 @@ class Handler(BaseHTTPRequestHandler):
             if not cd.get("audio_dir"):
                 raise ApiError("Choose this CD's audio folder first.")
             try:
-                return transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"),
-                                        force=bool(data.get("force")))
+                return jobs.view(transcribe.start(cd, data.get("paths"), data.get("settings"), data.get("prompt"),
+                                                  force=bool(data.get("force"))))
             except FileNotFoundError as e:
                 raise ApiError(str(e), 404)
             except ValueError as e:
@@ -1760,10 +1789,13 @@ class Handler(BaseHTTPRequestHandler):
             if k in data:
                 upd[k] = data[k]
         before = db.get_cd(cd_id)
-        db.update_cd(cd_id, upd)
+        try:
+            db.update_cd(cd_id, upd)
+        except ValueError as e:
+            raise ApiError(str(e))
         after = db.get_cd(cd_id)
         same = lambda f: library._cmp_value(f, before.get(f)) == library._cmp_value(f, after.get(f))
-        db.mark_edited(cd_id, [f for f in upd if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
+        db.mark_edited(cd_id, [f for f in {*upd, "audience", "cd_type"} if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
         return after
 
     # bulk actions that rewrite many CDs: a safety backup (core/backup.py) right before they apply
@@ -1833,14 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
             if not db.unignore(unquote(m.group(1))):
                 raise ApiError("Not on the ignore list", 404)
             return {"ok": True}
-        m = re.fullmatch(r"/api/cds/(\d+)", path)
-        if not m:
-            return None
-        cd = db.get_cd(int(m.group(1)))
-        db.delete_cd(int(m.group(1)), ignore=q.get("ignore") == "1")
-        if cd:
-            activity.record("delete", "Deleted a CD", cd["title"])
-        return {"ok": True}
+        return None
 
 
 def save_data_url(data_url):
@@ -1990,6 +2015,8 @@ def main():
     SERVER.update(host=host, port=port)
     activity.start()
     threading.Thread(target=transcribe.resume_interrupted, daemon=True).start()   # jobs the last run didn't finish
+    threading.Thread(target=listening.recheck, daemon=True).start()
+    db.purge_deleted()
     backup.start()          # the day's backup, a few seconds after start-up, to another drive
     print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     from core import mobile_sync

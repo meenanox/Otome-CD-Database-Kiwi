@@ -11,8 +11,8 @@ import os
 import re
 import threading
 import time
-import uuid
 
+from core import jobs
 from scanning import archives
 from audio import transcribe
 from audio import translate
@@ -22,7 +22,6 @@ CHUNK_CUES = 40             # cues per request; enough local context, small enou
 CHUNK_CHARS = 3000          # also cut after this much cue text, so long lines don't overflow the context
 CONTEXT = 4                 # read-only lines shown before and after each chunk
 MAX_TOKENS = 4096
-_jobs = {}
 _lock = threading.Lock()
 _run_lock = threading.Lock()
 
@@ -241,16 +240,15 @@ def proofread_track(cd, audio_dir, track, opts, on_progress=lambda f: None, shou
 
 
 def active_job(cd_id=None):
-    return next((j for j in _jobs.values() if j["state"] in ("queued", "running")
-                 and (cd_id is None or j["cd_id"] == cd_id)), None)
+    return jobs.active("proofread", cd_id)
 
 
 def latest_job(cd_id):
-    return next((j for j in reversed(list(_jobs.values())) if j["cd_id"] == cd_id), None)
+    return jobs.latest("proofread", cd_id)
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id, "proofread")
 
 
 def start(cd, opts, paths_=None):
@@ -293,11 +291,9 @@ def start(cd, opts, paths_=None):
     with _lock:
         if active_job(cd["id"]):
             raise RuntimeError("This CD's Japanese subtitles are already being proofread.")
-        job = {"id": uuid.uuid4().hex[:12], "kind": "proofread", "cd_id": cd["id"], "title": cd["title"],
-               "state": "queued", "total": len(eligible), "done": 0, "track": None, "track_progress": 0,
-               "results": [], "error": None, "cancel": False, "started": time.time(),
-               "model": opts.get("model"), "skipped": skipped}
-        _jobs[job["id"]] = job
+        job = jobs.new("proofread", "queued", cd_id=cd["id"], title=cd["title"],
+                       total=len(eligible), done=0, track=None, track_progress=0,
+                       results=[], cancel=False, model=opts.get("model"), skipped=skipped)
 
     def run():
         with _run_lock:
@@ -330,5 +326,5 @@ def start(cd, opts, paths_=None):
             finally:
                 job.update(track=None, track_progress=0)
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

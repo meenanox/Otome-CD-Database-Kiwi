@@ -3,7 +3,7 @@
    Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, state, showView, views, openDetail, fmtDate } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, state, showView, views, openDetail, fmtDate } = window.OtomeApp;
 
 const T = { data: null, open: new Map(), seq: 0, f: Object.assign({ q: "", status: "" }, store.get("otome.tokutenFilters", {})) };
 const root = $("#viewTokuten");
@@ -68,7 +68,7 @@ function render() {
   root.innerHTML = `<div class="tk">
     <div class="tk-top">
       <div class="frow wrap tk-tools">
-        <input class="search" data-f="q" type="search" placeholder="Search game, tokuten, edition, store…" value="${esc(T.f.q)}">
+        <input class="search" data-f="q" type="search" aria-label="Search your tokuten" placeholder="Search game, tokuten, edition, store…" value="${esc(T.f.q)}">
         <select data-f="status" aria-label="Status" title="Show tokuten by status">
           ${[["", "All"], ["have", "Have"], ["want", "Want"], ["none", "Not marked"]].map(([v, l]) => `<option value="${v}" ${v === T.f.status ? "selected" : ""}>${l}</option>`).join("")}</select>
         <button class="btn primary" data-add>+ Add game tokuten</button>
@@ -85,7 +85,9 @@ function render() {
             <div class="tk-bar"><b>${esc(es[0].game_title)}</b><span class="tk-bar-btns"><button class="btn" data-find="${esc(gameKey(es[0]))}" title="Read this game's official page and product pages for tokuten dramas (特装版, 店舗別特典)">🔎 Find tokuten</button><button class="btn" data-add-to="${esc(gameKey(es[0]))}">+ Tokuten</button></span></div>
             ${es.map(rowHtml).join("")}</div></div></section>`;
       }).join("")}</div>`
-      : `<p class="hint">${d.counts.total ? "No game tokuten match these filters." : "Nothing here yet. Add the tokuten drama CDs that come with game pre-orders and limited editions: search for the game and it's linked through VNDB."}</p>`}
+      : d.counts.total ? `<div class="empty"><h3>No tokuten match</h3><p>Try another word, or set the status to All.</p></div>`
+      : `<div class="empty"><h3>No game tokuten yet</h3><p>These are the drama CDs that come with game pre-orders and limited editions. Search for the game, and its details are filled in from VNDB.</p>
+        <button class="btn primary big" data-add>+ Add game tokuten</button></div>`}
   </div>`;
 }
 
@@ -94,7 +96,7 @@ async function checkFolders() {
     const r = await api("/api/tokuten/check-folders");
     if (!r.ticked && !r.added) return toast(`No new matches. ${r.already} already ticked; ${r.unlisted} other tokuten-folder files left alone.`);
     const lines = r.details.map(d => `• ${d.title}\n` + [...d.ticked.map(i => `    ✓ ${i}`), ...d.added.map(i => `    + ${i} (new)`)].join("\n")).join("\n");
-    if (!confirm(`Tick ${r.ticked} listed and add ${r.added} new shop bonus${r.added === 1 ? "" : "es"} as Obtained, found in 特典 folders:\n\n${lines}`)) return;
+    if (!await ask(`Tick ${r.ticked} listed and add ${r.added} new shop bonus${r.added === 1 ? "" : "es"} as Obtained, found in 特典 folders?\n\n${lines}`, "Tick and add")) return;
     await api("/api/tokuten/check-folders", { method: "POST", body: {} });
     toast(`Ticked ${r.ticked}, added ${r.added} as Obtained.`);
   } catch (err) { toast(err.message, true); }
@@ -221,7 +223,7 @@ document.body.appendChild(ov);
 const body = $("#tkBody", ov);
 const closeForm = () => { ov.hidden = true; M = null; };
 ov.addEventListener("mousedown", e => { if (e.target === ov) closeForm(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) closeForm(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && OtomeFocus.escTop === ov) closeForm(); });
 
 function openForm({ entry = null, game = null, folder = false }) {
   M = { entry, game, manual: false, releases: [], results: null, busy: false, err: "", q: "", mode: folder ? "folder" : "", scan: null, choosing: false };
@@ -240,8 +242,8 @@ function searchView() {
   body.innerHTML = `<form data-search class="searchbar">
       <input name="q" type="search" placeholder="Search for game — Japanese or romaji title, or a VNDB link / id (v1234)" autocomplete="off" required>
       <button class="btn primary" type="submit" ${M.busy ? "disabled" : ""}>${M.busy ? "Searching…" : "Search VNDB"}</button></form>
-    <p class="hint">The game, its cover, developer and official page come from VNDB. <a data-manual>Game not on VNDB? Enter it by hand.</a>
-      ${M.mode === "folder" || M.prevGame ? `<a data-back>← Back</a>` : ""}</p>
+    <p class="hint">The game, its cover, developer and official page come from VNDB. <a role="button" tabindex="0" data-kb data-manual>Game not on VNDB? Enter it by hand.</a>
+      ${M.mode === "folder" || M.prevGame ? `<a role="button" tabindex="0" data-kb data-back>← Back</a>` : ""}</p>
     ${M.err ? `<div class="err">${esc(M.err)}</div>` : ""}
     ${M.results ? (M.results.length ? M.results.map((g, i) => `<button class="tk-result" data-pick="${i}">${gameCard(g)}</button>`).join("") : `<p class="hint">VNDB has no game matching that.</p>`) : ""}`;
   const q = $("[name=q]", body); q.value = M.q; q.focus();
@@ -275,7 +277,7 @@ function folderView() {
         : M.manual ? `<div class="tk-grid">${field("game_title", "Game title", g.game_title, "required")}${field("game_title_jp", "Japanese title", g.game_title_jp)}
           ${field("brand", "Brand / developer", g.brand)}${field("game_released", "Release date", g.game_released, 'placeholder="YYYY-MM-DD"')}</div>`
         : `<p class="hint">Which game are these for? <button type="button" class="btn" data-choose-game>Search VNDB…</button>
-          <a data-manual>Not on VNDB? Enter it by hand.</a> <span class="muted">Looks like: ${esc(sc.game_guess)}</span></p>`}
+          <a role="button" tabindex="0" data-kb data-manual>Not on VNDB? Enter it by hand.</a> <span class="muted">Looks like: ${esc(sc.game_guess)}</span></p>`}
       <p class="hint" style="margin:0">${sc.items.length} found, by sub-folder or file name. Tick the ones to add; the store and edition are filled in from the name when it has one.</p>
       <div class="tk-rel-list">${sc.items.map((it, i) => `<div class="tk-rel" style="display:grid;grid-template-columns:auto 1fr 150px 130px;gap:8px;align-items:center">
         <input type="checkbox" name="on${i}" ${(it.on ?? !(it.imported || it.dup)) ? "checked" : ""}>

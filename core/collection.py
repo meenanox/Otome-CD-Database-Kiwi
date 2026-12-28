@@ -16,11 +16,9 @@ import json
 import os
 import re
 import shutil
-import threading
-import time
 import uuid
 
-from core import db
+from core import db, jobs
 from scanning import archives
 from scanning import folderparts
 from core import library
@@ -36,7 +34,6 @@ SPLIT_RAR = re.compile(r"(?i)\.part0*(\d+)\.rar$")
 UNPACKED_MARK = ".unpacked-from"        # left in an unpacked folder: which archive it came from
 SKIP_DIRS = {"$recycle.bin", "system volume information", "@eadir", ".git"}
 
-_state = {"job": None}
 
 
 def settings_path():
@@ -415,8 +412,7 @@ def known_dirs():
 
 
 def active_job():
-    j = _state["job"]
-    return j if j and j["state"] == "running" else None
+    return jobs.active("collection")
 
 
 def start_scan():
@@ -426,16 +422,14 @@ def start_scan():
     missing = [r for r in roots if not os.path.isdir(r)]
     if len(missing) == len(roots):
         raise ValueError(f"Can't find {missing[0]} — is the drive connected?")
-    if active_job():
-        return active_job()
     opts = get_settings()
     unpack, delete = bool(opts.get("unpack_archives")), bool(opts.get("unpack_archives") and opts.get("delete_archives"))
-    job = {"id": uuid.uuid4().hex[:12], "kind": "collection", "state": "running", "roots": roots,
-           "found": 0, "added": 0, "skipped_known": 0, "no_audio": 0, "errors": [], "current": None,
-           "unpack": unpack, "unpacked": 0, "password": 0, "password_files": [], "deleted": 0, "phase": "scanning",
-           "titles": [], "started": time.time(), "cancel": False}
-    _state["job"] = job
-    library._jobs[job["id"]] = job
+    with jobs.lock:
+        if active_job():
+            return active_job()
+        job = jobs.new("collection", roots=roots, found=0, added=0, skipped_known=0, no_audio=0, errors=[],
+                       current=None, unpack=unpack, unpacked=0, password=0, password_files=[], deleted=0,
+                       phase="scanning", titles=[], cancel=False)
 
     def run():
         try:
@@ -481,7 +475,7 @@ def start_scan():
         finally:
             job["current"] = None
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

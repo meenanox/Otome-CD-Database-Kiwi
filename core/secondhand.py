@@ -42,9 +42,7 @@ class SearchError(Exception):
 
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def _int(text):
@@ -332,11 +330,10 @@ def search(query, voice_actors=(), force=False, fetch=fetch_html, with_mercari=F
         with ThreadPoolExecutor(len(todo)) as pool:
             reads = dict(zip(todo, pool.map(lambda st: _read(st, query, fetch, render), todo)))
         at = db.now()
-        with db._lock:
+        with db.transaction():
             for store, (items, error) in reads.items():
                 con.execute("INSERT OR REPLACE INTO secondhand_cache VALUES(?,?,?,?,?)",
                             (query, store, at, json.dumps(items, ensure_ascii=False), error))
-            con.commit()
         cached.update({st: (items, error, at) for st, (items, error) in reads.items()})
     stores, results = [], []
     for store, label in active.items():

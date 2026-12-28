@@ -1,6 +1,6 @@
 # Diary — design
 
-Date: 2026-11-09. Status: approved 2026-11-09. Built 2026-11-10: PC (core/diary.py, static/diary.js) and phone, Otome Lite 0.1.13 (phone/diary.py, Diary tab; sessions sync both ways, the PC sends the last 400 days of plays and learning). Not built: the "Import past mining from Anki" button.
+Date: 2026-11-09. Status: approved 2026-11-09. Built 2026-11-10: PC (core/diary.py, static/diary.js) and phone, Otome Lite 0.1.13 (phone/diary.py, Diary tab; sessions sync both ways, the PC sends the last 400 days of plays and learning). Improved 2026-12-25 on the PC (see *Improvements* below).
 
 ## Why
 
@@ -31,8 +31,8 @@ a calendar of the user's listening where they can log sessions and write reviews
 
 - Entries about things outside the library's audio: games, events, concerts, general personal notes.
   The user's words: *"Just keep diary to CDs and audio related things for now, and audio related learning."*
-- A timeline/journal reading view, streaks, tier lists, all-time or custom-range summaries. (The data allows
-  them later.)
+- Streaks, tier lists, all-time or custom-range summaries. (The data allows them later. A reading view was on
+  this list too; since 2026-12-25 there is one, the Entries tab.)
 - Rich text, images or attachments in notes. Plain text.
 - Making pre-study decks from the Diary (that stays in 📖 Learning).
 
@@ -200,6 +200,35 @@ per-CD diary page. Decided with the user:
   the entry's length; the scales' icons are 🌶️ 🩷 💧 😆.
 - The phone (Otome Lite 0.1.14) has the same model: entries per CD with From–To, a search for series and CDs (tap a
   card to add it to the chosen day), and the same page (My diary, Learning, Parts at home). Learning notes sync both ways.
+
+## Improvements (2026-12-25, PC)
+
+The user asked for the Diary to be improved without further questions, so everything here is Claude's call. Where
+it differs from the text around it, this section is right.
+
+- **Nothing written gets lost.** Every entry, and every CD's learning notes, is saved by its own small queue
+  (*saving* in `static/diary.js`). Unsaved text also stays in the browser (`otome.diaryUnsaved`) and is sent when
+  the page is opened again. A save says which copy it started from (`base`); if the entry was changed on the phone
+  or in another window meanwhile, the server answers with that copy and the page joins the two texts.
+- **Looking isn't writing.** Clicking a cover that was only played opens its page as a draft. It becomes an entry
+  with the first word, star or other change.
+- **One entry per CD and day**, unless "+ New entry (relisten)" is used. A second one is listed and marked.
+- **Dates** count when the box is left or Enter is pressed, not at every digit. Typed dates before 1980 or more
+  than a year ahead are refused; copies from a phone or a backup never are.
+- **Deleting** asks only when something was written, then offers Undo for 10 seconds.
+- **Calendar**: click the month's name to jump to any month (a dot = something there). Arrow keys, Home, End and
+  Page Up / Page Down move between days.
+- **Entries tab** (new): everything written, newest first, with a search over notes, titles, series and voices, and
+  filters for what, rating and order. Learning notes are listed too.
+- **Learning notes outlive their CD.** Deleting a CD keeps them (listed under Entries, where they can be deleted);
+  merging duplicates joins both texts.
+- **Addresses**: `#diary/entries`, `#diary/summary`, `#diary/entry/<uid>`, so Back, reload and links work.
+- **Summary**: hours and finished CDs are two charts with their own scale. A month opens its days, a day opens
+  the calendar; the numbers are also a table. New: comparison with the period before, *Most listened* by hours, and
+  *The flavour of…* (Spice, Fluff, Angst, Comedy).
+- **Import past mining from Anki** is built: Learning → Setup → *Words you mined before*. It only reads Anki, shows
+  the count first, and adds nothing twice. Cards whose CD isn't in the library, or whose name two CDs share, are left
+  out and counted.
 
 ## Where it shows (as in the approved draft)
 

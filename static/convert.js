@@ -3,7 +3,7 @@
    Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, pre, plural, fmtSize, coverSrc, NOTE_SVG } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, pre, plural, fmtSize, coverSrc, NOTE_SVG } = window.OtomeApp;
 
 const KEY = "otome.convert";
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd" : "Ctrl";
@@ -177,7 +177,7 @@ async function startLibrary(ids) {
   const cds = C.lib.filter(c => ids.includes(c.cd_id) && c.files), n = cds.reduce((a, c) => a + c.files, 0);
   if (!cds.length) return;
   const what = cds.length === 1 ? `“${cds[0].title}”` : plural(cds.length, "CD");
-  if (!confirm(`Convert ${plural(n, "WAV")} in ${what} to FLAC?\n\nEach file is checked bit for bit against its WAV before the WAV is ${FATE[C.s.originals] || FATE.keep}.`)) return;
+  if (!await ask(`Convert ${plural(n, "WAV")} in ${what} to FLAC?\n\nEach file is checked bit for bit against its WAV before the WAV is ${FATE[C.s.originals] || FATE.keep}.`, "Convert")) return;
   closeMenu();
   const j = await api("/api/convert/library/start", { method: "POST", body: { cd_ids: cds.map(c => c.cd_id), originals: C.s.originals }, timeout: 600000 });
   C.rescan = true;
@@ -258,7 +258,7 @@ async function act(b, e) {
     const warn = s.mode === "lossy" && s.target === "replace"
       ? "Replace the lossless files with lossy copies? The originals are moved aside, not deleted, but the copies can't be turned back into lossless files."
       : `Convert ${plural(C.plan.files, "file")}?` + (s.originals === "delete" ? "\n\nEach WAV is deleted once its FLAC has matched it bit for bit. Deleted WAVs can't be brought back." : "");
-    if (!confirm(warn)) return;
+    if (!await ask(warn, "Convert", s.originals === "delete" || (s.mode === "lossy" && s.target === "replace"))) return;
     const j = await api("/api/convert/start", { method: "POST", body: s, timeout: 600000 });
     C.plan = null;
     await render();

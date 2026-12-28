@@ -21,11 +21,9 @@ import os
 import re
 import subprocess
 import threading
-import time
-import uuid
 import zipfile
 
-from core import db
+from core import db, jobs
 from scanning import archives
 
 SCHEMES = ("catalog", "title_date", "tag", "custom")
@@ -35,8 +33,6 @@ _BAD = str.maketrans({'<': '＜', '>': '＞', ':': '：', '"': '＂', '/': '／'
 _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 MAX_NAME = 150
 SKIP = {archives.DONE}          # the "unpacked" marker in data/archives copies
-
-_jobs = {}
 
 
 class ZipExportError(Exception):
@@ -308,7 +304,7 @@ def _zip_7z(job, exe, folder, tmp, password, encryption):
 def _run_7z(job, cmd, cwd):
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    job["_proc"] = proc
+    job["_stop"] = proc.kill            # does nothing once 7-Zip has ended
     err = []
     t = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
     t.start()
@@ -325,7 +321,7 @@ def _run_7z(job, cmd, cwd):
             proc.kill()
     proc.wait()
     t.join(5)
-    job.pop("_proc", None)
+    job.pop("_stop", None)
     if job["cancel"]:
         return
     if proc.returncode:
@@ -362,28 +358,36 @@ def check_password(password):
 
 
 def active_job():
-    return next((j for j in _jobs.values() if j["state"] == "running"), None)
+    return jobs.active("zip_export")
 
 
 def get_job(job_id):
-    j = _jobs.get(job_id)
-    return {k: v for k, v in j.items() if not k.startswith("_")} if j else None
+    return jobs.view(jobs.get(job_id, "zip_export"))
 
 
 def cancel():
     j = active_job()
     if j:
-        j["cancel"] = True
-        p = j.get("_proc")
-        if p and p.poll() is None:
-            p.kill()
+        jobs.cancel(j["id"])
     return {"ok": True}
+
+
+def _refuse_second():
+    if active_job():
+        raise ZipExportError("A zip is already being made — wait for it or stop it first.")
+
+
+def _new_job(pl, password, encryption, split, **fields):
+    with jobs.lock:             # planning takes a while: another one may have started meanwhile
+        _refuse_second()
+        return jobs.new("zip_export", path=pl["path"], name=pl["name"], files=pl["files"], bytes=pl["bytes"],
+                        password=bool(password), encryption=encryption if password else None, pct=0, current="",
+                        cancel=False, split=bool(split), parts=[], **fields)
 
 
 def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=None, encryption="aes256",
           subs=None, split=False):
-    if active_job():
-        raise ZipExportError("A zip is already being made — wait for it or stop it first.")
+    _refuse_second()
     password = password or None
     if encryption not in ENCRYPTIONS:
         raise ZipExportError("Choose the encryption.")
@@ -393,13 +397,8 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
         raise ZipExportError("A password needs 7-Zip on this PC (Maintenance → Tools & catalogs).")
     subs = subs or None
     pl = plan(cd_id, source, scheme, tag, custom, out_dir, password, subs, split)
-    job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cd_id": pl["cd_id"],
-           "source": pl["source"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
-           "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
-           "phase": "unpacking" if pl["is_archive"] and not pl["folder"] else "zipping", "cancel": False,
-           "split": bool(split), "parts": [],
-           "started": time.time()}
-    _jobs[job["id"]] = job
+    job = _new_job(pl, password, encryption, split, cd_id=pl["cd_id"], source=pl["source"],
+                   phase="unpacking" if pl["is_archive"] and not pl["folder"] else "zipping")
 
     def run():
         tmp = job["path"] + ".tmp"
@@ -456,9 +455,8 @@ def start(cd_id, source, scheme, tag=None, custom=None, out_dir=None, password=N
                 except OSError:
                     pass
             job["current"] = ""
-            job["finished"] = time.time()
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return get_job(job["id"])
 
 
@@ -645,8 +643,7 @@ def _zip_7z_many(job, exe, items, tmp, password, encryption):
 
 def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryption="aes256", subs=None,
                name_scheme="custom", tag=None, split=False):
-    if active_job():
-        raise ZipExportError("A zip is already being made — wait for it or stop it first.")
+    _refuse_second()
     password = password or None
     if encryption not in ENCRYPTIONS:
         raise ZipExportError("Choose the encryption.")
@@ -657,12 +654,8 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
     subs = subs or None
     pl = plan_many(cd_ids, name, inner, out_dir, password, subs, name_scheme, tag, split)
     items = pl["items"]
-    job = {"id": uuid.uuid4().hex[:12], "kind": "zip_export", "state": "running", "cds": len(items),
-           "skipped": pl["skipped"], "path": pl["path"], "name": pl["name"], "files": pl["files"], "bytes": pl["bytes"],
-           "password": bool(password), "encryption": encryption if password else None, "pct": 0, "current": "",
-           "phase": "unpacking" if pl["pending"] else "zipping", "cancel": False, "split": bool(split),
-           "parts": [], "started": time.time()}
-    _jobs[job["id"]] = job
+    job = _new_job(pl, password, encryption, split, cds=len(items), skipped=pl["skipped"],
+                   phase="unpacking" if pl["pending"] else "zipping")
 
     def run():
         tmp = job["path"] + ".tmp"
@@ -735,7 +728,6 @@ def start_many(cd_ids, name, inner="folder", out_dir=None, password=None, encryp
                 except OSError:
                     pass
             job["current"] = ""
-            job["finished"] = time.time()
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return get_job(job["id"])

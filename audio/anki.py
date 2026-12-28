@@ -21,6 +21,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 from audio import optional_tools as tools
 from core import db
@@ -44,6 +45,7 @@ DEFAULTS = {
 FIELD_KEYS = ("field_sentence", "field_audio", "field_picture", "field_misc")
 SOURCES = {"web": "OtomeAudioWeb", "app": "OtomeAudioApp"}
 DONE_TAGS = tuple(SOURCES.values())
+PRESTUDY_TAG = "OtomeCD::PRESTUDY::"    # with the CD's title: made by Learning → Pre-study, not mined
 RECENT = {True: 180, False: 1800}       # auto / button: how many seconds back a note may have been edited
 MIN_MATCH = 3                           # characters: shorter sentences ("はい") would match too much
 
@@ -403,6 +405,8 @@ _MARKER = re.compile(r"\{([^{}]+)\}")
 def card_format(s):
     """Yomitan's card format for words (by name, else the first term format): deck, model, field templates."""
     formats = yomitan("ankiCardFormats", {}, s) or []
+    if not isinstance(formats, list) or not all(isinstance(f, dict) for f in formats):
+        raise AnkiError("Something other than Yomitan is answering at its address. Check it in the Anki settings.")
     terms = [f for f in formats if f.get("type", "term") == "term"]
     want = (s.get("card_format") or "").strip().lower()
     fmt = next((f for f in terms if (f.get("name") or "").lower() == want), terms[0] if terms else None)
@@ -487,6 +491,26 @@ def _dict_fields(line, start, end, s, headword=None):
     return fields, s["model"], e["expr"], end
 
 
+def can_make_or_raise():
+    """Raise AnkiError when no card could be made at all: no FFmpeg to cut the audio, or nothing to look words up in."""
+    if not tools.find("ffmpeg"):
+        raise AnkiError("FFmpeg isn't installed, and it's needed to cut the line's audio (Maintenance → Tools & catalogs).")
+    from audio import dictionary
+    s = get_settings()
+    engine = s.get("engine", "auto")
+    if engine != "yomitan" and dictionary.installed("jitendex"):
+        return
+    try:
+        if engine == "builtin":
+            raise AnkiError("the built-in dictionary isn't installed")
+        card_format(s)
+    except AnkiError:
+        if engine == "yomitan":
+            raise
+        raise AnkiError("Making cards needs a dictionary. Install one in 📖 Learning → Setup → Dictionaries & mining"
+                        + ("." if engine == "builtin" else ", or open the browser with Yomitan's API on."))
+
+
 def build_pick(cd, audio_path, track_path, segments, line_index, start, end, en=None, track_index=None,
                source="web", engine=None, media=None, headword=None):
     """The word picker's card for the word at line[start:end], looked up with Yomitan when its API is on (your
@@ -554,3 +578,46 @@ def _add_or_update(fields, model, expr, tags, first, info, s):
         _to_deck(call("findCards", s, query=f"nid:{nid}"), s)
     return {"matched": True, "note_id": nid, "expression": expr, "updated": updated, "tags": tags,
             "deck": s["deck"], **info}
+
+
+# ---------------------------------------------------------------- words mined before the Diary kept a log
+
+def past_mining(dry_run=False):
+    """Put the cards already in Anki into the Diary's learning log: those the app filled in before the log began
+    (10 November 2026). Only reads Anki. A card belongs to the CD of its CD:: tag and to the day it was made, which is
+    what its number says. A word the log already has for that CD is left alone, so pressing twice adds nothing."""
+    from core import diary
+    s = get_settings()
+    ids = sorted(call("findNotes", s, query="(" + " OR ".join(f"tag:{t}" for t in DONE_TAGS) + ")") or [])
+    by_tag = {}
+    with db._lock:
+        con = diary._con()
+        for r in con.execute("SELECT id, title, title_jp, title_romaji FROM cds"):
+            for title in filter(None, (r["title"], r["title_jp"], r["title_romaji"])):     # the title may have changed since
+                by_tag.setdefault(tag_safe(title).casefold(), set()).add(r["id"])
+        logged = {r[0] for r in con.execute("SELECT ext_id FROM learning_log WHERE ext_id IS NOT NULL")}
+        words = {(r[0], r[1]) for r in con.execute("SELECT cd_id, word FROM learning_log WHERE kind = 'mined'")}
+    new, known, unknown = [], 0, 0
+    for i in range(0, len(ids), 500):
+        for n in call("notesInfo", s, notes=ids[i:i + 500]) or []:
+            tags = (n or {}).get("tags") or []
+            if not n or any(t.startswith(PRESTUDY_TAG) for t in tags):
+                continue                                    # a pre-study card isn't a word met while listening
+            cds = set().union(*(by_tag.get(t[4:].casefold(), ()) for t in tags if t.startswith("CD::")))
+            fields = sorted((n.get("fields") or {}).items(), key=lambda f: f[1].get("order") or 0)
+            word = plain(dict(fields).get("Expression", fields[0][1] if fields else {}).get("value", "")).strip()
+            if len(cds) != 1 or not word:                   # no such CD any more, or two with one name
+                unknown += 1
+                continue
+            cd = cds.pop()
+            if f"anki-{n['noteId']}" in logged or (cd, word) in words:
+                known += 1
+                continue
+            words.add((cd, word))
+            new.append((cd, word, n["noteId"]))
+    if not dry_run:
+        with db.transaction():
+            for cd, word, nid in new:
+                at = datetime.fromtimestamp(nid / 1000, timezone.utc).isoformat(timespec="seconds")
+                diary.log_learning("mined", cd, None, word, {"note_id": nid, "past": True}, ext_id=f"anki-{nid}", at=at)
+    return {"words": len(new), "cds": len({cd for cd, _, _ in new}), "known": known, "unknown": unknown}

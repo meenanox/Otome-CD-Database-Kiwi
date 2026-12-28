@@ -36,7 +36,7 @@ def test_scan_finds_the_pair():
     g = groups[0]
     assert sorted(g["ids"]) == [DL, RK] and g["keep"] == DL          # the fuller copy is kept
     conf = {c["field"]: c for c in g["conflicts"]}
-    assert set(conf) == {"title", "title_jp", "label", "cd_type", "cover", "tracks"}
+    assert set(conf) == {"title", "title_jp", "label", "cover", "tracks"}     # "Situation CD [R18]" is no other type
     assert conf["label"]["default"] == DL
     assert "Scenario" in g["filled"] and "Store bonuses" in g["filled"]
     assert "release_date" not in conf                                 # "2026-04" agrees with "2026-04-25"
@@ -81,7 +81,7 @@ def test_merge_uses_picks():
     assert os.path.exists(os.path.join(db.COVERS_DIR, "rk.webp"))
     assert not os.path.exists(os.path.join(db.COVERS_DIR, "dl.jpg"))  # nobody uses it any more
     assert cd["owned"] and cd["rating"] == 4 and cd["notes"] == "from rukoji"
-    assert sorted(cd["tags"]) == ["Adult", "R18"] and len(cd["voice_actors"]) == 1
+    assert cd["audience"] == "Adult" and cd["tags"] == [] and len(cd["voice_actors"]) == 1       # "Adult" and "R18"
     assert "https://rukoji.com/posts/43867" in [l["url"] for l in cd["links"]]
     assert dupes.scan() == [] and db.get_cd(OTHER)
 

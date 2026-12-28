@@ -73,9 +73,8 @@ def build(log=print):
         json.dump({"source": INDEX_URL, "people": people}, f, ensure_ascii=False, indent=1)
     log(f"{len(people)} voice actors, {sum(len(p['aliases']) for p in people)} other names")
     from core import db
-    with db._lock:      # fix Japanese names already in the library
+    with db.transaction():      # fix Japanese names already in the library
         db._repair_va_names(db.db())
-        db.db().commit()
     return len(people)
 
 

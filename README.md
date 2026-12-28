@@ -282,16 +282,39 @@ Adding a tool later means adding one entry to `TOOLS` in `audio/optional_tools.p
 
 - Search matches title, Japanese title, VA (romaji or Japanese), label, series,
   catalogue number, scenario writer, illustrator, notes.
-- Filters: label, series, voice actor, type (tags: All-Ages / Adult / BL), owned.
-- Sort by title, release, series order, recently added, rating. Group by series,
-  label, voice actor, year or type. Grid or list view.
+- Filters: label, series, voice actor, type, audience (All-Ages / Adult), length,
+  tag, owned and more.
+- Sort by title, release, series order, recently added, rating, length. Group by
+  series, label, voice actor, year, type or audience. Grid or list view.
+- Type and audience are fixed lists, and a runtime is a real length ("64:12",
+  "64 min", "63:52 / 62:00" for two discs). Whatever a source or an older library
+  calls them is translated when it is saved (`core/facts.py`): "Bonus CD" is
+  Tokuten, "BLCD" is Drama CD with the tag BL, "R-18" is Adult. Words that fit
+  nowhere become a tag.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
-  click label/series/tag/VA to filter, **Translate** machine-translates the
+  click a tag to filter by it, or a series, label, writer, illustrator or voice
+  actor to open their page in **Browse**. **Translate** machine-translates the
   Japanese title, tracklist and story (cached after the first time). The ⚙
   next to it picks how: a web service (Auto, Google, MyMemory, or DeepL with
   your own free API key) or a **local LLM** — LM Studio, Ollama, KoboldCpp,
   Jan, text-generation-webui or any OpenAI-compatible server. Start the
   server, pick a model from the list, press Translate.
+
+### Browse
+
+**Library → Browse** shows the library by **Voices**, **Series**, **Labels** or
+**Staff** (writers and illustrators): one card per name, with how much of it
+you've heard. Search and sort them, and count only the CDs you own or the whole
+library.
+
+- A name's page lists its works, with links to the series, labels, staff and
+  cast around it. Works you don't own are faded.
+- A series' page lists its CDs in order, season by season, gaps included.
+- **Show in Collection** filters the Collection by that name. Writers and
+  illustrators have no filter of their own there, so it searches for the name.
+- Two names in one scenario or illustrator field are two people when `、` is
+  between them. Other marks (`/`, `・`, a comma) are left alone, as they can be
+  part of a name.
 
 ## Audio and transcripts (Whisper)
 
@@ -325,7 +348,7 @@ transcribes Japanese speech into Japanese subtitles with
   `.lrc`, `.ass` or script `.txt` with the same name exists anywhere in the
   folder (`01 Track.srt`, `01 Track.wav.vtt`, `Script Track.wav.txt`).
   **Transcribe** / **Redo** on a row does a single track.
-- **From the Library**, Ctrl/Shift+click several CDs and press **Transcribe
+- **From the Library**, press **Select** (or Ctrl/Shift+click), choose CDs and press **Transcribe
   selected**: their tracks without a subtitle file are made as usual. If any of
   the chosen CDs already have subtitles, it asks first — **Re-transcribe all**
   redoes every track of those CDs with the current model and settings (the run
@@ -358,7 +381,7 @@ transcribes Japanese speech into Japanese subtitles with
 
 ## Search for metadata (selected CDs)
 
-Shift+click a CD to start a selection, then **Select unmatched** adds every CD
+Press **Select** (or Shift+click a CD) to start a selection, then **Select unmatched** adds every CD
 shown that isn't linked to a source yet: manual entries, rows from your import
 file and CDs made by *Scan folder to add*. **🔎 Search for metadata** looks each
 selected CD up in the local catalogs and, if ticked, every online source,
@@ -402,7 +425,7 @@ and `archive/` too to keep the offline catalogs without ever re-downloading.
 rukoji.com is WordPress, so the importer uses its JSON API
 (`/wp-json/wp/v2/tags`, `/posts?tags=<series id>`) rather than scraping pages.
 Series, label, VA, scenario and illustrator come from rukoji's tags (VA tag
-descriptions give the Japanese names), the content tag (All-Ages / Adult / BL)
+descriptions give the Japanese names), the audience and the BL tag
 from its categories, and the CD Info / tracklist / bonuses / links / story are
 parsed from each entry by `importers/rukoji.py`.
 
@@ -818,9 +841,9 @@ tokuten in its title), link it from the row and **▶ Play** opens it in the Pla
 Store and DLsite / situation-CD bonuses are not on this tab: they stay on each
 CD's own page under **Bonuses**, with an **Obtained** checkbox per item.
 
-## Misc Tokutens tab
+## Extras tab
 
-Each CD's page has a **Misc Tokutens** tab for the non-audio things a purchase came
+Each CD's page has an **Extras** tab for the non-audio things a purchase came
 with: booklet and short-story PDFs, bromide and wallpaper images, video, the odd
 `.docx`, and any other file in the CD's own folder. It reads the whole folder, so a
 file at the root and one inside a 特典 / おまけ sub-folder both show; `.txt` files,
@@ -870,10 +893,10 @@ The **Maintenance** tab (beside Library / Player / Transcription) has these page
   same layout, or left where they are. **Preview** shows sizes before anything runs; every run writes one JSON line
   per file to `data\convert_logs`. Transcripts keep working (they're matched by file name without the extension).
   Code: `audio/convert.py`.
-- **Backup** — automatic backups to another drive, plus export/import of the whole library as one JSON file.
+- **Backup** — automatic backups to another drive (or, if you confirm it, the same one), plus export/import of the whole library as one JSON file.
   - Once a day (the first run of the day, or past midnight while the app is open) and right before bulk fixes
     (Fix series, metadata Apply, merges, title tidy-up, mojibake repair, Fix works split, CV merges, Edit selected /
-    Delete on several CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
+    deleting CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
     (change it there; a folder on the app's own drive is refused). Each snapshot holds `collection.db` (copied
     with SQLite's backup API, safe while the app runs, and including listening history, wishlist and tokuten),
     the `data\*.json` settings files and a manifest. Covers, tokuten covers and transcripts go to shared

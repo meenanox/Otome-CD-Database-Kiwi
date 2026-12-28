@@ -19,13 +19,12 @@ to the phone. Big files are streamed from disk, never read into memory:
 import json
 import os
 import re
-import threading
 import time
 import uuid
 
 import requests
 
-from core import db
+from core import db, jobs
 
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "uploads.json")
 HOSTS = {
@@ -46,8 +45,6 @@ UA = "OtomeCDCollection/1.0"
 CHUNK = 50 * 1024 * 1024          # Send.now parts (its site uses up to 95 MB)
 BLOCK = 1024 * 1024               # read size while streaming
 TIMEOUT = (20, 600)               # connect, read (a big part can take a while to be answered)
-_lock = threading.Lock()
-_jobs = {}
 
 
 class UploadError(Exception):
@@ -111,6 +108,14 @@ def _key(host):
         raise UploadError(f"Add your {HOSTS[host]['name']} {HOSTS[host]['label'].lower()} under "
                           "Maintenance → Tools & catalogs first.")
     return k
+
+
+def _hide_keys(text):
+    """An error as it may be shown and kept in the Activity log: some hosts take the key in the address."""
+    for k in get_settings().values():
+        if k:
+            text = text.replace(k, "…")
+    return text
 
 
 def _session():
@@ -461,14 +466,12 @@ def folder_name(path):
 
 
 def get_job(job_id):
-    j = _jobs.get(job_id)
-    return {k: v for k, v in j.items() if not k.startswith("_")} if j else None
+    return jobs.view(jobs.get(job_id, "upload"))
 
 
 def cancel(job_id):
-    j = _jobs.get(job_id or "")
-    if j and j["state"] == "running":
-        j["cancel"] = True
+    if jobs.get(job_id, "upload"):
+        jobs.cancel(job_id)
     return {"ok": True}
 
 
@@ -479,19 +482,16 @@ def start(host, path, name=None):
     paths = [os.fspath(p) for p in paths]
     if not paths or any(not os.path.isfile(p) for p in paths):
         raise UploadError("That file isn't there any more.")
-    with _lock:
-        if any(j["state"] == "running" and j["host"] == host and j["paths"] == paths for j in _jobs.values()):
+    with jobs.lock:
+        if any(jobs.live(j) and j["host"] == host and j["paths"] == paths for j in jobs.of("upload")):
             raise UploadError(f"That file is already being uploaded to {HOSTS[host]['name']}.")
-        job = {"id": uuid.uuid4().hex[:12], "kind": "upload", "state": "running", "host": host,
-               "host_name": HOSTS[host]["name"], "paths": paths, "path": paths[0],
-               "name": os.path.basename(paths[0]) if len(paths) == 1 else
-               f"{os.path.basename(paths[0])[:-4]} (+{len(paths) - 1} parts)",
-               "file_count": len(paths), "current": "", "file_no": 0,
-               "folder": (name or "").strip() or folder_name(paths[0]),
-               "size": sum(os.path.getsize(p) for p in paths), "sent": 0,
-               "pct": 0, "phase": "starting", "cancel": False, "url": "", "urls": [], "folder_url": "",
-               "started": time.time()}
-        _jobs[job["id"]] = job
+        job = jobs.new("upload", host=host, host_name=HOSTS[host]["name"], paths=paths, path=paths[0],
+                       name=os.path.basename(paths[0]) if len(paths) == 1 else
+                       f"{os.path.basename(paths[0])[:-4]} (+{len(paths) - 1} parts)",
+                       file_count=len(paths), current="", file_no=0,
+                       folder=(name or "").strip() or folder_name(paths[0]),
+                       size=sum(os.path.getsize(p) for p in paths), sent=0,
+                       pct=0, phase="starting", cancel=False, url="", urls=[], folder_url="")
 
     def run():
         try:
@@ -500,24 +500,20 @@ def start(host, path, name=None):
         except Cancelled:
             job["state"] = "cancelled"
         except UploadError as e:
-            job["state"], job["error"] = "error", str(e)
+            job.update(error=_hide_keys(str(e)), state="error")
         except requests.RequestException as e:
-            job["state"] = "error"
-            job["error"] = "cancelled" if job["cancel"] else f"Couldn't reach {HOSTS[host]['name']}: {_why(e)}."
-            if job["cancel"]:
-                job["state"] = "cancelled"
+            job["error"] = "cancelled" if job["cancel"] else _hide_keys(f"Couldn't reach {HOSTS[host]['name']}: {_why(e)}.")
+            job["state"] = "cancelled" if job["cancel"] else "error"
         except Exception as e:      # shown in the dialog
-            job["state"], job["error"] = "error", f"{type(e).__name__}: {e}"
-        finally:
-            job["finished"] = time.time()
+            job.update(error=_hide_keys(f"{type(e).__name__}: {e}"), state="error")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return get_job(job["id"])
 
 
 def retry(job_id):
     """Try a failed or stopped upload again, with the same host, folder and files."""
-    j = _jobs.get(job_id or "")
+    j = jobs.get(job_id, "upload")
     if not j:
         raise UploadError("That upload isn't there any more.")
     if j["state"] not in ("error", "cancelled"):

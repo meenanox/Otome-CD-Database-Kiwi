@@ -21,13 +21,12 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 import zipfile
 import zlib
 
 import requests
 
-from core import db
+from core import db, jobs
 
 DICT_DIR = os.path.join(db.DATA_DIR, "dictionaries")
 DB_PATH = os.path.join(DICT_DIR, "dict.db")
@@ -60,8 +59,6 @@ PACKS = {
         "home": "https://github.com/polm/fugashi",
     },
 }
-_jobs = {}
-_lock = threading.Lock()
 _import_lock = threading.Lock()     # one dictionary is written at a time
 _local = threading.local()
 
@@ -114,25 +111,23 @@ def status():
 # ---------------------------------------------------------------- install / remove
 
 def active_job(pack=None):
-    with _lock:
-        for j in _jobs.values():
-            if j["state"] == "running" and (pack is None or j["pack"] == pack):
-                return dict(j)
-        last = [j for j in _jobs.values() if j["pack"] == pack] if pack else []
-    return dict(last[-1]) if last and time.time() - last[-1]["ended"] < 120 else None
+    """The running install (of one dictionary, or any); for one that has ended, its result for two minutes more."""
+    mine = [j for j in jobs.of("dictionary") if pack is None or j["pack"] == pack]
+    going = next((j for j in mine if jobs.live(j)), None)
+    if going or not (pack and mine):
+        return jobs.view(going)
+    return jobs.view(mine[-1]) if time.time() - mine[-1].get("finished", time.time()) < 120 else None
 
 
 def start_install(pack):
     if pack not in PACKS:
         raise ValueError(f"Unknown dictionary: {pack}")
-    if active_job(pack) and active_job(pack)["state"] == "running":
-        raise RuntimeError(f"{PACKS[pack]['name']} is already being installed.")
-    job = {"id": uuid.uuid4().hex[:10], "pack": pack, "state": "running", "step": "Starting…", "pct": 0,
-           "error": None, "ended": 0}
-    with _lock:
-        _jobs[job["id"]] = job
-    threading.Thread(target=_run_install, args=(job,), daemon=True).start()
-    return dict(job)
+    with jobs.lock:
+        if any(jobs.live(j) and j["pack"] == pack for j in jobs.of("dictionary")):
+            raise RuntimeError(f"{PACKS[pack]['name']} is already being installed.")
+        job = jobs.new("dictionary", pack=pack, title=PACKS[pack]["name"], step="Starting…", pct=0)
+    jobs.launch(job, lambda: _run_install(job))
+    return jobs.view(job)
 
 
 def _run_install(job):
@@ -159,8 +154,6 @@ def _run_install(job):
         job["state"], job["step"], job["pct"] = "done", "Installed", 100
     except Exception as e:      # shown in Maintenance; the job never takes the app down
         job["state"], job["error"] = "error", str(e)
-    finally:
-        job["ended"] = time.time()
 
 
 def _download(url, job):

@@ -81,7 +81,7 @@ function openCog() {
 }
 function close() { ov.hidden = true; save(); refreshLabel(); }
 ov.addEventListener("mousedown", e => { if (e.target === ov) close(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) close(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && OtomeFocus.escTop === ov) close(); });
 ov.addEventListener("click", e => {
   const b = e.target.closest("[data-bll]"); if (!b) return;
   if (b.dataset.bll === "close") close();

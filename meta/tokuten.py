@@ -104,10 +104,9 @@ def _localize_pending():
     for i, url in dict.fromkeys(rows):
         local = localize_image(url)
         if local != url:
-            with db._lock:
+            with db.transaction():
                 con = _con()
                 con.execute("UPDATE game_tokuten SET game_image = ? WHERE game_image = ?", (local, url))
-                con.commit()
 
 
 _pending = threading.Lock()
@@ -123,12 +122,13 @@ def _localize_in_background():
         threading.Thread(target=run, daemon=True).start()
 
 
-def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
+def _upgrade(con):
     if "folder" not in {r[1] for r in con.execute("PRAGMA table_info(game_tokuten)")}:
         con.execute("ALTER TABLE game_tokuten ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
-    return con
+
+
+def _con():
+    return db.ensure_schema(SCHEMA, _upgrade)
 
 
 def is_tokuten_cd(cd):
@@ -233,7 +233,7 @@ def add(data):
     duplicate=True instead of being stored twice (see _twin)."""
     vals = _clean(data)
     cd_id = _cd_id(data)
-    with db._lock:
+    with db.transaction():
         con = _con()
         _check_cd(con, cd_id)
         twin = _twin(con, vals)
@@ -243,7 +243,6 @@ def add(data):
         cur = con.execute(
             f"INSERT INTO game_tokuten({', '.join(vals)}, cd_id, added_at) VALUES ({', '.join('?' * len(vals))}, ?, ?)",
             [*vals.values(), cd_id, db.now()])
-        con.commit()
         return dict(con.execute("SELECT * FROM game_tokuten WHERE id = ?", (cur.lastrowid,)).fetchone())
 
 
@@ -372,7 +371,7 @@ def transcription_cd(entry_id):
     """The CD record that lets Player and Transcription work on a game tokuten's audio. It's made on first use,
     kept out of the library (hidden) and linked to the entry. A tokuten that is one file of a shared folder uses a
     CD for that folder, shared by its neighbours. Returns {cd, path}; path is the file to select, if it's one file."""
-    with db._lock:
+    with db.transaction():
         row = _con().execute("SELECT * FROM game_tokuten WHERE id = ?", (entry_id,)).fetchone()
         if not row:
             raise ValueError("No such tokuten entry.")
@@ -393,7 +392,6 @@ def transcription_cd(entry_id):
             cd = db.get_cd(cd_id)
         if row["cd_id"] != cd["id"]:
             _con().execute("UPDATE game_tokuten SET cd_id = ? WHERE id = ?", (cd["id"], entry_id))
-            _con().commit()
     return {"cd": cd, "path": os.path.basename(row["folder"]) if one else None}
 
 
@@ -402,7 +400,7 @@ def update(entry_id, data):
     vals = _clean(data, partial=True)
     if "cd_id" in data:
         vals["cd_id"] = _cd_id(data)
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM game_tokuten WHERE id = ?", (entry_id,)).fetchone():
             raise ValueError("No such tokuten entry.")
@@ -410,17 +408,15 @@ def update(entry_id, data):
         if vals:
             con.execute(f"UPDATE game_tokuten SET {', '.join(k + ' = ?' for k in vals)} WHERE id = ?",
                         [*vals.values(), entry_id])
-            con.commit()
         return dict(con.execute("SELECT * FROM game_tokuten WHERE id = ?", (entry_id,)).fetchone())
 
 
 def delete(entry_id):
     """Remove the entry, and the hidden CD made for its folder; the audio files are left alone."""
-    with db._lock:
+    with db.transaction():
         con = _con()
         row = con.execute("SELECT cd_id FROM game_tokuten WHERE id = ?", (entry_id,)).fetchone()
         con.execute("DELETE FROM game_tokuten WHERE id = ?", (entry_id,))
-        con.commit()
         cd = row and row["cd_id"] and db.get_cd(row["cd_id"])
         if cd and cd["hidden"] and not con.execute("SELECT 1 FROM game_tokuten WHERE cd_id = ?", (cd["id"],)).fetchone():
             db.delete_cd(cd["id"])
@@ -437,14 +433,13 @@ def set_obtained(cd_id, store, item, flag):
     store, item = (store or "").strip(), (item or "").strip()
     if not item:
         raise ValueError("Which bonus?")
-    with db._lock:
+    with db.transaction():
         con = _con()
         if not con.execute("SELECT 1 FROM cds WHERE id = ?", (cd_id,)).fetchone():
             raise ValueError("No such CD")
         con.execute("INSERT OR IGNORE INTO bonus_status(cd_id, store, item) VALUES (?, ?, ?)", (cd_id, store, item))
         con.execute("UPDATE bonus_status SET status = ? WHERE cd_id = ? AND store = ? AND item = ?",
                     ("have" if flag else "", cd_id, store, item))
-        con.commit()
     return {"ok": True}
 
 

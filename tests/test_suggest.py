@@ -40,7 +40,7 @@ def ids(res):
 def test_minutes():
     assert suggest.minutes("64:12") == 64.2
     assert suggest.minutes("1:02:30") == 62.5
-    assert suggest.minutes("about an hour") is None and suggest.minutes(None) is None and suggest.minutes("62") is None
+    assert suggest.minutes("about an hour") is None and suggest.minutes(None) is None and suggest.minutes("62 min") == 62
 
 
 def test_options_come_from_the_cd():

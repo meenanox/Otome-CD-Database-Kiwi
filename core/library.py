@@ -11,16 +11,16 @@ import uuid
 
 import requests
 
-from core import db
+from core import db, facts, jobs
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
-                  "cd_type", "scenario", "illustrator", "tracks", "runtime", "genres",
+                  "cd_type", "audience", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
 PROSE_FIELDS = ("synopsis", "characters")     # compared too, unless the caller asks for the short check
 FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
                 "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
-                "cd_type": "Type", "scenario": "Scenario", "illustrator": "Illustrator",
+                "cd_type": "Type", "audience": "Audience", "scenario": "Scenario", "illustrator": "Illustrator",
                 "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
                 "runtime": "Runtime", "genres": "Genre", "original_work": "Based on",
                 "original_author": "Original author", "dummy_head": "Dummy-head mic",
@@ -44,7 +44,6 @@ def source_label(key):
 
 
 _previews = {}
-_jobs = {}
 _lock = threading.Lock()
 
 
@@ -61,6 +60,8 @@ def _cmp_value(field, v):
         return sorted(((x.get("role") or "").lower(), (x.get("name") or "").strip()) for x in v or [])
     if field == "dummy_head":
         return bool(v)
+    if field == "runtime":         # 64:12 and 1:04:12 are the same length
+        return facts.seconds(v) or facts.tidy({"runtime": v})["runtime"]
     if field in PROSE_FIELDS:      # a site's <br> vs newlines isn't a change, and long text is abbreviated
         return re.sub(r"\s+", " ", str(v or "")).strip() or None
     return (str(v).strip() if v not in (None, "") else None)
@@ -88,6 +89,7 @@ def compare(record, prose=True):
 
     `prose` adds the story and the characters block to the comparison (an import can fill those in);
     the phone's review asks only whether a CD is already here, so it leaves them out."""
+    record = facts.tidy(record)
     existing_id = db.find_existing(record)
     if not existing_id:
         # deleted with "don't bring back": shown, but left unticked
@@ -101,7 +103,10 @@ def compare(record, prose=True):
         if theirs in (None, "", []):
             continue
         ours = cd.get(f)
-        if (cross or f in mine) and f != "tags" and ours not in (None, "", []):
+        if f == "audience":
+            if not _new_audience(cd, record):
+                continue
+        elif (cross or f in mine) and f != "tags" and ours not in (None, "", []):
             continue        # another source owns this field, or you set it yourself; only fill gaps
         if f == "tags":   # only report tags we don't have yet
             if not {(t or "").lower() for t in theirs} - {(t or "").lower() for t in ours or []}:
@@ -121,10 +126,19 @@ def is_cross_source(cd, record):
     return bool(cd.get("source")) and cd.get("source") != record.get("source")
 
 
+def _new_audience(cd, record):
+    """The audience an import may give this CD, or None. Shops call a CD all-ages when it simply isn't marked, so Adult
+    from any source beats an All-Ages you didn't choose yourself, and an import never makes an Adult CD All-Ages."""
+    ours, theirs = cd.get("audience"), record.get("audience")
+    if not ours:
+        return theirs
+    return theirs if theirs == "Adult" != ours and "audience" not in (cd.get("edited") or []) else None
+
+
 def make_preview(series, records, kind="series"):
     pid = uuid.uuid4().hex[:12]
     items, seen = [], set()
-    for n, r in enumerate(records):
+    for n, r in enumerate(facts.tidy(r) for r in records):
         c = compare(r)
         key = f"{r['source']}:{r['source_id']}"
         if key in seen:     # no source id, or listed twice: each row is still ticked on its own
@@ -183,16 +197,15 @@ def is_placeholder(content, stem):
                             os.remove(p)
                         except OSError:
                             pass
-                        with db._lock:
+                        with db.transaction():
                             db.db().execute("UPDATE cds SET cover_path = NULL WHERE cover_path = ?",
                                             (_safe(old) + ext,))
-                            db.db().commit()
             _hashes["seen"].pop(h, None)
         if len(_hashes["seen"]) > 20000:     # only recent hashes matter
             _hashes["seen"] = dict(list(_hashes["seen"].items())[-10000:])
         os.makedirs(os.path.dirname(_hash_file()), exist_ok=True)
         with open(_hash_file(), "w", encoding="utf-8") as f:
-            json.dump(_hashes, f)
+            f.write(json.dumps(_hashes))        # json.dump(…, f) is several times slower
         return junk
 
 
@@ -254,6 +267,7 @@ def _download_one(url, stem, picked=False):
 
 def save_record(record, update_existing=True):
     """Insert a new CD or refresh an existing one. Returns (action, cd_id)."""
+    record = facts.tidy(record)
     existing_id = db.find_existing(record)
     stem = f"{record.get('source') or 'manual'}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
     if existing_id is None:
@@ -276,8 +290,10 @@ def save_record(record, update_existing=True):
     cross = is_cross_source(cd, record)
     mine = set(cd.get("edited") or [])     # fields you set yourself stay as they are
     data = {k: record[k] for k in db.SOURCE_FIELDS if record.get(k) not in (None, "", [])
-            and k not in ("source_url", "links") and not (cross and cd.get(k) not in (None, "", []))
+            and k not in ("source_url", "links", "audience") and not (cross and cd.get(k) not in (None, "", []))
             and not (k in mine and cd.get(k) not in (None, "", []))}
+    if _new_audience(cd, record):
+        data["audience"] = record["audience"]
     if record.get("title_en") and not cd.get("title_en"):
         data["title_en"] = record["title_en"]
     if not cross:
@@ -342,10 +358,7 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
     if not prev:
         raise KeyError("That preview expired — search again.")
     items = [i for i in prev["items"] if keys is None or i["key"] in keys]
-    job_id = uuid.uuid4().hex[:12]
-    job = {"id": job_id, "state": "running", "total": len(items), "done": 0,
-           "current": None, "results": [], "error": None}
-    _jobs[job_id] = job
+    job = jobs.new("import", total=len(items), done=0, current=None, results=[])
 
     def run():
         console(f"[import  ] {len(items)} CDs")
@@ -375,16 +388,16 @@ def start_import(preview_id, keys=None, update_existing=True, owned=False):
             f"{sum(1 for r in job['results'] if r['action'] == a)} {a}" for a in ("added", "updated", "skipped", "error")
             if any(r["action"] == a for r in job["results"])))
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 
 def get_job(job_id):
-    return _jobs.get(job_id)
+    return jobs.get(job_id)
 
 
 def active_catalog_job():
-    return next((j for j in _jobs.values() if j.get("kind") == "catalog" and j["state"] == "running"), None)
+    return jobs.active("catalog")
 
 
 def console(msg):
@@ -403,13 +416,11 @@ def start_catalog_build(srcs, details=False, fresh=False):
     from core import catalogs
     if not isinstance(srcs, (list, tuple)):
         srcs = [srcs]
-    if active_catalog_job():
-        raise RuntimeError("A catalog is already being built — wait for it or stop it first.")
-    job = {"id": uuid.uuid4().hex[:12], "kind": "catalog", "source": srcs[0].key,
-           "queue": [s.key for s in srcs], "state": "running", "phase": "starting", "done": 0, "total": 0,
-           "current": "Starting…", "cancel": False, "started": time.time(), "details": details,
-           "records": 0, "results": {}}
-    _jobs[job["id"]] = job
+    with jobs.lock:
+        if active_catalog_job():
+            raise RuntimeError("A catalog is already being built — wait for it or stop it first.")
+        job = jobs.new("catalog", source=srcs[0].key, queue=[s.key for s in srcs], phase="starting", done=0, total=0,
+                       current="Starting…", cancel=False, details=details, records=0, results={})
 
     def log(phase, done, total, msg):
         job.update(phase=phase, done=done, total=total, current=msg)
@@ -454,7 +465,7 @@ def start_catalog_build(srcs, details=False, fresh=False):
             job["error"] = "; ".join(f"{k} {v}" for k, v in failed.items())
         console(f"Catalog build {job['state']} after {int((time.time() - job['started']) / 60)} min")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job
 
 

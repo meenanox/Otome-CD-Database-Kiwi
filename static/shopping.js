@@ -2,7 +2,7 @@
    Items stand alone; the library isn't involved. Styles are shared with the Wishlist tab (.wl-*). */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, views, fmtDate, safeUrl, showView } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, views, fmtDate, safeUrl, showView } = window.OtomeApp;
 
 const STORE_NAMES = { "dlsite-girls": "DLsite", "dlsite-garumani": "DLsite", stellaplayer: "STELLA PLAYER", skitdolce: "SKiT Dolce",
   booth: "BOOTH", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
@@ -58,16 +58,17 @@ function spark(h) {
 
 function detail(i) {
   const hist = i.history.slice().reverse();
-  const facts = [i.ends && i.pct ? `sale until ${fmtDate(i.ends)}` : "", i.maker, `checked ${ago(i.checked_at)}`, i.error && `last check failed: ${i.error}`].filter(Boolean).join(" · ");
+  const facts = [i.ends && i.pct ? `sale until ${fmtDate(i.ends)}` : "", i.maker, `checked ${ago(i.checked_at)}`, ].filter(Boolean).join(" · ");
+  const failed = i.error ? `<p class="hint">The last check failed (${esc(i.error)}). The shop may refuse automatic visits, or the link may no longer exist. Open it in your browser to see.</p>` : "";
   return `<div class="wl-detail" data-id="${i.id}">
-    <p class="muted">${esc(facts)} · <a href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer">open on ${esc(shop(i.store))} ↗</a></p>
+    <p class="muted">${esc(facts)} · <a href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer">open on ${esc(shop(i.store))} ↗</a></p>${failed}
     <h4>Price history</h4>
     ${spark(i.history)}
     ${hist.length ? `<ul class="wl-log">${hist.map(r => `<li>${esc(fmtDate(r.seen_at.slice(0, 10)))} · ${yen(r.price)}${r.pct ? ` (−${r.pct}% off ${yen(r.list_price)})` : ""}</li>`).join("")}</ul>
       <p class="muted">${i.lowest ? `Lowest seen ${yen(i.lowest.price)}. ` : ""}${i.last_sale ? `Last sale seen ${esc(fmtDate(i.last_sale.seen_at.slice(0, 10)))} (−${i.last_sale.pct}%). ` : ""}History is what this app has seen on its own checks, so it fills in as you refresh over time.</p>`
       : `<p class="muted">Nothing yet — check the price to start the history.</p>`}
     <form class="wl-form" data-form="edit"><label>I'd buy it at or under (¥) <input name="max" type="number" min="0" step="10" value="${i.max_price || ""}" placeholder="—" style="width:110px"></label>
-      <input class="search" name="note" type="text" maxlength="2000" placeholder="Note (optional)" value="${esc(i.note)}"><button class="btn" type="submit">Save</button></form>
+      <input class="search" name="note" aria-label="Note" type="text" maxlength="2000" placeholder="Note (optional)" value="${esc(i.note)}"><button class="btn" type="submit">Save</button></form>
     <div class="wl-actions"><button class="btn" data-act="check">↻ Check price</button><button class="btn" data-act="sh">🔎 Find second-hand</button><button class="btn ghost danger" data-act="drop">Remove from list</button></div></div>`;
 }
 
@@ -100,7 +101,7 @@ function render() {
       <label class="field"><span>Sort</span><select data-f="sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === S.sort ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <button class="btn primary" data-act="refresh" ${S.busy || !items.length ? "disabled" : ""}>↻ Refresh prices</button></div>
     <form class="sp-add" data-form="add">
-      <textarea name="text" rows="3" data-keep="add" placeholder="Paste DLsite links or RJ / BJ codes here — one per line or several at once. STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto and FANZA links work too."></textarea>
+      <textarea aria-label="Links or text to add" name="text" rows="3" data-keep="add" placeholder="Paste DLsite links or RJ / BJ codes here — one per line or several at once. STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto and FANZA links work too."></textarea>
       <button class="btn primary" type="submit" ${S.busy ? "disabled" : ""}>＋ Add to list</button></form>
     <p class="hint" role="status">${S.busy ? `Checking prices… ${S.done} of ${S.total}` : items.length ? `Prices last checked ${ago(at)}. They refresh by themselves when older than ${S.data.stale_hours} hours.` : ""}${S.msg ? " " + esc(S.msg) : ""}</p>
     ${items.length ? `<div class="wl-tiles">
@@ -108,7 +109,7 @@ function render() {
       ${tile("On sale now", sale.length, sale.length ? `save ${yen(sale.reduce((s, i) => s + i.list_price - i.price, 0))} if you buy them` : "nothing right now", sale.length ? "hot" : "")}
       ${tile("Sales ending soon", soon.length, "within 3 days")}
       ${tile("Buy everything today", yen(total), full > total ? `${yen(full)} at full price` : "")}</div>
-      <div class="wl-head" style="margin-bottom:10px"><input class="search" data-f="q" data-keep="q" type="search" placeholder="Search the list…" value="${esc(S.q)}" style="flex:1"></div>
+      <div class="wl-head" style="margin-bottom:10px"><input class="search" data-f="q" data-keep="q" aria-label="Search the list" type="search" placeholder="Search the list…" value="${esc(S.q)}" style="flex:1"></div>
       <div class="wl-list">${rows.map(card).join("") || `<p class="hint">Nothing matches that search.</p>`}</div>`
       : `<div class="empty"><div class="big">🛒</div><strong>Your shopping list is empty</strong><p>Paste a DLsite link or an RJ code above to start watching its price.</p></div>`}
   </div>`;
@@ -145,7 +146,7 @@ root.addEventListener("click", async e => {
     case "check": return checkMany([id]);
     case "sh": return showView("secondhand", { go: { title: S.data.items.find(i => i.id === id).title } });
     case "drop":
-      if (!confirm("Take this off your shopping list? Its price history is deleted too.")) return;
+      if (!await ask("Take this off your shopping list? Its price history is deleted too.", "Remove", true)) return;
       if (await post("remove", { id })) { S.data.items = S.data.items.filter(i => i.id !== id); S.open = null; render(); }
   }
 });

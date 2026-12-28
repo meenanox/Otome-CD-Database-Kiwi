@@ -1,10 +1,26 @@
 """Convert audio > Scan imported: which CDs still have WAVs, and the batch job over several CD folders."""
 import os
+import subprocess
+import sys
 import time
 
 import pytest
 
 from audio import convert, optional_tools
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(autouse=True)
+def _logs_apart(tmp_path_factory, monkeypatch):
+    monkeypatch.setattr(convert, "LOG_DIR", str(tmp_path_factory.mktemp("logs")))
+
+
+def test_logs_go_to_the_running_library(tmp_path):
+    """A second library (OTOME_DATA_DIR) once wrote its logs into the main one's data folder."""
+    out = subprocess.run([sys.executable, "-c", "from audio import convert; print(convert.LOG_DIR)"], cwd=ROOT, check=True,
+                         capture_output=True, text=True, env={**os.environ, "OTOME_DATA_DIR": str(tmp_path)}).stdout
+    assert out.strip() == str(tmp_path / "convert_logs")
 
 
 def _wav(path, seconds=0.3):

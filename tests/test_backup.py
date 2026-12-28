@@ -19,6 +19,10 @@ def setup(tmp_path, monkeypatch):
     os.makedirs(os.path.join(db.DATA_DIR, "covers"), exist_ok=True)
     folder = tmp_path / "backups"
     backup.configure(folder=str(folder))
+    s = backup.settings()                    # the settings file outlives a test: forget the last one's backup
+    for k in ("last_before_at", "last_error", "same_drive_ok"):
+        s.pop(k, None)
+    backup._save_settings(s)
     return folder
 
 
@@ -39,6 +43,22 @@ def test_snapshot_has_the_library_and_mirrors_covers_once(setup):
     assert (setup / "covers" / "a.jpg").is_file() and m["mirrored"]["covers"] == 1
     assert backup.make("manual")["mirrored"]["covers"] == 0           # already there
     assert backup.status()["last_ok"] and not backup.status()["due"]
+
+
+def test_a_backup_that_stopped_halfway_is_not_one(setup, monkeypatch):
+    add("Vol. 1")
+    real = backup._mirror
+
+    def full(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(backup, "_mirror", full)
+    assert backup.safe_make("manual") is None and not backup.listing() and not os.listdir(setup)
+    monkeypatch.setattr(backup, "_mirror", real)
+    m = backup.make("manual")
+    os.remove(setup / m["name"] / "manifest.json")                    # as if the PC went off before the end
+    assert not backup.listing()
+    with pytest.raises(ValueError):
+        backup.restore(m["name"])
 
 
 def test_missing_drive_is_skipped_not_moved(setup, monkeypatch):
@@ -84,6 +104,39 @@ def test_before_actions_are_not_doubled(setup):
     assert backup.before("merge") is None                            # minutes later: the first one covers it
 
 
+def test_a_recent_backup_counts_only_while_it_holds_the_cds(setup):
+    from core import listening
+    old, other = add("Old"), add("Other")
+    assert backup.before("delete", [old])
+    assert backup.before_status("delete", [old])["state"] == "recent"
+    new = add("Added since")                                          # with notes nobody has a copy of
+    assert backup.before_status("delete", [old])["state"] == "recent"
+    listening.record(other, "01.mp3", "bk-1", heard_s=5)
+    snap = lambda ids=None: backup._holds(setup / backup.settings()["last_before"] / "collection.db", ids)
+    assert snap([old]) and not snap([new]) and not snap([other]) and not snap()
+    assert backup.before_status("delete", [new]) == {"made": True, "state": "made"}
+    assert snap([new, other]) and snap()
+    db.update_cd(old, {"notes": "changed"})
+    assert not snap([old]) and snap([new])
+
+
+def test_before_status_tells_a_failure_from_a_recent_backup(setup, monkeypatch):
+    assert backup.before_status("delete") == {"made": True, "state": "made"}
+    assert backup.before_status("delete")["state"] == "recent"
+    s = backup.settings()
+    s.pop("last_before_at")
+    backup._save_settings(s)
+    monkeypatch.setattr(backup, "_same_drive", lambda a, b: True)
+    r = backup.before_status("delete")
+    assert r["state"] == "failed" and "same drive" in r["message"]
+    assert backup.health()["failing"] and "same drive" in backup.health()["message"]
+    backup.configure(enabled=False)
+    assert backup.before_status("delete")["state"] == "off" and not backup.health()["failing"]
+    backup.configure(enabled=True)
+    monkeypatch.setattr(backup, "_same_drive", lambda a, b: False)
+    assert backup.before_status("delete")["state"] == "made" and not backup.health()["failing"]
+
+
 def test_restore_puts_the_library_back_and_can_be_undone(setup):
     add("Kept")
     m = backup.make("manual")
@@ -93,3 +146,17 @@ def test_restore_puts_the_library_back_and_can_be_undone(setup):
     assert titles == ["Kept"] and out["cds"] == 1
     undo = [b for b in backup.listing() if b["reason"] == "before-restore"]
     assert undo and undo[0]["cds"] == 2
+
+
+def test_same_drive_folder_can_be_chosen_on_purpose(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, "_same_drive", lambda a, b: True)
+    folder = str(tmp_path / "same drive")
+    with pytest.raises(ValueError, match="same drive"):
+        backup.configure(folder=folder)
+    st = backup.configure(folder=folder, same_drive_ok=True)
+    assert st["same_drive"] and backup.make("manual")["reason"] == "manual"
+    backup.configure(folder=folder)                     # saving it again needs no second yes
+    with pytest.raises(ValueError, match="same drive"):
+        backup.configure(folder=str(tmp_path / "another"))
+    with pytest.raises(ValueError, match="data folder"):
+        backup.configure(folder=os.path.join(backup.db.DATA_DIR, "backups"), same_drive_ok=True)

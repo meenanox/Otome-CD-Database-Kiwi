@@ -5,8 +5,10 @@ the keys below — so the rest of the app never cares where data came from.
 
     source, source_id, source_url
     title, title_jp, release_date (YYYY-MM-DD), catalog_no, jan
-    label, series, series_jp, series_order, cd_type
-    tags            ["All-Ages" | "Adult" | "BL", ...]
+    label, series, series_jp, series_order
+    cd_type         the kind of CD in the site's own words; core/facts.py makes it one of KINDS
+    runtime         "64:12", "64 min", "63:52 / 62:00" for two discs
+    tags            ["All-Ages" | "Adult" | "BL", ...]; the first two become the audience
     scenario, illustrator
     voice_actors    [{"name", "name_jp", "character"}]
     tracks          [{"no", "title", "duration"}]

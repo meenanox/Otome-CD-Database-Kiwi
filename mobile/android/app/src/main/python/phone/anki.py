@@ -133,10 +133,9 @@ def _later_get():
 
 def _later_put(items):
     from phone import store
-    with db._lock:
+    with db.transaction():
         con = store._con()
         store._set_meta(con, LATER_KEY, json.dumps(items, ensure_ascii=False))
-        con.commit()
 
 
 def later_add(item):

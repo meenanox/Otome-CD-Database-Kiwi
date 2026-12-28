@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from core import db
+from core import db, jobs
 
 API = "https://api.jiten.moe"
 SETTINGS_PATH = os.path.join(db.DATA_DIR, "jiten.json")
@@ -192,9 +192,7 @@ def parser_version():
 # ---------------------------------------------------------------- cache
 
 def _con():
-    con = db.db()
-    con.executescript(SCHEMA)
-    return con
+    return db.ensure_schema(SCHEMA)
 
 
 def _store_words(con, vocabulary, now):
@@ -204,7 +202,7 @@ def _store_words(con, vocabulary, now):
                      json.dumps(v.get("partsOfSpeech") or [], ensure_ascii=False),
                      json.dumps(((v.get("meaningsChunks") or [[]])[0] or [])[:4], ensure_ascii=False),
                      json.dumps(v.get("knownState") or [0]), now))
-    with con:
+    with db.transaction():
         con.executemany("INSERT OR REPLACE INTO jiten_words (word_id, rindex, spelling, reading, freq, pos, meanings, "
                         "states, checked) VALUES (?,?,?,?,?,?,?,?,?)", rows)
 
@@ -229,7 +227,7 @@ def parse_transcript(path, lines, parser=None, force=False):
         out += [[[t["wordId"], t.get("readingIndex", 0), t.get("start", 0), t.get("end", 0)] for t in line]
                 for line in toks[:len(chunk)]]
         _store_words(con, res.get("vocabulary"), now)
-    with con:
+    with db.transaction():
         con.execute("INSERT OR REPLACE INTO jiten_parse (path, mtime, parser, lines) VALUES (?,?,?,?)",
                     (path, mtime, parser or "", json.dumps(out)))
     return out, True
@@ -245,7 +243,7 @@ def refresh_states(older_than=None, progress=None):
     for i in range(0, len(keys), LOOKUP_BATCH):
         chunk = [[k[0], k[1]] for k in keys[i:i + LOOKUP_BATCH]]
         res = (call("/api/reader/lookup-vocabulary", {"words": chunk}) or {}).get("result") or []
-        with con:
+        with db.transaction():
             con.executemany("UPDATE jiten_words SET states=?, checked=? WHERE word_id=? AND rindex=?",
                             [(json.dumps(st or [0]), now, k[0], k[1]) for k, st in zip(chunk, res)])
         if progress:
@@ -346,7 +344,7 @@ def _story_tracks(cd):
     for t in tracks:
         if not t["transcript"] or t.get("alt_mix") or t.get("format_of"):
             continue
-        u = listening.unit(t)
+        u = listening.unit(t["path"])
         if u in seen:
             continue
         seen.add(u)
@@ -384,7 +382,7 @@ def rate_cd(cd, parser=None, progress=None):
     total = len([t for t in tracks if not t.get("alt_mix") and not t.get("format_of")])
     data = dict(summarize(disc, words, s) if disc["lines"] else {"label": None}, tracks=out_tracks,
                 rated=len(out_tracks), total=total)
-    with con:
+    with db.transaction():
         con.execute("INSERT OR REPLACE INTO jiten_rating (cd_id, data, updated) VALUES (?,?,?)",
                     (cd["id"], json.dumps(data, ensure_ascii=False), time.time()))
     return data
@@ -427,16 +425,12 @@ def rescore_all():
 
 # ---------------------------------------------------------------- the background job
 
+KINDS = ("jiten-rate", "jiten-refresh")
 _lock = threading.Lock()
-_job = {"state": "idle"}
-
-
-def job():
-    return dict(_job)
 
 
 def _running():
-    return _job.get("state") == "running"
+    return jobs.active(KINDS)
 
 
 def start(kind="rate", cd_ids=None):
@@ -445,56 +439,59 @@ def start(kind="rate", cd_ids=None):
     if not has_key():
         raise JitenError("Add your Jiten API key first (📖 Learning → Setup).")
     with _lock:
-        if _running():
+        job = _running()
+        if job:
             if kind == "rate" and cd_ids:          # a transcription finished mid-run: rate it when this run ends
-                _job.setdefault("queued", set()).update(cd_ids)
-                return job()
+                job["_queued"].update(cd_ids)
+                return view_job()
             raise RuntimeError("Jiten is already busy with the library.")
-        _job.clear()
-        _job.update(id=f"jiten{time.time_ns():x}", state="running", kind=kind, done=0, total=0, step="Starting…",
-                    error=None, started=time.time(), queued=set(), words=0, title="")
-    threading.Thread(target=_run, args=(kind, cd_ids), daemon=True).start()
-    return job()
+        job = jobs.new("jiten-" + kind, done=0, total=0, step="Starting…", words=0, title="", _queued=set())
+    jobs.launch(job, lambda: _run(job, kind, cd_ids))
+    return view_job()
 
 
-def _run(kind, cd_ids):
+def _run(job, kind, cd_ids):
     try:
-        if kind == "rate":
-            parser = parser_version()
-            started = time.time()
-            ids = cd_ids or [c["id"] for c in db.list_cds() if c.get("audio_dir")]
-            while ids:
-                _job.update(total=_job["total"] + len(ids))
-                for cd_id in ids:
-                    cd = db.get_cd(cd_id)
-                    _job["step"] = (cd or {}).get("title") or ""
-                    _job["title"] = _job["title"] or _job["step"]
-                    try:
-                        rate_cd(cd, parser)
-                    except FileNotFoundError:
-                        pass
-                    _job["done"] += 1
-                ids = sorted(_job.pop("queued", set()))
-                _job["queued"] = set()
-            _job["step"] = "Checking which words you know…"
-            refresh_states(older_than=started - 60)
-            _job["step"] = "Working out the ratings…"
-            rescore_all()
-        else:
-            _job["step"] = "Checking which words you know…"
-            refresh_states(progress=lambda d, t: _job.update(done=d, total=t, words=t))
-            _job["step"] = "Working out the ratings…"
-            rescore_all()
-        s = get_settings()
-        s["last_refresh"] = time.time()
-        _write(s)
-        _known["at"] = 0
-        _job.update(state="done", step=None, finished=time.time(), rated=len(ratings()))
+        _work(job, kind, cd_ids)
+        end = {"state": "done", "step": None, "rated": len(ratings())}
     except Exception as e:
-        _job.update(state="error", error=str(e) if isinstance(e, JitenError) else f"{type(e).__name__}: {e}",
-                    finished=time.time())
-    finally:
-        _job.pop("queued", None)
+        end = {"state": "error", "error": str(e) if isinstance(e, JitenError) else f"{type(e).__name__}: {e}"}
+    with _lock:                 # nothing can be queued on it between looking and ending
+        late = sorted(job["_queued"])
+        job.update(end)
+    if late and end["state"] == "done":     # transcribed while this run was already finishing
+        after_transcribe(*late)
+
+
+def _work(job, kind, cd_ids):
+    if kind == "rate":
+        parser = parser_version()
+        started = time.time()
+        ids = cd_ids or [c["id"] for c in db.list_cds() if c.get("audio_dir")]
+        while ids:
+            job["total"] += len(ids)
+            for cd_id in ids:
+                cd = db.get_cd(cd_id)
+                job["step"] = (cd or {}).get("title") or ""
+                job["title"] = job["title"] or job["step"]
+                try:
+                    rate_cd(cd, parser)
+                except FileNotFoundError:
+                    pass
+                job["done"] += 1
+            with _lock:
+                ids, job["_queued"] = sorted(job["_queued"]), set()
+        job["step"] = "Checking which words you know…"
+        refresh_states(older_than=started - 60)
+    else:
+        job["step"] = "Checking which words you know…"
+        refresh_states(progress=lambda d, t: job.update(done=d, total=t, words=t))
+    job["step"] = "Working out the ratings…"
+    rescore_all()
+    s = get_settings()
+    s["last_refresh"] = time.time()
+    _write(s)
+    _known["at"] = 0
 
 
 _known = {"at": 0, "data": None}
@@ -541,19 +538,19 @@ def maybe_refresh():
             pass
 
 
-def after_transcribe(cd_id):
+def after_transcribe(*cd_ids):
     """A transcription finished: rate that CD (quietly; nothing happens without a key)."""
     if has_key():
         try:
-            start("rate", [cd_id])
+            start("rate", list(cd_ids))
         except (JitenError, RuntimeError):
             pass
 
 
 def view_job():
-    j = job()
-    j.pop("queued", None)
-    return j
+    """The last rating or refresh of the library, for the Learning tab."""
+    j = jobs.view(jobs.latest(KINDS))
+    return {**j, "kind": j["kind"].removeprefix("jiten-")} if j else {"state": "idle"}
 
 
 # ---------------------------------------------------------------- pre-study
@@ -630,7 +627,7 @@ def preview(cd_id, track=None, limit=40, common_only=True, min_count=1):
     picked.sort(key=lambda c: tuple(c["first"]))
     return {"cd": {"id": cd["id"], "title": cd["title"]}, "words": picked, "in_anki": skipped,
             "total_unknown": len(cands), "deck": s["prestudy_deck"],
-            "tag": "OtomeCD::PRESTUDY::" + anki.tag_safe(cd["title"])}
+            "tag": anki.PRESTUDY_TAG + anki.tag_safe(cd["title"])}
 
 
 def in_anki(spellings):
@@ -653,18 +650,19 @@ def in_anki(spellings):
     return have
 
 
-_deck = {"state": "idle"}
-
-
 def deck_job():
-    return dict(_deck)
+    return jobs.view(jobs.latest("prestudy")) or {"state": "idle"}
+
+
+def _refuse_second_deck():
+    if jobs.active("prestudy"):
+        raise RuntimeError("A pre-study deck is already being made.")
 
 
 def make_deck(cd_id, words):
     """Build the chosen words' cards in the background; returns the job."""
     from audio import anki
-    if _deck.get("state") == "running":
-        raise RuntimeError("A pre-study deck is already being made.")
+    _refuse_second_deck()
     cd = db.get_cd(int(cd_id))
     if not cd:
         raise JitenError("That CD isn't in the library any more.")
@@ -672,19 +670,20 @@ def make_deck(cd_id, words):
     if not words:
         raise JitenError("Pick at least one word.")
     anki.status_or_raise()
-    _deck.clear()
-    _deck.update(id=f"prestudy{time.time_ns():x}", state="running", cd_id=cd["id"], title=cd["title"], total=len(words),
-                 done=0, made=[], skipped=[], error=None, started=time.time())
-    threading.Thread(target=_make, args=(cd, words), daemon=True).start()
-    return deck_job()
+    anki.can_make_or_raise()         # one clear message now, not the same one for every word
+    with jobs.lock:             # asking Anki takes a moment: another one may have started meanwhile
+        _refuse_second_deck()
+        job = jobs.new("prestudy", cd_id=cd["id"], title=cd["title"], total=len(words), done=0, made=[], skipped=[])
+    jobs.launch(job, lambda: _make(job, cd, words))
+    return jobs.view(job)
 
 
-def _make(cd, words):
+def _make(job, cd, words):
     from audio import anki, transcribe
     from scanning import archives
     s, js = anki.get_settings(), get_settings()
     deck = js["prestudy_deck"]
-    extra = ["OtomeCD::PRESTUDY::" + anki.tag_safe(cd["title"])]
+    extra = [anki.PRESTUDY_TAG + anki.tag_safe(cd["title"])]
     subs, base = {}, archives.effective(cd["audio_dir"])
     try:
         anki.call("createDeck", s, deck=deck)
@@ -708,35 +707,18 @@ def _make(cd, words):
                 anki.call("addNote", s, note={"deckName": deck, "modelName": card["model"], "fields": fields,
                                               "tags": card["tags"] + extra,
                                               "options": {"allowDuplicate": False, "duplicateScope": "collection"}})
-                _deck["made"].append(w["spelling"])
+                job["made"].append(w["spelling"])
             except anki.AnkiError as e:
                 why = "already in Anki" if "duplicate" in str(e).lower() else str(e)
-                _deck["skipped"].append({"word": w["spelling"], "why": why})
-            _deck["done"] += 1
-        _deck.update(state="done", deck=deck, finished=time.time())
-        if _deck["made"]:
+                job["skipped"].append({"word": w["spelling"], "why": why})
+            job["done"] += 1
+        job.update(state="done", deck=deck)
+        if job["made"]:
             from core import diary      # the Diary's learning log
-            diary.log_learning("prestudy", cd["id"], data={"deck": deck, "cards": len(_deck["made"]),
-                                                            "words": _deck["made"][:200]})
+            diary.log_learning("prestudy", cd["id"], data={"deck": deck, "cards": len(job["made"]),
+                                                            "words": job["made"][:200]})
     except Exception as e:
-        _deck.update(state="error", error=str(e), finished=time.time())
-
-
-def activity_jobs():
-    """The library job and the pre-study deck job, shaped for the Activity panel (core/activity.py)."""
-    out = []
-    j = dict(_job)
-    if j.get("id"):
-        j.pop("queued", None)
-        j["kind"] = "jiten-" + (j.get("kind") or "rate")
-        j["phase"] = j.get("step") or ""
-        out.append(j)
-    d = dict(_deck)
-    if d.get("id"):
-        d["kind"] = "prestudy"
-        d["phase"] = f"{d.get('title', '')}" if d.get("state") == "running" else ""
-        out.append(d)
-    return out
+        job.update(state="error", error=str(e))
 
 
 # ---------------------------------------------------------------- Anki → Jiten

@@ -2,7 +2,7 @@
    Prices and sales only ever show here, never in the library. Loaded after app.js, which exposes window.OtomeApp. */
 (() => {
 "use strict";
-const { $, esc, api, toast, store, coverSrc, showView, views, openDetail, fmtDate, safeUrl, state } = window.OtomeApp;
+const { ask, $, esc, api, toast, store, coverSrc, showView, views, openDetail, fmtDate, safeUrl, state } = window.OtomeApp;
 
 const STORE_NAMES = { "dlsite-girls": "DLsite", "dlsite-garumani": "DLsite", stellaplayer: "STELLA PLAYER", skitdolce: "SKiT Dolce",
   booth: "BOOTH", animate: "animate", gamers: "Gamers", stellaworth: "Stellaworth",
@@ -89,7 +89,7 @@ function detail(i) {
   return `<div class="wl-detail" data-id="${i.cd_id}">
     <h4>Where to buy <span class="muted">${i.links.length}</span></h4>
     ${i.links.length ? i.links.map(l => offerRow(i, l)).join("") : `<p class="muted">No store linked yet. Paste a link from DLsite, STELLA PLAYER, SKiT Dolce, BOOTH, animate, Gamers, Stellaworth, DiGiket, Gyutto or FANZA.</p>`}
-    <form class="wl-form" data-form="link"><input class="search" name="url" type="url" placeholder="Paste a store link" autocomplete="off" required><button class="btn" type="submit">Add link</button>
+    <form class="wl-form" data-form="link"><input class="search" name="url" aria-label="Store link" type="url" placeholder="Paste a store link" autocomplete="off" required><button class="btn" type="submit">Add link</button>
       <button class="btn" type="button" data-act="check">↻ Check prices</button></form>
     <h4>Price history</h4>
     ${hist.length ? `<ul class="wl-log">${hist.map(r => `<li>${esc(fmtDate(r.seen_at.slice(0, 10)))} · ${esc(shop(r.store))} · ${yen(r.price)}${r.pct ? ` (−${r.pct}%)` : ""}</li>`).join("")}</ul>
@@ -164,7 +164,7 @@ root.addEventListener("click", async e => {
     case "open-cd": return openDetail(id);
     case "unlink": { const r = await act(id, "unlink", { store: b.dataset.store }); if (r) { replaceItem(r); render(); } return; }
     case "drop": {
-      if (!confirm("Take this CD off your wishlist? Its price history is deleted too.")) return;
+      if (!await ask("Take this CD off your wishlist? Its price history is deleted too.", "Remove", true)) return;
       if (await act(id, "remove")) { W.data.items = W.data.items.filter(i => i.cd_id !== id); state.wish.delete(id); W.open = null; await load(); }
       return;
     }

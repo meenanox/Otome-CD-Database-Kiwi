@@ -52,16 +52,17 @@ function render() {
     <div class="wl-head"><h2>🔎 Second-hand search</h2></div>
     <p class="hint">Looks through Surugaya, Book-Off, Yahoo Auctions and Rakuten for one item, only when you press Search. Nothing here is added to your price history or to the prices on your lists.</p>
     <form class="sh-form" data-form="search">
-      <input class="search" name="q" type="search" value="${esc(S.query)}" placeholder="e.g. DIABOLIK LOVERS ドS吸血CD Vol.4 逆巻ライト cv.平川大輔" ${S.busy ? "disabled" : ""}>
+      <input class="search" name="q" aria-label="Search second-hand shops" type="search" value="${esc(S.query)}" placeholder="e.g. DIABOLIK LOVERS ドS吸血CD Vol.4 逆巻ライト cv.平川大輔" ${S.busy ? "disabled" : ""}>
       <button class="btn primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? "Searching…" : "🔎 Search"}</button></form>
     ${S.err ? `<div class="err">${esc(S.err)}</div>` : ""}
     ${d ? `
     <div class="sh-stores">${d.stores.map(s => s.error
-        ? `<a class="wl-tag sh-chip" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" title="${esc(s.error)}">${esc(s.name)} ⚠ ${esc(s.error)} · open search ↗</a>`
+        ? `<a class="wl-tag sh-chip" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" title="${esc(s.error)}">${esc(s.name)} ⚠ couldn't read · open search ↗</a>`
         : `<button class="wl-tag sh-chip${S.only === s.store ? " on" : ""}" data-only="${s.store}">
         ${esc(s.name)} · ${s.count}${s.cached ? ` <small>(read ${ago(s.fetched_at)})</small>` : ""}</button>`).join("")}
       ${S.only !== "all" ? `<button class="wl-tag sh-chip" data-only="all">show all</button>` : ""}
       <button class="btn ghost" data-act="again" ${S.busy ? "disabled" : ""}>↻ Search again</button></div>
+    ${d.stores.some(s => s.error) ? `<p class="hint">Shops marked ⚠ didn't let the app read them. Some refuse automatic visits, and Yahoo Auctions is closed to visitors from Europe. “Open search” tries the same search in your browser.</p>` : ""}
     <div class="sh-links"><b>Mercari &amp; resellers</b><span class="muted">${S.mercari ? "Mercari was read in a background browser; the links below open the real search" : "these only load in a browser: open them yourself, or let a background browser read Mercari for you (one slow, rate-limited load)"}</span>
       ${S.mercari ? "" : `<div class="sh-linkrow"><button class="btn ghost" data-act="mercari" ${S.busy ? "disabled" : ""}>🌐 Read Mercari here</button></div>`}
       ${d.links.map(l => `<div class="sh-linkrow"><span class="sh-lname">${esc(l.name)}</span>${(l.variants || [{ label: "Open search", url: l.url }]).map(v => `<a class="wl-tag sh-chip" href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener noreferrer">${esc(v.label)} ↗</a>`).join("")}</div>`).join("")}</div>

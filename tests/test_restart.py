@@ -48,7 +48,8 @@ def test_perform_swaps_the_process_image(monkeypatch):
     if os.name == "nt":
         # os.execv joins the arguments itself and quotes nothing: a path with spaces must bring its own
         # quotes, or the fresh process starts as "python D:\CLAUDE" and the app is gone
-        assert script.startswith('"') and script.endswith('"')
+        assert script.startswith('"') == script.endswith('"') == (" " in script)
+        assert restart._quoted(r"D:\my apps\app.py") == r'"D:\my apps\app.py"'
         assert seen["argv"][2] == "--port"
     # the fresh process must not open another browser tab: the page is already there
     assert os.environ.get(restart.RELAUNCH_ENV) == "1"

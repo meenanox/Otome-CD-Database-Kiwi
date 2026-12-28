@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import db
-from core import collection
+from core import collection, jobs
 
 
 def touch(path, size=1):
@@ -25,7 +25,7 @@ class CollectionScan(unittest.TestCase):
         self.saved = (db.DATA_DIR, db.COVERS_DIR, db.DB_PATH)
         db.DATA_DIR, db.COVERS_DIR = data, os.path.join(data, "covers")
         db.DB_PATH = os.path.join(data, "c.db")
-        collection._state["job"] = None
+        jobs._all.clear()
         os.makedirs(self.root)
         collection.set_directory(self.root)
 

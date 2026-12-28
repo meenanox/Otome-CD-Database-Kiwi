@@ -5,7 +5,7 @@ from core import db
 d = tempfile.mkdtemp()
 db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
-from core import collection, library
+from core import collection, jobs, library
 from scanning import dupes
 from meta import bulkmeta
 
@@ -22,7 +22,7 @@ def work(name, tracks=("01 不思議な雑貨屋", "02 過去の過ちと今")):
 
 
 def scan():
-    collection._state["job"] = None
+    jobs._all.clear()
     job = collection.start_scan()
     while job["state"] == "running":
         time.sleep(0.05)

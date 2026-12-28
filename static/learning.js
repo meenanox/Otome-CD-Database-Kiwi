@@ -2,7 +2,7 @@
    Loaded after app.js and audio.js (window.OtomeApp, window.OtomeAudio). Back end: audio/jiten.py. */
 (() => {
 "use strict";
-const { $, $$, esc, api, toast, state, store, showView, views, coverSrc, NOTE_SVG, renderDicts, loadJiten,
+const { ask, $, $$, esc, api, toast, state, store, showView, views, coverSrc, NOTE_SVG, renderDicts, loadJiten,
   diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity } = window.OtomeApp;
 const root = $("#viewLearning");
 const TABS = [["learn", "Learn", "The whole transcript with every word clickable: click one to look it up and mine it"],
@@ -54,7 +54,7 @@ async function setTab(tab, opts = {}) {
 }
 
 // ---------------------------------------------------------------- known words (Jiten's own totals)
-const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n.toLocaleString();
+const num = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n.toLocaleString("en-US");
 const ago = t => {
   const s = Math.max(0, Date.now() / 1000 - t);
   return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
@@ -82,7 +82,7 @@ function knownCard() {
   const s = k.split, stat = (label, v, tip = "") => `<div class="jk-stat"${tip ? ` title="${esc(tip)}"` : ""}><span>${label}</span><b>${num(v)}</b></div>`;
   return `<div class="jk-card">
     <div class="jk-stats">
-      ${stat("Words known", k.words, `Young ${s.young.toLocaleString()} · Mature ${s.mature.toLocaleString()} · Mastered ${s.mastered.toLocaleString()} · Word sets ${s.wordSetMastered.toLocaleString()}`)}
+      ${stat("Words known", k.words, `Young ${s.young.toLocaleString("en-US")} · Mature ${s.mature.toLocaleString("en-US")} · Mastered ${s.mastered.toLocaleString("en-US")} · Word sets ${s.wordSetMastered.toLocaleString("en-US")}`)}
       ${k.kanji != null ? stat("Kanji known", k.kanji) : ""}
       ${k.characters != null ? stat("Characters", k.characters) : ""}
       ${k.titles != null ? stat("Titles finished", k.titles) : ""}
@@ -133,7 +133,7 @@ async function renderDifficulty() {
   const counts = Object.fromEntries(Object.keys(DIFF).map(k => [k, rated.filter(([, x]) => x.label === k).length]));
   const shown = rated.filter(([, x]) => !L.diffFilter || x.label === L.diffFilter)
     .sort((a, b) => b[1].line_comp - a[1].line_comp || b[1].word_cov - a[1].word_cov || cmpStr(a[0].title, b[0].title));
-  const last = r.settings && r.settings.last_refresh ? new Date(r.settings.last_refresh * 1000).toLocaleString() : "never";
+  const last = r.settings && r.settings.last_refresh ? window.OtomeApp.fmtWhen(r.settings.last_refresh * 1000) : "never";
   const running = r.job && r.job.state === "running";
   box.innerHTML = `<div class="lrn-head">
       <div><h2>Difficulty for you</h2><p class="hint">How much of each CD you'd understand, from your known words on Jiten.
@@ -185,7 +185,7 @@ function prePicker() {
   const chip = (k, label, cls = "") => `<button class="chip${cls}${p.show === k ? " on" : ""}" data-pre-show="${k}">${label} ${k ? n(k) : all.length}</button>`;
   return `<div class="lrn-card pre-pick">
     <div class="pre-pick-top">
-      <input id="preQ" class="pre-q" type="search" placeholder="Search title, cast, character, label, series…" value="${esc(p.q)}" autocomplete="off">
+      <input id="preQ" class="pre-q" aria-label="Search your CDs" type="search" placeholder="Search title, cast, character, label, series…" value="${esc(p.q)}" autocomplete="off">
       ${p.cd ? `<button class="btn" data-act="pickclose">Cancel</button>` : ""}</div>
     <div class="lrn-chips">${chip("", "All")}${chip("rated", "Rated")}
       ${Object.entries(DIFF).map(([k, l]) => chip(k, l, ` diff-chip diff-${k}`)).join("")}${chip("none", "Not rated")}</div>
@@ -299,9 +299,15 @@ async function pollDeck() {
     return;
   }
   if (j.state === "error") { box.innerHTML = `<div class="lrn-job bad">${esc(j.error)}</div>`; return; }
-  const sk = j.skipped || [];
+  const sk = j.skipped || [], why = new Map();      // the same reason is said once, with its words
+  sk.forEach(s => why.set(s.why, [...(why.get(s.why) || []), s.word]));
+  const reasons = [...why].map(([w, words]) => `<li>${esc(w)} <span class="muted">(${esc(words.join("、"))})</span></li>`).join("");
+  if (!j.made.length) {
+    box.innerHTML = `<div class="lrn-job bad"><b>No cards were made for ${esc(j.title)}.</b><ul>${reasons}</ul></div>`;
+    return;
+  }
   box.innerHTML = `<div class="lrn-job ok">Made ${j.made.length} card${j.made.length === 1 ? "" : "s"} for ${esc(j.title)} in <b>${esc(j.deck || "")}</b>.
-    ${sk.length ? `<details><summary>${sk.length} skipped</summary><ul>${sk.map(s => `<li>${esc(s.word)}: ${esc(s.why)}</li>`).join("")}</ul></details>` : ""}</div>`;
+    ${sk.length ? `<details><summary>${sk.length} skipped</summary><ul>${reasons}</ul></details>` : ""}</div>`;
   if (L.deckToast !== j.made.length + "|" + j.title && j.done === j.total) {
     if (L.deckToast !== undefined) toast(`Pre-study deck ready: ${j.made.length} cards`);
     L.deckToast = j.made.length + "|" + j.title;
@@ -340,6 +346,10 @@ async function renderSetup() {
         <button class="btn" data-act="sync">Count my Anki words…</button> <span id="jkSync" class="muted"></span></div>` : ""}
     </div>
     <div class="lrn-card" id="setupAnki"></div>
+    <div class="lrn-card"><h3 class="tools-h">Words you mined before</h3>
+      <p class="hint">The Diary notes every word you mine. Words mined earlier are still on your Anki cards: this adds them to
+        your calendar and Summary review, on the day each card was made. Anki must be open; nothing changes there.</p>
+      <div class="pl-anki-btns"><button class="btn" data-act="pastmined">Look in Anki…</button><span id="pmMsg" class="muted" role="status"></span></div></div>
     <div class="lrn-card" id="dictBox"></div>`;
   window.OtomeAudio.mountAnki($("#setupAnki", root));
   renderDicts();
@@ -362,12 +372,25 @@ async function syncAnki(btn) {
   try {
     const dry = await api("/api/jiten/anki-sync", { method: "POST", timeout: 600000, body: { dry_run: true } });
     if (!dry.resolved) { msg.textContent = `Found ${dry.found} words in Anki, but none matched Jiten's dictionary.`; return; }
-    if (!confirm(`Mark ${dry.resolved} words from your Anki cards as known on your Jiten account?\n(${dry.found} words found in Anki; ${dry.resolved} matched Jiten's dictionary.)`)) { msg.textContent = ""; return; }
+    if (!await ask(`Mark ${dry.resolved} words from your Anki cards as known on your Jiten account?\n(${dry.found} words found in Anki; ${dry.resolved} matched Jiten's dictionary.)`, "Mark as known")) { msg.textContent = ""; return; }
     msg.textContent = "Sending…";
     const r = await api("/api/jiten/anki-sync", { method: "POST", timeout: 600000, body: {} });
     msg.textContent = `Marked ${r.sent} words as known on Jiten. Refreshing the ratings…`;
     await api("/api/jiten/refresh", { method: "POST" }).catch(() => {});
     loadKnown(true);
+  } catch (e) { msg.textContent = ""; toast(e.message, true); }
+  finally { btn.disabled = false; }
+}
+async function pastMined(btn) {
+  const msg = $("#pmMsg", root), n = (k, one, many = one + "s") => `${k} ${k === 1 ? one : many}`;
+  btn.disabled = true; msg.textContent = "Reading your Anki cards…";
+  try {
+    const past = dry => api("/api/anki/past", { method: "POST", timeout: 600000, body: { dry_run: dry } }), r = await past(true);
+    const left = r.unknown ? ` ${n(r.unknown, "card")} left out: ${r.unknown === 1 ? "its" : "their"} CD isn't in your library, or two CDs share its name.` : "";
+    if (!r.words) { msg.textContent = (r.known ? "The Diary has them all already." : "No cards mined with this app found in Anki.") + left; return; }
+    if (!await ask(`Add ${n(r.words, "word")} from ${n(r.cds, "CD")} to your Diary?${left ? "\n" + left.trim() : ""}`, "Add them")) { msg.textContent = ""; return; }
+    const done = await past(false);
+    msg.textContent = `Added ${n(done.words, "word")} from ${n(done.cds, "CD")} to your Diary.${left}`;
   } catch (e) { msg.textContent = ""; toast(e.message, true); }
   finally { btn.disabled = false; }
 }
@@ -433,13 +456,14 @@ async function onClick(e) {
       return;
     }
     if (act === "jforget") {
-      if (!confirm("Remove the Jiten API key from this PC? Ratings stay, but won't update until you add a key again.")) return;
+      if (!await ask("Remove the Jiten API key from this PC? Ratings stay, but won't update until you add a key again.", "Remove", true)) return;
       await api("/api/jiten/settings", { method: "POST", body: { api_key: "" } });
       L.known = null; paintKnown();
       document.dispatchEvent(new CustomEvent("otome:jiten-changed"));
       return renderSetup();
     }
     if (act === "sync") return syncAnki(b);
+    if (act === "pastmined") return pastMined(b);
   } catch (err) { b.disabled = false; toast(err.message, true); }
 }
 function onChange(e) {

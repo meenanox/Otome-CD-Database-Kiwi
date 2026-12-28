@@ -11,13 +11,11 @@ import difflib
 import json
 import re
 import threading
-import time
 import unicodedata
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from core import collection
-from core import db
+from core import db, jobs
 from core import library
 from meta import metadata
 from meta import series_fill
@@ -32,17 +30,15 @@ AUTO_PERCENT = 85   # a title match must beat this to be applied without asking
 CODE = re.compile(r"[RBV]J\d{6,8}")
 FINAL = ("dlsite", "title")         # statuses that are never searched again
 
-_state = {"job": None}
 _lock = threading.Lock()
 
 
 def job_view():
-    return _state["job"]
+    return jobs.latest("folder-metadata")
 
 
 def active_job():
-    j = _state["job"]
-    return j if j and j["state"] == "running" else None
+    return jobs.active("folder-metadata")
 
 
 def linked(links_json):
@@ -169,8 +165,6 @@ def title_match(cd, pool, notes):
 # ---------------------------------------------------------------- job
 
 def start(retry=False, limit=DEFAULT_LIMIT):
-    if active_job():
-        return active_job()
     done = collection.get_settings().get("meta_done") or {}
     skip = FINAL if retry else FINAL + ("review", "none")
     rows = db.db().execute("SELECT id, catalog_no, links FROM cds WHERE source = 'folder' ORDER BY id").fetchall()
@@ -184,12 +178,13 @@ def start(retry=False, limit=DEFAULT_LIMIT):
     todo = todo[:limit]
     coded = [cid for cid, cat in todo if CODE.fullmatch(db.norm_catalog(cat))]
     uncoded = [cid for cid, cat in todo if not CODE.fullmatch(db.norm_catalog(cat))]
-    job = {"id": uuid.uuid4().hex[:12], "kind": "folder-metadata", "state": "running", "total": len(todo), "done": 0,
-           "phase": "DLsite codes" if coded else "Title search", "batch": 0, "batch_size": BATCH,
-           "dlsite": 0, "title": 0, "review": 0, "none": 0, "errors": [], "notes": {}, "current": None,
-           "cancel": False, "started": time.time(), "applied": [], "items": [], "limit": limit,
-           "remaining": max(0, waiting - len(todo))}
-    _state["job"] = job
+    with jobs.lock:
+        if active_job():
+            return active_job()
+        job = jobs.new("folder-metadata", total=len(todo), done=0, phase="DLsite codes" if coded else "Title search",
+                       batch=0, batch_size=BATCH, dlsite=0, title=0, review=0, none=0, errors=[], notes={},
+                       current=None, cancel=False, applied=[], items=[], limit=limit,
+                       remaining=max(0, waiting - len(todo)))
     results = {}
     titles = {cid: t for cid, t in db.db().execute("SELECT id, title FROM cds WHERE source = 'folder'")}
 
@@ -276,5 +271,5 @@ def start(retry=False, limit=DEFAULT_LIMIT):
             library.console(f"[folder metadata] {job['dlsite']} by DLsite code, {job['title']} by title, "
                             f"{job['review']} to review, {job['none']} not found")
 
-    threading.Thread(target=run, daemon=True).start()
+    jobs.launch(job, run)
     return job

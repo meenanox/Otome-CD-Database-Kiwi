@@ -81,6 +81,10 @@ def open_installer(key=None):
     """Open install_tools.bat in its own console window, so you see and answer it yourself."""
     if os.name != "nt":
         raise RuntimeError("The installer is for Windows. Install the tool with your package manager instead.")
+    if key == "whisper":        # subtitles: its own installer (faster-whisper, then a choice of models)
+        subprocess.Popen(["cmd", "/c", "start", "Install Whisper transcription",
+                          os.path.join(ROOT, "bats", "install", "install-whisper.bat")], cwd=ROOT)
+        return
     if key and key not in TOOLS:
         raise KeyError(key)
     _found.pop(key, None)

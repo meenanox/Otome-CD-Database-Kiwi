@@ -29,14 +29,13 @@ def _get(key):
 
 
 def _set(**values):
-    with db._lock:
+    with db.transaction():
         con = store._con()
         for k, v in values.items():
             if v is None:
                 con.execute("DELETE FROM phone_meta WHERE key = ?", (k,))
             else:
                 store._set_meta(con, k, v)
-        con.commit()
 
 
 def paired():
@@ -164,10 +163,9 @@ def sync():
             from phone import alerts
             if alerts.enabled():
                 alerts.seen()
-            with db._lock:
+            with db.transaction():
                 con = store._con()
                 store._set_meta(con, "lists_synced", out["synced_at"])
-                con.commit()
     dropped = store.settle(out.get("reviewed") or [])
     return {"counts": out.get("counts"), "index": counts, "lists": lists, "dropped": dropped,
             "summary": store.summary()}

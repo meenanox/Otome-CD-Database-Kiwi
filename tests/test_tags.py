@@ -28,25 +28,25 @@ def test_parse_keeps_dlsite_ids_and_english():
 def test_import_makes_tags_in_both_languages():
     action, cd_id = library.save_record(work())
     cd = db.get_cd(cd_id)
-    assert cd["tags"] == ["Adult"]                       # genres stay out of the type/edit list
+    assert cd["audience"] == "Adult" and cd["tags"] == []        # genres stay out of the edit form's list
     genres = [t for t in cd["tag_items"] if t["kind"] == "genre"]
     assert len(genres) == len(work()["genres"]) and all(t["origin"] == "source" for t in genres)
     assert {t["key"]: t["name_en"] for t in genres}["dlsite:144"] == "Verbal Humiliation"
-    adult = next(t for t in cd["tag_items"] if t["name"] == "Adult")
-    assert adult["kind"] == "system"
+    assert not any(t["name"] == "Adult" for t in cd["tag_items"])
     return cd_id
 
 
 def test_your_tags_survive_reimport_and_edit():
     cd_id = test_import_makes_tags_in_both_languages()
-    db.update_cd(cd_id, {"tags": ["Adult", "favourite"]})
+    db.update_cd(cd_id, {"tags": ["BL", "favourite"]})
+    assert {t["name"]: t["kind"] for t in db.get_cd(cd_id)["tag_items"] if t["kind"] != "genre"} == {"BL": "system", "favourite": "custom"}
     library.save_record(work())                           # re-import replaces source genres only
     cd = db.get_cd(cd_id)
     assert "favourite" in cd["tags"]
     mine = next(t for t in cd["tag_items"] if t["name"] == "favourite")
     assert mine["kind"] == "custom" and mine["origin"] == "user" and mine["key"] is None
     assert len([t for t in cd["tag_items"] if t["kind"] == "genre"]) == 7
-    db.update_cd(cd_id, {"tags": ["Adult"]})              # editing the plain list never touches genres
+    db.update_cd(cd_id, {"tags": []})                     # editing the plain list never touches genres
     assert len([t for t in db.get_cd(cd_id)["tag_items"] if t["kind"] == "genre"]) == 7
 
 

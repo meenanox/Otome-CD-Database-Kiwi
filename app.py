@@ -85,6 +85,7 @@ from scanning import maintenance
 from scanning import misc_tokuten
 from scanning import fixnames
 from meta import metadata
+from meta import names
 from meta import series_fill
 from audio import convert
 from core import zip_export
@@ -736,12 +737,18 @@ class Handler(BaseHTTPRequestHandler):
             return rukoji_updates.status()
         if path == "/api/convert":
             return convert.options()
+        if path == "/api/names":
+            try:
+                return names.listing(q.get("kind"))
+            except ValueError as e:
+                raise ApiError(str(e))
         if path == "/api/seiyuu/suggestions":
             from core import va_names
-            names = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
+            vas = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
             return {"groups": maintenance.suggest_groups(), "aliases": maintenance.aliases(),
-                    "missing_en": va_names.missing_english(names),
-                    "unasked_en": len(va_names.missing_english(names, unasked=True))}
+                    "joined": [j for j in names.joins() if j["kind"] == "voice"],
+                    "missing_en": va_names.missing_english(vas),
+                    "unasked_en": len(va_names.missing_english(vas, unasked=True))}
         if path == "/api/tokuten":
             return tokuten.listing()
         if path == "/api/wishlist":
@@ -1132,6 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True, "port": MOBILE["port"]}
         if path.startswith("/api/maintenance/") or path.startswith("/api/seiyuu/"):
             return self.maintenance_post(path, data)
+        if path.startswith("/api/names/"):      # one name in several spellings (meta/names.py)
+            return self.names_post(path[11:], data)
         if path in ("/api/convert/plan", "/api/convert/start"):
             # Maintenance > Convert audio: WAV -> FLAC, or lossless -> Opus/MP3 (audio/convert.py)
             args = (data.get("root"), data.get("mode"), data.get("preset") or "flac", data.get("target") or "replace",
@@ -1441,20 +1450,20 @@ class Handler(BaseHTTPRequestHandler):
                 activity.record("delete", "Put a deleted CD back", cd["title"], cd_id=cd["id"])
             return {"restored": back}
         if path == "/api/cds":
-            if not (data.get("title") or "").strip():
+            cover = data.pop("cover_data", None)
+            try:
+                rec = library.manual_record(data)
+            except ValueError as e:
+                raise ApiError(str(e))
+            if not rec.get("title"):
                 raise ApiError("A title is required.")
-            rec = library.manual_record(data)
-            cover = data.get("cover_data")
             if cover:
                 rec["cover_path"] = save_data_url(cover)
             elif rec.get("cover_url"):
                 # typed in by you, so never treated as a repeated "no image" placeholder
                 rec["cover_path"] = library.download_cover(rec["cover_url"], "manual-" + uuid.uuid4().hex[:8],
                                                            picked=True)
-            try:
-                cd = db.get_cd(db.insert_cd(rec))
-            except ValueError as e:         # an audience that is neither All-Ages nor Adult
-                raise ApiError(str(e))
+            cd = db.get_cd(db.insert_cd(rec))
             activity.record("add", "Added a CD by hand", cd["title"], cd_id=cd["id"])
             return cd
         if path == "/api/whisper/install":     # Transcription → Model → Download
@@ -1743,26 +1752,44 @@ class Handler(BaseHTTPRequestHandler):
         if not db.get_cd(cd_id):
             raise ApiError("No such CD", 404)
         data = self.body()
-        upd = {k: v for k, v in data.items() if k in db.EDITABLE_FIELDS}
-        for k in ("voice_actors", "tags"):
-            if k in data:
-                upd[k] = data[k]
-        before = db.get_cd(cd_id)
         try:
-            db.update_cd(cd_id, upd)
+            upd = library.typed(data)
         except ValueError as e:
             raise ApiError(str(e))
+        before = db.get_cd(cd_id)
+        db.update_cd(cd_id, upd)
         after = db.get_cd(cd_id)
-        same = lambda f: library._cmp_value(f, before.get(f)) == library._cmp_value(f, after.get(f))
+        cast = lambda cd: sorted((v["name"], v["character"] or "", v["credited_as"] or "") for v in cd["voice_actors"])
+        same = lambda f: cast(before) == cast(after) if f == "voice_actors" else \
+            library._cmp_value(f, before.get(f)) == library._cmp_value(f, after.get(f))
         db.mark_edited(cd_id, [f for f in {*upd, "audience", "cd_type"} if f in db.SOURCE_FIELDS + ("voice_actors",) and not same(f)])
-        return after
+        return db.get_cd(cd_id)
 
     # bulk actions that rewrite many CDs: a safety backup (core/backup.py) right before they apply
     BACKUP_BEFORE = {"/api/maintenance/fix-titles": "tidy-titles", "/api/maintenance/rukoji-titles": "rukoji-titles",
                      "/api/maintenance/fix-mojibake": "mojibake", "/api/maintenance/split-works": "split-works",
                      "/api/maintenance/fix-series": "fix-series", "/api/maintenance/fix-track-names": "fix-track-names",
-                     "/api/seiyuu/merge": "cv-merge",
                      "/api/seiyuu/backfill-romanizations": "cv-romanizations"}
+
+    def names_post(self, what, data):
+        kind, scope, dry = data.get("kind"), data.get("scope") or "", bool(data.get("dry_run"))
+        try:
+            if what == "join":
+                if not dry:
+                    backup.before("join-names")
+                out = names.join(kind, data.get("canonical"), data.get("aliases") or [], scope, dry)
+                if not dry:
+                    activity.record("merge", f"Joined spellings of {out['canonical']}", f"{', '.join(data['aliases'])} · {out['cds']} CDs")
+                return out
+            if what == "apart":
+                out = names.apart(data.get("id"))
+                activity.record("merge", f"Took {', '.join(out['aliases'])} and {out['canonical']} apart", f"{out['cds']} CDs")
+                return out
+            if what == "keep-apart":
+                return names.keep_apart(kind, data.get("names"), scope, bool(data.get("undo")))
+        except ValueError as e:
+            raise ApiError(str(e))
+        return None
 
     def maintenance_post(self, path, data):
         dry = data.get("dry_run", True)
@@ -1797,15 +1824,12 @@ class Handler(BaseHTTPRequestHandler):
                 return rukoji_updates.check(get_source("rukoji"), data.get("since"))
             if path == "/api/maintenance/import":
                 return maintenance.import_library(data.get("backup"), bool(data.get("replace")))
-            if path == "/api/seiyuu/merge":
-                return maintenance.merge(data.get("canonical"), data.get("aliases") or [],
-                                         data.get("canonical_jp"), dry)
             if path == "/api/seiyuu/backfill-romanizations":
                 return maintenance.backfill_romanizations(dry)
             if path == "/api/seiyuu/lookup-romaji":     # EN names for Japanese-only voice actors (va_names.english)
                 from core import va_names
-                names = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
-                return va_names.lookup_vndb(va_names.missing_english(names, unasked=True), log=library.console)
+                vas = [r[0] for r in db.db().execute("SELECT name FROM voice_actors")]
+                return va_names.lookup_vndb(va_names.missing_english(vas, unasked=True), log=library.console)
             if path == "/api/seiyuu/pin":
                 return maintenance.pin(data.get("canonical_jp"), data.get("canonical_en"))
         except ValueError as e:

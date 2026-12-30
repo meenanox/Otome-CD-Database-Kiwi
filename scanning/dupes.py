@@ -18,23 +18,16 @@ import os
 import re
 import unicodedata
 
-from core import db, facts
+from core import db, facts, fields
 
 CV_TAG = re.compile(r"[(（]?\bCV\s*[.:．：]\s*[^\s,、/)）]+[)）]?", re.I)
 
-# (field, label) — single values; when two copies disagree the user picks one
-SCALARS = (
-    ("title", "Title"), ("title_jp", "Japanese title"), ("title_romaji", "Romaji title"), ("title_en", "English title"),
-    ("release_date", "Release date"), ("catalog_no", "Catalogue no."), ("jan", "JAN"),
-    ("label", "Label"), ("series", "Series"), ("series_jp", "Series (Japanese)"),
-    ("series_order", "Series order"), ("cd_type", "Type"), ("audience", "Audience"), ("scenario", "Scenario"),
-    ("illustrator", "Illustrator"), ("synopsis", "Synopsis"), ("characters", "Characters"),
-    ("runtime", "Runtime"), ("original_work", "Based on"), ("original_author", "Original author"),
-    ("dummy_head", "Dummy-head mic"),
-)
-# picked as a whole too, never interleaved
-PICKED = (("cover", "Cover"), ("tracks", "Tracklist"), ("voice_actors", "Cast"))
-LABELS = dict(SCALARS + PICKED)
+# single values; when two copies disagree the user picks one
+SCALARS = ("title", "title_jp", "title_romaji", "title_en", "release_date", "catalog_no", "jan", "label", "series", "series_jp",
+           "series_order", "cd_type", "audience", "scenario", "illustrator", "synopsis", "characters", "runtime",
+           "original_work", "original_author", "dummy_head")
+# {field: label}; the last three are picked as a whole too, never interleaved
+LABELS = {**{f: fields.LABELS[f] for f in SCALARS}, "cover": "Cover", "tracks": "Tracklist", "voice_actors": "Cast"}
 
 
 def clean_title(t):

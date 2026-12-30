@@ -96,9 +96,8 @@ def test_an_edit_changes_only_what_it_names():
     assert got(i, "runtime_s") == (3852,)
     db.update_cd(i, {"cd_type": "ASMR"})                                # no kind: kept as a tag beside the others
     assert got(i, "cd_type", "tags") == (None, ["ASMR", "Rainy"])
-    with pytest.raises(ValueError):
-        db.update_cd(i, {"audience": "Toddlers", "notes": "lost"})
-    assert got(i, "notes", "audience") == ("x", None)
+    db.update_cd(i, {"audience": "Toddlers", "notes": "y"})             # from a source: only that field is left out
+    assert got(i, "notes", "audience") == ("y", None)
 
 
 def test_music_typed_as_a_tag_is_the_kind_unless_there_is_another():

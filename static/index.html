@@ -207,7 +207,7 @@ setUiZoom(uiSize());</script>
 </main>
 </div>
 
-<!-- Browse (voices.js): the library by voice actor, series, label and staff, each name with a page of its works -->
+<!-- Browse (voices.js): the library by voice actor, character, series, label and staff, each name with a page of its works -->
 <div id="viewVoices" data-view-pane="voices" hidden></div>
 
 <!-- player: full-height listening view with the transcript following the audio -->
@@ -431,6 +431,17 @@ setUiZoom(uiSize());</script>
   </section>
 </div>
 
+<!-- one name in several spellings (names.js) -->
+<div class="overlay" id="joinOv" hidden>
+  <section class="modal join" role="dialog" aria-modal="true" aria-labelledby="joinTitle">
+    <header class="mhead">
+      <h2 id="joinTitle">Join spellings</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody" id="joinOut"></div>
+  </section>
+</div>
+
 <!-- merge duplicates -->
 <div class="overlay" id="dupOv" hidden>
   <section class="modal" role="dialog" aria-modal="true" aria-labelledby="dupTitle">
@@ -489,6 +500,7 @@ setUiZoom(uiSize());</script>
 <script src="/static/audio.js"></script>
 <script src="/static/learning.js"></script>
 <script src="/static/tokuten.js"></script>
+<script src="/static/names.js"></script>
 <script src="/static/voices.js"></script>
 <script src="/static/diary.js"></script>
 <script src="/static/misc.js"></script>

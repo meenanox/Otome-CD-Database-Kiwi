@@ -16,7 +16,7 @@ import uuid
 
 from core import db, jobs
 from scanning import dupes
-from core import facts, library, store_ids
+from core import fields, library, store_ids
 from scanning import scanner
 from importers import SOURCES, source_for_url
 from meta import series_fill
@@ -24,8 +24,6 @@ from meta import series_fill
 FILL_FIELDS = ("title_jp", "release_date", "catalog_no", "jan", "label", "series", "series_jp", "series_order",
                "cd_type", "audience", "scenario", "illustrator", "synopsis", "characters", "tracks", "bonuses", "runtime",
                "genres", "original_work", "original_author", "dummy_head", "credits")
-FILL_LABELS = dict(library.FIELD_LABELS, jan="JAN", series_jp="Japanese series", series_order="Series no.",
-                   synopsis="Story", characters="Characters", bonuses="Bonuses")
 MAX_CANDIDATES = 6
 MAX_TERMS = 4       # online search terms tried per CD
 # fields shown side by side when the CD and the match both have a value and they differ;
@@ -269,7 +267,7 @@ def search_manual(job_id, cd_id, query, online=True):
 
 def conflicts(cd, rec):
     """[{field, label, ours, theirs}] where both have a value and they differ."""
-    rec, out = facts.tidy(rec), []
+    rec, out = db.as_saved(fields.record(rec)), []
     for f in PICKABLE:
         if f == "cover":
             ours = cd.get("cover_path") if cd.get("cover_path") and                 os.path.exists(os.path.join(db.COVERS_DIR, cd["cover_path"])) else None
@@ -287,13 +285,13 @@ def conflicts(cd, rec):
 def plan(cd, rec, picks=None):
     """What applying rec to cd would change: (update dict, [human-readable change]).
     Empty fields are filled; a field that already has a value only changes when picks[field] == "theirs"."""
-    rec = facts.tidy(rec)
+    rec = db.as_saved(fields.record(rec))
     data, changes = {}, []
     picks = {f: v for f, v in (picks or {}).items() if v == "theirs"}
     for f in FILL_FIELDS:
         if _empty(cd.get(f)) and not _empty(rec.get(f)):
             data[f] = v = rec[f]
-            label = FILL_LABELS.get(f, f)
+            label = fields.LABELS[f]
             if f == "tracks":
                 changes.append(f"{len(v)} tracks")
             elif isinstance(v, bool):
@@ -313,7 +311,7 @@ def plan(cd, rec, picks=None):
             merged, added = [], 0
             for v in cd["voice_actors"]:
                 hit = by_key.get(db.norm(v.get("name"))) or by_key.get(db.norm(v.get("name_jp")))
-                nv = {"name": v["name"], "name_jp": v.get("name_jp"), "character": v.get("character")}
+                nv = {"name": v["name"], "name_jp": v.get("name_jp"), "character": v.get("character"), "credited_as": v.get("credited_as")}
                 for k in ("name_jp", "character"):
                     if hit and not nv.get(k) and hit.get(k):
                         nv[k] = hit[k]
@@ -481,10 +479,10 @@ def start_apply(search_job_id, choices, merge_same=True):
     job = jobs.new("metadata-apply", total=len(picks), done=0, current=None, results=[])
 
     def run():
-        for cd_id, rec, same, fields in picks:
+        for cd_id, rec, same, chosen in picks:
             job["current"] = rec.get("title")
             try:
-                changes = apply_record(cd_id, rec, fields)
+                changes = apply_record(cd_id, rec, chosen)
                 for other in same:
                     changes += [c for c in apply_record(cd_id, other) if c not in changes]
                 changes += series_fill.fill(cd_id)     # the match named no series: another site or the folder may

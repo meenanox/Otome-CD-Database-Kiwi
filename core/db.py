@@ -2,6 +2,7 @@
 
 Everything lives in data/collection.db; cover images in data/covers/.
 """
+import functools
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from core import facts, romaji, va_names
+from core import facts, fields, romaji, va_names
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The phone app (mobile/) points these at its own storage; on the PC they're never set.
@@ -96,6 +97,29 @@ CREATE TABLE IF NOT EXISTS va_aliases (      -- merges and pins from Maintenance
     canonical_en TEXT NOT NULL,
     canonical_jp TEXT
 );
+CREATE TABLE IF NOT EXISTS name_joins (      -- names written in several ways that you joined into one (meta/names.py)
+    id        INTEGER PRIMARY KEY,
+    kind      TEXT NOT NULL,                 -- label | series | staff | voice | character
+    scope     TEXT NOT NULL DEFAULT '',      -- the series a character is from; blank for the others
+    canonical TEXT NOT NULL,                 -- how it is written from now on, by imports too
+    aliases   TEXT NOT NULL,                 -- the other spellings: ["REJET"]
+    was       TEXT,                          -- the kept voice actor's name and Japanese name before the join
+    joined_at TEXT
+);
+CREATE TABLE IF NOT EXISTS name_join_cds (   -- what a join changed on a CD, to take it apart again
+    join_id INTEGER NOT NULL REFERENCES name_joins(id) ON DELETE CASCADE,
+    cd_id   INTEGER NOT NULL REFERENCES cds(id) ON DELETE CASCADE,
+    before  TEXT NOT NULL,
+    after   TEXT NOT NULL,
+    PRIMARY KEY (join_id, cd_id)
+);
+CREATE TABLE IF NOT EXISTS names_apart (     -- names that look alike but aren't the same: never suggested again
+    kind  TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    a     TEXT NOT NULL,
+    b     TEXT NOT NULL,
+    PRIMARY KEY (kind, scope, a, b)
+);
 CREATE TABLE IF NOT EXISTS ignored_codes (   -- deleted CDs that imports and scans must not bring back
     code       TEXT PRIMARY KEY,
     title      TEXT,
@@ -122,6 +146,10 @@ CREATE TABLE IF NOT EXISTS tag_rejections (      -- tag suggestions you turned d
     PRIMARY KEY (cd_id, tag)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_tags_key ON tags(key);
+CREATE TABLE IF NOT EXISTS library_marks (       -- what the library remembers about itself; last_cd_id: see _new_id
+    name  TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deleted_cds (         -- deleted CDs that can still be put back (delete_cds, restore_cds)
     cd_id      INTEGER PRIMARY KEY,
     title      TEXT,
@@ -145,19 +173,15 @@ ADDED_COLUMNS = (("cds", "title_romaji", "TEXT"), ("cds", "runtime", "TEXT"), ("
 # tags that mark what a CD is rather than describe it. Adult and All-Ages are no tags: they become the audience (core/facts.py)
 SYSTEM_TAGS = ("Music", "BL", "Otome", "Folder import")
 
-JSON_FIELDS = ("tracks", "bonuses", "links", "formats", "translations", "genres", "credits", "edited")
-# Fields that come from an online source. User fields (owned, rating, notes,
-# formats, translations) are never overwritten by an import.
-SOURCE_FIELDS = (
-    "title", "title_jp", "title_romaji", "release_date", "catalog_no", "jan", "label",
-    "series", "series_jp", "series_order", "cd_type", "audience", "scenario", "illustrator",
-    "synopsis", "characters", "tracks", "bonuses", "links", "cover_url",
-    "source_url", "runtime", "genres", "original_work", "original_author", "dummy_head", "credits",
-)
-USER_FIELDS = ("owned", "favorite", "formats", "rating", "notes", "title_en", "translations", "audio_dir",
-               "glossary", "tone_notes", "whisper_prompt", "subseries")      # glossary: 日本語=English lines; tone_notes: voice notes, how each speaker talks
+# Which fields there are, what each may hold and whose it is: core/fields.py. Those that come from an online source may
+# be changed by an import; user fields (owned, rating, notes, formats, translations…) never are.
+JSON_FIELDS = fields.JSON + ("edited",)
+SOURCE_FIELDS = fields.of(fields.SOURCE)
+USER_FIELDS = fields.of(fields.USER)
 EDITABLE_FIELDS = SOURCE_FIELDS + USER_FIELDS
+SAVED_FIELDS = tuple(fields.FIELDS) + ("runtime_s",)        # the columns an insert or an update may write
 
+NAME_FIELDS = ("label", "series", "series_jp", "scenario", "illustrator", "original_author", "credits")      # where joined names stand
 KEEP_DELETED_H = 24         # how long a deleted CD can be put back; the page offers Undo for a few seconds
 
 _lock = threading.RLock()
@@ -302,11 +326,13 @@ def ensure_schema(script, upgrade=None):
         return con
 
 
-def replaced():
-    """The database's contents were swapped for another's (a restored backup): bring those up to date too."""
+def replaced(last_id=0):
+    """The database's contents were swapped for another's (a restored backup): bring those up to date too.
+    last_id: last_cd_id() before that, so CDs the backup doesn't know keep their numbers to themselves."""
     with _lock:
         _forget()
         _prepare(db())
+        _mark_id(db(), last_id)
 
 
 def _prepare(con):
@@ -329,6 +355,31 @@ def _prepare(con):
         # folders linked by Scan folder to add also feed the Player / Transcription tabs
         con.execute("UPDATE cds SET audio_dir = local_path WHERE audio_dir IS NULL AND local_path IS NOT NULL")
         _settle_facts(con)
+        _settle_values(con)
+        if not con.execute("SELECT 1 FROM library_marks WHERE name = 'last_cd_id'").fetchone():
+            # a library from before numbers were remembered: the highest one anything still names
+            _mark_id(con, max(con.execute(f"SELECT COALESCE(MAX({c}), 0) FROM {t}").fetchone()[0]
+                              for t, c in [("cds", "id"), ("deleted_cds", "cd_id"), *cd_links(con)]))
+
+
+def _settle_values(con):
+    """Ratings and dates saved before core/fields.py checked them: put right where it's clear what they mean."""
+    for cd_id, rating in con.execute("SELECT id, rating FROM cds WHERE rating IS NULL OR typeof(rating) != 'integer' "
+                                     "OR rating NOT BETWEEN 0 AND 5").fetchall():
+        try:
+            stars = min(5, max(0, round(float(rating or 0))))
+        except (ValueError, OverflowError):
+            stars = 0
+        con.execute("UPDATE cds SET rating = ? WHERE id = ?", (stars, cd_id))
+    dash = "[0-9][0-9]"
+    for cd_id, text in con.execute(f"""SELECT id, release_date FROM cds WHERE release_date IS NOT NULL
+            AND release_date NOT GLOB '{dash}{dash}-{dash}-{dash}' AND release_date NOT GLOB '{dash}{dash}-{dash}'
+            AND release_date NOT GLOB '{dash}{dash}'""").fetchall():
+        try:
+            day = fields.day(text)
+        except ValueError:                  # yours to read: it stays as it is
+            continue
+        con.execute("UPDATE cds SET release_date = ? WHERE id = ?", (day, cd_id))
 
 
 def _settle_facts(con, ids=None):
@@ -351,6 +402,23 @@ def _settle_facts(con, ids=None):
             retagged = True
     if retagged:
         _fill_tag_counterparts(con)
+
+
+def _settle_names(con, ids):
+    """CDs put back after you joined a name they still have in its old spelling."""
+    joined = joined_names(con)
+    for cd_id in ids if joined else ():
+        old = {f: con.execute(f"SELECT {f} FROM cds WHERE id = ?", (cd_id,)).fetchone()[0] for f in NAME_FIELDS}
+        old["credits"] = json_list(old["credits"])
+        new = respelled(old, joined)
+        for f in NAME_FIELDS:
+            if new[f] != old[f]:
+                con.execute(f"UPDATE cds SET {f} = ? WHERE id = ?", (_encode(f, new[f]), cd_id))
+        cast = _rows(con, """SELECT va.name, va.name_jp, cva.character, cva.credited_as FROM cd_voice_actors cva
+                             JOIN voice_actors va ON va.id = cva.va_id WHERE cva.cd_id = ? ORDER BY cva.position""", (cd_id,))
+        if as_saved({**new, "voice_actors": cast})["voice_actors"] != cast:
+            _set_relations(con, cd_id, cast)
+            con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
 
 
 _MARKS = re.compile(r"[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰\"'()\[\]【】「」『』/]+")
@@ -561,8 +629,113 @@ def _existing_index(con):
 
 # ---------------------------------------------------------------- writing
 
-def canonical_va_name(con, name, name_jp=None):
-    """Spelling the user settled on for this voice actor (Maintenance > CV names merges and pins)."""
+def joined_names(con):
+    """{(kind, scope): {spelling: the one to use}} of the names you joined (meta/names.py). A later join wins, so there
+    is never a way round in a circle: the name a join keeps is no spelling of another any more."""
+    out = {}
+    for kind, scope, canonical, aliases in con.execute("SELECT kind, scope, canonical, aliases FROM name_joins ORDER BY id"):
+        names = out.setdefault((kind, scope), {})
+        names.pop(canonical, None)
+        names.update((a, canonical) for a in json.loads(aliases) if a != canonical)
+    return out
+
+
+def one_spelling(names, name):
+    while name in names:
+        name = names[name]
+    return name
+
+
+_BETWEEN_NAMES = re.compile(r"、(?![^（(]*[)）])")       # not the 、 inside "名前（A、B）"
+
+
+def json_list(raw):
+    try:
+        out = json.loads(raw or "[]")
+    except ValueError:
+        out = []
+    return out if isinstance(out, list) else []
+
+
+def split_names(text):
+    """The people or characters named in one field: "A、B" is two."""
+    return list(dict.fromkeys(n for n in (p.strip() for p in _BETWEEN_NAMES.split(text or "")) if n))
+
+
+def respell_list(names, text):
+    parts = split_names(text)
+    new = list(dict.fromkeys(one_spelling(names, p) for p in parts))
+    return text if new == parts else "、".join(new)
+
+
+def respelled(data, joined):
+    """A CD's data with the names you joined in the spelling you chose (its cast: canonical_va_name, _set_relations)."""
+    if not joined:
+        return data
+    data = dict(data)
+    label, series, staff = (joined.get((k, ""), {}) for k in ("label", "series", "staff"))
+    if data.get("label") in label:
+        data["label"] = one_spelling(label, data["label"])
+    if data.get("series") in series:
+        old, new = data["series"], one_spelling(series, data["series"])
+        data["series"] = new
+        if JAPANESE.search(old) and not JAPANESE.search(new) and not data.get("series_jp"):
+            data["series_jp"] = old             # 剣が君 joined to Ken ga Kimi is still its Japanese name
+    if staff:
+        for f in ("scenario", "illustrator", "original_author"):
+            if data.get(f):
+                data[f] = respell_list(staff, data[f])
+        if data.get("credits"):
+            data["credits"] = [{**c, "name": respell_list(staff, c["name"])} if isinstance(c.get("name"), str) else c for c in data["credits"]]
+    return data
+
+
+@functools.lru_cache(maxsize=20000)
+def _plain_series(name):
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", name or "").lower()).strip()
+
+
+def in_series(name, family):
+    """Is this series the family or a part of it? DIABOLIK LOVERS MORE,BLOOD is part of DIABOLIK LOVERS
+    (as seriesFamilies() in static/app.js groups them)."""
+    name, family = _plain_series(name), _plain_series(family)
+    if not family or name == family:
+        return bool(family)
+    if not name.startswith(family) or len(family) < (3 if JAPANESE.search(family) else 5):
+        return False
+    rest, word = name[len(family):], re.compile(r"[a-z0-9]")
+    return not word.match(rest) or not word.match(family[-1])
+
+
+def series_families(names):
+    """{series: the one it is a part of, or itself}. A part starts with its series' name, so only its beginnings are
+    looked up: comparing every two takes seconds in a big library."""
+    out, families = {}, {}
+    for name in sorted(names, key=lambda n: (len(n), n)):
+        plain = _plain_series(name)
+        starts = (families.get(plain[:n]) for n in range(1, len(plain) + 1))
+        out[name] = next((f for f in starts if f and in_series(name, f)), name)
+        if out[name] == name:
+            families[plain] = name
+    return out
+
+
+def series_names(con, family):
+    """How a series is written: its name, and its Japanese name on any CD."""
+    return {family, *(r[0] for r in con.execute("SELECT DISTINCT series_jp FROM cds WHERE series = ? AND series_jp IS NOT NULL", (family,)))}
+
+
+def character_names(con, joined, series, series_jp):
+    """{spelling: the one to use} for the characters of this series."""
+    out = {}
+    for (kind, family), names in joined.items():
+        if kind == "character" and any(in_series(s, n) for n in series_names(con, family) for s in (series, series_jp) if s):
+            out.update(names)
+    return out
+
+
+def canonical_va_name(con, name, name_jp=None, joined=None):
+    """Spelling the user settled on for this voice actor (Maintenance > CV names, or joined in Browse)."""
     row = con.execute("SELECT canonical_en FROM va_aliases WHERE alias = ?", (name,)).fetchone()
     if row:
         name = row[0]
@@ -572,20 +745,44 @@ def canonical_va_name(con, name, name_jp=None):
                           (jp,)).fetchone()
         if row:
             name = row[0]
-    return name
+    return one_spelling((joined_names(con) if joined is None else joined).get(("voice", ""), {}), name)
+
+
+def as_saved(record):
+    """A source's record with its names as they would be saved, so one you joined isn't taken for a change."""
+    with _lock:
+        con = db()
+        joined = joined_names(con)
+        if not joined and not con.execute("SELECT 1 FROM va_aliases LIMIT 1").fetchone():
+            return record
+        record = dict(respelled(record, joined))
+        if record.get("voice_actors"):
+            roles = character_names(con, joined, record.get("series"), record.get("series_jp"))
+            record["voice_actors"] = [{**v, "name": canonical_va_name(con, v.get("name"), v.get("name_jp"), joined),
+                                       "character": respell_list(roles, v.get("character"))} for v in record["voice_actors"]]
+        return record
 
 
 def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
     if voice_actors is not None:
+        # what is known of each voice on this CD: a row that doesn't mention the character (or the name on the sleeve)
+        # leaves it as it is; one that says None takes it away
+        had = {r[0]: r for r in con.execute("SELECT va_id, character, credited_as FROM cd_voice_actors WHERE cd_id = ?", (cd_id,)).fetchall()}
         con.execute("DELETE FROM cd_voice_actors WHERE cd_id = ?", (cd_id,))
+        joined = joined_names(con)
+        voices = joined.get(("voice", ""), {})
+        roles = character_names(con, joined, *con.execute("SELECT series, series_jp FROM cds WHERE id = ?", (cd_id,)).fetchone())
         for pos, va in enumerate(voice_actors):
+            given, says = (va.get("name") or "").strip(), va
             resolved = va_names.resolve(va)         # aliases and known Japanese names
             known = resolved is not va
             va = resolved
             name = (va.get("name") or "").strip()
             if not name:
                 continue
-            name = canonical_va_name(con, name, va.get("name_jp"))
+            name = canonical_va_name(con, name, va.get("name_jp"), joined)
+            if given in voices or given in voices.values():
+                name = one_spelling(voices, given)  # what you chose, whatever the directory calls them
             name_jp = (va.get("name_jp") or "").replace(" ", "") or None
             # someone else already has this Japanese name: only the same person (Ono Yuki / Ono Yuuki)
             # may join them; a mismatched pair from a source (Satou Takuya / 堀内賢雄) must not
@@ -603,8 +800,17 @@ def _set_relations(con, cd_id, voice_actors=None, tags=None, genre_tags=None):
             else:
                 va_id = con.execute("INSERT INTO voice_actors(name, name_jp) VALUES (?, ?)",
                                     (name, name_jp)).lastrowid
-            con.execute("INSERT OR IGNORE INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
-                        " VALUES (?,?,?,?,?)", (cd_id, va_id, va.get("character"), va.get("credited_as"), pos))
+            as_whom, credit = respell_list(roles, va.get("character")), va.get("credited_as")
+            if va_id in had:
+                as_whom = as_whom if "character" in says else had[va_id][1]
+                credit = credit if credit or "credited_as" in says else had[va_id][2]
+            twice = con.execute("SELECT character FROM cd_voice_actors WHERE cd_id = ? AND va_id = ?", (cd_id, va_id)).fetchone()
+            if twice:                               # one voice, two characters: listed once, with both
+                con.execute("UPDATE cd_voice_actors SET character = ? WHERE cd_id = ? AND va_id = ?",
+                            ("、".join(dict.fromkeys(split_names(twice[0]) + split_names(as_whom))) or None, cd_id, va_id))
+            else:
+                con.execute("INSERT INTO cd_voice_actors(cd_id, va_id, character, credited_as, position)"
+                            " VALUES (?,?,?,?,?)", (cd_id, va_id, as_whom, credit, pos))
     if tags is not None:                # your tags and the type marks; genre tags are managed below
         _set_tags(con, cd_id, tags)
     if genre_tags is not None:
@@ -632,7 +838,9 @@ def _set_tags(con, cd_id, tags):
 
 
 def _tidied(con, data, cd_id=None):
-    """What is about to be saved, with audience, kind and length as real values. Every save goes through here."""
+    """What is about to be saved, each value as core/fields.py wants it, with audience, kind and length as real values.
+    Every save goes through here. TypeError for a field that doesn't exist."""
+    data = respelled(fields.clean(data), joined_names(con))
     data = facts.tidy(data if cd_id is not None else {"cd_type": None, **data})
     add = data.pop("add_tags", None)
     if add:                             # words of the type that aren't a kind, on an edit without tags of its own
@@ -733,42 +941,55 @@ def _repair_va_names(con):
 
 
 def _encode(field, value):
-    if field in JSON_FIELDS:
-        return json.dumps(value if value is not None else ([] if field != "translations" else {}),
-                          ensure_ascii=False)
-    if field in ("owned", "favorite"):
-        return 1 if value else 0
-    if field == "dummy_head":
-        return 1 if value else None
-    return value
+    return json.dumps(value, ensure_ascii=False) if field in JSON_FIELDS else value
+
+
+def _columns(data):
+    """(names, values) of the part of tidied data that is stored in the cds table."""
+    names = [f for f in SAVED_FIELDS if f in data]
+    return names, [_encode(f, data[f]) for f in names]
+
+
+def last_cd_id():
+    """The highest number a CD ever had."""
+    with _lock:
+        row = db().execute("SELECT value FROM library_marks WHERE name = 'last_cd_id'").fetchone()
+        return row[0] if row else 0
+
+
+def _mark_id(con, cd_id):
+    con.execute("""INSERT INTO library_marks(name, value) VALUES ('last_cd_id', ?)
+                   ON CONFLICT(name) DO UPDATE SET value = MAX(value, excluded.value)""", (cd_id,))
 
 
 def _new_id(con):
-    """The next CD's id: never that of a deleted CD that can still come back."""
-    return 1 + max(con.execute("SELECT COALESCE(MAX(id), 0) FROM cds").fetchone()[0],
-                   con.execute("SELECT COALESCE(MAX(cd_id), 0) FROM deleted_cds").fetchone()[0])
+    """The next CD's number. One that a CD ever had is never given out again: a phone that hasn't synced for a while,
+    or a link you kept, would take the new CD for the old one."""
+    cd_id = 1 + max(last_cd_id(), con.execute("SELECT COALESCE(MAX(id), 0) FROM cds").fetchone()[0])
+    _mark_id(con, cd_id)
+    return cd_id
 
 
 def insert_cd(data):
     with transaction() as con:
         data = _tidied(con, data)
-        fields = [f for f in EDITABLE_FIELDS + ("runtime_s",) if f in data]
-        extra = ["source", "source_id", "cover_path", "source_checked", "local_path"]
-        fields += [f for f in extra if f in data]
+        if "title" not in data:
+            raise ValueError("A title is required.")
+        names, values = _columns(data)
         ts = now()
-        cols = ["id"] + fields + ["added_at", "updated_at"]
-        vals = [_new_id(con)] + [_encode(f, data[f]) for f in fields] + [ts, ts]
+        cols = ["id", *names, "added_at", "updated_at"]
+        vals = [_new_id(con), *values, ts, ts]
         cd_id = con.execute(
             f"INSERT INTO cds({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", vals).lastrowid
         _set_relations(con, cd_id, data.get("voice_actors") or [], data.get("tags") or [], _genre_items(data))
         return cd_id
 
 
-def mark_edited(cd_id, fields):
+def mark_edited(cd_id, names):
     """Source fields you set yourself (in the edit form, or picked while merging or matching): a re-import from
     the CD's own source leaves them alone. "cover" and "voice_actors" count too."""
-    fields = {f for f in fields if f}
-    if not fields:
+    names = {f for f in names if f}
+    if not names:
         return
     with transaction() as con:
         row = con.execute("SELECT edited FROM cds WHERE id = ?", (cd_id,)).fetchone()
@@ -778,8 +999,8 @@ def mark_edited(cd_id, fields):
             have = set(json.loads(row[0] or "[]"))
         except ValueError:
             have = set()
-        if fields - have:
-            con.execute("UPDATE cds SET edited = ? WHERE id = ?", (json.dumps(sorted(have | fields)), cd_id))
+        if names - have:
+            con.execute("UPDATE cds SET edited = ? WHERE id = ?", (json.dumps(sorted(have | names)), cd_id))
 
 
 def set_hidden(cd_id, flag):
@@ -790,12 +1011,10 @@ def set_hidden(cd_id, flag):
 def update_cd(cd_id, data):
     with transaction() as con:
         data = _tidied(con, data, cd_id)
-        fields = [f for f in EDITABLE_FIELDS + ("runtime_s", "source", "source_id", "cover_path", "source_checked", "local_path")
-                  if f in data]
-        if fields:
-            sets = ", ".join(f"{f} = ?" for f in fields)
-            con.execute(f"UPDATE cds SET {sets}, updated_at = ? WHERE id = ?",
-                        [_encode(f, data[f]) for f in fields] + [now(), cd_id])
+        names, values = _columns(data)
+        if names:
+            con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in names)}, updated_at = ? WHERE id = ?",
+                        [*values, now(), cd_id])
         _set_relations(con, cd_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
 
 
@@ -984,7 +1203,9 @@ def restore_cds(cd_ids):
                 pass
             con.executemany("DELETE FROM ignored_codes WHERE code = ?", [(c,) for c in p["ignored"]])
             con.execute("DELETE FROM deleted_cds WHERE cd_id = ?", (p["cd"]["id"],))
-        _settle_facts(con, [p["cd"]["id"] for p in packs])
+        ids = [p["cd"]["id"] for p in packs]
+        _settle_facts(con, ids)
+        _settle_names(con, ids)
     return out[::-1]
 
 
@@ -1026,7 +1247,10 @@ def _relink(con, pack):
         for key, new in ids.items():
             if key in row:
                 row[key] = new.get(row[key], row[key])
-        _put_back(con, table, row)
+        try:
+            _put_back(con, table, row)
+        except sqlite3.IntegrityError:      # what the row belongs to is gone (a join of names taken apart since)
+            pass
 
 
 def purge_deleted(older_than_h=KEEP_DELETED_H):
@@ -1076,10 +1300,9 @@ def merge_cds(keep_id, remove_ids, data):
         # first, so the kept CD can take over a removed copy's (source, source_id)
         con.executemany("DELETE FROM cds WHERE id = ?", [(i,) for i in remove_ids])
         data = _tidied(con, data, keep_id)
-        fields = [f for f in EDITABLE_FIELDS + ("runtime_s", "source", "source_id", "source_url", "cover_path", "local_path") if f in data]
-        fields = list(dict.fromkeys(fields))
-        con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in fields)}, updated_at = ? WHERE id = ?",
-                    [_encode(f, data[f]) for f in fields] + [now(), keep_id])
+        names, values = _columns(data)
+        con.execute(f"UPDATE cds SET {', '.join(f'{f} = ?' for f in [*names, 'updated_at'])} WHERE id = ?",
+                    [*values, now(), keep_id])
         _set_relations(con, keep_id, data.get("voice_actors"), data.get("tags"), _genre_items(data))
         con.execute("DELETE FROM voice_actors WHERE id NOT IN (SELECT va_id FROM cd_voice_actors)")
         con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM cd_tags)")

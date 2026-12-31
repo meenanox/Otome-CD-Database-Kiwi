@@ -1,5 +1,6 @@
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from importers.team_e import (TeamEntertainmentSource, kanji_number, parse_list_items,
                               parse_release, record_from_item)
 

@@ -33,25 +33,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = "Otome CD Collection/"
 
 # --- app zip: left out of what git knows about --------------------------------------------
-# mobile/web/ ships: the PC serves those screens to iPhones (the iPhone version)
-APP_EXCLUDE_DIRS = (".claude/", ".impeccable/", "docs/", "tests/", "mobile/android/", "mobile/dev/",
-                    "bats/scrape/", "bats/metadata/", "bats/tests/", "JSONS/spotify/")
+# src/mobile/web/ ships: the PC serves those screens to iPhones (the iPhone version)
+APP_EXCLUDE_DIRS = (".claude/", "docs/", "tests/", "desktop/", "src/mobile/android/", "src/mobile/dev/",
+                    "src/bats/scrape/", "src/bats/metadata/", "src/bats/tests/", "data/JSONS/spotify/",
+                    "tools/build/", "tools/dist/")
+# The full guide is useful offline; the rest of docs/ (plans, notes, specs) stays out.
+APP_EXCLUDE_KEEP = {"docs/README.md"}
 APP_EXCLUDE_FILES = {
-    ".gitignore", "mobile/README.md", "mobile/build_release.py", "mobile/build_shared_python.py",
-    "mobile/shared_python.txt", "mobile/version.txt", "DESIGN.md", "PRODUCT.md",
-    "bats/install/install-whisper.bat", "bats/install/requirements-whisper.txt",
+    ".gitignore", "src/mobile/README.md", "src/mobile/build_release.py", "src/mobile/build_shared_python.py",
+    "src/mobile/shared_python.txt", "src/mobile/version.txt",
     # database builds: scrapers, exporters and the raw catalog files they make
     "tools/build_catalog.py", "tools/build_db.py", "tools/build_dlsite_genres.py", "tools/export_html.py",
     "tools/otomex_scrape.py", "tools/pokedora_scrape.py", "tools/rejet_works_import.py",
     "tools/spotify_import.py", "tools/package_release.py", "tools/release_zips.py",
-    "JSONS/dl_catalog.json",
+    "data/JSONS/dl_catalog.json",
 }
 # these go in the catalogs zip instead
-CATALOG_JSONS = ("JSONS/rejet_unshared_catalog.json", "JSONS/rejet_works_catalog.json")
+CATALOG_JSONS = ("data/JSONS/rejet_unshared_catalog.json", "data/JSONS/rejet_works_catalog.json")
 CATALOG_COVER_DIRS = ("data/scrape_covers/otomex_covers", "data/scrape_covers/pokedora_covers")
 CATALOG_DATA = ("data/catalogs/va_names.json",)
 CATALOG_DATA_DIRS = ("data/catalogs/dlsite_va",)
-REJET_SHARED = "JSONS/rejet_unshared_catalog.json"
+REJET_SHARED = "data/JSONS/rejet_unshared_catalog.json"
 PERSONAL = ("myimport",)      # catalog sources that are yours (wanted / owned marks): never shipped
 
 
@@ -66,7 +68,8 @@ def app_files():
     for rel in sorted(set(filter(None, raw.split("\0")))):
         if not os.path.isfile(os.path.join(ROOT, rel)):
             continue                                    # deleted in the working tree
-        if rel in APP_EXCLUDE_FILES or rel in CATALOG_JSONS or rel.startswith(APP_EXCLUDE_DIRS):
+        if rel in APP_EXCLUDE_FILES or rel in CATALOG_JSONS or (
+                rel.startswith(APP_EXCLUDE_DIRS) and rel not in APP_EXCLUDE_KEEP):
             continue
         out.append(rel)
     return out
@@ -111,8 +114,17 @@ def catalog_db_copy(dest):
 README = """Otome CD Collection - offline catalogs
 =======================================
 
-Unzip this over your Otome CD Collection folder (the folder that holds run.bat):
-the zip already has an "Otome CD Collection" folder inside, so merge it in.
+Unzip this and put its data folder in your library folder.
+
+  Zip install: the library is the folder that holds app.py and data/.
+  .exe install: the library is the folder shown by Library folder... in the title bar,
+                usually Documents\\Otome CD Collection.
+
+The zip already has an "Otome CD Collection" folder with data/ inside, so copy that data
+folder into your library folder, merging folders and saying Yes to replace files.
+
+Do not extract this into the program folder (%LOCALAPPDATA%\\Programs\\otome-cd-collection).
+That folder belongs to the installer and is replaced on updates and uninstall.
 
 What it adds
   data/catalogs/catalogs.db      every offline catalog (otomex, REJET, HIBIKIFORUM, StellaPlayer,
@@ -120,10 +132,10 @@ What it adds
   data/catalogs/va_names.json    voice-actor name directory
   data/catalogs/dlsite_va/       DLsite voice-actor pen names
   data/scrape_covers/            otomex + pokedora cover images
-  JSONS/rejet_*.json             the REJET lists
+  data/JSONS/rejet_*.json         the REJET lists
 
-It never touches data/collection.db (your library). If you already have a catalogs.db it is replaced.
-Close the app before unzipping.
+It never touches data/collection.db (your library). If you already have a catalogs.db it is
+replaced. Close the app before unzipping.
 """
 
 
@@ -154,7 +166,8 @@ def build_catalogs(out_zip):
 
 
 def _excluded(rel):
-    return rel in APP_EXCLUDE_FILES or rel in CATALOG_JSONS or rel.startswith(APP_EXCLUDE_DIRS)
+    return rel in APP_EXCLUDE_FILES or rel in CATALOG_JSONS or (
+        rel.startswith(APP_EXCLUDE_DIRS) and rel not in APP_EXCLUDE_KEEP)
 
 
 CRLF, LF = b"\r\n", b"\n"
@@ -210,7 +223,7 @@ def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--patch":
         old_zip = sys.argv[2]
         version = sys.argv[3] if len(sys.argv) > 3 else date.today().strftime("%Y.%m.%d")
-        out_dir = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, "dist", "release")
+        out_dir = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, "tools", "dist", "release")
         os.makedirs(out_dir, exist_ok=True)
         out = os.path.join(out_dir, f"Otome-CD-Collection-{version}-update.zip")
         changed, gone = build_patch(old_zip, out)
@@ -218,7 +231,7 @@ def main():
               + (f"; {len(gone)} no longer used" if gone else ""))
         return
     version = sys.argv[1] if len(sys.argv) > 1 else date.today().strftime("%Y.%m.%d")
-    out_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "dist", "release")
+    out_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "tools", "dist", "release")
     os.makedirs(out_dir, exist_ok=True)
     app_zip = os.path.join(out_dir, f"Otome-CD-Collection-{version}.zip")
     cat_zip = os.path.join(out_dir, f"Otome-CD-Catalogs-{version}.zip")

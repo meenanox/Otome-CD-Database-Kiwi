@@ -13,6 +13,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import app  # noqa: E402
 from core import db, mobile_sync as ms, mobile_tls, pricewatch, shopping  # noqa: E402
@@ -130,9 +131,9 @@ def test_shopping_calls_for_iphones(servers, monkeypatch):
 
 def test_web_files_are_in_the_phone_bundle_too():
     """The Android app ships the same folder; web.js steps aside there (window.Py is the app's bridge)."""
-    web = open(os.path.join(ROOT, "mobile", "web", "web.js"), encoding="utf-8").read()
+    web = open(os.path.join(ROOT, "src", "mobile", "web", "web.js"), encoding="utf-8").read()
     assert "if (window.Py) return;" in web
-    html = open(os.path.join(ROOT, "mobile", "web", "index.html"), encoding="utf-8").read()
+    html = open(os.path.join(ROOT, "src", "mobile", "web", "index.html"), encoding="utf-8").read()
     assert html.index("web.js") < html.index("app.js")
 
 

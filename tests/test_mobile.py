@@ -1,9 +1,9 @@
 """Mobile Lite guards (docs/specs/2026-11-05-mobile-lite-design.md).
 
-- The phone bundle (mobile/shared_python.txt) imports on its own, without PC-only modules.
+- The phone bundle (src/mobile/shared_python.txt) imports on its own, without PC-only modules.
 - Every PC source is either on the phone or named PC-only.
 - The data-folder override the phone uses changes nothing when it isn't set.
-- On the mobile-build branch, the desktop UI (static/) is identical to main.
+- On the mobile-build branch, the desktop UI (src/static/) is identical to main.
 """
 import json
 import os
@@ -14,7 +14,8 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "mobile"))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, os.path.join(ROOT, "src", "mobile"))
 import build_shared_python  # noqa: E402
 
 PC_ONLY_MODULES = ("importers.otomex", "importers.hibiki", "importers.myimport",
@@ -70,9 +71,9 @@ def test_every_pc_source_is_on_the_phone_or_pc_only(phone):
 
 
 def test_data_dir_override_only_when_set(tmp_path):
-    code = "import sys; sys.path.insert(0, '.'); from core import db; print(db.DATA_DIR); print(db.JSON_DIR)"
+    code = "import sys; sys.path.insert(0, 'src'); from core import db; print(db.DATA_DIR); print(db.JSON_DIR)"
     plain = _run(code, ROOT).splitlines()
-    assert plain == [os.path.join(ROOT, "data"), os.path.join(ROOT, "JSONS")]
+    assert plain == [os.path.join(ROOT, "data"), os.path.join(ROOT, "data", "JSONS")]
     moved = _run(code, ROOT, OTOME_DATA_DIR=str(tmp_path / "d"), OTOME_JSON_DIR=str(tmp_path / "j")).splitlines()
     assert moved == [str(tmp_path / "d"), str(tmp_path / "j")]
 
@@ -91,5 +92,5 @@ def test_desktop_ui_unchanged_on_mobile_build():
     # Only what mobile-build itself changed (committed or not) since it last met main;
     # main's own newer UI work isn't this branch's doing.
     base = _git("merge-base", "main", "HEAD").stdout.strip()
-    changed = _git("diff", "--name-only", base, "--", "static/").stdout.splitlines()
+    changed = _git("diff", "--name-only", base, "--", "src/static/").stdout.splitlines()
     assert not changed, f"mobile-build must not change the desktop UI: {changed}"

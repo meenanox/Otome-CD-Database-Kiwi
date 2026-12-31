@@ -37,6 +37,7 @@ import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from importers.base import USER_AGENT  # noqa: E402
 
 SITE = "https://www.dlsite.com/girls-drama"

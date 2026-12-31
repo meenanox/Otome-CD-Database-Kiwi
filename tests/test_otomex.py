@@ -1,5 +1,6 @@
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from importers.otomex import parse_cd, parse_series_index, parse_list_ids, otomex_path
 
 FX = os.path.join(os.path.dirname(__file__), "fixtures")

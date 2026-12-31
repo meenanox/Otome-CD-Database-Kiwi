@@ -1,6 +1,7 @@
 """English subtitles: cues keep their timing, the LLM sees context, .en.srt is written beside the audio."""
 import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from audio import subtrans
 from audio import transcribe
 from audio import translate as T

@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import requests                                          # noqa: E402
 from bs4 import BeautifulSoup                           # noqa: E402
@@ -41,7 +42,7 @@ from importers.base import USER_AGENT, SourceError      # noqa: E402
 from importers.otomex import SITE, WAYBACK, OtomexArchiveSource, parse_cd  # noqa: E402
 from importers.rukoji import clean                      # noqa: E402
 
-OUT = os.path.join(ROOT, "JSONS", "otomex_all_cds.json")
+OUT = os.path.join(ROOT, "data", "JSONS", "otomex_all_cds.json")
 COVERS = os.path.join(ROOT, "data", "scrape_covers", "otomex_covers")
 YEARS = ("2017", "2019", "2015", "2014", "2012")    # snapshot years to try, most complete first
 PACE = 5.0              # seconds between archive.org requests

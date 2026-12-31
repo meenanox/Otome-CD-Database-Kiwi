@@ -6,6 +6,7 @@ import sys
 import wave
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from core import db, listening  # noqa: E402
 
 
@@ -121,7 +122,7 @@ def test_phone_listens_reach_the_pc_once(tmp_path):
 
 def test_phone_store_queues_and_acks(monkeypatch):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                    "mobile", "android", "app", "src", "main", "python"))
+                                    "src", "mobile", "android", "app", "src", "main", "python"))
     from phone import store
     con = store._con()
     cur = con.execute("INSERT INTO cds(title, added_at) VALUES ('Phone copy', ?)", (db.now(),))

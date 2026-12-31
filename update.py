@@ -5,7 +5,7 @@
 
 A git checkout is updated with `git pull --ff-only`. A copy unpacked from the
 release zip downloads the branch from GitHub and copies it over this folder.
-Your library is never touched: data/, LOGS/ and JSONS/exports/ are skipped.
+Your library is never touched: data/ (including JSONS/ and LOGS/) and the build output are skipped.
 Files that an update removed from the app are deleted (only ones an earlier
 install or update put there, listed in version.json).
 
@@ -29,9 +29,9 @@ BRANCH = "main"
 API = f"https://api.github.com/repos/{REPO}"
 VERSION_FILE = os.path.join(ROOT, "version.json")
 TOKEN_FILE = os.path.join(ROOT, "data", "github_token.txt")
-# never written or deleted by an update (same as what the release zip leaves out)
-KEEP = ("data/", "LOGS/", "JSONS/exports/", ".git/", ".claude/", "docs/sessions/", "dist/", ".gitignore")
-REJET = "JSONS/rejet_unshared_catalog.json"     # shipped without its per-series "status"
+# never written or deleted by an update
+KEEP = ("data/", "tools/dist/", ".git/", ".claude/", "docs/sessions/", ".gitignore")
+REJET = "data/JSONS/rejet_unshared_catalog.json"     # shipped without its per-series "status"
 
 
 def kept(rel):
@@ -180,7 +180,7 @@ def install(zf, root, old_files):
 def pip_install():
     print("Checking requirements...")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
-                    "-r", os.path.join(ROOT, "requirements.txt")])
+                    "-r", os.path.join(ROOT, "src", "requirements.txt")])
 
 
 def git_update(check):
@@ -198,7 +198,7 @@ def git_update(check):
     if subprocess.run(["git", "pull", "--ff-only", "origin", BRANCH], cwd=ROOT).returncode:
         sys.exit("git pull couldn't fast-forward (local changes or commits?). Nothing was changed.")
     pip_install()
-    print("Updated. Restart run.bat to use the new version.")
+    print("Updated. Restart tools\\run.bat to use the new version.")
 
 
 def main():
@@ -233,7 +233,7 @@ def main():
         json.dump({"commit": sha, "date": date, "files": files}, f, indent=1)
     print(f"{written} file(s) updated, {removed} removed.")
     pip_install()
-    print("Updated. Restart run.bat to use the new version.")
+    print("Updated. Restart tools\\run.bat to use the new version.")
 
 
 if __name__ == "__main__":

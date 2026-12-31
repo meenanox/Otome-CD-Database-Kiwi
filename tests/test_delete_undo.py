@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from audio import jiten  # noqa: E402
 from core import db, diary, library, listening, mobile_sync, pricewatch, secondhand, shopping  # noqa: E402
 from meta import tokuten  # noqa: E402

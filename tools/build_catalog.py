@@ -1,7 +1,7 @@
 """Build a local catalog of a source's CDs (data/catalogs/<source>.json).
 
     python tools/build_catalog.py                     all catalogs: hibiki (from your file), stellaplayer, rejet, otomex, otome18x
-    python tools/build_catalog.py stellaplayer        from JSONS/stellaplayer_all_cds.json (downloads it first if missing)
+    python tools/build_catalog.py stellaplayer        from data/JSONS/stellaplayer_all_cds.json (downloads it first if missing)
     python tools/build_catalog.py otomex              list pages + series + every CD page (hours)
     python tools/build_catalog.py otome18x            女性向けシチュエーションCD Wiki (~5 pages a minute: most of a day)
     python tools/build_catalog.py otomex --fresh      start over instead of resuming
@@ -16,7 +16,8 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # app modules live one folder up
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))     # application packages live in src/
 
 from core import catalogs
 from importers import SOURCES

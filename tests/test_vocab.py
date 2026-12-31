@@ -1,6 +1,7 @@
 """Translator vocabulary: rule cleaning and merging, what the LLM is sent, mining into a temporary library."""
 import json, os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from core import db
 from audio import subtrans
 from audio import transcribe

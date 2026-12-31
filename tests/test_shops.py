@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from importers.shops.animate import AnimateSource
 from importers.shops.base import empty_metadata, loose_match, normalize_date, normalize_text

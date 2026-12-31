@@ -13,6 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from core import db                       # noqa: E402
 from audio import transcribe              # noqa: E402
 from audio import whisper_prompt          # noqa: E402

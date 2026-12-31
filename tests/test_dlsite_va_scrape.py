@@ -1,6 +1,7 @@
 """DLsite がるまに voice actor directory: credit splitting, alias claims and confidence (no network)."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from tools import dlsite_va_scrape as s
 
 # ---- kana -> romaji

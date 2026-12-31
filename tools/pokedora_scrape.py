@@ -8,7 +8,7 @@
     python tools\\pokedora_scrape.py --live       read the live site instead (needs a Japanese
                                                  VPN: pokedora refuses foreign visitors)
     python tools\\pokedora_scrape.py --live --women   only the women's genres (no BL)
-    python tools\\pokedora_scrape.py --export     women's works → JSONS\\exports\\pokedora_women_catalog.json
+    python tools\\pokedora_scrape.py --export     women's works → data\\JSONS\\exports\\pokedora_women_catalog.json
                                                  (copy to data\\catalogs\\pokedora.json to import)
 
 Output, in the app folder:
@@ -53,6 +53,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import requests                                          # noqa: E402
@@ -65,7 +66,7 @@ from otomex_scrape import (Blocked, Firefox, Plain, fetch, http, log, now, pace)
 # nearest copy (two requests), so pace slower than otomex to stay under ~15 a minute.
 otomex_scrape.PACE = 8.0
 
-OUT = os.path.join(ROOT, "JSONS", "pokedora_all_cds.json")
+OUT = os.path.join(ROOT, "data", "JSONS", "pokedora_all_cds.json")
 COVERS = os.path.join(ROOT, "data", "scrape_covers", "pokedora_covers")
 PAGES = os.path.join(ROOT, "data", "archive", "pokedora")
 WINDOW = ("20250101", None)             # from Jan 2025 to the newest copy
@@ -446,7 +447,7 @@ def export_women(data):
            "progress": {"from": f"{SITE} (live site), women's genres: {', '.join(WOMEN_GENRES.values())}"},
            "series": {k: v for k, v in data["series"].items() if k in used},
            "records": recs}
-    path = os.path.join(ROOT, "JSONS", "exports", "pokedora_women_catalog.json")
+    path = os.path.join(ROOT, "data", "JSONS", "exports", "pokedora_women_catalog.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
@@ -490,7 +491,7 @@ def main():
     ap.add_argument("--adult", action="store_true",
                     help="with --live: answer the site's 18+ check and read the adult stores too")
     ap.add_argument("--export", action="store_true",
-                    help="write the women's works to JSONS\\exports\\pokedora_women_catalog.json and stop")
+                    help="write the women's works to data\\JSONS\\exports\\pokedora_women_catalog.json and stop")
     ap.add_argument("--women", action="store_true",
                     help="with --live: only the women's genres (シチュエーション / 女性向けドラマCD), no BL")
     args = ap.parse_args()

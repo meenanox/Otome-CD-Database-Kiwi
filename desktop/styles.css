@@ -1,0 +1,115 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: "Segoe UI", system-ui, sans-serif; color: #2f2228; }
+
+/* ---------- title bar ---------- */
+html[data-theme="classic"], :root {
+  --tb-bg: linear-gradient(90deg, #fbe6ea 0%, #fdf7f1 55%, #fdf1ef 100%);
+  --tb-name: #a63d5f;
+  --tb-chip-bg: rgba(255, 255, 255, .65);
+  --tb-chip-line: #ead9c6;
+  --tb-chip-ink: #876a2e;
+  --tb-status: #8c7d83;
+  --tb-menu: #6d5a62;
+  --tb-menu-hover: rgba(0, 0, 0, .06);
+}
+html[data-theme="ocean"] {
+  --tb-bg: linear-gradient(90deg, #dcf0f4 0%, #eef8f5 55%, #eef8f5 100%);
+  --tb-name: #1a6a82;
+  --tb-chip-bg: rgba(255, 255, 255, .65);
+  --tb-chip-line: #c3e4d4;
+  --tb-chip-ink: #2a7a5d;
+  --tb-status: #46666f;
+  --tb-menu: #3e5e68;
+  --tb-menu-hover: rgba(0, 0, 0, .06);
+}
+html[data-theme="plum"] {
+  --tb-bg: linear-gradient(90deg, #2f1b40 0%, #1f1826 55%, #1f1826 100%);
+  --tb-name: #dcafff;
+  --tb-chip-bg: rgba(255, 255, 255, .08);
+  --tb-chip-line: #5a3b62;
+  --tb-chip-ink: #f0b3e8;
+  --tb-status: #dacbe3;
+  --tb-menu: #f6eefa;
+  --tb-menu-hover: rgba(255, 255, 255, .1);
+}
+html[data-theme="sepia"] {
+  --tb-bg: linear-gradient(90deg, #eddcbf 0%, #f5ecdb 55%, #f5ecdb 100%);
+  --tb-name: #84481c;
+  --tb-chip-bg: rgba(255, 255, 255, .55);
+  --tb-chip-line: #ddc999;
+  --tb-chip-ink: #7a5a1f;
+  --tb-status: #6f5c40;
+  --tb-menu: #5e4a35;
+  --tb-menu-hover: rgba(0, 0, 0, .06);
+}
+html[data-theme="newyear"] {
+  --tb-bg: linear-gradient(90deg, #1a202d 0%, #0e1219 55%, #0e1219 100%);
+  --tb-name: #f0d48d;
+  --tb-chip-bg: rgba(255, 255, 255, .08);
+  --tb-chip-line: #5a4a29;
+  --tb-chip-ink: #f0d48d;
+  --tb-status: #ddd2bd;
+  --tb-menu: #f4efe3;
+  --tb-menu-hover: rgba(255, 255, 255, .1);
+}
+
+body.titlebar-page { height: 100vh; overflow: hidden; background: #fdf1ef; }
+.titlebar {
+  height: 34px; width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 0 140px 0 11px; background: var(--tb-bg); color: var(--tb-name);
+  -webkit-app-region: drag; user-select: none; overflow: hidden;
+  border-bottom: 1px solid rgba(120, 80, 90, .10);
+}
+.tb-brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.tb-rabbit { width: 16px; height: 16px; flex: none; }
+.tb-name { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: 12px; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.local-chip {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font-size: 9px; padding: 2px 6px; border-radius: 999px;
+  background: var(--tb-chip-bg); color: var(--tb-chip-ink); border: 1px solid var(--tb-chip-line);
+}
+.local-chip i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; display: block; }
+.tb-status { font-size: 10px; color: var(--tb-status); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
+.tb-spacer { flex: 1; }
+.tb-menu {
+  -webkit-app-region: no-drag; width: 28px; height: 24px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--tb-menu); font-size: 17px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center; flex: none;
+}
+.tb-menu:hover { background: var(--tb-menu-hover); }
+
+/* ---------- splash ---------- */
+body.splash-page {
+  width: 100vw; height: 100vh; background: transparent; overflow: hidden;
+  display: grid; place-items: center;
+}
+.splash-card {
+  position: relative; width: 440px; height: 260px; border-radius: 22px; overflow: hidden;
+  background: linear-gradient(155deg, #fff8f6 0%, #fbeae7 58%, #f5e6f4 100%);
+  box-shadow: 0 18px 48px rgba(70, 35, 45, .22), 0 0 0 1px rgba(150, 90, 105, .12);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  padding: 24px;
+}
+.splash-halo { position: absolute; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(circle, rgba(246,184,197,.55), rgba(246,184,197,0) 68%); top: -110px; right: -40px; }
+.splash-rabbit { width: 62px; height: 62px; position: relative; filter: drop-shadow(0 5px 10px rgba(160, 80, 100, .18)); }
+.splash-card h1 { position: relative; margin: 10px 0 4px; font-family: Georgia, "Times New Roman", serif; font-size: 25px; color: #a63d5f; letter-spacing: .01em; }
+.splash-sub { position: relative; margin: 0; font-size: 13px; color: #6d5a62; }
+.splash-track { position: relative; width: 180px; height: 4px; margin-top: 18px; border-radius: 999px; background: rgba(166, 61, 95, .14); overflow: hidden; }
+.splash-bar { width: 42%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #e99aad, #c04f6d); animation: splash-slide 1.35s ease-in-out infinite; }
+.splash-note { position: relative; margin: 15px 0 0; font-size: 10px; color: #9c8a91; letter-spacing: .02em; }
+@keyframes splash-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+
+/* ---------- error page ---------- */
+body.error-page { width: 100vw; height: 100vh; background: #fdfaf9; display: grid; place-items: center; overflow: auto; padding: 30px; }
+.error-card { max-width: 620px; width: 100%; background: #fff; border: 1px solid #eee3e2; border-radius: 16px; padding: 30px 32px; box-shadow: 0 10px 30px rgba(70, 35, 45, .08); }
+.error-rabbit { width: 52px; height: 52px; }
+.error-card h1 { margin: 8px 0 10px; font-family: Georgia, "Times New Roman", serif; font-size: 23px; color: #a63d5f; }
+.error-msg { margin: 0 0 12px; color: #2f2228; font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto; }
+.error-hint { color: #8c7d83; font-size: 12px; line-height: 1.5; margin: 0 0 22px; }
+.error-hint code { background: #f6efdd; padding: 1px 5px; border-radius: 5px; color: #876a2e; }
+.error-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.error-actions button { font: inherit; font-size: 13px; padding: 9px 16px; border-radius: 9px; border: 1px solid #e2d4d3; background: #fff; color: #2f2228; cursor: pointer; }
+.error-actions button:hover { border-color: #c04f6d; color: #a63d5f; }
+.error-actions button.primary { background: #c04f6d; border-color: #c04f6d; color: #fff; }
+.error-actions button.primary:hover { background: #a83f5c; color: #fff; }

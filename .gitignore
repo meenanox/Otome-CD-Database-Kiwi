@@ -1,13 +1,24 @@
-data/
+# Personal library and runtime state. The seed catalogs stay visible to Git.
+data/*
+!data/JSONS/
+data/JSONS/*
+!data/JSONS/dl_catalog.json
+!data/JSONS/dlsite_genres.json
+!data/JSONS/rejet_unshared_catalog.json
+!data/JSONS/rejet_works_catalog.json
+!data/JSONS/tag_translations.json
+!data/JSONS/spotify/
+data/JSONS/spotify/*
+!data/JSONS/spotify/hypmic.csv
+!data/JSONS/spotify/hypmic_recheck.csv
+!data/JSONS/spotify/paralive.csv
+
 __pycache__/
 *.pyc
 .venv/
 tools/bin/
-LOGS/
-JSONS/*_all_cds.json
-JSONS/exports/
-dist/
 version.json
+.pytest_cache/
 .pytmp/
 pytmp/
 *.lnk
@@ -15,3 +26,14 @@ docs/screenshots/
 .superpowers/
 .tmp/
 .srt_review/
+.claude/worktrees/
+
+# Standalone desktop app build products and tool caches
+desktop/node_modules/
+desktop/runtime/
+tools/build/
+tools/dist/
+tools/cache/
+tools/tmp/
+.nsis-*/
+.desktop-*/

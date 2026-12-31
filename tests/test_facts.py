@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 if not os.environ.get("OTOME_DATA_DIR"):
     os.environ["OTOME_DATA_DIR"] = tempfile.mkdtemp(prefix="otome-facts-")
 
@@ -43,7 +44,7 @@ def test_kinds(text, want):
 def test_every_kind_reads_back_as_itself_and_the_page_has_the_same_list():
     for kind in facts.KINDS:
         assert facts.kind_of(kind) == (kind, None, [])
-    with open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "src", "static", "app.js"), encoding="utf-8") as f:
         page = f.read()
     lists = {n: tuple(json.loads(re.search(rf"const {n} = (\[[^\]]*\]);", page).group(1))) for n in ("CD_TYPES", "AUDIENCES")}
     assert lists == {"CD_TYPES": facts.KINDS, "AUDIENCES": facts.AUDIENCES}
@@ -163,7 +164,7 @@ def test_the_phone_still_hears_which_cds_are_adult():
     a, b = add("Phone adult", audience="Adult"), add("Phone other", audience="All-Ages")
     flags = {r["pc_id"]: r["adult"] for r in mobile_sync.index()}
     assert flags[a] is True and flags[b] is False
-    with open(os.path.join(ROOT, "mobile", "shared_python.txt"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "src", "mobile", "shared_python.txt"), encoding="utf-8") as f:
         assert "core/facts.py" in f.read().split()                      # core/db.py needs it there too
 
 

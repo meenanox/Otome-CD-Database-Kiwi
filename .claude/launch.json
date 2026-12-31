@@ -39,7 +39,7 @@
       "name": "otome-mobile-demo",
       "runtimeExecutable": "python",
       "runtimeArgs": [
-        "mobile/dev/demo_pc.py",
+        "src/mobile/dev/demo_pc.py",
         "--port",
         "8773"
       ],

@@ -5,6 +5,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from core import db  # noqa: E402
 
 ASK = [{"catalog_no": "FND-1"}, {"catalog_no": "fnd 1"}, {"catalog_no": "FND-2"}, {"title": "Find Me Vol.1"},

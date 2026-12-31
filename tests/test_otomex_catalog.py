@@ -1,6 +1,7 @@
 """Catalog builder against a fake Wayback Machine built from real page markup."""
 import os, re, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from core import db
 db.DATA_DIR = tempfile.mkdtemp()
 from core import catalogs

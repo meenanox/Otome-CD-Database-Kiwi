@@ -2,11 +2,11 @@
 
     python tools/package_release.py [--all] [out_zip]
 
-Writes dist/Otome-CD-Collection.zip (one "Otome CD Collection/" folder inside).
-It holds the committed files at HEAD (so data/, LOGS/ and other ignored files never
+Writes tools/dist/release/Otome-CD-Collection.zip (one "Otome CD Collection/" folder inside).
+It holds the committed files at HEAD (so personal library files and other ignored files never
 go in) minus personal session notes, plus:
 
-    JSONS/pokedora_all_cds.json, JSONS/stellaplayer_all_cds.json   the raw scrapes
+    data/JSONS/pokedora_all_cds.json, data/JSONS/stellaplayer_all_cds.json   the raw scrapes
     data/scrape_covers/pokedora_covers/                             pokedora covers
     data/catalogs/catalogs.db                                       only the SHARED sources
     data/catalogs/pokedora.json      the women's pokedora export (tools/pokedora_scrape.py
@@ -32,16 +32,16 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFIX = "Otome CD Collection/"
 SHARED = ("rejet", "stellaplayer", "pokedora")       # catalogs.db sources that ship
-EXTRA = ("JSONS/pokedora_all_cds.json", "JSONS/stellaplayer_all_cds.json")
+EXTRA = ("data/JSONS/pokedora_all_cds.json", "data/JSONS/stellaplayer_all_cds.json")
 COVER_DIRS = ("data/scrape_covers/pokedora_covers",)
 # --all: everything but your own import snapshot
 ALL_SHARED = SHARED + ("otomex", "hibiki")
-ALL_EXTRA = EXTRA + ("JSONS/otomex_all_cds.json", "JSONS/hibikiforum_all_cds.json")
+ALL_EXTRA = EXTRA + ("data/JSONS/otomex_all_cds.json", "data/JSONS/hibikiforum_all_cds.json")
 ALL_COVER_DIRS = COVER_DIRS + ("data/scrape_covers/otomex_covers",)
 # local file → path in the zip; a catalog JSON in data/catalogs/ is imported on first launch
-IMPORTS = {"JSONS/exports/pokedora_women_catalog.json": "data/catalogs/pokedora.json"}
+IMPORTS = {"data/JSONS/exports/pokedora_women_catalog.json": "data/catalogs/pokedora.json"}
 EXCLUDE = (":!docs/sessions", ":!.claude", ":!.gitignore")
-REJET = "JSONS/rejet_unshared_catalog.json"
+REJET = "data/JSONS/rejet_unshared_catalog.json"
 
 
 def committed_zip():
@@ -79,7 +79,7 @@ def main():
     full = "--all" in args
     args = [a for a in args if a != "--all"]
     shared, extra, cover_dirs = (ALL_SHARED, ALL_EXTRA, ALL_COVER_DIRS) if full else (SHARED, EXTRA, COVER_DIRS)
-    out_zip = args[0] if args else os.path.join(ROOT, "dist", "Otome-CD-Collection.zip")
+    out_zip = args[0] if args else os.path.join(ROOT, "tools", "dist", "release", "Otome-CD-Collection.zip")
     os.makedirs(os.path.dirname(out_zip), exist_ok=True)
     tmp = tempfile.mkdtemp()
     try:

@@ -16,10 +16,12 @@ import tempfile
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from core import catalogs, db  # noqa: E402
 
-DB_ATTRS = ("ROOT", "DATA_DIR", "COVERS_DIR", "JSON_DIR", "SCRAPE_COVERS_DIR", "DB_PATH", "_con")
+DB_ATTRS = ("ROOT", "LIBRARY_DIR", "DATA_DIR", "COVERS_DIR", "JSON_DIR", "SCRAPE_COVERS_DIR", "DB_PATH", "_con")
 _REAL_ROOT, _REAL_JSON_DIR = db.ROOT, db.JSON_DIR
 
 # Modules whose folder settings the test modules change at import time (e.g. TRANSCRIPTS_DIR, ARCHIVES_DIR).
@@ -54,6 +56,7 @@ def _fresh():
     global _ORIGINALS
     d = tempfile.mkdtemp()
     db.ROOT, db.JSON_DIR = _REAL_ROOT, _REAL_JSON_DIR
+    db.LIBRARY_DIR = _REAL_ROOT
     db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, os.path.join(d, "covers"), os.path.join(d, "collection.db")
     db.SCRAPE_COVERS_DIR = os.path.join(d, "scrape_covers")
     db._con = None

@@ -5,6 +5,7 @@ payload the panel polls, never about reaching Hugging Face.
 """
 import json, os, sys, threading, urllib.error, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from http.server import ThreadingHTTPServer
 import app
 from audio import transcribe

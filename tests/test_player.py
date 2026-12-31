@@ -1,6 +1,7 @@
 """Player tab helpers: subtitle text decoding, audio content types, and /media paths."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from audio import player
 
 

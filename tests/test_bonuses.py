@@ -11,6 +11,7 @@ import pytest
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from importers.base import (Source, SourceError, audio_bonus_groups, audio_bonuses,  # noqa: E402
                             is_audio_bonus, short_error)

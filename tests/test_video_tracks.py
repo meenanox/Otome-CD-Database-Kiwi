@@ -1,6 +1,7 @@
 """A disc ripped as .mp4 files is found by Scan folder to add; PVs and trailers are not."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from scanning import folderparts, scanner
 
 tracks = folderparts.tracks_in

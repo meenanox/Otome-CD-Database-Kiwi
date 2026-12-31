@@ -1,4 +1,4 @@
-"""Build JSONS/dlsite_genres.json: DLsite genre id -> {"jp", "en"}.
+"""Build data/JSONS/dlsite_genres.json: DLsite genre id -> {"jp", "en"}.
 
 DLsite's genre list pages are the same in both languages and keyed by one id, so the
 Japanese and English names are paired by that id. Run again to pick up new genres.
@@ -10,7 +10,7 @@ import json, os, re, sys, time
 import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "JSONS", "dlsite_genres.json")
+OUT = os.path.join(ROOT, "data", "JSONS", "dlsite_genres.json")
 FLOORS = ("girls", "girls-drama", "maniax", "home")     # girls first: its names win if floors disagree
 LINK = re.compile(r'/genre/(\d+)[/"][^>]*>\s*([^<]+?)\s*<')
 

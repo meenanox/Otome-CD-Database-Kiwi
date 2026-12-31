@@ -18,10 +18,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from core import db  # noqa: E402
 
-STATIC = os.path.join(ROOT, "static")
+STATIC = os.path.join(ROOT, "src", "static")
 COVER_SIDE = 600
 
 SHIM = """

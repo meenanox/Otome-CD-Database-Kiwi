@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "mobile", "android", "app", "src", "main", "python"))
+sys.path.insert(0, os.path.join(ROOT, "src", "mobile", "android", "app", "src", "main", "python"))
 
 import app  # noqa: E402
 from audio import optional_tools  # noqa: E402

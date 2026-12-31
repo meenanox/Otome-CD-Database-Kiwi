@@ -1,6 +1,7 @@
 """Checks on the Rejet scrape (tools/rejet_validate.py)."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from tools import rejet_validate as rv
 
 RAW = [

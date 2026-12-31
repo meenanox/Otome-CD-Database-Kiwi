@@ -59,6 +59,9 @@ class TLSServer(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         pass                # TLS noise (phones closing connections) isn't worth a traceback
 
+# Code packages live in src/ so the repository root stays small.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+
 import requests
 
 from core import activity
@@ -109,15 +112,15 @@ from meta import vndb
 from importers import SOURCES, SourceError, get_source, source_for_url
 from importers.base import short_error, site_query
 
-STATIC = os.path.join(db.ROOT, "static")
+STATIC = os.path.join(db.SRC_DIR, "static")
 # Mobile Lite: the phone app's calls under /mobile/. Off until Maintenance > Pair mobile (or --mobile)
 # turns it on; it then stays on at later starts until turned off on the Phone page. While on,
 # other devices on the network can reach only those calls. core/mobile_sync.py.
 MOBILE = {"on": False, "port": None, "tls_port": None}
 SERVER = {"host": None, "port": None, "lan": None, "tls": None}  # the main listener, the network one Pair mobile opens, its https twin
 _mobile_lock = threading.Lock()
-MOBILE_PAGE = os.path.join(db.ROOT, "mobile", "pc", "phone.html")
-MOBILE_WEB = os.path.join(db.ROOT, "mobile", "web")     # the phone app's screens; iPhones run them from here
+MOBILE_PAGE = os.path.join(db.SRC_DIR, "mobile", "pc", "phone.html")
+MOBILE_WEB = os.path.join(db.SRC_DIR, "mobile", "web")     # the phone app's screens; iPhones run them from here
 SEARCH_POOL = ThreadPoolExecutor(max_workers=8)
 CONVERTED_DIR = os.path.join(db.DATA_DIR, "cache", "converted")     # FFmpeg copies the Player tab can play
 
@@ -2003,6 +2006,8 @@ def main():
     ap.add_argument("--port", type=int, default=8779)   # not 8765: that is AnkiConnect's port
     ap.add_argument("--host", default=None)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--ready-file", default=None,
+                    help="write the listening URL, port and PID here once the app is ready (the desktop shell reads it)")
     ap.add_argument("--mobile", action="store_true",
                     help="turn the phone app on at start (same as Maintenance > Pair mobile)")
     args = ap.parse_args()
@@ -2022,6 +2027,12 @@ def main():
     from core import mobile_sync
     if args.mobile or mobile_sync.network_remembered():
         mobile_on(remember=args.mobile)
+    if args.ready_file:
+        ready = {"url": url, "port": port, "pid": os.getpid(), "library": db.LIBRARY_DIR}
+        tmp = args.ready_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(ready, f)
+        os.replace(tmp, args.ready_file)
     if not args.no_browser and not os.environ.get(restart.RELAUNCH_ENV):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

@@ -10,11 +10,12 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 import app  # noqa: E402
 from audio import convert, dictionary, jiten, summarize, transcribe  # noqa: E402
 from core import activity, db, jobs, tag_suggest, uploads, zip_export  # noqa: E402
 
-SOURCES = [p for d in (".", "audio", "core", "importers", "meta", "scanning") for p in glob.glob(os.path.join(ROOT, d, "*.py"))]
+SOURCES = [p for d in (".", "src/audio", "src/core", "src/importers", "src/meta", "src/scanning") for p in glob.glob(os.path.join(ROOT, d, "*.py"))]
 
 
 def source(path):

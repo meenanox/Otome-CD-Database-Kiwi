@@ -26,6 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 TMP = ROOT / "data" / "pytmp"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
 from core import catalogs as _catalogs  # noqa: E402
 from core import db as _db  # noqa: E402
@@ -97,4 +98,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

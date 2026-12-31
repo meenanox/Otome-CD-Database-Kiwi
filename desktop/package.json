@@ -1,0 +1,71 @@
+{
+  "name": "otome-cd-collection",
+  "productName": "Otome CD Collection",
+  "version": "0.1.0",
+  "description": "Otome CD Collection desktop app",
+  "main": "main.js",
+  "author": "Otome CD Collection",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "prepare-python": "python scripts/prepare-python.py",
+    "stage-backend": "python scripts/stage-backend.py",
+    "build-seed": "python scripts/build-seed.py",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "pack": "electron-builder --win dir --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.meenanox.otomecdcollection",
+    "productName": "Otome CD Collection",
+    "artifactName": "Otome-CD-Collection-Setup-${version}.${ext}",
+    "directories": {
+      "output": "../tools/dist/desktop",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload-*.js",
+      "titlebar.html",
+      "splash.html",
+      "error.html",
+      "styles.css",
+      "lib/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../tools/build/backend", "to": "backend" },
+      { "from": "runtime", "to": "python" },
+      { "from": "../tools/build/seed", "to": "seed" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "assets/rabbit.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Otome CD Collection",
+      "uninstallDisplayName": "Otome CD Collection",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "meenanox",
+        "repo": "Otome-CD-Database-Kiwi"
+      }
+    ]
+  }
+}

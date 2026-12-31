@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Otome CD Collection</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a0679f' d='M9 3v10.6A3.5 3.5 0 1 0 11 17V7h8v6.6A3.5 3.5 0 1 0 21 17V3z'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&family=Chewy&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<script>try { let t = JSON.parse(localStorage.getItem("otome.theme") || '""'); if (t === "christmas") t = "newyear"; if (t && t !== "rose") document.documentElement.dataset.theme = t === "halloween" || t === "midnight" ? "plum" : t; } catch (e) {}
+// interface size: the whole page is zoomed. The Size buttons are true sizes: at 100% a 12px label is 12px.
+// --z lets the CSS keep full-height views filling the window
+window.uiZoom = () => +document.documentElement.style.zoom || 1;
+window.setUiZoom = z => { const r = document.documentElement; r.style.zoom = z; r.style.setProperty("--z", z); };
+// 0.75 and 0.85 were sizes of an earlier version
+window.uiSize = () => { try { const z = +JSON.parse(localStorage.getItem("otome.uiSize") || "1") || 1; return ({ 0.75: 0.8, 0.85: 0.9 })[z] || z; } catch (e) { return 1; } };
+setUiZoom(uiSize());</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+  <div class="top-left">
+  <div class="brand">
+    <svg class="brand-logo" role="img" aria-label="Otome MyCD" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbe6ea"/><stop offset=".5" stop-color="#f4a9bd"/><stop offset="1" stop-color="#c9b8f2"/></linearGradient></defs>
+<path d="M105 100 C100 70 88 18 66 18 C46 18 40 60 52 100 C30 120 22 160 30 190 C38 222 75 232 105 232 C135 232 172 222 180 190 C188 160 180 120 158 100 C170 60 164 18 144 18 C122 18 110 70 105 100Z" fill="#fbf6ef" stroke="#8a4a52" stroke-width="5" stroke-linejoin="round"/>
+<ellipse cx="70" cy="62" rx="14" ry="33" transform="rotate(-10 70 62)" fill="#f7b9c4"/>
+<ellipse cx="140" cy="62" rx="14" ry="33" transform="rotate(10 140 62)" fill="#f7b9c4"/>
+<ellipse cx="78" cy="160" rx="8" ry="10" fill="#4a2a2a"/><ellipse cx="132" cy="160" rx="8" ry="10" fill="#4a2a2a"/>
+<circle cx="81" cy="156" r="3.2" fill="#fff"/><circle cx="135" cy="156" r="3.2" fill="#fff"/><circle cx="76" cy="164" r="1.6" fill="#fff"/><circle cx="130" cy="164" r="1.6" fill="#fff"/>
+<ellipse cx="58" cy="182" rx="14" ry="8" fill="#f79aa8"/><ellipse cx="152" cy="182" rx="14" ry="8" fill="#f79aa8"/>
+<ellipse cx="105" cy="172" rx="4.5" ry="3.5" fill="#8a4a52"/>
+<path d="M92 181 Q98 191 105 181 Q112 191 118 181" fill="none" stroke="#8a4a52" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(105 232) scale(.8) translate(-105 -232)">
+<g stroke="#8a4a52" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+<path d="M96 240 L64 284 L88 286 L108 246Z" fill="#c8405e"/><path d="M114 240 L146 284 L122 286 L102 246Z" fill="#c8405e"/>
+<path d="M105 232 C80 205 46 204 38 218 C32 234 38 254 50 260 C70 264 90 250 105 232Z" fill="#e0506e"/>
+<path d="M105 232 C130 205 164 204 172 218 C178 234 172 254 160 260 C140 264 120 250 105 232Z" fill="#e0506e"/>
+<path d="M60 222 Q54 236 60 250 M82 232 Q72 240 72 254 M150 222 Q156 236 150 250 M128 232 Q138 240 138 254" fill="none" stroke-width="2" opacity=".45"/>
+</g>
+<circle cx="105" cy="232" r="21" fill="url(#g)" stroke="#8a4a52" stroke-width="3.5"/>
+<circle cx="105" cy="232" r="14" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>
+<circle cx="105" cy="232" r="5.5" fill="#fdfaf9" stroke="#8a4a52" stroke-width="2.5"/>
+</g>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(214 50)" fill="#e2a23b"/>
+<path d="M0 -10 Q1.5 -1.5 10 0 Q1.5 1.5 0 10 Q-1.5 1.5 -10 0 Q-1.5 -1.5 0 -10Z" transform="translate(738 240) scale(.6)" fill="#9d6aa0"/>
+<g transform="translate(4 7)"><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">O</tspan><tspan y="170" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">t</tspan><tspan y="182" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">o</tspan><tspan y="170" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">m</tspan><tspan y="180" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">e</tspan><tspan y="180" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14"> </tspan><tspan y="170" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">M</tspan><tspan y="182" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">y</tspan><tspan y="170" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">C</tspan><tspan y="180" fill="#f4a9bd" stroke="#f4a9bd" stroke-width="14">D</tspan></text></g><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="#8a4a52" stroke="#8a4a52" stroke-width="11"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="#fffaf7" stroke="#fffaf7" stroke-width="2"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">C</tspan><tspan y="180" fill="none" stroke="none">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="#8a4a52" stroke="#8a4a52" stroke-width="11">D</tspan></text><text x="222" rotate="-4 3 -3 4 0 -3 3 -4 3 -3" font-family="'Chewy',sans-serif" font-size="100" stroke-linejoin="round" stroke-linecap="round"><tspan y="180" fill="none" stroke="none">O</tspan><tspan y="170" fill="none" stroke="none">t</tspan><tspan y="182" fill="none" stroke="none">o</tspan><tspan y="170" fill="none" stroke="none">m</tspan><tspan y="180" fill="none" stroke="none">e</tspan><tspan y="180" fill="none" stroke="none"> </tspan><tspan y="170" fill="none" stroke="none">M</tspan><tspan y="182" fill="none" stroke="none">y</tspan><tspan y="170" fill="none" stroke="none">C</tspan><tspan y="180" fill="#fffaf7" stroke="#fffaf7" stroke-width="2">D</tspan></text>
+</svg>
+
+    <div>
+      <h1 class="sr-only">Otome CD Collection</h1>
+      <p class="sub" id="headStats"><b>0</b> owned · <b>0</b> in library</p>
+    </div>
+  </div>
+  <div class="seg lang-seg" id="langSeg" role="group" aria-label="Titles and names in" title="Titles, cast, series and labels in Japanese or in romaji (read from the Japanese, not translated). Names that can't be read stay in Japanese">
+    <button data-lang="jp" aria-pressed="false">JP</button><button data-lang="en" aria-pressed="false">EN</button>
+  </div>
+  <div class="theme-pick" id="themePick">
+    <button class="theme-cur" id="themeBtn" aria-haspopup="true" aria-expanded="false" aria-controls="themeMenu" title="Colour theme" aria-label="Colour theme"><i></i></button>
+    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Colour theme" hidden>
+      <button class="theme-opt" role="menuitemradio" data-theme-opt=""><i style="background: linear-gradient(135deg, #fbe6ea 50%, #c04f6d 50%)"></i>Classic</button>
+      <button class="theme-opt" role="menuitemradio" data-theme-opt="ocean"><i style="background: linear-gradient(135deg, #dcf0f4 50%, #3aa58c 50%)"></i>Ocean</button>
+      <button class="theme-opt" role="menuitemradio" data-theme-opt="plum"><i style="background: linear-gradient(135deg, #2f1b40 50%, #c77dff 50%)"></i>Plum</button>
+      <button class="theme-opt" role="menuitemradio" data-theme-opt="sepia"><i style="background: linear-gradient(135deg, #f5ecdb 50%, #9a5b2c 50%)"></i>Sepia</button>
+      <button class="theme-opt" role="menuitemradio" data-theme-opt="newyear" title="Midnight and champagne"><i style="background: linear-gradient(135deg, #0d1118 50%, #d7b569 50%)"></i>New Year</button>
+      <div class="menu-size" role="group" aria-label="Interface size">
+        <span class="size-label">Size</span>
+        <button class="theme-opt" data-ui-scale="0.8" title="Compact: small text, more CDs on screen">80%</button>
+        <button class="theme-opt" data-ui-scale="0.9" title="Everything at 90%">90%</button>
+        <button class="theme-opt" data-ui-scale="1" title="Full size">100%</button>
+        <button class="theme-opt" data-ui-scale="1.2" title="Larger text">120%</button>
+      </div>
+      <div class="menu-size" role="group" aria-label="CD detail page layout">
+        <span class="size-label">CD page</span>
+        <button class="theme-opt" data-detail-layout="classic" title="Sidebar on the left, everything on one scroll">Classic</button>
+        <button class="theme-opt" data-detail-layout="tabs" title="Sidebar plus tabs: Details, Story and cast, Tags, Notes and diary, Tracks and audio">Tabs</button>
+      </div>
+      <div class="menu-size" role="group" aria-label="Menu layout">
+        <span class="size-label">Menus</span>
+        <button class="theme-opt" data-menu-layout="standard" title="Five section tabs, with this section's screens in small tabs beside them">Standard</button>
+        <button class="theme-opt" data-menu-layout="classic" title="Collection, My Log, Shopping, Tokutens and Settings, with the screens of Collection and My Log centered underneath">Classic</button>
+      </div>
+    </div>
+  </div>
+  </div>
+  <div class="nav-stack" id="navStack">
+    <nav class="nav" id="groupNav" aria-label="Sections">
+      <button data-group="lib" class="on"><span class="nav-ic" aria-hidden="true">💿</span>Library</button>
+      <button data-group="listen">Listen</button>
+      <button data-group="study">Study</button>
+      <button data-group="shop">Shop</button>
+      <button data-group="settings" data-nav="maintenance" class="gear" title="Maintenance" aria-label="Maintenance">⚙</button>
+    </nav>
+    <nav class="nav subnav" id="mainNav" aria-label="Within this section">
+      <button data-nav="library" data-group="lib" class="on">Collection</button>
+      <button data-nav="voices" data-group="lib"><span class="nav-ic" aria-hidden="true">🔎</span>Browse</button>
+      <button data-nav="diary" data-group="lib">Diary</button>
+      <button data-nav="player" data-group="listen">Player<span class="nav-dot" id="navDot" hidden></span></button>
+      <button data-nav="learning" data-group="study">Learning</button>
+      <button data-nav="transcribe" data-group="study">Transcription</button>
+      <button data-nav="shopping" data-group="shop">Shopping</button>
+      <button data-nav="tokuten" data-group="shop">Tokuten</button>
+    </nav>
+  </div>
+  <div class="top-actions">
+    <button class="crawl-pill" id="catalogPill" hidden></button>
+    <button class="crawl-pill" id="whisperPill" hidden></button>
+    <div class="more-menu-wrap" id="moreMenuWrap">
+      <button class="icon-btn" id="moreMenuBtn" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu" title="More" aria-label="More">⋯</button>
+      <div class="theme-menu" id="moreMenu" role="menu" aria-label="More" hidden>
+        <button class="theme-opt" id="tourBtn" role="menuitem" title="Show the tour again">? Show the tour</button>
+        <button class="theme-opt" id="reloadBtn" role="menuitem" title="Reload library">↻ Reload library</button>
+        <button class="theme-opt" id="restartBtn" role="menuitem" title="Restart the app to load Python changes. This page reloads itself; anything still running stops.">⏻ Restart app<span class="theme-dot" id="restartDot" hidden title="Python files changed since the app started"></span></button>
+      </div>
+    </div>
+    <button class="btn act-btn" id="activityBtn" aria-controls="activityPanel" aria-expanded="false" title="What the app has done">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="act-label">Activity</span><span class="act-badge" id="activityBadge" hidden></span>
+    </button>
+    <button class="crawl-pill" id="collectionPill" hidden></button>
+    <button class="btn primary big" id="addBtn">+ Add CD</button>
+  </div>
+  </div>
+</header>
+<div class="err bk-alert" id="bkAlert" role="alert" hidden>
+  <span><b>Backups are failing.</b> <span id="bkAlertMsg"></span></span>
+  <button type="button" class="btn" id="bkAlertBtn">Open Backup</button>
+</div>
+
+<div id="viewLibrary" data-view-pane="library">
+<section class="filters">
+  <div class="frow main-row">
+    <input id="q" class="search" aria-label="Search the library" type="search" placeholder="Search title, VA, label, series, catalogue no…" autocomplete="off">
+    <label class="field"><span>Sort</span>
+      <select id="sort">
+        <option value="title">Title A→Z</option>
+        <option value="title-desc">Title Z→A</option>
+        <option value="release-desc">Release (newest)</option>
+        <option value="release">Release (oldest)</option>
+        <option value="series">Series order</option>
+        <option value="added">Recently added</option>
+        <option value="rating">Rating (highest)</option>
+        <option value="rating-low">Rating (lowest)</option>
+        <option value="shortest">Shortest</option>
+        <option value="longest">Longest</option>
+        <option value="listened">Recently listened</option>
+        <option value="listened-old">Least recently listened</option>
+        <option value="easiest" data-diff hidden>Easiest for me</option>
+        <option value="hardest" data-diff hidden>Hardest for me</option>
+      </select></label>
+    <label class="field group-field"><span>Group</span>
+      <select id="group">
+        <option value="">No grouping</option>
+        <option value="series">Series</option>
+        <option value="label">Label</option>
+        <option value="va">Voice actor</option>
+        <option value="year">Release year</option>
+        <option value="type">Type</option>
+        <option value="audience">Audience</option>
+      </select></label>
+    <button type="button" class="btn more-btn" id="moreBtn" aria-expanded="false" aria-controls="moreFilters">Filters <span class="more-n" id="moreN" hidden></span><span class="more-chev" aria-hidden="true">▾</span></button>
+    <button type="button" class="btn" id="selectBtn" aria-pressed="false" title="Choose several CDs to edit, delete, transcribe or zip together">Select</button>
+    <div class="seg" id="viewSeg" role="group" aria-label="View">
+      <button data-view="grid" class="on" title="Grid view" aria-label="Grid view">
+        <svg viewBox="0 0 20 20"><path d="M3 3h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 8h4v4H3zm5 0h4v4H8zm5 0h4v4h-4zM3 13h4v4H3zm5 0h4v4H8zm5 0h4v4h-4z" fill="currentColor"/></svg></button>
+      <button data-view="list" title="List view" aria-label="List view">
+        <svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    </div>
+    <button class="link-btn" id="resetBtn" hidden>Reset</button>
+  </div>
+  <div class="active-chips" id="activeChips" aria-label="Active filters" hidden></div>
+  <div class="frow wrap more-filters" id="moreFilters" hidden>
+    <label class="field"><span>Series</span><select id="fSeries"></select></label>
+    <label class="field"><span>Voice actor</span><select id="fVa"></select></label>
+    <label class="field"><span>Owned</span>
+      <select id="fOwned"><option value="">All</option><option value="1">Owned</option><option value="0">Not owned</option></select></label>
+    <label class="field" title="Finished: every story track heard (cast talks don't count). In progress: some heard. Unheard: none yet">
+      <span>Listened</span>
+      <select id="fListen"><option value="">All</option><option value="unheard">Unheard</option><option value="progress">In progress</option><option value="finished">Finished</option></select></label>
+    <button type="button" class="btn ghost" id="extraBtn" aria-expanded="false" aria-controls="extraFilters">More filters <span class="more-n" id="extraN" hidden></span></button>
+    <div class="spacer"></div>
+    <button class="knob-btn" id="tokutenBtn" aria-pressed="false" title="Hide store-bonus (特典) CDs: typed Tokuten, tagged 特典, or with 特典 / Tokuten in the title">
+      <span class="knob"></span><span>Hide tokuten</span></button>
+    <button class="knob-btn" id="labelsBtn" aria-pressed="false" title="Show only the covers in grid view">
+      <span class="knob"></span><span>Hide labels</span></button>
+    <div class="frow wrap extra-filters" id="extraFilters" hidden>
+    <label class="field"><span>Type</span><select id="fType"></select></label>
+    <label class="field"><span>Audience</span><select id="fAudience"></select></label>
+    <label class="field" title="The CD's runtime, or its tracklist added up when every track has a time"><span>Length</span><select id="fLen"></select></label>
+    <label class="field"><span>Label</span><select id="fLabel"></select></label>
+    <div class="field tagfield"><span>Tag</span>
+      <button type="button" id="fTag" class="tag-btn" aria-haspopup="listbox" aria-expanded="false">All tags</button>
+      <div id="tagPop" class="tag-pop" hidden>
+        <input id="tagPopQ" type="search" aria-label="Find a tag" placeholder="Find a tag…" autocomplete="off">
+        <div id="tagPopList" class="tag-pop-list" role="listbox"></div>
+      </div></div>
+    <label class="field" id="fDiffWrap" hidden title="How hard a CD is for you: the share of its lines where you know every word (📖 Learning)">
+      <span>Difficulty</span>
+      <select id="fDiff"><option value="">All</option><option value="easy">Easy</option><option value="comfortable">Comfortable</option><option value="stretch">Stretch</option><option value="hard">Hard</option><option value="none">Not rated</option></select></label>
+    <label class="field"><span>Favorites</span>
+      <select id="fFav"><option value="">All</option><option value="1">♥ Favorites</option><option value="0">Not favorites</option></select></label>
+    <label class="field" title="Matched: linked to a catalog or store entry. Unmatched: typed in by hand, or an import-file row or folder import with no entry found yet">
+      <span>Data</span>
+      <select id="fData"><option value="">All</option><option value="1">Matched</option><option value="0">Data unmatched</option></select></label>
+    <label class="field" title="Has transcription: at least one track has a transcript (.srt). No transcription: none yet, so also not difficulty-rated">
+      <span>Transcription</span>
+      <select id="fTr"><option value="">All</option><option value="1">Has transcription</option><option value="0">No transcription</option></select></label>
+    </div>
+  </div>
+</section>
+
+<main class="results">
+  <section class="cont" id="contRow" hidden aria-label="Continue listening"></section>
+  <div class="rhead"><h2 id="count">0 CDs</h2><span id="countSub" class="muted"></span></div>
+  <div id="list"></div>
+</main>
+</div>
+
+<!-- Browse (voices.js): the library by voice actor, series, label and staff, each name with a page of its works -->
+<div id="viewVoices" data-view-pane="voices" hidden></div>
+
+<!-- player: full-height listening view with the transcript following the audio -->
+<div id="viewPlayer" data-view-pane="player" hidden></div>
+
+<!-- transcription: pick CDs from the library, run Whisper, write .srt beside the audio -->
+<div id="viewTranscribe" data-view-pane="transcribe" hidden></div>
+
+<!-- wishlist: CDs you want to buy, with prices and sales from the stores -->
+<div id="viewWishlist" data-view-pane="wishlist" hidden></div>
+
+<!-- shopping: links you paste, watched for price and sales (no library CD needed) -->
+<div id="viewShopping" data-view-pane="shopping" hidden></div>
+<div id="viewSecondhand" data-view-pane="secondhand" hidden></div>
+
+<!-- diary: calendar, log sessions and Summary review (diary.js) -->
+<div id="viewDiary" data-view-pane="diary" hidden></div>
+
+<!-- learning: Learning mode (the Player's view moves in here), difficulty, pre-study, setup (learning.js) -->
+<div id="viewLearning" data-view-pane="learning" hidden></div>
+
+<!-- tokuten: every store bonus in the library, marked have / want -->
+<div id="viewTokuten" data-view-pane="tokuten" hidden></div>
+
+<!-- maintenance: library health, CV names, deleted CDs, backup -->
+<div id="viewMaintenance" data-view-pane="maintenance" hidden>
+  <div class="maint">
+    <div class="maint-head">
+    <nav class="mtabs">
+      <button data-mtab="health" class="on" title="Library checks and fixes; also the CDs kept out (deleted or merged)">Health</button>
+      <button data-mtab="cv">CV names</button>
+      <button data-mtab="tools" title="Optional tools and the local catalogs">Tools &amp; catalogs</button>
+      <button data-mtab="convert">Convert audio</button>
+      <button data-mtab="backup">Backup</button>
+    </nav>
+    <button class="btn" id="pairMobileBtn" title="Let the Otome Lite phone app connect to this PC over your home Wi-Fi">Pair mobile</button>
+    </div>
+    <div id="maintOut"></div>
+  </div>
+</div>
+
+<!-- detail drawer -->
+<div class="overlay" id="detailOv" hidden>
+  <article class="detail" id="detail" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="detailTitle"></article>
+</div>
+
+<!-- add CD modal -->
+<div class="overlay" id="addOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <header class="mhead">
+      <h2 id="addTitle">Add CDs</h2>
+      <div class="mhead-tools" id="editTools" hidden>
+        <button class="btn" id="metaSearchBtn" title="Look this CD up in the local catalogs and online sources and fill in what's missing (closes this form; unsaved edits are not kept)">🔎 Search for metadata</button>
+      </div>
+      <div class="mhead-tools" id="addTools">
+        <button class="icon-btn" id="dupBtn" title="Scan for duplicates: finds the same CD added twice (e.g. from different sites) so you can merge them into one" aria-label="Scan for duplicates">⧉</button>
+        <button class="btn" id="collectionBtn">📁 Main Collection</button>
+      </div>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <nav class="tabs">
+      <button data-tab="series" class="on">By series</button>
+      <button data-tab="link">From a link</button>
+      <button data-tab="scan">Scan folder</button>
+      <button data-tab="manual">Manual entry</button>
+      <button data-tab="sources">Sources</button>
+    </nav>
+    <div class="mbody">
+      <div data-pane="series">
+        <form id="seriesForm" class="searchbar">
+          <select id="srcSel" aria-label="Source"></select>
+          <input id="seriesQ" aria-label="Series name" type="search" placeholder="Series name, e.g. Kyuuketsu Darling or BRIDE of PRINCE" autocomplete="off" required>
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <div id="seriesOut"></div>
+      </div>
+      <div data-pane="link" hidden>
+        <form id="linkForm" class="searchbar">
+          <input id="linkQ" aria-label="Link to a release or series page" type="url" placeholder="rukoji.com, team-e.co.jp or otomex.net link" required>
+          <button class="btn primary" type="submit">Look up</button>
+        </form>
+        <p class="hint">A release page (rukoji.com/posts/…, team-e.co.jp/kdsd-00881/, otomex.net/cd/1050) imports one CD; a series page (rukoji.com/tag/…, team-e.co.jp/titlelist/…, otomex.net/cd/series/…) imports the whole series. otomex links are read from the Wayback Machine; archive links work too.</p>
+        <div id="linkOut"></div>
+      </div>
+      <div data-pane="scan" hidden>
+        <form id="scanForm" class="searchbar">
+          <button class="btn" type="button" id="scanPick">Browse…</button>
+          <input id="scanPath" aria-label="Folder to scan" type="text" placeholder="Folder to scan, e.g. E:\AUDIO-CD\Drama CDs" autocomplete="off" required>
+          <button class="btn primary" type="submit">Scan</button>
+        </form>
+        <div id="scanSrcs" class="scan-srcs"></div>
+        <p class="hint">Reads the folder and every folder inside it, and matches each release with your library and the local catalogs. Nothing is imported, copied or changed on disk. A folder named after a series (e.g. <i>PRINCE OF BRIDE</i>) means everything inside it belongs to that series. Everything you add from a scan is marked <b>owned</b> and linked to its folder.</p>
+        <div id="scanOut"></div>
+      </div>
+      <div data-pane="manual" hidden>
+        <form id="manualForm" class="mform"></form>
+      </div>
+      <div data-pane="sources" hidden><div id="sourcesOut"></div></div>
+    </div>
+  </section>
+</div>
+
+<!-- main collection modal -->
+<div class="overlay" id="collOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="collTitle" style="max-width:640px">
+    <header class="mhead">
+      <h2 id="collTitle">Main Collection</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody" id="collBody"></div>
+  </section>
+</div>
+
+<!-- bulk edit -->
+<div class="selbar" id="selBar" hidden>
+  <b id="selCount" aria-live="polite"></b>
+  <span class="muted">Click CDs to add or remove them; Shift+click takes everything in between</span>
+  <button class="link-btn" data-sel="all">Select all shown</button>
+  <button class="link-btn" data-sel="clear">Cancel</button>
+  <button class="btn primary" data-sel="edit">Edit</button>
+  <button class="btn" data-sel="transcribe" title="Make Japanese subtitles for every track without one in the selected CDs. If they already have subtitles it asks first: re-transcribe all of them with the current settings, or only fill the gaps. They queue on the Transcription tab and run one after another.">Transcribe</button>
+  <details class="tx-menu sel-more"><summary class="btn">More</summary><div class="tx-menu-pop">
+    <button type="button" data-sel="meta" title="Look the selected CDs up in the local catalogs and online sources and fill in what's missing">Search for metadata</button>
+    <button type="button" data-sel="heard" title="Mark the selected CDs as finished: for CDs you heard before the app kept a listening history">Mark as finished</button>
+    <button type="button" data-sel="zip" title="Pack every selected CD's folder into one .zip, each CD in its own folder inside it (optionally with a password). The folders themselves are only read.">Zip and export</button>
+    <button type="button" data-sel="llm" title="Mine glossary + voice notes, then translate to English, for the selected CDs that have Japanese subtitles.">✦ Mine + Translate</button>
+    <button type="button" data-sel="llm-cog" title="Choose which LLM mines and which translates">Mine + Translate settings…</button>
+    <button type="button" data-sel="unmatched" title="Add the CDs shown that aren't linked to any source: manual entries, and import-file rows and scanned-folder CDs with no entry found yet">Select CDs with no source</button>
+  </div></details>
+  <button class="btn primary del" data-sel="delete">Delete</button>
+</div>
+<div class="overlay" id="delOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="delTitle" aria-describedby="delInfo delUndo">
+    <div class="mbody">
+      <h2 id="delTitle">Delete this CD?</h2>
+      <p class="hint" id="delInfo"></p>
+      <p class="hint" id="delUndo"></p>
+      <div class="err" id="delWarn" role="alert" hidden></div>
+      <label class="m-check"><input type="checkbox" id="delIgnore"> Don't bring these back when importing or rescanning folders</label>
+      <div class="actions">
+        <button type="button" class="btn" data-del="no">Cancel</button>
+        <button type="button" class="btn primary del" data-del="yes">Delete</button>
+      </div>
+    </div>
+  </section>
+</div>
+<!-- the app's own yes/no and one-line questions: ask() and askText() in app.js -->
+<div class="overlay" id="askOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askInfo">
+    <form class="mbody" id="askForm">
+      <h2 id="askTitle"></h2>
+      <p class="hint" id="askInfo"></p>
+      <input id="askText" aria-labelledby="askTitle" autocomplete="off" hidden>
+      <div class="actions">
+        <button type="button" class="btn" id="askNo">Cancel</button>
+        <button type="submit" class="btn primary" id="askYes">OK</button>
+      </div>
+    </form>
+  </section>
+</div>
+<!-- closing Add / Edit CD with something typed in it -->
+<div class="overlay" id="discardOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="discardTitle" aria-describedby="discardInfo">
+    <div class="mbody">
+      <h2 id="discardTitle">Discard what you typed?</h2>
+      <p class="hint" id="discardInfo"></p>
+      <div class="actions">
+        <button type="button" class="btn" data-discard="no">Keep editing</button>
+        <button type="button" class="btn primary del" data-discard="yes">Discard</button>
+      </div>
+    </div>
+  </section>
+</div>
+<!-- re-transcribe the selected CDs that already have subtitles -->
+<div class="overlay" id="retxOv" hidden>
+  <section class="modal confirm" role="alertdialog" aria-modal="true" aria-labelledby="retxTitle">
+    <div class="mbody">
+      <h2 id="retxTitle">Re-transcribe with the current settings?</h2>
+      <p id="retxInfo"></p>
+      <p class="hint">Re-transcribing replaces the .srt files those CDs have now. With a different model the run they have is kept under Variants; with the same model it is replaced.</p>
+      <div class="actions">
+        <button type="button" class="btn" data-retx="no">Cancel</button>
+        <button type="button" class="btn" data-retx="unfinished">Only the unfinished</button>
+        <button type="button" class="btn primary" data-retx="all">Re-transcribe all</button>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="overlay" id="bulkOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+    <header class="mhead">
+      <h2 id="bulkTitle">Edit CDs</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody">
+      <p class="hint bulk-hint">Only the fields you change are saved. A field that already matches on every CD shows its value; “Mixed” fields are left alone unless you type in them.</p>
+      <form id="bulkForm" class="mform"></form>
+    </div>
+  </section>
+</div>
+
+<!-- search for metadata -->
+<div class="overlay" id="metaOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="metaTitle">
+    <header class="mhead">
+      <h2 id="metaTitle">Search for metadata</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody" id="metaOut"></div>
+  </section>
+</div>
+
+<!-- suggest similar CDs -->
+<div class="overlay" id="sugOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="sugTitle">
+    <header class="mhead">
+      <h2 id="sugTitle">Suggest similar</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody" id="sugBody"></div>
+  </section>
+</div>
+
+<!-- merge duplicates -->
+<div class="overlay" id="dupOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="dupTitle">
+    <header class="mhead">
+      <h2 id="dupTitle">Duplicates</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody">
+      <p class="hint bulk-hint">The same CD added more than once. A shared catalogue no., JAN or source page is enough; otherwise everything both copies have is compared — title (ignoring “【CV.…】” tags), tracklist, synopsis, cover image, release date, cast, series and staff — so a romaji title still finds its Japanese twin. Different volume or catalogue numbers rule a match out.
+        Details only one copy has are filled in and links, tags and bonuses are combined. Where the copies disagree, pick the version to keep.</p>
+      <div id="dupOut"></div>
+    </div>
+  </section>
+</div>
+
+<!-- find a cover online -->
+<div class="overlay" id="coverOv" hidden>
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="coverTitle">
+    <header class="mhead">
+      <h2 id="coverTitle">Find cover online</h2>
+      <button class="x" data-close aria-label="Close">×</button>
+    </header>
+    <div class="mbody">
+      <form id="coverForm" class="searchbar">
+        <select id="coverSrc" aria-label="Where to search">
+          <option value="all">All shops</option>
+          <option value="amazon">Amazon JP</option>
+          <option value="bookoff">BOOKOFF</option>
+          <option value="surugaya">Suruga-ya</option>
+          <option value="skitdolce">SKITDOLCE (Rejet)</option>
+          <option value="yahoo">Yahoo! JAPAN Images</option>
+        </select>
+        <input id="coverQ" aria-label="What to search for" type="search" placeholder="Japanese title works best" autocomplete="off" required>
+        <button class="btn primary" type="submit">Search</button>
+      </form>
+      <p class="hint">Searches Amazon JP, BOOKOFF, Suruga-ya, SKITDOLCE and Yahoo! JAPAN Images (which finds other shops). Check it's the right volume, not a bonus, goods or set image, before using it.</p>
+      <div id="coverPick"></div>
+      <div id="coverOut"></div>
+    </div>
+  </section>
+</div>
+
+<div class="act-scrim" id="activityScrim" hidden></div>
+<aside class="act-panel" id="activityPanel" aria-label="Activity" hidden>
+  <div class="act-head">
+    <h2>Activity</h2>
+    <span class="act-live" id="activityLive" hidden></span>
+    <button class="link-btn" id="activityClear" title="Forget the finished entries">Clear</button>
+    <button class="icon-btn" id="activityClose" aria-label="Close">✕</button>
+  </div>
+  <div class="act-body" id="activityBody"></div>
+</aside>
+<div id="toasts" aria-live="polite"></div>
+<script src="/static/focus.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/audio.js"></script>
+<script src="/static/learning.js"></script>
+<script src="/static/tokuten.js"></script>
+<script src="/static/voices.js"></script>
+<script src="/static/diary.js"></script>
+<script src="/static/misc.js"></script>
+<script src="/static/wishlist.js"></script>
+<script src="/static/shopping.js"></script>
+<script src="/static/secondhand.js"></script>
+<script src="/static/convert.js"></script>
+<script src="/static/uploads.js"></script>
+<script src="/static/zipexport.js"></script>
+<script src="/static/bulkllm.js"></script>
+<script src="/static/forumpost.js"></script>
+<script src="/static/tour.js"></script>
+</body>
+</html>

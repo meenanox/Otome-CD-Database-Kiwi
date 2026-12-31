@@ -18,7 +18,8 @@ def _logs_apart(tmp_path_factory, monkeypatch):
 
 def test_logs_go_to_the_running_library(tmp_path):
     """A second library (OTOME_DATA_DIR) once wrote its logs into the main one's data folder."""
-    out = subprocess.run([sys.executable, "-c", "from audio import convert; print(convert.LOG_DIR)"], cwd=ROOT, check=True,
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'src'); from audio import convert; print(convert.LOG_DIR)"],
+                         cwd=ROOT, check=True,
                          capture_output=True, text=True, env={**os.environ, "OTOME_DATA_DIR": str(tmp_path)}).stdout
     assert out.strip() == str(tmp_path / "convert_logs")
 

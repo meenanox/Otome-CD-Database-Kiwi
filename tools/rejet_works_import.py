@@ -1,5 +1,5 @@
 """Turn the friend's REJET DRAMA CD TRACKER (its catalog_data.js, or the single-file
-drama_cd_collection_tracker.html with the catalog inlined) into JSONS/rejet_works_catalog.json,
+drama_cd_collection_tracker.html with the catalog inlined) into data/JSONS/rejet_works_catalog.json,
 the offline copy of rejet.jp/works the REJET catalog is built from (covers, blurbs, prices,
 official sites). Then rebuild: python tools/build_catalog.py rejet
 
@@ -10,7 +10,7 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "JSONS", "rejet_works_catalog.json")
+OUT = os.path.join(ROOT, "data", "JSONS", "rejet_works_catalog.json")
 
 
 def read_js(text):

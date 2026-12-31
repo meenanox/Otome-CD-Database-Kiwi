@@ -1,6 +1,7 @@
 """Reading tokuten dramas off a game's official product page (no network)."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from meta import official_tokuten as o
 
 PAGE = """<html><body><nav>TOP</nav><main>

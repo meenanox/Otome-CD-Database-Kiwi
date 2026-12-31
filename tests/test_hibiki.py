@@ -1,6 +1,7 @@
 """HIBIKIFORUM converter, with entries shaped like the real scrape."""
 import os, sys, tempfile, json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from core import db
 db.DATA_DIR = tempfile.mkdtemp()
 db.ROOT = db.JSON_DIR = db.DATA_DIR                      # don't pick up the real hibikiforum*.json in the app folder

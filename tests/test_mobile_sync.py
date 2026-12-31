@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "mobile", "android", "app", "src", "main", "python"))
+sys.path.insert(0, os.path.join(ROOT, "src", "mobile", "android", "app", "src", "main", "python"))
 
 import app  # noqa: E402
 from core import db, mobile_sync as ms, mobile_tasks, pricewatch, shopping  # noqa: E402
@@ -263,7 +263,7 @@ def test_phone_app_updates_come_from_the_pc(server, monkeypatch, tmp_path):
     pc.forget()
     pc.connect(server.replace("http://", ""), http(server, "/mobile/pc/state")[1]["code"])
     assert json.loads(api.call("pc_app", json.dumps({"code": 100})))["data"] == {"version": None, "size": None, "newer": False}
-    dist = tmp_path / "dist" / "mobile"
+    dist = tmp_path / "tools" / "dist" / "mobile"
     dist.mkdir(parents=True)
     (dist / "OtomeLite-0.2.0.apk").write_bytes(b"PK\x03\x04apk")
     (dist / "latest.json").write_text(json.dumps({"version": "0.2.0", "code": 200, "file": "OtomeLite-0.2.0.apk"}))

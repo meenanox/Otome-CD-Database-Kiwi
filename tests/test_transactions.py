@@ -10,6 +10,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from core import db, listening  # noqa: E402
 
 
@@ -105,7 +106,9 @@ def test_no_module_commits_by_itself():
     bad = []
     for path in glob.glob(os.path.join(ROOT, "**", "*.py"), recursive=True):
         rel = os.path.relpath(path, ROOT).replace("\\", "/")
-        if rel.split("/")[0] in ("tests", "tools", "pytmp", ".venv", "data") or rel == "core/db.py":
+        parts = rel.split("/")
+        if (parts[0] in ("tests", "tools", "desktop", "docs", "pytmp", ".venv", "data") or rel == "src/core/db.py"
+                or any(p in ("build", ".gradle", "node_modules", "__pycache__") for p in parts)):
             continue
         with open(path, encoding="utf-8") as f:
             src = f.read()

@@ -104,7 +104,7 @@ The Sources tab, the folder-scan catalog picker and the search dropdowns all rea
 - Pattern A tests go in a new `class <Name>ParseTests(unittest.TestCase)` in `tests/test_shops.py`. Others get `tests/test_<key>.py` (plain pytest functions, like `test_skitdolce.py`).
 - Cover: `parse_product` field by field (title, maker/label, date, CVs, cover, bonuses, tags), `parse_search` (count, first hit, URL shape), multi-floor search with a fake `_get`, and one end-to-end `SOURCES["<key>"].fetch_url()` with `parser._get` stubbed to check `source_id`, tags and bonuses on the final record.
 - Tests never touch the network.
-- Run: `python tests/test_shops.py` or `python -m pytest tests/test_<key>.py -q`, then the whole suite with `python -m pytest tests -q` (or `bats\tests\run_tests.bat`). `tests/conftest.py` gives each module its own database.
+- Run: `python tests/test_shops.py` or `python -m pytest tests/test_<key>.py -q`, then the whole suite with `python -m pytest tests -q` (or `src\bats\tests\run_tests.bat`). `tests/conftest.py` gives each module its own database.
 
 ## 5. Check it live, then commit
 

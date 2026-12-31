@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Otome CD Collection</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="error-page">
+<main class="error-card">
+  <svg class="error-rabbit" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="14" r="7" fill="#f6b8c5"/>
+    <ellipse cx="8" cy="6" rx="2.2" ry="5" fill="#f6b8c5"/>
+    <ellipse cx="16" cy="6" rx="2.2" ry="5" fill="#f6b8c5"/>
+    <circle cx="9.5" cy="13" r="1.2" fill="#5b3340"/>
+    <circle cx="14.5" cy="13" r="1.2" fill="#5b3340"/>
+    <ellipse cx="12" cy="16.5" rx="1.5" ry="1" fill="#c04f6d"/>
+  </svg>
+  <h1>The library could not start</h1>
+  <p class="error-msg" id="message">The library server did not answer.</p>
+  <p class="error-hint">Your library has not been changed. The details are in <code>data\LOGS\desktop.log</code> in the library folder.</p>
+  <div class="error-actions">
+    <button class="primary" id="retry">Try again</button>
+    <button id="logs">Open logs</button>
+    <button id="quit">Quit</button>
+  </div>
+</main>
+<script>
+  const msg = new URLSearchParams(location.search).get("message");
+  if (msg) document.getElementById("message").textContent = msg;
+  document.getElementById("retry").addEventListener("click", () => window.otomeDesktop.retry());
+  document.getElementById("logs").addEventListener("click", () => window.otomeDesktop.openLogs());
+  document.getElementById("quit").addEventListener("click", () => window.otomeDesktop.quit());
+</script>
+</body>
+</html>

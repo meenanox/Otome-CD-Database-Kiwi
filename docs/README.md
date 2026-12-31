@@ -41,8 +41,9 @@ and release steps are in `desktop\README.md` in the repository. `tools\run.bat` 
 
 The public offline catalogues are the separate `Otome-CD-Catalogs-<date>.zip` asset on GitHub
 Releases. A new library created by the .exe receives the installer's catalogue seed
-automatically; the Zip install does not include prebuilt catalogues. If you use an existing
-folder with the .exe, or want the full set, download the Catalogs zip and copy its
+automatically (it can be a subset of the full set); the Zip install does not include prebuilt
+catalogues. If you use an existing folder with the .exe, or want the full set, download the
+Catalogs zip and copy its
 `Otome CD Collection\data` folder into your **library folder** (the folder that contains `data\`,
 not `%LOCALAPPDATA%\Programs\otome-cd-collection`). Merge folders and replace files, then
 restart the app. The catalogues land at `data\catalogs\catalogs.db`; your

@@ -46,8 +46,9 @@ python app.py
 2. On the first launch, choose **Start a new library** or **Use an existing folder…**.
    A new library defaults to `Documents\Otome CD Collection`. An existing library can be the
    folder of a checkout or a previous Zip install.
-3. A new library created here automatically receives the offline catalogue seed bundled with the
-   installer. Nothing is copied over an existing library.
+3. A new library created here automatically receives the installer's bundled catalogue seed
+   (REJET and StellaPlayer in this release). Nothing is copied over an existing library; the
+   Catalogs zip below adds the full public set.
 4. The app checks GitHub Releases for updates. Installing an update replaces program files only;
    it does not touch your library.
 
@@ -67,9 +68,9 @@ REJET lists. It never contains your library, wishlist or other personal data.
 
 - **Zip install:** the app zip does not include prebuilt catalogues. Download the Catalogs zip if
   you want offline search.
-- **.exe install:** a new library gets the catalogue seed from the installer. If you chose
-  **Use an existing folder…**, nothing is seeded into it; install the Catalogs zip if you want
-  the full set.
+- **.exe install:** a new library gets the installer's catalogue seed, which can be a subset of
+  the full set. If you chose **Use an existing folder…**, nothing is seeded into it. Install the
+  Catalogs zip to get the full public set in either case.
 
 ### Where to put the catalogues
 

@@ -11,7 +11,7 @@ them later. Pick the one you want from the [latest release](https://github.com/m
 
 | | **Zip install** (Python + browser) | **.exe install** (Windows desktop app) |
 | --- | --- | --- |
-| Download | [Otome-CD-Collection-2026.12.31.zip](https://github.com/meenanox/Otome-CD-Database-Kiwi/releases/download/v2026.12.31/Otome-CD-Collection-2026.12.31.zip) | [Otome-CD-Collection-Setup-0.1.0.exe](https://github.com/meenanox/Otome-CD-Database-Kiwi/releases/download/v2026.12.31/Otome-CD-Collection-Setup-0.1.0.exe) |
+| Download | [Otome-CD-Collection-2026.12.31.zip](https://github.com/meenanox/Otome-CD-Database-Kiwi/releases/download/v2026.12.31/Otome-CD-Collection-2026.12.31.zip) | [Otome-CD-Collection-Setup-0.1.1.exe](https://github.com/meenanox/Otome-CD-Database-Kiwi/releases/download/v2026.12.31/Otome-CD-Collection-Setup-0.1.1.exe) |
 | You need | Python 3.10 or newer, and a browser | Windows 10 or 11, 64-bit. No Python needed. |
 | How it opens | You run `tools\run.bat`; the app opens in your browser | You run the installer, then launch it from the Start Menu or Desktop |
 | Start it | Unzip, then double-click `tools\run.bat` | Double-click the downloaded `.exe` |
@@ -41,7 +41,7 @@ python app.py
 
 ### Option 2 — Windows .exe install
 
-1. Download **Otome-CD-Collection-Setup-0.1.0.exe** and run it. It installs the program under
+1. Download **Otome-CD-Collection-Setup-0.1.1.exe** and run it. It installs the program under
    `%LOCALAPPDATA%\Programs\otome-cd-collection` and creates Start Menu and Desktop shortcuts.
 2. On the first launch, choose **Start a new library** or **Use an existing folder…**.
    A new library defaults to `Documents\Otome CD Collection`. An existing library can be the

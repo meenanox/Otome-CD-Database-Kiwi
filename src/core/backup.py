@@ -377,8 +377,9 @@ def restore(name):
     src = sqlite3.connect(os.path.join(snap, "collection.db"))
     try:
         with db._lock:
+            last_id = db.last_cd_id()
             src.backup(db.db())
-            db.replaced()           # it may be from an older version of the app
+            db.replaced(last_id)    # it may be from an older version of the app
     finally:
         src.close()
     keep_local = {"backup.json", "activity.json"}   # where backups go is this PC's setting; the Activity log goes on

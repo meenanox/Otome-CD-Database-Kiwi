@@ -1,13 +1,13 @@
-/* Browse tab (it was called Voices, and its screen, address and file still are): the library by voice actor, series,
-   label and staff. Every name is a card (cover mosaic, works, how much you've heard) and has a page with its works and
-   links to the names around it. Built from the CD list app.js already holds: no API of its own.
-   Addresses: #voices (the voice actors), #voices/3 (one of them, by id), #voices/series, #voices/series/<name>, and
-   the same for label and staff. Loaded after app.js, which exposes window.OtomeApp. */
+/* Browse tab (it was called Voices, and its screen, address and file still are): the library by voice actor, character,
+   series, label and staff. Every name is a card (cover mosaic, works, how much you've heard) and has a page with its works
+   and links to the names around it. Built from the CD list app.js already holds; only a name in several spellings is the
+   server's business (names.js). Addresses: #voices (the voice actors), #voices/3 (one of them, by id), #voices/series,
+   #voices/series/<name>, the same for label and staff, and #voices/character/<series>/<name>. Loaded after app.js. */
 (() => {
 "use strict";
 const { $, esc, store, state, views, openDetail, showView, coverThumb, NOTE_SVG, listenStatus, listenBadge, ago, toast,
         filterLibrary, plural, vaShown, vaOther, vaNames, shownTitle, seriesFamily, seriesShown, seriesOther, seriesParts,
-        labelShown, labelOther, staffNames, searchText, searchWords, goHash, renameView } = window.OtomeApp;
+        labelShown, labelOther, staffOf, charNames, charKey, searchText, searchWords, goHash, renameView } = window.OtomeApp;
 
 const root = $("#viewVoices");
 // kind + open: the part and the name whose page is open. scope: which CDs that page counts (null: not chosen yet)
@@ -17,25 +17,31 @@ const saveF = () => store.set("otome.voiceFilters", V.f);
 const order = new Intl.Collator("ja", { numeric: true });           // one for all: localeCompare builds its own every time
 const cmpStr = (a, b) => order.compare(a || "", b || "");
 
-// The four parts. of(cd): the names a CD has there, as [key, what its name is read from, tag]; the tags become the
-// chips on a name's page (a voice actor's characters, a label's series, a person's roles).
+// The parts. of(cd): the names a CD has there, as [key, what its name is read from, tag]; the tags become the chips on a
+// name's page (a voice actor's characters, a character's voices, a label's series, a person's roles). spelt: how the name
+// is written on the CD, which is what names.js joins.
 const KINDS = {
   voice: { tab: "Voices", one: "voice actor", many: "voice actors", fact: "Cast", by: "by",
     search: "Search a voice actor or character…", chips: "Characters", none: "have a cast", shown: vaShown, other: vaOther,
     of: cd => (cd.voice_actors || []).map(v => [v.id, v, (v.character || "").trim()]),
-    find: v => [v.name, v.name_jp, v.name_en] },
+    find: v => [v.name, v.name_jp, v.name_en], spelt: v => v.name },
+  character: { tab: "Characters", one: "character", many: "characters", by: "with",
+    search: "Search a character, voice actor or series…", chips: "Voiced by", none: "say who is who",
+    shown: c => c.name, other: c => c.cd.series ? seriesShown(heads.get(seriesFamily(c.cd)) || c.cd) : shownTitle(c.cd),
+    of: cd => (cd.voice_actors || []).flatMap(v => charNames(v).map(name => [charKey(cd, name), { name, cd }, vaShown(v)])),
+    find: c => [c.name, c.cd.series, c.cd.series_jp, c.cd.series_reading, ...(c.cd.series ? [] : [c.cd.title, c.cd.title_jp])], spelt: c => c.name },
   series: { tab: "Series", one: "series", many: "series", fact: "Series", by: "from",
     search: "Search a series…", chips: "", none: "belong to a series", shown: seriesShown, other: seriesOther,
     of: cd => cd.series ? [[seriesFamily(cd), cd, ""]] : [],
-    find: cd => [cd.series, cd.series_jp, cd.series_reading] },
+    find: cd => [cd.series, cd.series_jp, cd.series_reading], spelt: cd => cd.series },
   label: { tab: "Labels", one: "label", many: "labels", fact: "Label", by: "from",
     search: "Search a label or series…", chips: "Series", none: "have a label", shown: labelShown, other: labelOther,
     of: cd => cd.label ? [[cd.label, cd, seriesFamily(cd)]] : [],
-    find: cd => [cd.label, cd.label_reading] },
+    find: cd => [cd.label, cd.label_reading], spelt: cd => cd.label },
   staff: { tab: "Staff", one: "person", many: "people", fact: "Staff", by: "by",
-    search: "Search a writer or illustrator…", chips: "Roles", none: "name a writer or illustrator", shown: n => n, other: () => "",
-    of: cd => [...staffNames(cd.scenario).map(n => [n, n, "Writer"]), ...staffNames(cd.illustrator).map(n => [n, n, "Illustrator"])],
-    find: n => [n] },
+    search: "Search a writer, illustrator, director…", chips: "Roles", none: "name their staff", shown: n => n, other: () => "",
+    of: cd => staffOf(cd).map(([n, role]) => [n, n, role]),
+    find: n => [n], spelt: n => n },
 };
 const count = (K, n) => `${n} ${n === 1 ? K.one : K.many}`;
 
@@ -62,16 +68,49 @@ function gather(kind, scope) {
       let a = map.get(k);
       if (!a) {
         const from = kind === "series" ? heads.get(k) || src : src;
-        map.set(k, a = { key: k, src: from, name: K.shown(from) || k, other: K.other(from), works: new Map() });
+        map.set(k, a = { key: k, src: from, name: K.shown(from) || k, other: K.other(from), works: new Map(), spelt: new Map() });
       }
+      const as = K.spelt(src);
+      a.spelt.set(as, (a.spelt.get(as) || 0) + 1);
       let w = a.works.get(cd.id);
       if (!w) a.works.set(cd.id, w = { cd, tags: [] });
       if (tag && !w.tags.includes(tag)) w.tags.push(tag);
     }
   }
-  for (const a of map.values()) tally(a, [...a.works.values()]);
+  for (const a of map.values()) {
+    tally(a, [...a.works.values()]);
+    if (kind === "character" && a.spelt.size > 1) a.name = mostUsed(a);      // 逆巻 アヤト and 逆巻アヤト are one card
+  }
   return map;
 }
+const mostUsed = a => [...a.spelt].sort((x, y) => y[1] - x[1])[0][0];
+// every way the names of a part are written in the whole library, for joining them (names.js)
+function spellings(kind, scope) {
+  const all = [...gather(kind, "all").values()];
+  if (kind === "character") return all.filter(a => a.src.cd.series && seriesFamily(a.src.cd) === scope)
+    .map(a => ({ name: a.name, uses: a.n, other: [...a.tags.keys()].join(", "), spellings: [...a.spelt.keys()] }));
+  return all.flatMap(a => [...a.spelt].map(([name, uses]) => ({ name, uses, spellings: [name],
+    other: kind === "voice" ? a.src.name_jp : kind === "series" ? a.works.find(w => w.cd.series === name)?.cd.series_jp || "" : "" })));
+}
+// the key of the page a name has, however it came to be written that way
+function keyOf(kind, scope, name) {
+  if (kind === "character") return charKey({ series: scope }, name);
+  if (kind === "series") return seriesFamily({ series: name });
+  if (kind !== "voice") return name;
+  for (const cd of state.cds) for (const v of cd.voice_actors || []) if (v.name === name) return String(v.id);
+  return "";
+}
+// names.js writes a name another way: hold still while the library is read again, then show the page of what it became
+const following = (kind, scope) => (from, to) => {
+  const here = V.kind === kind && V.open != null && from.some(n => keyOf(kind, scope, n) === V.open);
+  hold = true;
+  return () => {
+    hold = false;
+    const now = gather(kind, "all"), next = keyOf(kind, scope, to);
+    if (here && !now.has(V.open) && now.has(next)) { V.open = next; V.chip = ""; if (!root.hidden) renameView(address()); }
+    live();
+  };
+};
 function tally(a, works) {
   a.works = works.sort((x, y) => cmpStr(y.cd.release_date, x.cd.release_date) || cmpStr(x.cd.title, y.cd.title));
   a.n = works.length;
@@ -111,7 +150,8 @@ function bar(a) {
     <i class="d" style="width:${pd}%"></i><i class="p" style="width:${pp}%"></i></span>`;
 }
 const heardLine = a => `<b>${a.done}</b> of ${a.n} heard${a.prog ? ` · ${a.prog} in progress` : ""}`;
-const tagLine = a => V.kind === "voice" ? plural(a.tags.size, "character") : V.kind === "label" ? (a.tags.size ? `${a.tags.size} series` : "")
+const tagLine = a => V.kind === "voice" ? plural(a.tags.size, "character") : V.kind === "character" ? (a.tags.size > 2 ? `${a.tags.size} voice actors` : [...a.tags.keys()].join(", "))
+  : V.kind === "label" ? (a.tags.size ? `${a.tags.size} series` : "")
   : V.kind === "staff" ? [...a.tags.keys()].join(", ") : "";
 const metaLine = (a, ...more) => esc([plural(a.n, "work"), a.own < a.n ? `${a.own} owned` : "", tagLine(a), ...more].filter(Boolean).join(" · "));
 const seg = (label, attr, now, opts, cls = "") => `<div class="seg ${cls}" role="group" aria-label="${label}">${opts.map(([k, l]) =>
@@ -135,8 +175,46 @@ function renderList() {
       <label class="vo-sort"><span>Sort</span><select id="voSort" aria-label="Sort ${K.many}">${sorts().map(([k, [l]]) =>
         `<option value="${k}"${sortKey() === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
     </div>
+    <div id="voAlike"></div>
     <div id="voList"></div></div>`;
+  const alike = OtomeNames.about(V.kind, live).groups.length;
+  $("#voAlike").innerHTML = alike ? `<p class="br-alike">${alike === 1 ? `One ${K.one} seems` : `${alike} ${K.many} seem`} to be written in more than one way.
+    <button class="link-btn inline" data-alike>Check ${alike === 1 ? "it" : "them"}</button></p>` : "";
   renderCards();
+}
+// the first cards are drawn, and more as you scroll: a big library has thousands of characters, which take a second to
+// draw at once. As many as were there stay when you come back to the same list
+const CARDS = 120;
+const drawn = { sig: "", n: CARDS, reach: null, watch: null };       // reach: a card that has to be among them
+const cardHTML = a => `
+      <button class="vo-card" data-open="${esc(a.key)}" title="Open ${esc(a.name)}">
+        ${mosaic(a.works)}
+        <span class="vo-info">
+          <span class="vo-name">${esc(a.name)}</span>
+          ${a.other ? `<span class="vo-jp">${esc(a.other)}</span>` : ""}
+          <span class="vo-meta">${metaLine(a)}</span>
+          ${bar(a)}
+          <span class="vo-heard">${heardLine(a)}</span>
+        </span>
+      </button>`;
+function moreCards(list, byHand) {
+  const grid = $(".vo-grid", root), from = drawn.n, button = $("#voMore button");
+  if (!button) return;                       // another page is open by now
+  drawn.n += CARDS;
+  grid.insertAdjacentHTML("beforeend", list.slice(from, drawn.n).map(cardHTML).join(""));
+  if (byHand || document.activeElement === button) grid.children[from]?.focus({ preventScroll: true });
+  watchCards(list);
+}
+function watchCards(list) {
+  const end = $("#voMore"), left = list.length - drawn.n;
+  drawn.watch?.disconnect();
+  if (!end) return;
+  if (left <= 0) return end.remove();
+  $("button", end).textContent = `Show more · ${left} left`;
+  $("button", end).onclick = () => moreCards(list, true);
+  if (!("IntersectionObserver" in window)) return;
+  drawn.watch = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) moreCards(list); }, { rootMargin: "900px" });
+  drawn.watch.observe(end);
 }
 // apart from the search box, so typing (Japanese input too) isn't interrupted by a redraw
 function renderCards() {
@@ -148,22 +226,18 @@ function renderCards() {
     return words.every(w => hay.includes(w));
   }).sort(SORTS[sortKey()][1]);
   const heardAll = all.filter(a => a.done).length;
+  const sig = JSON.stringify([V.kind, V.f.scope, V.f.q, sortKey()]);
+  if (sig !== drawn.sig) Object.assign(drawn, { sig, n: CARDS });
+  if (drawn.reach != null) drawn.n = Math.max(drawn.n, list.findIndex(a => a.key === drawn.reach) + 1);
+  drawn.reach = null;
   $("#voList").innerHTML = `
     <p class="vo-count"><b>${count(K, all.length)}</b> <span class="muted">in ${V.f.scope === "all" ? "your whole library" : "what you own"}
       · you've finished something ${K.by} ${heardAll}</span>${words.length ? ` <span class="muted">· ${list.length} match</span>` : ""}</p>
-    ${list.length ? `<div class="vo-grid">${list.map(a => `
-      <button class="vo-card" data-open="${esc(a.key)}" title="Open ${esc(a.name)}">
-        ${mosaic(a.works)}
-        <span class="vo-info">
-          <span class="vo-name">${esc(a.name)}</span>
-          ${a.other ? `<span class="vo-jp">${esc(a.other)}</span>` : ""}
-          <span class="vo-meta">${metaLine(a)}</span>
-          ${bar(a)}
-          <span class="vo-heard">${heardLine(a)}</span>
-        </span>
-      </button>`).join("")}</div>`
+    ${list.length ? `<div class="vo-grid">${list.slice(0, drawn.n).map(cardHTML).join("")}</div>
+      <div class="more-sentinel" id="voMore"><button class="btn" type="button"></button></div>`
     : `<p class="vo-empty">${all.length ? `No ${K.one}${V.kind === "voice" ? " or character" : ""} matches that search.` :
         V.f.scope === "all" ? `No CDs ${K.none} yet.` : `None of your owned CDs ${K.none} yet. Try <b>Whole library</b>.`}</p>`}`;
+  watchCards(list);
 }
 
 // the names around this one, those it shares most works with first; each opens its own page
@@ -174,6 +248,7 @@ function facts(a) {
     const near = new Map();
     for (const w of a.works) for (const [key, src, tag] of KINDS[kind].of(w.cd)) {
       if (role && tag !== role) continue;
+      if (id === "by" && !charNames(src).some(c => charKey(w.cd, c) === a.key)) continue;     // the character's own voices
       const k = String(key), x = near.get(k) || near.set(k, { k, n: 0, name: shownKey(kind, k, src) }).get(k);
       x.n++;
     }
@@ -182,15 +257,17 @@ function facts(a) {
     return `<dt>${title}</dt><dd>${list.map(x => `<a role="link" tabindex="0" data-kb data-go="${kind}" data-key="${esc(x.k)}">${esc(x.name)}</a>`).join(", ")}${
       all.length > list.length ? ` <button class="link-btn inline" data-more="${id}">and ${all.length - list.length} more</button>` : ""}</dd>`;
   };
-  const html = row("series", "Series", "series") + row("label", "Label", "label") + row("writer", "Writer", "staff", "Writer")
-    + row("illustrator", "Illustrator", "staff", "Illustrator") + row("voice", "Cast", "voice");
+  const html = (V.kind === "character" ? row("by", "Voiced by", "voice") : "") + row("series", "Series", "series")
+    + (V.kind === "series" ? row("character", "Characters", "character") : "") + row("label", "Label", "label")
+    + row("writer", "Writer", "staff", "Writer") + row("illustrator", "Illustrator", "staff", "Illustrator")
+    + (V.kind === "character" ? "" : row("voice", "Cast", "voice"));
   return html ? `<dl class="br-facts">${html}</dl>` : "";
 }
 
 const ST = [["", "All"], ["unheard", "Unheard"], ["progress", "In progress"], ["finished", "Finished"]];
 function workHTML({ cd, tags }) {
   const src = coverThumb(cd, 320), st = listenStatus(cd), title = shownTitle(cd);
-  const sub = V.kind === "voice" ? (tags.length ? `as ${tags.join(", ")}` : "") : V.kind === "staff" ? tags.join(", ") : vaNames(cd);
+  const sub = V.kind === "voice" ? (tags.length ? `as ${tags.join(", ")}` : "") : V.kind === "staff" || V.kind === "character" ? tags.join(", ") : vaNames(cd);
   return `<div class="vo-work lh-${st}${cd.owned ? "" : " br-miss"}">
     <button class="vo-wcover" data-cd="${cd.id}" title="Open ${esc(title)}" aria-label="Open ${esc(title)}">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : NOTE_SVG}${listenBadge(cd)}</button>
     ${cd.audio_dir ? `<button class="mini-play vo-play" data-play="${cd.id}" title="Play in the Player" aria-label="Play ${esc(title)}">▶</button>` : ""}
@@ -199,6 +276,16 @@ function workHTML({ cd, tags }) {
     <span class="vo-ws">${st === "finished" ? "Finished" : st === "progress" ? "In progress" : "Unheard"}${cd.owned ? "" : " · not owned"}</span>
   </div>`;
 }
+
+// how else the name is written: the spellings you joined, and those that look like it
+function alsoWritten(a) {
+  const at = seriesOf(a), here = s => !s || seriesFamily({ series: s }) === at, { groups, joined } = OtomeNames.about(V.kind, live);
+  const mine = joined.filter(j => a.spelt.has(j.canonical) && here(j.scope));
+  const like = groups.filter(g => here(g.scope) && g.members.some(m => a.spelt.has(m.name))).flatMap(g => g.members.map(m => m.name)).filter(n => !a.spelt.has(n));
+  return mine.map(j => `<p class="br-also">Also written ${esc(j.aliases.join(", "))} <button class="link-btn inline" data-apart="${j.id}">Take apart</button></p>`).join("")
+    + (like.length ? `<p class="br-also">Looks like ${esc(like.join(", "))} <button class="link-btn inline" data-join-names>Join…</button></p>` : "");
+}
+const seriesOf = a => V.kind === "character" && a.src.cd.series ? seriesFamily(a.src.cd) : "";
 
 function renderPage() {
   const K = KINDS[V.kind], a = gather(V.kind, "all").get(V.open);
@@ -231,7 +318,9 @@ function renderPage() {
         <p class="vo-meta">${metaLine(a, a.last ? `last heard ${ago(a.last)}` : "")}</p>
         ${bar(a)}
         <p class="vo-heard">${heardLine(a)} · ${a.n ? Math.round(a.done / a.n * 100) : 0}%</p>
-        <button class="btn ghost" data-in-lib>Show in Collection</button>
+        ${alsoWritten(a)}
+        <div class="br-btns"><button class="btn ghost" data-in-lib>Show in Collection</button>
+          ${V.kind === "character" && !seriesOf(a) ? "" : `<button class="btn ghost" data-join-names title="When this name is written in several ways, or should be written otherwise">Join spellings…</button>`}</div>
       </div>
       ${facts(a)}
     </div>
@@ -253,6 +342,7 @@ function go(kind, key) {
 function openName(kind, key) {
   const from = V.open;
   go(kind, key);
+  drawn.reach = from;
   goHash(address());
   render();
   window.scrollTo(0, 0);
@@ -261,7 +351,7 @@ function openName(kind, key) {
 }
 
 root.addEventListener("click", e => {
-  const t = e.target.closest("[data-kind],[data-open],[data-go],[data-back],[data-more],[data-scope],[data-chip],[data-st],[data-cd],[data-play],[data-in-lib]");
+  const t = e.target.closest("[data-kind],[data-open],[data-go],[data-back],[data-more],[data-scope],[data-chip],[data-st],[data-cd],[data-play],[data-in-lib],[data-alike],[data-join-names],[data-apart]");
   if (!t) return;
   const d = t.dataset;
   if (d.kind) { openName(d.kind, null); return root.querySelector(`[data-kind="${d.kind}"]`).focus({ preventScroll: true }); }
@@ -282,12 +372,22 @@ root.addEventListener("click", e => {
   if (d.st != null) { V.st = d.st; return render(); }
   if (d.play) return showView("player", { cd: +d.play });
   if (d.cd) return openDetail(+d.cd);
+  if (d.alike != null) return OtomeNames.review(V.kind);
+  const a = V.open != null && gather(V.kind, "all").get(V.open);
+  if (!a) return;
+  if (d.joinNames != null) {
+    const scope = seriesOf(a), name = V.kind === "series" && a.spelt.has(a.key) ? a.key : mostUsed(a);
+    return OtomeNames.open(V.kind, scope, name, spellings(V.kind, scope), following(V.kind, scope));
+  }
+  if (d.apart) {
+    const j = OtomeNames.about(V.kind).joined.find(x => x.id === +d.apart);
+    return j && OtomeNames.apart(j, following(V.kind, j.scope));
+  }
   if (d.inLib != null) {
-    const a = gather(V.kind, "all").get(V.open);
-    if (!a) return;
-    Object.assign(state.f, { va: "", series: "", label: "", q: "" });      // this name only, not on top of the last one
-    // the Collection has no staff filter: its search looks through writers and illustrators
-    filterLibrary({ voice: "va", series: "series", label: "label", staff: "q" }[V.kind], V.kind === "voice" ? a.src.name : a.key);
+    Object.assign(state.f, { va: "", series: seriesOf(a), label: "", q: "" });      // this name only, not on top of the last one
+    // the Collection has no filter for staff and characters: its search looks through them
+    filterLibrary({ voice: "va", series: "series", label: "label", staff: "q", character: "q" }[V.kind],
+      V.kind === "voice" ? a.src.name : V.kind === "character" ? a.name : a.key);
   }
 });
 root.addEventListener("input", e => {
@@ -300,13 +400,15 @@ root.addEventListener("change", e => {
 
 // keep it current when the library reloads or something is played
 let loaded = state.cds.length > 0;            // the list can arrive before this file does
-const live = () => { if (!root.hidden) render(); };
+let hold = false;
+const live = () => { if (!root.hidden && !hold) render(); };
 document.addEventListener("otome:cds", () => { loaded = true; live(); });
+document.addEventListener("otome:names", live);
 document.addEventListener("otome:listen", live);
 document.addEventListener("otome:lang", live);
 
 views.voices = {
-  // cd: a voice actor's id; path: "series/<name>", "label"…; route: the address changed (Back, Forward, a link)
+  // cd: a voice actor's id; path: "series/<name>", "label", "character/<series>/<name>"…; route: the address changed (Back, Forward, a link)
   show(opts = {}) {
     if (opts.cd) go("voice", opts.cd);
     else if (opts.path) {

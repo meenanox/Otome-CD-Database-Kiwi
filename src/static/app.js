@@ -106,10 +106,12 @@ function sourceErrors(errs) {
 function fmtDate(d) {
   if (!d) return "—";
   const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(d);
-  if (!m) return d;
+  if (!m || m[2] && !MONTHS[+m[2] - 1]) return d;        // an old library may hold a month 13: shown as it is
   if (!m[2]) return m[1];
   return `${m[3] ? +m[3] + " " : ""}${MONTHS[+m[2] - 1]} ${m[1]}`;
 }
+// a full date that exists: only those fit in a date field, which would show (and then save) any other as empty
+const isDay = d => { const t = /^\d{4}-\d\d-\d\d$/.test(d) ? new Date(d) : NaN; return !isNaN(t) && t.toISOString().slice(0, 10) === d; };
 const fmtWhen = t => { const d = new Date(t); return isNaN(d) ? String(t) : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 // Only covers saved on this PC are shown; anything that failed to download stays blank.
 // Only real web addresses become clickable links (never javascript:, data:, file: …).
@@ -160,6 +162,18 @@ const labelOther = cd => { const o = !HAS_JP.test(cd.label || "") ? "" : state.m
 // The people in a scenario or illustrator field. Importers join several with 、 (DLsite, STELLA PLAYER), and shop pages
 // do too. Only that splits, and never inside brackets: "/", "・", "," or a space can be part of one name.
 const staffNames = text => [...new Set((text || "").split(/、(?![^（(]*[)）])/).map(n => n.trim()).filter(Boolean))];
+// what a credit's role is called in Browse; "" for a credit that names no person (a theme song, the work it's based on)
+const STAFF_ROLES = [[/scenario|writer|シナリオ|脚本/i, "Writer"], [/character design|キャラクターデザイン|キャラデザ/i, "Character design"],
+  [/illustrat|イラスト|原画/i, "Illustrator"], [/original author|原作/i, "Author"], [/director|演出|監督|ディレクター/i, "Director"],
+  [/producer|プロデューサー/i, "Producer"], [/^(music|bgm|composer|音楽|作曲|劇伴)/i, "Music"]];
+const staffRole = role => (STAFF_ROLES.find(([re]) => re.test(role || "")) || [])[1] || "";
+const staffOf = cd => [[cd.scenario, "Writer"], [cd.illustrator, "Illustrator"], [cd.original_author, "Author"],
+  ...(cd.credits || []).map(c => [c.name, staffRole(c.role)])].flatMap(([text, role]) => role ? staffNames(text).map(n => [n, role]) : []);
+// the characters a voice plays on a CD, and the key of one's page in Browse: the same name in two series is two characters,
+// 逆巻 アヤト and 逆巻アヤト of one series are the same (db.norm in core/db.py)
+const charNames = v => staffNames(v.character).filter(n => !/^(他|ほか|その他|others?|etc\.?)$/i.test(n));
+const charPlain = n => n.normalize("NFKC").toLowerCase().replace(/[\s\-‐‑–—―_・·.,:;!?~〜～∼⁓〰"'()\[\]【】「」『』/]+/g, "") || n;
+const charKey = (cd, name) => `${cd.series ? seriesFamily(cd) : cd.title}/${charPlain(name)}`;
 // a pen name's owner, in the chosen language first: "pen name of 熊谷健太郎 (Kumagai Kentarou)"
 const penOwner = v => { const [a, b] = state.metaLang === "jp" ? [v.pen.jp, v.pen.en] : [v.pen.en, v.pen.jp];
   return `pen name of ${a || b}${a && b ? ` (${b})` : ""}`; };
@@ -1059,16 +1073,16 @@ function renderDetailBody() {
       ${fact("Sub-series", esc((cd.subseries || "").trim()))}
       ${fact("Runtime", runtimeHTML(cd))}
       ${(cd.tag_items || []).length ? "" : fact("Genre", esc((cd.genres || []).join(", ")))}
-      ${fact("Based on", esc([cd.original_work, cd.original_author].filter(Boolean).join(" — ")))}
+      ${fact("Based on", [esc(cd.original_work || ""), people(cd.original_author)].filter(Boolean).join(" — "))}
       ${fact("Scenario", people(cd.scenario))}
       ${fact("Illustrator", people(cd.illustrator))}
       ${fact("Dummy-head mic", cd.dummy_head ? "Yes" : "")}
-      ${(cd.credits || []).map(c => fact(esc(c.role), esc(c.name))).join("")}
+      ${(cd.credits || []).map(c => fact(esc(c.role), staffRole(c.role) ? people(c.name) : esc(c.name))).join("")}
       ${tabs ? "" : `<dt>Notes</dt><dd><textarea class="notes" data-act="notes" aria-label="Notes" rows="1" placeholder="Add a note…">${esc(cd.notes || "")}</textarea></dd>`}
     </dl>
     <p class="d-foot">Added ${esc(fmtDate((cd.added_at || "").slice(0, 10)))} · Updated ${esc(fmtDate((cd.updated_at || "").slice(0, 10)))}</p>`;
   const vas = (cd.voice_actors || []).length ? `<div class="sec">Voice actors</div><div class="vas">${cd.voice_actors.map(v =>
-      `<span>${v.character ? `<span class="char">${esc(v.character)} — </span>` : ""}${browse("voice", v.id, vaShown(v))}${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
+      `<span>${v.character ? `<span class="char">${staffNames(v.character).map(n => charNames({ character: n }).length ? browse("character", charKey(cd, n), n) : esc(n)).join("、")} — </span>` : ""}${browse("voice", v.id, vaShown(v))}${vaOther(v) ? ` <span class="jp">/ ${esc(vaOther(v))}</span>` : ""}${v.credited_as ? ` <span class="jp">(as ${esc(v.credited_as)})</span>` : ""}${v.pen ? ` <span class="jp pen${v.pen.sure ? "" : " unsure"}" title="${esc(penTip(v))}">· ${esc(penOwner(v))}${v.pen.sure ? "" : "?"}</span>` : ""}</span>`).join("")}</div>` : "";
   const trackList = (cd.tracks || []).length ? `<div class="sec">Tracklist</div><ol class="tracks">${cd.tracks.map((t, i) =>
       `<li>${esc(t.title)}${t.from_folder ? ` <span class="pill planned" title="Added from the audio folder — the source page doesn't list it">file</span>` : ""}${t.duration ? ` (${esc(t.duration)})` : ""}${translated && tr.tracks && tr.tracks[i] ? `<span class="tr">${esc(tr.tracks[i])}</span>` : ""}</li>`).join("")}</ol>` : "";
   const bonuses = (cd.bonuses || []).length ? `<div class="sec">Bonuses</div><div class="bonus">${cd.bonuses.map(b =>
@@ -2373,8 +2387,8 @@ function buildManual(cd = null) {
   const f = $("#manualForm");
   f.dataset.edit = cd ? cd.id : "";
   const v = k => esc(cd ? (cd[k] ?? "") : "");
-  // a credit under another name is shown as that name, so saving links it to the person again
-  const vas = cd ? (cd.voice_actors || []).map(x => x.credited_as || (x.name_jp ? `${x.name} / ${x.name_jp}` : x.name)).join("\n") : "";
+  manualCast = cd && cd.voice_actors || [];
+  const vas = manualCast.map(x => castHead(x) + (x.character ? ` as ${x.character}` : "")).join("\n");
   const tracks = cd ? (cd.tracks || []).map(t => t.duration ? `${t.title} (${t.duration})` : t.title).join("\n") : "";
   // bonuses: one per line, "Store: item" (or just "item" with no store)
   const bonuses = cd ? (cd.bonuses || []).flatMap(b => (b.items || []).map(i => b.store ? `${b.store}: ${i}` : i)).join("\n") : "";
@@ -2389,7 +2403,8 @@ function buildManual(cd = null) {
     </fieldset>
     <fieldset><legend>Release</legend>
     <label>Label<input name="label" list="dlLabel" value="${v("label")}"></label>
-    <label>Release date<input name="release_date" type="date" value="${v("release_date").slice(0, 10)}"></label>
+    ${!v("release_date") || isDay(v("release_date")) ? `<label>Release date<input name="release_date" type="date" value="${v("release_date")}"></label>`
+      : `<label>Release date <span class="hint">only the month or year is fine</span><input name="release_date" value="${v("release_date")}" placeholder="2019-05-22"></label>`}
     <label>Catalogue no.<input name="catalog_no" value="${v("catalog_no")}" placeholder="e.g. MMCC-4363"></label>
     ${[["cd_type", "Type", CD_TYPES], ["audience", "Audience", AUDIENCES]].map(([k, label, values]) => `<label>${label}<select name="${k}"><option value="">Not set</option>
       ${values.map(x => `<option ${cd && cd[k] === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`).join("")}
@@ -2398,7 +2413,7 @@ function buildManual(cd = null) {
     <label class="check"><input name="dummy_head" type="checkbox" ${cd && cd.dummy_head ? "checked" : ""}> Dummy-head mic</label>
     </fieldset>
     <fieldset><legend>Cast and staff</legend>
-    <label class="full">Voice actors <span class="hint">one per line — “Name / 日本語名”</span><textarea name="vas">${esc(vas)}</textarea></label>
+    <label class="full">Voice actors <span class="hint">one per line — “Name / 日本語名 as Character”</span><textarea name="vas">${esc(vas)}</textarea></label>
     <label>Scenario<input name="scenario" value="${v("scenario")}"></label>
     <label>Illustrator<input name="illustrator" value="${v("illustrator")}"></label>
     <label>Based on<input name="original_work" value="${v("original_work")}" placeholder="Manga, Novel, Game…"></label>
@@ -2421,8 +2436,24 @@ function buildManual(cd = null) {
     <datalist id="dlSeries">${[...new Set(state.cds.map(c => c.series).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlSeason">${[...new Set(state.cds.map(c => (c.subseries || "").trim()).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>
     <datalist id="dlLabel">${[...new Set(state.cds.map(c => c.label).filter(Boolean))].map(s => `<option value="${esc(s)}">`).join("")}</datalist>`;
-  manualStart = manualState();
+  manualStart = manualState(); manualFirst = new FormData(f);
   addDup.seq++; addDup.ok = null;
+}
+// the form as it was opened: only what you change is saved, because it can't show everything a CD has (a track's own
+// number, who is behind a pen name)
+let manualFirst = null, manualCast = [];
+// a cast in the form, one voice per line. A credit under another name is shown as that name
+const castHead = x => x.credited_as || (x.name_jp ? `${x.name} / ${x.name_jp}` : x.name);
+function readCast(text) {
+  const AS = /^(.*?)(?:\s+as(?:\s+(.*))?)?$/;
+  return text.split("\n").map(s => s.trim()).filter(Boolean).map(l => {
+    for (const x of manualCast) {           // a voice that was there stays who it is
+      const rest = l.startsWith(castHead(x)) && /^(?:\s+as(?:\s+(.*))?)?$/.exec(l.slice(castHead(x).length));
+      if (rest) return { name: x.name, name_jp: x.name_jp, credited_as: x.credited_as, character: (rest[1] || "").trim() || null };
+    }
+    const [, head, character] = AS.exec(l), [name, jp] = head.split(/\s+\/\s+/);
+    return { name: name.trim(), name_jp: jp ? jp.trim() : null, credited_as: null, character: (character || "").trim() || null };
+  });
 }
 // adding by hand: is this CD in the library already? Asked when the title or catalogue number changes, and again
 // on Add. It only warns, because a second edition can share a title.
@@ -2479,9 +2510,7 @@ async function saveManual(f) {
   body.dummy_head = fd.get("dummy_head") === "on";
   body.owned = fd.get("owned") === "on";
   body.tags = (fd.get("tags") || "").split(",").map(s => s.trim()).filter(Boolean);
-  body.voice_actors = (fd.get("vas") || "").split("\n").map(s => s.trim()).filter(Boolean).map(l => {
-    const [name, jp] = l.split(/\s+\/\s+/); return { name: name.trim(), name_jp: jp ? jp.trim() : null };
-  });
+  body.voice_actors = readCast(fd.get("vas") || "");
   body.tracks = (fd.get("tracks") || "").split("\n").map(s => s.trim()).filter(Boolean).map((l, i) => {
     const m = /^(.*?)\s*[(（](\d{1,3}:\d{2}(?::\d{2})?)[)）]\s*$/.exec(l);
     return { no: i + 1, title: m ? m[1] : l, duration: m ? m[2] : null };
@@ -2495,6 +2524,10 @@ async function saveManual(f) {
     g.items.push(item);
   }
   body.bonuses = groups;
+  if (f.dataset.edit) for (const k of Object.keys(body)) {
+    const field = k === "voice_actors" ? "vas" : k;
+    if (fd.get(field) === manualFirst.get(field)) delete body[k];
+  }
   const file = f.cover_file.files[0];
   try {
     let cd;
@@ -3827,7 +3860,7 @@ async function setMTab(t) {
     else if (t === "tools") await renderToolsTab();
     else if (t === "convert") await window.OtomeConvert.render();
     else await renderBackup();
-  } catch (e) { $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  } catch (e) { if (M.tab === t) $("#maintOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
 // optional tools and the local catalogs (both drawn by the Add CD code above)
@@ -3842,6 +3875,7 @@ async function renderHealth() {
   const d = M.data = await api("/api/maintenance/integrity");
   let app = null;
   try { app = await checkRestart(); } catch (e) { /* an older copy has no /api/app/status */ }
+  if (M.tab !== "health") return;           // the checks take a while: another tab may be open by now
   const clock = ts => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const restartNote = app && app.code_changed
     ? `<div class="banner"><span class="ico">⏻</span><span class="what">The Python files changed since this copy started
@@ -4024,11 +4058,11 @@ async function fixSeriesApply() {
 }
 
 // --- CV names
-const jpOf = g => g.jp_names.length ? `<div class="jp">JP: ${esc(g.jp_names.join(", "))}</div>` : "";
 async function renderCv() {
   const d = M.cv = await api("/api/seiyuu/suggestions");
+  if (M.tab !== "cv") return;
   $("#maintOut").innerHTML = `
-    <p class="hint" style="margin-top:0">Same person, different romanizations. Use the suggested groups below, then the choice sticks: future imports use the spelling you pick.</p>
+    <p class="hint" style="margin-top:0">Same person, different romanizations. The spelling you choose sticks: future imports use it too.</p>
     <div class="m-box"><h3>Fill missing romanizations</h3>
       <p class="hint">Some imports keep only the Japanese name. Reuse romanizations already known elsewhere in the library (exact Japanese match).</p>
       <div class="m-btns"><button class="btn" data-m="cv-fill-prev">Preview</button><button class="btn primary" data-m="cv-fill">Apply</button></div>
@@ -4044,27 +4078,17 @@ async function renderCv() {
     <div class="m-box"><h3>Pin canon spelling</h3>
       <p class="hint">Lock a Japanese name to one romanization. Existing and future imports use it.</p>
       <form class="m-form" id="pinForm"><input name="jp" aria-label="Japanese name" placeholder="JP name (e.g. 茶介)" required><input name="en" aria-label="English spelling" placeholder="EN spelling (e.g. Chasuke)" required><button class="btn primary">Pin</button></form></div>
-    <h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em">Suggested groups · ${d.groups.length} found</h4>
-    ${d.groups.map((g, i) => `<div class="m-group" data-g="${i}"><div>
-        ${g.members.map((m, j) => `<label><input type="radio" name="g${i}" value="${j}" ${j === 0 ? "checked" : ""}> ${esc(m.name)} <span class="x1">×${m.uses}</span></label>`).join("")}
-        ${jpOf(g)}${g.jp_consistent ? "" : `<div class="x1">Different Japanese names. Check this is really one person.</div>`}</div>
-        <button class="btn" data-m="cv-use" data-i="${i}">Use</button></div>`).join("") || `<p class="hint">Nothing looks duplicated.</p>`}
+    <div class="m-box"><h3>Voice actors that look alike</h3>
+      <p class="hint">${d.groups.length ? `${d.groups.length === 1 ? "One voice actor seems" : `${d.groups.length} voice actors seem`} to be written in several ways. Choose the spelling to keep; imports use it from then on.` : "Nobody seems to be written in two ways."}</p>
+      ${d.groups.length ? `<div class="m-btns"><button class="btn primary" data-m="cv-check">Check ${d.groups.length === 1 ? "it" : "them"}</button></div>` : ""}</div>
+    ${(d.joined || []).length ? `<h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em;margin-top:20px">Joined spellings</h4>
+      ${d.joined.map(j => `<div class="m-group"><div>${esc(j.aliases.join(", "))} → <b>${esc(j.canonical)}</b> <span class="x1">${plural(j.cds, "CD")}</span></div>
+        <button class="btn" data-m="cv-apart" data-i="${j.id}">Take apart</button></div>`).join("")}` : ""}
     ${d.aliases.length ? `<h4 class="hint" style="text-transform:uppercase;letter-spacing:.08em;margin-top:20px">Saved spellings</h4>
       ${d.aliases.map(a => `<div class="m-group"><div>${esc(a.alias)} → <b>${esc(a.canonical_en)}</b> ${a.canonical_jp ? `<span class="jp">${esc(a.canonical_jp)}</span>` : ""}</div>
         <button class="btn" data-m="cv-del" data-a="${esc(a.alias)}">Remove</button></div>`).join("")}` : ""}`;
 }
-async function cvUse(i) {
-  const g = M.cv.groups[i];
-  const pick = +($(`input[name="g${i}"]:checked`)?.value ?? 0);
-  const canonical = g.members[pick].name;
-  const aliases = g.members.filter((_, j) => j !== pick).map(m => m.name);
-  const body = { canonical, aliases, canonical_jp: g.jp_names.length === 1 ? g.jp_names[0] : null, dry_run: true };
-  const pv = await api("/api/seiyuu/merge", { method: "POST", body });
-  if (!await ask(`Merge ${aliases.join(", ")} into "${canonical}"?\n${plural(pv.cds_changed, "CD")} will be updated.`, "Merge")) return;
-  await api("/api/seiyuu/merge", { method: "POST", body: { ...body, dry_run: false } });
-  toast(`Merged into ${canonical}`);
-  await renderCv(); load().catch(() => {});
-}
+document.addEventListener("otome:names", () => { if (M.tab === "cv" && !$("#viewMaintenance").hidden) renderCv().catch(() => {}); });
 async function cvFill(dry) {
   const r = await api("/api/seiyuu/backfill-romanizations", { method: "POST", body: { dry_run: dry } });
   $("#cvFillOut").innerHTML = pre([`${dry ? "Would fill" : "Filled"} ${plural(r.names, "name")} across ${plural(r.cds_changed, "CD")}.`,
@@ -4086,13 +4110,14 @@ async function renderIgnored() {
 // --- backup: automatic snapshots to another drive (core/backup.py), then the JSON export / import
 const BK_REASON = { daily: "Daily", manual: "Made by hand", "before-restore": "Before a restore", "before-fix-series": "Before Fix series",
   "before-metadata": "Before metadata Apply", "before-merge": "Before merging duplicates", "before-tidy-titles": "Before title tidy-up",
-  "before-mojibake": "Before mojibake repair", "before-split-works": "Before Fix works split", "before-cv-merge": "Before a CV merge",
+  "before-mojibake": "Before mojibake repair", "before-split-works": "Before Fix works split", "before-cv-merge": "Before a CV merge", "before-join-names": "Before joining spellings",
   "before-cv-romanizations": "Before filling romanizations", "before-rukoji-titles": "Before rukoji titles",
   "before-restore-json": "Before a JSON import", "before-bulk-edit": "Before Edit selected", "before-bulk-delete": "Before deleting CDs", "before-delete": "Before deleting a CD" };
 const bkWhen = fmtWhen;
 async function renderBackup() {
   let st = null;
   try { st = await api("/api/backup"); } catch (e) { st = { error: e.message }; }
+  if (M.tab !== "backup") return;
   const warn = !st || st.error ? `<div class="err">${esc(st && st.error || "Couldn't read the backup status")}${/not found/i.test(st && st.error || "") ? " — restart the app to get automatic backups." : ""}</div>`
     : !st.enabled ? `<div class="bk-warn"><p><b>Automatic backups are off.</b> If the library is damaged or CDs are deleted by mistake, only backups made before now can bring them back.</p>
         <button class="btn primary" data-m="bk-on">Turn on</button></div>`
@@ -4208,7 +4233,8 @@ $("#viewMaintenance").addEventListener("click", async e => {
     const m = b.dataset.m;
     if (m === "apply") await mApply();
     else if (m === "fs-apply") await fixSeriesApply();
-    else if (m === "cv-use") await cvUse(+b.dataset.i);
+    else if (m === "cv-check") await OtomeNames.review("voice", () => renderCv().catch(() => {}));
+    else if (m === "cv-apart") { await OtomeNames.apart(M.cv.joined.find(j => j.id === +b.dataset.i)); await renderCv(); }
     else if (m === "cv-fill-prev") await cvFill(true);
     else if (m === "cv-fill") await cvFill(false);
     else if (m === "cv-vndb") {
@@ -4250,7 +4276,8 @@ function filterLibrary(key, val) { state.f[key] = val; saveFilters(); syncContro
 window.OtomeApp = { smooth, $, $$, esc, api, toast, toastAction, state, store, coverSrc, altTitle, fmtDate, NOTE_SVG, showView, views, safeUrl, fmtSecs,
   listenStatus, listenBadge, ago, filterLibrary, openDetail, linkFolder, pickAndLink, loadOverview, refreshOverview, fitTop, trCfg, saveTr, pre, plural, fmtSize, renderDicts,
   loadJiten, diffPill, diffStats, DIFF, cmpStr, cdMatches, pollActivity, openTools, vaShown, vaOther, goHash, renameView,
-  vaNames, shownTitle, coverThumb, seriesFamily, seriesShown, seriesOther, seriesParts, labelShown, labelOther, staffNames, searchText, searchWords, ask, askText, fmtWhen };
+  vaNames, shownTitle, coverThumb, seriesFamily, seriesShown, seriesOther, seriesParts, labelShown, labelOther, staffOf, charNames, charKey, searchText, searchWords,
+  ask, askText, fmtWhen, saveFilters, reload: load };
 
 // ------------------------------------------------------------ boot
 state.f = Object.assign(state.f, store.get("otome.filters", {}));

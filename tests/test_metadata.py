@@ -28,7 +28,9 @@ data, changes = metadata.plan(cd, REC)
 assert data["catalog_no"] == "REC-693" and data["synopsis"] == "S" and data["dummy_head"] is True
 assert "label" not in data, "a hand-typed label is never replaced"
 assert data["tags"] == ["Otome"]
-assert data["voice_actors"] == [{"name": "Saitou Souma", "name_jp": "斉藤壮馬", "character": "レム"}], data["voice_actors"]
+assert data["voice_actors"] == [{"name": "Saitou Souma", "name_jp": "斉藤壮馬", "character": "レム", "credited_as": None}], data["voice_actors"]
+other_name = {**cd, "voice_actors": [{"name": "Saitou Souma", "name_jp": None, "character": None, "credited_as": "Pen Name"}]}
+assert metadata.plan(other_name, REC)[0]["voice_actors"][0]["credited_as"] == "Pen Name", "the name on the sleeve stays"
 
 changes = metadata.apply_record(CD, REC)
 after = db.get_cd(CD)

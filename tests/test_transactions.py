@@ -29,7 +29,7 @@ def titles():
 
 def test_a_failed_insert_is_not_saved_by_the_next_one():
     with pytest.raises(AttributeError):
-        db.insert_cd({"title": "HALF WRITTEN", "voice_actors": ["Midorikawa"]})      # a name must be {"name": ...}
+        db.insert_cd({"title": "HALF WRITTEN", "voice_actors": [{"name": 5}]})     # a name must be text: fails after the CD itself
     assert not db.db().in_transaction
     db.insert_cd({"title": "Whole"})
     assert "Whole" in titles() and "HALF WRITTEN" not in titles()
@@ -38,7 +38,7 @@ def test_a_failed_insert_is_not_saved_by_the_next_one():
 def test_a_failed_update_changes_nothing():
     i = db.insert_cd({"title": "Before", "tags": ["Mine"]})
     with pytest.raises(AttributeError):
-        db.update_cd(i, {"title": "After", "voice_actors": ["x"]})
+        db.update_cd(i, {"title": "After", "voice_actors": [{"name": 5}]})
     cd = db.get_cd(i)
     assert cd["title"] == "Before" and cd["tags"] == ["Mine"]
 
@@ -56,7 +56,7 @@ def test_a_caught_inner_failure_undoes_only_the_inner_part():
     with db.transaction():
         db.insert_cd({"title": "Kept part"})
         with pytest.raises(AttributeError):
-            db.insert_cd({"title": "Lost part", "voice_actors": ["x"]})
+            db.insert_cd({"title": "Lost part", "voice_actors": [{"name": 5}]})
     assert "Kept part" in titles() and "Lost part" not in titles()
 
 

@@ -313,8 +313,8 @@ Adding a tool later means adding one entry to `TOOLS` in `src/audio/optional_too
 
 ## Browsing
 
-- Search matches title, Japanese title, VA (romaji or Japanese), label, series,
-  catalogue number, scenario writer, illustrator, notes.
+- Search matches title, Japanese title, VA (romaji or Japanese), character, label,
+  series, catalogue number, scenario writer, illustrator, other staff, notes.
 - Filters: label, series, voice actor, type, audience (All-Ages / Adult), length,
   tag, owned and more.
 - Sort by title, release, series order, recently added, rating, length. Group by
@@ -324,6 +324,11 @@ Adding a tool later means adding one entry to `TOOLS` in `src/audio/optional_too
   calls them is translated when it is saved (`src/core/facts.py`): "Bonus CD" is
   Tokuten, "BLCD" is Drama CD with the tag BL, "R-18" is Adult. Words that fit
   nowhere become a tag.
+- A release date can be a day (2019-05-22), a month (2019-05) or a year (2019).
+  A date, rating or series order that can't be true isn't saved: the form says
+  why, and an import leaves only that field out (`src/core/fields.py`).
+- **Edit details** has one voice per line, "Name / 日本語名 as Character". Only
+  what you change is saved, and an import won't overwrite it.
 - In a CD: toggle **In my collection**, mark **CD** / **WEB RIP**, rate, add notes,
   click a tag to filter by it, or a series, label, writer, illustrator or voice
   actor to open their page in **Browse**. **Translate** machine-translates the
@@ -335,16 +340,25 @@ Adding a tool later means adding one entry to `TOOLS` in `src/audio/optional_too
 
 ### Browse
 
-**Library → Browse** shows the library by **Voices**, **Series**, **Labels** or
-**Staff** (writers and illustrators): one card per name, with how much of it
-you've heard. Search and sort them, and count only the CDs you own or the whole
-library.
+**Library → Browse** shows the library by **Voices**, **Characters**, **Series**,
+**Labels** or **Staff** (writers, illustrators, authors, directors, producers,
+music): one card per name, with how much of it you've heard. Search and sort them,
+and count only the CDs you own or the whole library.
 
 - A name's page lists its works, with links to the series, labels, staff and
   cast around it. Works you don't own are faded.
 - A series' page lists its CDs in order, season by season, gaps included.
-- **Show in Collection** filters the Collection by that name. Writers and
-  illustrators have no filter of their own there, so it searches for the name.
+- A character belongs to a series: the same name in two series is two characters.
+  A character's page shows who voices them and on which CDs.
+- **Show in Collection** filters the Collection by that name. Staff and characters
+  have no filter of their own there, so it searches for the name.
+- **Join spellings…** on a name's page makes one name of several ("Rejet" and
+  "REJET", アヤト and 逆巻アヤト). Tick the others and choose the spelling to keep:
+  every CD gets it, and so do later imports. **Take apart** puts the old spellings
+  back at any time, except on CDs you changed yourself since then.
+- When names look alike, the list says so. **Check them** shows them in groups:
+  **Join**, or **Not the same** if they shouldn't be suggested again. Nothing is
+  joined without you. Code: `src/meta/names.py`.
 - Two names in one scenario or illustrator field are two people when `、` is
   between them. Other marks (`/`, `・`, a comma) are left alone, as they can be
   part of a name.
@@ -912,7 +926,7 @@ The **Maintenance** tab (beside Library / Player / Transcription) has these page
     25+ CDs such as DIABOLIK LOVERS, whose sub-lines each have their own Vol.1).
 
 Only ticked items are written, and a series or order a CD already has is never overwritten. Code: `src/meta/series_fill.py`.
-- **CV names** — voice actors that are probably one person under different romanizations; **Use** merges them and remembers the spelling for later imports. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
+- **CV names** — voice actors that are probably one person under different romanizations: **Check them** opens the same window as in Browse, and **Joined spellings** lists what was joined, with **Take apart**. **Fill missing romanizations** reuses ones already in the library for the same Japanese name; **Pin canon spelling** locks a Japanese name to one romanization.
 - **Deleted CDs** — CDs deleted with *Don't bring these back* (a tick box in the delete dialog). Import previews leave them unticked ("Deleted before") and Main Collection rescans skip their folders. **Allow again** removes the block.
 - **Convert audio** — makes audio smaller (needs FFmpeg). Pick a folder, then:
   - **WAV → FLAC**: lossless. Each FLAC is decoded and compared with its WAV sample for sample before it's kept.
@@ -930,7 +944,7 @@ Only ticked items are written, and a series or order a CD already has is never o
   Code: `src/audio/convert.py`.
 - **Backup** — automatic backups to another drive (or, if you confirm it, the same one), plus export/import of the whole library as one JSON file.
   - Once a day (the first run of the day, or past midnight while the app is open) and right before bulk fixes
-    (Fix series, metadata Apply, merges, title tidy-up, mojibake repair, Fix works split, CV merges, Edit selected /
+    (Fix series, metadata Apply, merges, title tidy-up, mojibake repair, Fix works split, joining spellings, Edit selected /
     deleting CDs, a JSON import with Replace), a snapshot goes to `Documents\Otome CD backups` on C:
     (change it there; a folder on the app's own drive is refused). Each snapshot holds `collection.db` (copied
     with SQLite's backup API, safe while the app runs, and including listening history, wishlist and tokuten),

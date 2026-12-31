@@ -8,6 +8,7 @@ db.DATA_DIR, db.COVERS_DIR, db.DB_PATH = d, d + "/covers", d + "/c.db"
 os.makedirs(db.COVERS_DIR)
 from audio import transcribe
 transcribe.TRANSCRIPTS_DIR = d + "/transcripts"
+from meta import names as spellings
 from scanning import maintenance as mt
 
 
@@ -28,16 +29,22 @@ def test_cv_groups_merge_and_sticky():
     flat = [sorted(m["name"] for m in g["members"]) for g in groups]
     assert ["Wasshoi Taro", "Wasshoi Tarou"] in flat
     assert any({"Soma Saito", "Souma Saito", "Saito Soma"} == set(f) for f in flat)
-    pv = mt.merge("Wasshoi Tarou", ["Wasshoi Taro"], dry_run=True)
-    assert pv["cds_changed"] == 1 and names(b) == ["Wasshoi Taro"]          # preview writes nothing
-    mt.merge("Wasshoi Tarou", ["Wasshoi Taro"], dry_run=False)
+    pv = spellings.join("voice", "Wasshoi Tarou", ["Wasshoi Taro"], dry_run=True)
+    assert pv["cds"] == 1 and names(b) == ["Wasshoi Taro"]          # preview writes nothing
+    joined = spellings.join("voice", "Wasshoi Tarou", ["Wasshoi Taro"])
     assert names(b) == ["Wasshoi Tarou"] and names(a) == ["Wasshoi Tarou"]
     # a CD with both spellings collapses to one cast entry
-    mt.merge("Soma Saito", ["Souma Saito", "Saito Soma"], dry_run=False)
+    spellings.join("voice", "Soma Saito", ["Souma Saito", "Saito Soma"])
     assert names(c) == ["Soma Saito"] and names(other) == ["Soma Saito"]
     # later imports with the old spelling land on the kept one
     e = cd("E", [{"name": "Wasshoi Taro"}])
     assert names(e) == ["Wasshoi Tarou"]
+    spellings.apart(joined["id"])
+    assert names(b) == ["Wasshoi Taro"] and names(e) == ["Wasshoi Tarou"]
+    # merges made before joining could be undone still count
+    con = db.db()
+    con.execute("INSERT INTO va_aliases(alias, canonical_en) VALUES ('Wasshoi Taro', 'Wasshoi Tarou')")
+    assert names(cd("E2", [{"name": "Wasshoi Taro"}])) == ["Wasshoi Tarou"]
     assert any(a["alias"] == "Wasshoi Taro" for a in mt.aliases())
     assert mt.delete_alias("Wasshoi Taro") and not mt.delete_alias("Wasshoi Taro")
     # kept spelling keeps its Japanese name

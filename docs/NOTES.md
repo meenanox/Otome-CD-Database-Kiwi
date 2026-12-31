@@ -7,8 +7,8 @@
 
 Local changes to this copy of the app, made 23-24 December 2026 with Claude Code. For anyone picking up the work.
 
-**On the branch `design-review-fixes`,** on this PC and on GitHub (pushed 25 December 2026). It is not merged into `main`. `git diff main` shows the changes.
-Stay on that branch: `main` is still the original app, and switching to it takes these changes out of the app.
+**On the branch `design-review-fixes`,** on this PC and on GitHub. `main` was moved forward to the same commit (20511cc) on 28 December 2026; `git diff main` shows what came after it.
+Stay on that branch.
 `update.bat` will refuse when the original app gets a new version. Nothing breaks; run `git fetch origin` and `git merge origin/main` on this branch instead.
 
 `data/` is the real library. Don't test on it: set `OTOME_DATA_DIR` to another folder first.
@@ -68,7 +68,7 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - A label counts as written: "Rejet" and "REJET" are two labels, as in the Collection's filter.
 - Checked in a browser on 34 made-up CDs, at 1440 and 390px, in Classic and Plum, with the keyboard, Back and reload; speed on 3,026. Not checked: the real library, a real phone, screen readers.
 - Merged into `design-review-fixes` on 25 December 2026 (Senior). Whole suite on the combined code: 563 passed, 28 skipped (25 need FFmpeg, 2 need Whisper, 1 is for another branch), none failed; `test_activity.py` is ok too. The FFmpeg tests were skipped because this Windows account has no FFmpeg; Browse changes no Python, and those tests ran on the same Python code in d379d3f (588 passed). Tried again in a browser on six made-up CDs: all four parts, links from a CD's page, Back, old addresses, names with `/`, `&` and `<`, delete and Undo.
-- Not done: merging two spellings of a label, series or writer; a Characters part; the extra writers and illustrators that HIBIKIFORUM entries keep under other credits (role Scenario or Illustrator).
+- Done since (30 December 2026, see below): joining two spellings of a name, a Characters part, and the staff that HIBIKIFORUM entries keep under other credits.
 
 ## Checked
 - By hand in a browser, on invented CDs: Library, CD page, delete and undo, Add form, Activity, tour, Diary, Tokuten form.
@@ -160,7 +160,7 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - **Backups are much faster here:** the finished folder is no longer renamed (that took up to a minute, probably the virus scanner). `manifest.json` is written last, and a folder without one is not a backup.
 - **Restart the app once** for all of this. The first start adds the table `deleted_cds` to the library.
 - Whole suite: 588 passed, 3 skipped. Delete, Undo and deleting several were also tried in a browser on made-up CDs. Not tried: the real library, a real phone (the phone's Python changed too, so it needs a new APK to get it).
-- Still open from the review: types for a CD, real values for audience / kind / runtime. (One job registry: done, see below.)
+- All three are done now, see below: one job registry, real values for audience / kind / runtime, rules for the fields of a CD. Items 9 and 10 (the long `api_post`, imports that go round in circles) are open.
 
 ### Import speed (25 December 2026, Senior)
 - Adding a CD no longer gets slower as the library grows. On made-up libraries, same PC, without the cover download: 100 ms per new CD before and 10 ms now at 500 CDs; 660 ms before and 11 ms now at 4,000.
@@ -206,3 +206,34 @@ The starting point was a design review of the whole app (58 findings, F1-F59), s
 - Whole suite: 639 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. In a browser with 419 made-up CDs saved by the old version and opened with the new one: filters, sorting, form, bulk edit, Undo, suggestions, Diary blur, 1280 and 390px, dark theme.
 - **Restart the app once.** The phone app needs a new build before it has `core/facts.py`; the one in use keeps working with this version, because what they exchange hasn't changed.
 - Not tried: the real library, a live import from a shop, a real phone.
+
+### Rules for a CD's fields (30 December 2026, Senior)
+- **Every field of a CD is one line in `core/fields.py`:** what it holds, whose it is, what people call it. `core/db.py` makes its column lists from it. A new field is one line there and one column in `SCHEMA` and `ADDED_COLUMNS`; `tests/test_fields.py` compares the two.
+- **A value that can't be true isn't stored** (99 stars, 31 February, a series order that is no number). What you type is refused with a sentence and nothing of that save is kept. What a shop, a phone or a backup file sends loses only that one field, and the console says so. A field nobody knows is a mistake in the code and raises `TypeError`.
+- **A release date may be a month or a year** (2019-05, 2019). The edit form used to drop those: a date field can't show them, so saving anything emptied it. It is a text field now when the date isn't a full one.
+- **A CD's number is never used again** (table `library_marks`). Before, deleting the newest CD and adding another gave the new one the old number, and with it whatever still pointed there.
+- Old libraries are put right at the first start, only where it is clear (99 stars become 5, 2019年5月22日 becomes 2019-05-22). A date such as 2019-13-40 is left for you: the form shows it as text.
+
+### Joining spellings (30 December 2026, Senior)
+- **`meta/names.py`** makes one name of several, for labels, series, staff, voice actors and characters. `join`, `apart` (any time later), `keep_apart` ("Not the same"), `suggestions`. The page's side is `static/names.js`; Browse and Maintenance, CV names, open the same windows.
+- Joins are remembered in `name_joins` and are followed at every save (`joined_names`, `one_spelling`, `canonical_va_name` in `core/db.py`), so a later import can't bring the old spelling back. What a join changed is kept per CD in `name_join_cds`; taking it apart leaves alone what you changed yourself in between.
+- A character's join holds inside one series only. A safety backup is made before each join.
+- `STAFF_ROLES` in `static/app.js` and `PERSON` in `meta/names.py` must name the same credits; `tests/test_names.py` checks it.
+
+### Characters in Browse (30 December 2026, Senior)
+- A fifth part of Browse, with a page per character: `#voices/character/<series, or the CD's title without one>/<plain name>`. 逆巻 アヤト and 逆巻アヤト of one series are one character; アヤト and 逆巻アヤト only after joining them. 他, "others" and the like are no characters.
+- Staff now also lists authors, directors, producers, music and character design from a CD's credits.
+- **Browse draws 120 cards at a time** and more as you scroll, like the Collection. With 5,000 CDs (5,397 characters) the list took 1.2 s to open and takes 0.3 to 0.5 s now.
+
+### Older faults found on the way (30 December 2026, Senior)
+- **Saving "Edit details" deleted every character name of that CD,** and could lose the name on the cover ("credited as"), even if only the label was changed. The form now shows characters ("Name / 日本語名 as Character") and sends only what was changed. On the server a cast row that doesn't mention `character` or `credited_as` leaves them as they are; `None` takes them away. This was in 20511cc and before: characters lost that way don't come back by themselves; look for them with *Search for metadata* or by importing the CD again.
+- Importing again from a source without characters wiped the ones another source had filled in. So did filling in a cast detail with the credited name.
+- A character you typed now counts as your own edit, so an import doesn't overwrite it.
+- Maintenance: a slow answer of one tab was drawn on top of the next one. An impossible date was shown as "40 undefined 2019".
+
+### Checked (30 December 2026, Senior)
+- Whole suite: 735 passed, 31 skipped (same reasons as above), none failed; `test_activity.py` is ok too. New: `tests/test_fields.py`, `tests/test_names.py`.
+- In a browser on made-up CDs, among them a library made by the old version: joining, Undo, taking apart, "Not the same", the edit form, dates, Back and reload, at 1280 and 390px, light and dark; speed on 5,000 CDs. After a join the page reads the whole library again, which takes 2 to 4 s at 5,000 CDs.
+- **Restart the app once.** The first start adds the tables above. The phone app needs a new build before it has `core/facts.py` and `core/fields.py`; the one in use keeps working with this version.
+- `D:\Claude\projects\otome-cd-main` is a copy of 20511cc and doesn't update itself.
+- Not tried: the real library, a live import from a shop, a real phone, screen readers.

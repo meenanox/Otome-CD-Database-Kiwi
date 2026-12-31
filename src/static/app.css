@@ -1694,6 +1694,31 @@ body.mini-pip { margin: 0; background: var(--card); }
 .br-facts a { color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .br-segs { display: flex; flex-wrap: wrap; gap: 10px; }
 .br-arc { margin: 16px 0 10px; font: 700 17px/1.3 var(--serif); color: var(--title-ink); }
+.br-alike, .br-also { margin: 12px 0 0; font-size: 14px; color: var(--ink-2); }
+.br-also { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.br-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+/* joining spellings (names.js) */
+.modal.join { width: min(620px, 100%); }
+.join .mbody > .hint:first-child, #joinForm > .hint { margin-top: 0; }
+.join .hint { margin-bottom: 12px; }
+.join #joinQ { width: 100%; height: 42px; margin: 14px 0 8px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-md); font: inherit; background: var(--field); color: var(--ink); }
+.join-list { max-height: 260px; overflow: auto; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.join-list:focus { outline: none; }
+.join-row { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 15px; }
+.join-row span { min-width: 0; overflow-wrap: anywhere; }
+.join-row small { margin-left: auto; flex: none; font-size: 13px; color: var(--muted); }
+.join-row input[type="radio"], .join-row input[type="checkbox"] { flex: none; }
+.join-row label { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 36px; }
+label.join-row, .join-row label { cursor: pointer; }
+.join-keep { margin: 16px 0 0; padding: 6px 12px 10px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.join-keep legend { padding: 0 6px; font-size: 13px; color: var(--muted); }
+#joinTyped { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-md); font: inherit; background: var(--field); color: var(--ink); }
+.join-sum { min-height: 22px; margin: 14px 2px 0; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.join-sum.bad { color: var(--bad); }
+.join .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.join-group { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.join-names { flex: 1; min-width: 0; }
+.join-btns { flex: none; display: grid; gap: 8px; }
 .br-miss .vo-wcover { border-style: dashed; border-color: var(--line-strong); }
 .br-miss .vo-wcover img { opacity: .4; }
 @media (max-width: 760px) {
@@ -1702,7 +1727,9 @@ body.mini-pip { margin: 0; background: var(--card); }
   .vo-mosaic.big { width: 120px; height: 120px; }
   .br-facts { flex: none; align-self: stretch; padding: 0; border: 0; }
   .br-tabs { display: flex; }
-  .vo .br-tabs button { flex: 1; padding: 0 6px; }
+  .vo .br-tabs button { flex: 1 1 auto; padding: 0 4px; font-size: 14px; }
+  .join-group { flex-direction: column; align-items: stretch; gap: 8px; }
+  .join-btns { display: flex; }
   .vo-works { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
 /* ---------------------------------------------------------------- 📖 Learning (learning.js) and difficulty badges */

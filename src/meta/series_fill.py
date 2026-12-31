@@ -22,6 +22,7 @@ import time
 import unicodedata
 
 from core import db
+from meta import names
 
 _index = {"at": 0, "keys": None}
 _lock = threading.Lock()
@@ -336,19 +337,20 @@ def _plain(name):
     return not SERIES_SUFFIX.search(t) and not re.match(r"^[「『【\[(]|.*[」』】\])~〜～]$", t)
 
 
-def split_series(lib_counts):
-    """Series names that are one series spelled differently. lib_counts: {(series, series_jp): CDs}."""
+def split_series(lib_counts, apart=()):
+    """Series names that are one series spelled differently. lib_counts: {(series, series_jp): CDs}.
+    apart: pairs you said are two series."""
     groups = {}
     for (s, sjp), n in lib_counts.items():
         groups.setdefault(series_key(s), {}).setdefault(s, 0)
         groups[series_key(s)][s] += n
     out = []
-    for names in groups.values():
-        if len(names) < 2:
-            continue
-        into = max(names, key=lambda s: (_plain(s), names[s], -len(s)))
-        out.append({"into": into, "names": [{"name": s, "cds": n} for s, n in sorted(names.items(), key=lambda x: -x[1])],
-                    "cds": sum(names.values())})
+    for found in groups.values():
+        for group in names.groups([{"name": s, "uses": n} for s, n in found.items()],
+                                  [(i, j) for j in range(len(found)) for i in range(j)], apart):
+            into = max(group, key=lambda m: (_plain(m["name"]), m["uses"], -len(m["name"])))["name"]
+            out.append({"into": into, "names": [{"name": m["name"], "cds": m["uses"]} for m in group],
+                        "cds": sum(m["uses"] for m in group)})
     return sorted(out, key=lambda g: g["into"].lower())
 
 
@@ -399,7 +401,7 @@ def fix_series_plan():
                 found[cd["id"]] = s
     found.update(from_shared_stems([cd for cd in missing if cd["id"] not in found]))
 
-    merge = split_series(lib_counts)
+    merge = split_series(lib_counts, names.told_apart("series"))
     merged_into = {n["name"]: g["into"] for g in merge for n in g["names"]}
     sizes = {}
     for (s, _sjp), n in lib_counts.items():
@@ -439,16 +441,11 @@ def fix_series_apply(fill_items=(), merge=(), order=()):
             data["series_order"] = it["series_order"]
         db.update_cd(cd["id"], data)
         filled += 1
-    con = db.db()
-    for g in merge:
+    for g in merge:                 # joined, so an import doesn't bring the other spelling back, and it can be undone in Browse
         into = (g.get("into") or "").strip()
         others = [n["name"] if isinstance(n, dict) else n for n in g.get("names") or []]
-        for name in others:
-            if not into or name == into:
-                continue
-            for (cid,) in con.execute("SELECT id FROM cds WHERE series = ?", (name,)).fetchall():
-                db.update_cd(cid, {"series": into})
-                merged += 1
+        if into and set(others) - {into}:
+            merged += names.join("series", into, others)["cds"]
     for it in order:
         cd = db.get_cd(int(it["id"]))
         if cd and cd.get("series_order") is None and isinstance(it.get("order"), (int, float)):

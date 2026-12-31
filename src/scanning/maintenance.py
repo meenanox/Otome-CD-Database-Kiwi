@@ -481,38 +481,16 @@ def inventory():
 
 
 def suggest_groups():
-    """Voice actors that look like one person: same JP name, or romanizations that fold together."""
+    """Voice actors that look like one person: same JP name, or romanizations that fold together.
+    Not those you said are two (meta/names.py, keep_apart)."""
+    from meta import names
     vas = inventory()
-    parent = list(range(len(vas)))
-
-    def find(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    seen = {}
-    for i, v in enumerate(vas):
-        keys = []
-        if v["name_jp"]:
-            keys.append("jp:" + v["name_jp"].replace(" ", ""))
-        if _is_latin(v["name"]):
-            k = db.romaji_key(v["name"])
-            if k:
-                keys.append("en:" + k)
-        for k in keys:
-            if k in seen:
-                parent[find(i)] = find(seen[k])
-            else:
-                seen[k] = i
-    buckets = {}
-    for i, v in enumerate(vas):
-        buckets.setdefault(find(i), []).append(v)
+    keys = []
+    for v in vas:
+        latin = db.romaji_key(v["name"]) if _is_latin(v["name"]) else ""
+        keys.append([k for k in ("jp:" + v["name_jp"].replace(" ", "") if v["name_jp"] else "", "en:" + latin if latin else "") if k])
     groups = []
-    for members in buckets.values():
-        if len(members) < 2:
-            continue
-        members.sort(key=lambda m: -m["uses"])
+    for members in names.groups(vas, names.alike(keys), names.told_apart("voice")):
         jps = sorted({m["name_jp"].replace(" ", "") for m in members if m["name_jp"]})
         groups.append({"members": members, "total_uses": sum(m["uses"] for m in members),
                        "jp_names": jps, "jp_consistent": len(jps) <= 1})
@@ -572,12 +550,6 @@ def _merge(con, canonical, aliases, canonical_jp, dry_run, record=True):
                             (a, canonical, jp))
     return {"dry_run": dry_run, "canonical": canonical, "merged": len(alias_rows) + (0 if canon else 0),
             "cds_changed": len({l["cd_id"] for l in links}), "preview": preview[:SAMPLE]}
-
-
-def merge(canonical, aliases, canonical_jp=None, dry_run=True):
-    with db.transaction() as con:
-        out = _merge(con, canonical, aliases, canonical_jp, dry_run)
-        return out
 
 
 def _romaji_map(con):
@@ -648,6 +620,7 @@ def delete_alias(alias):
 def export_library():
     """Every CD with its cast, tags and your own fields (cover images stay in data/covers)."""
     from core import listening
+    from meta import names
     cds = db.list_cds()
     history = listening.export_by_cd()
     for cd in cds:
@@ -655,7 +628,20 @@ def export_library():
             cd["listening"] = history[cd["id"]]
     from core import diary
     return {"app": "otome-cd", "version": 1, "exported_at": db.now(),
-            "cds": cds, "va_aliases": aliases(), "diary": diary.export_all()}
+            "cds": cds, "va_aliases": aliases(), "diary": diary.export_all(),
+            "joined_names": [{k: j[k] for k in ("kind", "scope", "canonical", "aliases")} for j in reversed(names.joins())]}
+
+
+def _import_joins(con, joins):
+    """The names joined in the other library, but for any you already decided on here."""
+    from meta import names
+    for j in joins if isinstance(joins, list) else ():
+        try:
+            mine = db.joined_names(con).get((j["kind"], j.get("scope") or ""), {})
+            if not {j["canonical"], *j["aliases"]} & {*mine, *mine.values()}:
+                names.join(j["kind"], j["canonical"], j["aliases"], j.get("scope") or "")
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"[restore ] a joined name in the file isn't one: {e}")
 
 
 def import_library(data, replace=False):
@@ -669,12 +655,13 @@ def import_library(data, replace=False):
             if a.get("alias") and a.get("canonical_en"):
                 con.execute("""INSERT OR IGNORE INTO va_aliases(alias, canonical_en, canonical_jp) VALUES (?,?,?)""",
                             (a["alias"], a["canonical_en"], a.get("canonical_jp")))
+        _import_joins(con, data.get("joined_names"))
     for cd in data["cds"]:
         if not isinstance(cd, dict) or not (cd.get("title") or "").strip():
             skipped += 1
             continue
         rec = {k: v for k, v in cd.items() if k in db.EDITABLE_FIELDS or k in ("source", "source_id", "cover_path", "source_checked")}
-        rec["voice_actors"] = [{"name": v.get("name"), "name_jp": v.get("name_jp"), "character": v.get("character")}
+        rec["voice_actors"] = [{k: v.get(k) for k in ("name", "name_jp", "character", "credited_as")}
                                for v in cd.get("voice_actors") or [] if isinstance(v, dict)]
         rec["tags"] = cd.get("tags") or []
         if rec.get("cover_path") and not os.path.isfile(os.path.join(db.COVERS_DIR, os.path.basename(rec["cover_path"]))):

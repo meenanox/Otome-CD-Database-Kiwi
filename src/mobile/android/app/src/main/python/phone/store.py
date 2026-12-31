@@ -17,7 +17,7 @@ Sync itself (sending pending(), then load_index()) is M5/M7; this module is the 
 """
 import json
 
-from core import db, pricewatch, shopping
+from core import db, fields, pricewatch, shopping
 
 # What the PC sends for each library CD: enough to recognise it and to show it in a list.
 INDEX_FIELDS = ("title", "title_jp", "title_romaji", "title_en", "series", "series_jp", "series_order",
@@ -352,7 +352,7 @@ def add(record):
     state = check(record)
     if state["status"] != "new":
         return state
-    cd_id = db.insert_cd(record)
+    cd_id = db.insert_cd(fields.known(record))
     with db.transaction():
         con = _con()
         # the importer's own record travels, so the PC imports it exactly as its own Add CD would

@@ -11,21 +11,14 @@ import uuid
 
 import requests
 
-from core import db, facts, jobs
+from core import db, facts, fields, jobs
 from importers.base import USER_AGENT
 
 COMPARE_FIELDS = ("title", "title_jp", "title_romaji", "release_date", "catalog_no", "label", "series",
                   "cd_type", "audience", "scenario", "illustrator", "tracks", "runtime", "genres",
                   "original_work", "original_author", "dummy_head", "credits")
 PROSE_FIELDS = ("synopsis", "characters")     # compared too, unless the caller asks for the short check
-FIELD_LABELS = {"title": "Title", "title_jp": "Japanese title", "title_romaji": "Romaji title", "release_date": "Release",
-                "catalog_no": "Catalogue no.", "label": "Label", "series": "Series",
-                "cd_type": "Type", "audience": "Audience", "scenario": "Scenario", "illustrator": "Illustrator",
-                "tracks": "Tracklist", "voice_actors": "Voice actors", "tags": "Tags",
-                "runtime": "Runtime", "genres": "Genre", "original_work": "Based on",
-                "original_author": "Original author", "dummy_head": "Dummy-head mic",
-                "credits": "Other credits", "title_en": "English title",
-                "synopsis": "Story", "characters": "Characters"}
+FIELD_LABELS = fields.LABELS
 
 JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transparent-pixel|blank\.gif", re.I)
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
@@ -53,7 +46,7 @@ def _cmp_value(field, v):
     if field == "tracks":
         return [(t.get("title") or "").strip() for t in v or []]
     if field == "voice_actors":
-        return sorted((x.get("name") or "").lower() for x in v or [])
+        return sorted({(x.get("name") or "").lower() for x in v or []})
     if field in ("tags", "genres"):
         return sorted((x or "").lower() for x in v or [])
     if field == "credits":
@@ -89,7 +82,7 @@ def compare(record, prose=True):
 
     `prose` adds the story and the characters block to the comparison (an import can fill those in);
     the phone's review asks only whether a CD is already here, so it leaves them out."""
-    record = facts.tidy(record)
+    record = db.as_saved(fields.record(record))
     existing_id = db.find_existing(record)
     if not existing_id:
         # deleted with "don't bring back": shown, but left unticked
@@ -138,7 +131,7 @@ def _new_audience(cd, record):
 def make_preview(series, records, kind="series"):
     pid = uuid.uuid4().hex[:12]
     items, seen = [], set()
-    for n, r in enumerate(facts.tidy(r) for r in records):
+    for n, r in enumerate(fields.record(r) for r in records):
         c = compare(r)
         key = f"{r['source']}:{r['source_id']}"
         if key in seen:     # no source id, or listed twice: each row is still ticked on its own
@@ -267,7 +260,7 @@ def _download_one(url, stem, picked=False):
 
 def save_record(record, update_existing=True):
     """Insert a new CD or refresh an existing one. Returns (action, cd_id)."""
-    record = facts.tidy(record)
+    record = fields.record(record, tell=True)
     existing_id = db.find_existing(record)
     stem = f"{record.get('source') or 'manual'}-{record.get('source_id') or uuid.uuid4().hex[:8]}"
     if existing_id is None:
@@ -302,7 +295,8 @@ def save_record(record, update_existing=True):
     if not cd.get("source"):
         data.update(source=record.get("source"), source_id=record.get("source_id"))
     if record.get("voice_actors") and (not (cross or "voice_actors" in mine) or not cd["voice_actors"]):
-        data["voice_actors"] = record["voice_actors"]
+        # a source that doesn't name the characters isn't saying there are none: the ones you have stay
+        data["voice_actors"] = [{k: x for k, x in v.items() if x not in (None, "")} for v in record["voice_actors"]]
     if record.get("genre_tags") and (not cross or not any(t["kind"] == "genre" for t in cd["tag_items"])):
         data["genre_tags"] = record["genre_tags"]
     # links are only ever added: the "… entry" links from matches and your own stay
@@ -469,13 +463,24 @@ def start_catalog_build(srcs, details=False, fresh=False):
     return job
 
 
+TYPED_FIELDS = db.EDITABLE_FIELDS + ("voice_actors", "tags")        # what the page may set
+
+
+def typed(payload):
+    """What you typed in a form, ready to save. ValueError with a sentence for you when something in it can't be true,
+    or isn't yours to set."""
+    for k in payload:
+        if k not in TYPED_FIELDS:
+            raise ValueError(f"A CD has no field “{k}” that can be changed here.")
+    try:
+        return fields.check(payload)
+    except TypeError as e:
+        raise ValueError(str(e)) from None
+
+
 def manual_record(payload):
     """Normalise the manual-entry form into a record."""
-    rec = {k: payload.get(k) for k in db.EDITABLE_FIELDS if k in payload}
-    rec["voice_actors"] = payload.get("voice_actors") or []
-    rec["tags"] = payload.get("tags") or []
-    rec["source"] = None
-    return rec
+    return {"voice_actors": [], "tags": [], **typed(payload), "source": None}
 
 
 def dumps(o):

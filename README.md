@@ -1,5 +1,12 @@
 # Otome CD Collection
 
+> **Which version do you want?**
+>
+> - **[きくLog (KikuLog)](https://github.com/meenanox/Otome-CD-Database-Kiwi/tree/Gen-Kiku-Branch)** —
+>   general audience + otome: audio dramas and voice works for every audience (otome, BL,
+>   male-targeted and general).
+> - **Otome CD Collection (this `main` branch)** — otome only: the original app, documented below.
+
 A local, private catalogue for otome, situation and BL drama CDs. Everything is stored on your
 own PC in a folder you choose. It covers collecting, archiving and listening, Japanese
 transcripts and study, shopping, and the Android companion app.

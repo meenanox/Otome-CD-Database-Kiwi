@@ -5,6 +5,9 @@ male-targeted and general. Everything is stored on your own PC in a folder you c
 collecting, archiving and listening, Japanese transcripts and study, shopping, and the Android
 companion app.
 
+For the original **otome-only** app, see
+[Otome CD Collection on the `main` branch](https://github.com/meenanox/Otome-CD-Database-Kiwi/tree/main).
+
 The install and release instructions below still point at the original Otome CD Collection
 repository until きくLog has its own releases.
 

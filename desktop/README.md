@@ -1,4 +1,4 @@
-# Otome CD Collection — Windows desktop app
+# きくLog — Windows desktop app
 
 This folder builds the standalone Windows version: one installer, one window, and the same
 local Python server and UI as `tools\run.bat`. No Python, Node or browser has to be installed on the

@@ -1,4 +1,4 @@
-// Otome CD Collection desktop shell.
+// KikuLog desktop shell.
 // Electron owns the window, title bar, downloads and lifecycle. All app behaviour stays in the
 // existing Python server, which is started as a child process on loopback.
 const {
@@ -11,9 +11,9 @@ const config = require("./lib/config");
 const { Backend } = require("./lib/backend");
 const theme = require("./lib/theme");
 
-const APP_NAME = "Otome CD Collection";
+const APP_NAME = "きくLog";
 const TITLE_HEIGHT = 34;
-const ICON = path.join(__dirname, "assets", "rabbit.ico");
+const ICON = path.join(__dirname, "assets", "kikulog.ico");
 const PARTITION = "persist:otome";
 
 if (process.env.OTOME_DESKTOP_USERDATA) app.setPath("userData", process.env.OTOME_DESKTOP_USERDATA);
@@ -23,7 +23,7 @@ if (process.env.OTOME_DESKTOP_DOWNLOAD_DIR) {
     app.setPath("downloads", process.env.OTOME_DESKTOP_DOWNLOAD_DIR);
   } catch (err) { console.error("Could not set download directory:", err); }
 }
-app.setAppUserModelId("com.meenanox.otomecdcollection");
+app.setAppUserModelId("com.meenanox.kikulog");
 
 const windows = new Map();          // BrowserWindow.id -> shell
 const contentShells = new Map();    // content webContents.id -> shell
@@ -115,7 +115,7 @@ async function chooseLibrary() {
       type: "question",
       title: `Welcome to ${APP_NAME}`,
       message: "Where should your library live?",
-      detail: "A new library starts in Documents\\Otome CD Collection. An existing library keeps using its folder; nothing is moved or copied.",
+      detail: "A new library starts in Documents\\KikuLog. An existing library keeps using its folder; nothing is moved or copied.",
       buttons: ["Start a new library", "Use an existing folder...", "Quit"],
       defaultId: 0,
       cancelId: 2,
@@ -568,7 +568,7 @@ function showLibraryMenu(shell, x, y) {
     { label: "Open library folder", click: () => openLibraryFolder() },
     { label: "Library folder...", click: () => changeLibrary() },
     { type: "separator" },
-    { label: "About Otome CD Collection", click: () => showAbout() },
+    { label: `About ${APP_NAME}`, click: () => showAbout() },
     { type: "separator" },
     { label: "Quit", click: () => confirmClose() },
   ];

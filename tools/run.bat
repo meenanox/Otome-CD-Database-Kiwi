@@ -1,5 +1,5 @@
 @echo off
-title Otome CD Collection
+title KikuLog
 cd /d "%~dp0.."
 rem Windows adds a hidden "downloaded from the internet" mark to files that come out of a zip or
 rem a browser. While it is there, every double-click asks "are you sure you want to run this

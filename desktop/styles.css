@@ -62,7 +62,7 @@ body.titlebar-page { height: 100vh; overflow: hidden; background: #fdf1ef; }
   border-bottom: 1px solid rgba(120, 80, 90, .10);
 }
 .tb-brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.tb-rabbit { width: 16px; height: 16px; flex: none; }
+.tb-mark { width: 16px; height: 16px; flex: none; }
 .tb-name { font-family: Georgia, "Times New Roman", serif; font-weight: 700; font-size: 12px; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .local-chip {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
@@ -92,7 +92,7 @@ body.splash-page {
   padding: 24px;
 }
 .splash-halo { position: absolute; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(circle, rgba(246,184,197,.55), rgba(246,184,197,0) 68%); top: -110px; right: -40px; }
-.splash-rabbit { width: 62px; height: 62px; position: relative; filter: drop-shadow(0 5px 10px rgba(160, 80, 100, .18)); }
+.splash-mark { width: 62px; height: 62px; position: relative; filter: drop-shadow(0 5px 10px rgba(160, 80, 100, .18)); }
 .splash-card h1 { position: relative; margin: 10px 0 4px; font-family: Georgia, "Times New Roman", serif; font-size: 25px; color: #a63d5f; letter-spacing: .01em; }
 .splash-sub { position: relative; margin: 0; font-size: 13px; color: #6d5a62; }
 .splash-track { position: relative; width: 180px; height: 4px; margin-top: 18px; border-radius: 999px; background: rgba(166, 61, 95, .14); overflow: hidden; }

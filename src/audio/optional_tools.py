@@ -178,7 +178,7 @@ def main(argv):
     keys = [a for a in argv if a in TOOLS]
     if argv and argv[0] == "install":
         keys = [a for a in argv[1:] if a in TOOLS] or list(TOOLS)
-    print("Optional tools for Otome CD Collection — nothing here is required.\n")
+    print("Optional tools for KikuLog — nothing here is required.\n")
     for s in status():
         print(f"  {s['name']:<10} {'installed: ' + s['path'] if s['installed'] else 'not installed'}")
         print(f"             {s['used_for']}")

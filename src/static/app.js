@@ -1,4 +1,4 @@
-/* Otome CD Collection — front end (no build step, no framework). */
+/* KikuLog — front end (no build step, no framework). */
 (() => {
 "use strict";
 
@@ -4193,7 +4193,7 @@ async function mExport() {
   const data = await api("/api/maintenance/export");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
-  a.download = `otome-cd-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `kikulog-backup-${new Date().toISOString().slice(0, 10)}.json`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   toast(`Exported ${plural(data.cds.length, "CD")}`);
 }

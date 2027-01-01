@@ -82,7 +82,7 @@ def localize_image(url):
     try:
         import requests
         from PIL import Image
-        r = requests.get(url, timeout=15, headers={"User-Agent": "OtomeCDBrowser/1.0"}, stream=True)
+        r = requests.get(url, timeout=15, headers={"User-Agent": "KikuLogBrowser/1.0"}, stream=True)
         r.raise_for_status()
         raw = r.raw.read(MAX_DOWNLOAD + 1, decode_content=True)
         if len(raw) > MAX_DOWNLOAD:

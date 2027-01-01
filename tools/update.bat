@@ -1,5 +1,5 @@
 @echo off
-title Update Otome CD Collection
+title Update KikuLog
 cd /d "%~dp0.."
 rem  Windows marks files that came out of a zip or a browser and then asks "are you sure you
 rem  want to run this software?" on every launch. Clear that mark (see run.bat for the same line).

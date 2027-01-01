@@ -8,7 +8,7 @@ Every PC source must be either registered here or named in PC_ONLY (tests/test_m
 from .base import Source, SourceError
 from .rukoji import RukojiSource
 from .team_e import TeamEntertainmentSource
-from .dlsite import DLsiteSource, DLsiteGarumaniSource
+from .dlsite import DLsiteSource, DLsiteGarumaniSource, DLsiteManiaxSource, DLsiteBlSource
 from .stellaplayer import StellaPlayerSource
 from .skitdolce import SkitDolceSource
 from .shop_sources import shop_sources
@@ -17,8 +17,8 @@ from .shop_sources import shop_sources
 PC_ONLY = ("otomex", "rejet", "hibiki", "myimport", "otome18x")
 
 SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), DLsiteSource(),
-                              DLsiteGarumaniSource(), StellaPlayerSource(), SkitDolceSource(),
-                              *shop_sources())}
+                              DLsiteGarumaniSource(), DLsiteManiaxSource(), DLsiteBlSource(),
+                              StellaPlayerSource(), SkitDolceSource(), *shop_sources())}
 
 
 def get_source(key):

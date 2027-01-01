@@ -24,7 +24,7 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-REPO = "meenanox/Otome-CD-Database-Kiwi"
+REPO = "meenanox/kikulog"
 BRANCH = "main"
 API = f"https://api.github.com/repos/{REPO}"
 VERSION_FILE = os.path.join(ROOT, "version.json")
@@ -65,7 +65,7 @@ def session():
     import requests
     s = requests.Session()
     s.headers["Accept"] = "application/vnd.github+json"
-    s.headers["User-Agent"] = "OtomeCD-updater"
+    s.headers["User-Agent"] = "KikuLog-updater"
     s.token_from = None
     t, where = token()
     if t:

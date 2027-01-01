@@ -2,7 +2,7 @@
 
     An iPhone runs the phone app as a web app from this PC (src/mobile/web, opened in Safari). For it to open
 and play saved CDs with no PC and no internet, Safari needs a service worker, and Safari only allows
-one on an https address. So this PC makes its own small certificate authority ("Otome CD Collection
+one on an https address. So this PC makes its own small certificate authority ("KikuLog
 on <PC>") once, and from it a certificate for its home-network addresses. Each iPhone installs the
 authority once (Settings › Profile Downloaded, then General › About › Certificate Trust Settings);
 after that the PC's https address is trusted. When the PC's address changes, a new certificate is
@@ -98,8 +98,8 @@ def _ca():
         with open(CA_CERT, "rb") as f:
             return key, x509.load_pem_x509_certificate(f.read())
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"Otome CD Collection on {socket.gethostname()}"[:64]),
-                      x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Otome CD Collection")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"KikuLog on {socket.gethostname()}"[:64]),
+                      x509.NameAttribute(NameOID.ORGANIZATION_NAME, "KikuLog")])
     now = _now()
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number())

@@ -38,7 +38,7 @@ def site_query(query):
 
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/130.0 Safari/537.36 OtomeCDCollection/1.0")
+              "(KHTML, like Gecko) Chrome/130.0 Safari/537.36 KikuLog/1.0")
 
 
 class SourceError(Exception):

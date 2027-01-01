@@ -1,4 +1,4 @@
-"""SQLite storage for the Otome CD Collection.
+"""SQLite storage for KikuLog.
 
 Everything lives in data/collection.db; cover images in data/covers/.
 """

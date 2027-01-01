@@ -1,11 +1,15 @@
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
-from importers.dlsite import parse_work, parse_tracks, product_id, keyword, _dur, DLsiteSource, DLsiteGarumaniSource
+from importers.dlsite import (parse_work, parse_tracks, product_id, keyword, _dur,
+                              DLsiteSource, DLsiteGarumaniSource, DLsiteManiaxSource, DLsiteBlSource)
 
 FX = os.path.join(os.path.dirname(__file__), "fixtures")
 GIRLS = "https://www.dlsite.com/girls/work/=/product_id/{}.html"
 DRAMA = "https://www.dlsite.com/girls-drama/work/=/product_id/{}.html"
+MANIAX = "https://www.dlsite.com/maniax/work/=/product_id/{}.html"
+HOME = "https://www.dlsite.com/home/work/=/product_id/{}.html"
+BL = "https://www.dlsite.com/bl-drama/work/=/product_id/{}.html"
 
 def read(name):
     with open(os.path.join(FX, name), encoding="utf-8") as f:
@@ -77,10 +81,29 @@ def test_tracks_and_helpers():
     assert keyword("Rule Over") == "Rule+Over"
 
 def test_url_routing():
-    g, d = DLsiteSource(), DLsiteGarumaniSource()
+    g, d, m, b = DLsiteSource(), DLsiteGarumaniSource(), DLsiteManiaxSource(), DLsiteBlSource()
     assert g.handles_url(GIRLS.format("RJ01490772")) and not d.handles_url(GIRLS.format("RJ01490772"))
     assert d.handles_url(DRAMA.format("BJ02225290")) and not g.handles_url(DRAMA.format("BJ02225290"))
     assert d.handles_url("https://www.dlsite.com/girls-drama/fsr/=/title_id/TITLE00670243/")
+    assert m.handles_url(MANIAX.format("RJ01799631")) and not g.handles_url(MANIAX.format("RJ01799631"))
+    assert m.handles_url(HOME.format("RJ243448")) and not g.handles_url(HOME.format("RJ243448"))
+    assert b.handles_url(BL.format("BJ03128021")) and not d.handles_url(BL.format("BJ03128021"))
+
+
+def test_site_ownership():
+    g, d, m, b = DLsiteSource(), DLsiteGarumaniSource(), DLsiteManiaxSource(), DLsiteBlSource()
+    infos = {"RJ1": {"site_id": "home"}, "RJ2": {"site_id": "maniax"}, "RJ3": {"site_id": "girls"},
+             "BJ1": {"site_id": "girlsdrama"}, "BJ2": {"site_id": "bldrama"}, "RJ4": {}}
+    assert m.owned(["RJ1", "RJ2", "RJ3", "RJ4"], infos) == ["RJ1", "RJ2", "RJ4"]
+    assert g.owned(["RJ1", "RJ2", "RJ3"], infos) == ["RJ3"]
+    assert d.owned(["BJ1", "BJ2"], infos) == ["BJ1"]
+    assert b.owned(["BJ1", "BJ2"], infos) == ["BJ2"]
+
+
+def test_floor_source_from_url():
+    assert parse_work(read("dlsite_RJ01490772.html"), MANIAX.format("RJ01490772"))["source"] == "dlsite-maniax"
+    assert parse_work(read("dlsite_RJ01490772.html"), HOME.format("RJ01490772"))["source"] == "dlsite-maniax"
+    assert parse_work(read("dlsite_BJ02225290.html"), BL.format("BJ02225290"))["source"] == "dlsite-bl"
 
 if __name__ == "__main__":
     print(json.dumps(test_garumani_drama(), ensure_ascii=False, indent=1))

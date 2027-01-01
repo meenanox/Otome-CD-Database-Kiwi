@@ -2,7 +2,7 @@
 
     python tools/export_html.py [out_dir]
 
-Writes otome-cd-database-<YYYY-MM-DD_HHMM>.html (default: the app folder). It is
+Writes kikulog-database-<YYYY-MM-DD_HHMM>.html (default: the app folder). It is
 the normal app page (static/index.html + app.css + app.js) with the library
 and covers baked in: a small fetch() shim answers the read calls (/api/cds,
 /api/cds/<id>) from the embedded data and refuses anything that would change
@@ -110,7 +110,7 @@ def build(stamp):
     # </script> inside embedded JSON would end the script tag early
     payload = json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
     page = page.replace(css_link, f"<style>\n{read('app.css')}\n{STYLE}</style>\n" + SHIM % {"data": payload})
-    page = page.replace("<title>Otome CD Collection</title>", f"<title>Otome CD Collection ({stamp})</title>")
+    page = page.replace("<title>きくLog</title>", f"<title>きくLog ({stamp})</title>")
     page = page.replace('<p class="sub" id="headStats">',
                         f'<p class="snapshot-note">Read-only snapshot · saved {stamp}</p>\n      <p class="sub" id="headStats">', 1)
     scripts = [s for s in ('<script src="/static/app.js"></script>', '<script src="/static/app.js" defer></script>')
@@ -126,7 +126,7 @@ def main():
     now = time.localtime()
     stamp = time.strftime("%Y-%m-%d %H:%M", now)
     page, n = build(stamp)
-    path = os.path.join(out_dir, f"otome-cd-database-{time.strftime('%Y-%m-%d_%H%M', now)}.html")
+    path = os.path.join(out_dir, f"kikulog-database-{time.strftime('%Y-%m-%d_%H%M', now)}.html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(page)
     print(f"Saved {n} CDs to {path} ({os.path.getsize(path) / 1e6:.1f} MB)")

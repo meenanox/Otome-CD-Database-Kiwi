@@ -13,7 +13,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-USER_AGENT = "Mozilla/5.0 (OtomeCDBrowser)"
+USER_AGENT = "Mozilla/5.0 (KikuLogBrowser)"
 MARKERS = "◆★◇☆■●▼▶◎"
 STORES = [
     ("アニメイト", r"アニメイト|animate"),

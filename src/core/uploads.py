@@ -41,7 +41,7 @@ HOSTS = {
     "vikingfile": {"name": "Vikingfile", "key": "vikingfile_hash", "label": "Account hash",
                    "where": "https://vikingfile.com/login"},
 }
-UA = "OtomeCDCollection/1.0"
+UA = "KikuLog/1.0"
 CHUNK = 50 * 1024 * 1024          # Send.now parts (its site uses up to 95 MB)
 BLOCK = 1024 * 1024               # read size while streaming
 TIMEOUT = (20, 600)               # connect, read (a big part can take a while to be answered)

@@ -1,6 +1,6 @@
 """Automatic backups to another drive (Maintenance → Backups).
 
-Each backup is a folder in the backup folder (by default Documents\\Otome CD backups on C:, while the app
+Each backup is a folder in the backup folder (by default Documents\\KikuLog backups on C:, while the app
 lives on D:), holding a consistent copy of the library database made with SQLite's online backup API, the
 small JSON state files from data/, and a manifest. Covers, tokuten covers and transcripts go to shared
 mirror folders beside the snapshots: only files not there yet are copied, and nothing is ever deleted from
@@ -44,7 +44,7 @@ _timer = {"t": None}
 def default_folder():
     home = os.path.expanduser("~")
     docs = os.path.join(home, "Documents")
-    return os.path.join(docs if os.path.isdir(docs) else home, "Otome CD backups")
+    return os.path.join(docs if os.path.isdir(docs) else home, "KikuLog backups")
 
 
 def _settings_path():
@@ -172,7 +172,7 @@ def make(reason="daily", note=""):
                                            "WHERE COALESCE(hidden, 0) = 0").fetchone()
             finally:
                 con.close()
-            manifest = {"app": "otome-cd-backup", "name": name, "reason": kind, "note": note,
+            manifest = {"app": "kikulog-backup", "name": name, "reason": kind, "note": note,
                         "made_at": now.isoformat(timespec="seconds"), "cds": total, "owned": owned,
                         "version": _version(), "mirrored": copied,
                         "size": sum(os.path.getsize(os.path.join(work, f)) for f in os.listdir(work))}
@@ -317,7 +317,7 @@ def _read_manifest(path):
     try:
         with open(os.path.join(path, "manifest.json"), encoding="utf-8") as f:
             m = json.load(f)
-        return m if m.get("app") == "otome-cd-backup" else None
+        return m if m.get("app") in ("kikulog-backup", "otome-cd-backup") else None
     except (OSError, ValueError):
         return None
 

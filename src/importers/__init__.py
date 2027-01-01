@@ -11,7 +11,7 @@ from .otomex import OtomexArchiveSource
 from .rejet import RejetSource
 from .hibiki import HibikiForumSource
 from .myimport import MyImportSource
-from .dlsite import DLsiteSource, DLsiteGarumaniSource
+from .dlsite import DLsiteSource, DLsiteGarumaniSource, DLsiteManiaxSource, DLsiteBlSource
 from .stellaplayer import StellaPlayerSource
 from .skitdolce import SkitDolceSource
 from .otome18x import Otome18xSource
@@ -20,8 +20,9 @@ from .shop_sources import shop_sources
 
 SOURCES = {s.key: s for s in (RukojiSource(), TeamEntertainmentSource(), OtomexArchiveSource(),
                               RejetSource(), HibikiForumSource(), MyImportSource(),
-                              DLsiteSource(), DLsiteGarumaniSource(), StellaPlayerSource(),
-                              SkitDolceSource(), Otome18xSource(), *shop_sources())}
+                              DLsiteSource(), DLsiteGarumaniSource(), DLsiteManiaxSource(),
+                              DLsiteBlSource(), StellaPlayerSource(), SkitDolceSource(),
+                              Otome18xSource(), *shop_sources())}
 
 
 def get_source(key):

@@ -161,7 +161,7 @@ def _download(url, job):
     fd, path = tempfile.mkstemp(suffix=".zip", dir=None)
     os.close(fd)
     try:
-        with requests.get(url, stream=True, timeout=60, headers={"User-Agent": "OtomeCD/1.0"}) as r:
+        with requests.get(url, stream=True, timeout=60, headers={"User-Agent": "KikuLog/1.0"}) as r:
             r.raise_for_status()
             total = int(r.headers.get("Content-Length") or 0)
             done = 0

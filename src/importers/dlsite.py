@@ -1,9 +1,12 @@
-"""DLsite importer: the girls' floors, read live.
+"""DLsite importer: every audio floor, read live.
 
-Two floors share one code path:
+Four floors share one code path:
 
     /girls/         DLsite Girls — doujin voice works (RJ…)
     /girls-drama/   がるまに — commercial drama / situation CDs (BJ…)
+    /bl-drama/      がるまに BL — BL drama CDs and voice works (BJ…)
+    /maniax/        DLsite Maniax — doujin voice / ASMR / situation works (RJ…),
+                    including the /home/ all-ages view
 
 DLsite has no public catalogue API, but its own pages call these:
 
@@ -44,11 +47,26 @@ DUR_RE = re.compile(r"[\s（(【\[]*(?:約)?(\d{1,3})\s*[:：分]\s*(\d{1,2})\s*
 ZEN = str.maketrans("０１２３４５６７８９", "0123456789")
 CV_RE = re.compile(r"([^\s　「」『』、,／/：:（）()]{1,20})\s*[（(]\s*(?:CV|cv|ＣＶ|声)\s*[.:：．・]?\s*([^）)]{1,20}?)\s*[）)]")
 NOT_GENRES = {"このTLにキュン♡2026 受賞作品"}
+# floor in a DLsite URL -> the source that owns its works
+FLOOR_SOURCES = {"girls": "dlsite-girls", "girls-drama": "dlsite-garumani",
+                 "bl-drama": "dlsite-bl", "maniax": "dlsite-maniax", "home": "dlsite-maniax"}
+# product-info site_id -> the name shown when a work is opened from the wrong source
+SITE_NAMES = {"home": "DLsite Maniax", "maniax": "DLsite Maniax", "girls": "DLsite Girls",
+              "girlsdrama": "DLsite がるまに", "bldrama": "DLsite がるまに BL"}
 
 
 def product_id(url_or_id):
     m = PID_RE.search(url_or_id or "")
     return m.group(1).upper() if m else None
+
+
+def floor_of(url, pid=None):
+    """The DLsite floor a work link names; a link with no floor falls back to the id prefix."""
+    path = urlparse(url or "").path
+    for floor in ("girls-drama", "bl-drama", "maniax", "home", "girls"):
+        if f"/{floor}/" in path:
+            return floor
+    return "girls-drama" if (pid or "").startswith("BJ") else "girls"
 
 
 def keyword(query):
@@ -166,8 +184,8 @@ def parse_work(html_text, url, info=None):
     """A work page (+ its /product/info/ajax entry) -> record."""
     soup = BeautifulSoup(html_text, "html.parser")
     pid = product_id(url)
-    floor = "girls-drama" if "/girls-drama/" in url or (pid or "").startswith("BJ") else "girls"
-    rec = {"source": "dlsite-garumani" if floor == "girls-drama" else "dlsite-girls", "source_id": pid,
+    floor = floor_of(url, pid)
+    rec = {"source": FLOOR_SOURCES[floor], "source_id": pid,
            "source_url": f"{SITE}/{floor}/work/=/product_id/{pid}.html", "catalog_no": pid,
            "voice_actors": [], "tags": [], "tracks": [], "bonuses": [], "links": []}
 
@@ -318,6 +336,7 @@ class DLsiteSource(Source):
     key = "dlsite-girls"
     name = "DLsite Girls"
     floor = "girls"
+    site_ids = frozenset({"girls"})
     homepage = SITE + "/girls/"
     description = "DLsite's women's floor: doujin situation / ASMR voice works (RJ…), searched live."
     supports = ("series", "url", "search")
@@ -330,6 +349,11 @@ class DLsiteSource(Source):
             return r.json()
         except ValueError as e:
             raise SourceError(f"{self.name} sent something that isn't JSON for {path}") from e
+
+    def owned(self, ids, infos):
+        """The ids whose product info puts them on this source's floors (unknown site kept)."""
+        return [i for i in ids if not (infos.get(i) or {}).get("site_id")
+                or infos[i]["site_id"] in self.site_ids]
 
     def find(self, filters, pages=1):
         """Product ids for an fsr filter path like 'keyword/xyz', audio works only."""
@@ -355,12 +379,15 @@ class DLsiteSource(Source):
 
     def fetch_release(self, pid, info=None):
         self.sleep(self.delay)
+        if info is None:
+            info = self.product_info([pid]).get(pid)
+        site = (info or {}).get("site_id")
+        if site and site not in self.site_ids:
+            raise SourceError(f"{pid} is on {SITE_NAMES.get(site, 'another DLsite floor')}, not {self.name}.")
         url = f"{SITE}/{self.floor}/work/=/product_id/{pid}.html"
         r = self.get(url, cookies={"adultchecked": "1", "locale": "ja-jp"})
         if 'id="work_name"' not in r.text:
             raise SourceError(f"{pid} isn't on {self.name} (it may have been removed).")
-        if info is None:
-            info = self.product_info([pid]).get(pid)
         rec = parse_work(r.text, url, info)
         if not rec.get("label") and not rec.get("release_date"):
             # every work page names its circle and sale date; filling a CD from one that doesn't would give it
@@ -419,11 +446,16 @@ class DLsiteSource(Source):
         p = urlparse(url)
         if "dlsite.com" not in (p.netloc or ""):
             return False
-        floor = "girls-drama" if "/girls-drama/" in p.path else "girls" if "/girls/" in p.path else None
-        if floor:
-            return floor == self.floor
-        pid = product_id(url)       # e.g. /home/work/…/RJ… : pick by id prefix
-        return bool(pid) and (pid.startswith("BJ") == (self.floor == "girls-drama"))
+        if any(f"/{f}/" in p.path for f in ("girls", "girls-drama", "bl-drama", "maniax", "home")):
+            return FLOOR_SOURCES[floor_of(url)] == self.key
+        pid = product_id(url)       # a floor-less link: pick by id prefix
+        if not pid:
+            return False
+        if self.key == "dlsite-girls":
+            return pid.startswith("RJ")
+        if self.key == "dlsite-garumani":
+            return pid.startswith("BJ")
+        return False
 
     def search(self, query, releases=True):
         pid = product_id(query)
@@ -431,6 +463,9 @@ class DLsiteSource(Source):
         if not ids:
             return {"series": [], "releases": []}
         infos = self.product_info(ids)
+        ids = self.owned(ids, infos)
+        if not ids:
+            return {"series": [], "releases": []}
         # DLsite also matches descriptions and tags; when some hits name the query in
         # their title or series, keep just those (a voice actor search matches none, so keeps all)
         q = db.norm(query)      # ～ = ~, dashes and spaces ignored
@@ -468,5 +503,24 @@ class DLsiteGarumaniSource(DLsiteSource):
     key = "dlsite-garumani"
     name = "DLsite がるまに"
     floor = "girls-drama"
+    site_ids = frozenset({"girlsdrama"})
     homepage = SITE + "/girls-drama/"
     description = "DLsite がるまに: commercial drama CDs and situation CDs as downloads (BJ…), searched live."
+
+
+class DLsiteManiaxSource(DLsiteSource):
+    key = "dlsite-maniax"
+    name = "DLsite Maniax"
+    floor = "maniax"
+    site_ids = frozenset({"maniax", "home"})
+    homepage = SITE + "/maniax/"
+    description = "DLsite's doujin floor: voice, ASMR and situation works (RJ…), searched live."
+
+
+class DLsiteBlSource(DLsiteSource):
+    key = "dlsite-bl"
+    name = "DLsite がるまに BL"
+    floor = "bl-drama"
+    site_ids = frozenset({"bldrama"})
+    homepage = SITE + "/bl-drama/"
+    description = "DLsite がるまに BL: BL drama CDs and voice works (BJ…), searched live."

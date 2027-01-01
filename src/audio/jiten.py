@@ -150,7 +150,7 @@ def call(path, body=None, key=None, method=None, timeout=60):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(API + path, data, method=method or ("POST" if data is not None else "GET"),
                                  headers={"X-Api-Key": key, "Content-Type": "application/json",
-                                          "Accept": "application/json", "User-Agent": "OtomeCDCollection"})
+                                          "Accept": "application/json", "User-Agent": "KikuLog"})
     for attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:

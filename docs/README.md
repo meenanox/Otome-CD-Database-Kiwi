@@ -1,10 +1,10 @@
-# Otome CD Collection
+# きくLog
 
-A self-hosted database for otome / situation / BL drama CDs. Runs locally in your
+A self-hosted database for audio dramas and voice works of every audience. Runs locally in your
 browser, stores everything on your PC, and imports releases from online
 repositories: rukoji.com, TEAM Entertainment (team-e.co.jp), the closed otomex.net
 catalogue, REJET's works list, HIBIKIFORUM (from your own
-scraped JSON file) and DLsite's women's floors (DLsite Girls and がるまに).
+scraped JSON file) and DLsite's audio floors (Girls, がるまに, がるまに BL and Maniax).
 
 ## Install
 

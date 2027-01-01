@@ -37,7 +37,7 @@ function installDir() {
 function defaultLibraryDir() {
   // Never inside the install folder: the NSIS uninstaller removes that folder recursively.
   // Documents is visible to the user, survives updates/uninstall and is easy to back up.
-  return app.isPackaged ? path.join(app.getPath("documents"), "Otome CD Collection") : repoRoot();
+  return app.isPackaged ? path.join(app.getPath("documents"), "KikuLog") : repoRoot();
 }
 
 function settingsFile() {

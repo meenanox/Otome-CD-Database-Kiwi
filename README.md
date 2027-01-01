@@ -1,8 +1,12 @@
-# Otome CD Collection
+# きくLog
 
-A local, private catalogue for otome, situation and BL drama CDs. Everything is stored on your
-own PC in a folder you choose. It covers collecting, archiving and listening, Japanese
-transcripts and study, shopping, and the Android companion app.
+A local, private catalogue for audio dramas and voice works of every audience — otome, BL,
+male-targeted and general. Everything is stored on your own PC in a folder you choose. It covers
+collecting, archiving and listening, Japanese transcripts and study, shopping, and the Android
+companion app.
+
+The install and release instructions below still point at the original Otome CD Collection
+repository until きくLog has its own releases.
 
 ## Choose how to install
 

@@ -1,4 +1,4 @@
-"""Otome CD Collection — self-hosted drama CD database.
+"""KikuLog — self-hosted audio drama and voice collection.
 
 Run:  python app.py            (opens your browser)
       python app.py --no-browser --port 8770
@@ -177,7 +177,7 @@ class ApiError(Exception):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OtomeCD/1.0"
+    server_version = "KikuLog/1.0"
 
     def log_message(self, fmt, *args):
         request = str(args[0]) if args else ""
@@ -389,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/x-x509-ca-cert")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Content-Disposition", 'attachment; filename="Otome-CD-Collection.crt"')
+            self.send_header("Content-Disposition", 'attachment; filename="KikuLog.crt"')
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
@@ -2047,7 +2047,7 @@ def main():
     threading.Thread(target=listening.recheck, daemon=True).start()
     db.purge_deleted()
     backup.start()          # the day's backup, a few seconds after start-up, to another drive
-    print(f"\n  Otome CD Collection running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
+    print(f"\n  KikuLog running at {url}\n  Library: {db.DB_PATH}\n  Ctrl+C to stop.\n")
     from core import mobile_sync
     if args.mobile or mobile_sync.network_remembered():
         mobile_on(remember=args.mobile)

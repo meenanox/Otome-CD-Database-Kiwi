@@ -24,7 +24,7 @@ JUNK_COVER = re.compile(r"no-?image|noimage|now_?printing|/images/P/\.|transpare
 SOURCE_NAMES = {"rukoji": "rukoji.com", "team-e": "TEAM Entertainment", "otomex": "otomex.net (archive)",
                 "dlsite-girls": "DLsite Girls", "dlsite-garumani": "DLsite がるまに",
                 "stellaplayer": "ステラプレイヤー", "skitdolce": "SKiT Dolce",
-                "otome18x": "女性向けシチュエーションCD Wiki"}
+                "otome18x": "女性向けシチュエーションCD Wiki", "otome-shelf": "Otome CD Shelf"}
 
 
 def source_label(key):

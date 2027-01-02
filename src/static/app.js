@@ -4152,8 +4152,9 @@ async function renderBackup() {
         : `<p class="hint">No backups in this folder yet.</p>`}` : ""}
     </div>
     <div class="m-box"><h3>Move the library (JSON)</h3>
-      <p class="hint">Export saves every CD with its cast, tags, ratings, notes, translations, listening history and saved CV spellings as one file, to keep or move to another PC (cover images stay in data/covers). Import skips CDs already in the library unless you tick Overwrite.</p>
+      <p class="hint">Export saves every CD with its cast, tags, ratings, notes, translations, listening history and saved CV spellings as one file, to keep or move to another PC (cover images stay in data/covers). Import also reads an Otome CD Shelf (single-file HTML app) backup. CDs already in the library are skipped unless you tick Overwrite. Export for Otome CD Shelf embeds the cover images (the file can be large) so that app can restore them too.</p>
       <div class="m-btns bk-json"><button class="btn" data-m="export">Export JSON</button>
+        <button class="btn" data-m="export-shelf" title="Write the same library with cover images embedded, to restore in Otome CD Shelf">Export for Otome CD Shelf</button>
         <span class="bk-sep"></span>
         <input type="file" id="importFile" accept=".json,application/json">
         <label class="m-check"><input type="checkbox" id="importReplace"> Overwrite existing</label>
@@ -4189,20 +4190,20 @@ async function bkAction(m, b) {
   }
   await renderBackup();
 }
-async function mExport() {
-  const data = await api("/api/maintenance/export");
+async function mExport(withCovers = false) {
+  const data = await api("/api/maintenance/export" + (withCovers ? "?covers=1" : ""), { timeout: 600000 });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
-  a.download = `kikulog-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `${withCovers ? "kikulog-for-shelf" : "kikulog-backup"}-${new Date().toISOString().slice(0, 10)}.json`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  toast(`Exported ${plural(data.cds.length, "CD")}`);
+  toast(`Exported ${plural(data.cds.length, "CD")}${withCovers ? " with covers" : ""}`);
 }
 async function mImport() {
   const f = $("#importFile").files[0];
   if (!f) return toast("Choose a backup file first.", true);
   let backup;
   try { backup = JSON.parse(await f.text()); } catch { return toast("That file isn't valid JSON.", true); }
-  const r = await api("/api/maintenance/import", { method: "POST", body: { backup, replace: $("#importReplace").checked } });
+  const r = await api("/api/maintenance/import", { method: "POST", body: { backup, replace: $("#importReplace").checked }, timeout: 600000 });
   $("#importOut").innerHTML = pre([`Added ${r.added}, updated ${r.updated}, skipped ${r.skipped}.`]);
   toast("Backup imported"); load().catch(() => {});
 }
@@ -4246,6 +4247,7 @@ $("#viewMaintenance").addEventListener("click", async e => {
     else if (m === "cv-del") { await api("/api/seiyuu/aliases/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); await renderCv(); }
     else if (m === "unignore") { await api("/api/ignored/" + encodeURIComponent(b.dataset.a), { method: "DELETE" }); b.closest(".m-group").remove(); }
     else if (m === "export") await mExport();
+    else if (m === "export-shelf") await mExport(true);
     else if (m === "import") await mImport();
     else if (m === "bk-all") { $$("#maintOut .bk-more").forEach(r => { r.hidden = false; }); b.remove(); }
     else if (m.startsWith("bk-")) await bkAction(m, b);

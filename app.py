@@ -262,13 +262,17 @@ class Handler(BaseHTTPRequestHandler):
             pass        # the player seeked or skipped and dropped this request
 
     MAX_BODY = 64 * 1024 * 1024
+    # A Shelf backup with every cover embedded can be much bigger than an ordinary request; the import is a
+    # one-off migration, so give that one path room to carry the pictures.
+    MAX_IMPORT_BODY = 512 * 1024 * 1024
 
     def body(self):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise ApiError("Bad Content-Length")
-        if n < 0 or n > self.MAX_BODY:
+        limit = self.MAX_IMPORT_BODY if urlparse(self.path).path.rstrip("/") == "/api/maintenance/import" else self.MAX_BODY
+        if n < 0 or n > limit:
             raise ApiError("Request too large", 413)
         if not n:
             return {}
@@ -752,7 +756,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/maintenance/fix-series":
             return series_fill.fix_series_plan()
         if path == "/api/maintenance/export":
-            return maintenance.export_library()
+            return maintenance.export_library(include_covers=q.get("covers") in ("1", "true", "yes"))
         if path == "/api/maintenance/rukoji-updates":
             return rukoji_updates.status()
         if path == "/api/convert":

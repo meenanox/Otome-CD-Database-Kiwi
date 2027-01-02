@@ -617,7 +617,7 @@ def delete_alias(alias):
 
 # ------------------------------------------------------------------ backup
 
-def export_library():
+def export_library(include_covers=False):
     """Every CD with its cast, tags and your own fields (cover images stay in data/covers)."""
     from core import listening
     from meta import names
@@ -626,6 +626,13 @@ def export_library():
     for cd in cds:
         if cd["id"] in history:
             cd["listening"] = history[cd["id"]]
+    if include_covers:
+        # the shelf app is one HTML file: it can only see pictures embedded in the JSON
+        from core import shelf_import
+        for cd in cds:
+            url = shelf_import.cover_data_url(cd.get("cover_path"))
+            if url:
+                cd["cover_data"] = url
     from core import diary
     return {"app": "otome-cd", "version": 1, "exported_at": db.now(),
             "cds": cds, "va_aliases": aliases(), "diary": diary.export_all(),
@@ -646,6 +653,10 @@ def _import_joins(con, joins):
 
 def import_library(data, replace=False):
     """Restore a backup. Matching CDs are skipped, or overwritten with replace=True."""
+    from core import shelf_import
+    shelf = shelf_import.is_shelf(data)
+    if shelf:
+        data = shelf_import.to_backup(data)
     if not isinstance(data, dict) or not isinstance(data.get("cds"), list):
         raise ValueError("That isn't an Otome CD backup file.")
     added = updated = skipped = 0
@@ -671,11 +682,22 @@ def import_library(data, replace=False):
             skipped += 1
             target = existing
         elif existing:
+            if shelf and (old := db.get_cd(existing)) and old.get("source"):
+                rec.pop("source", None)          # a CD already here keeps the source it came from
+                rec.pop("source_id", None)
+            if shelf and (cd.get("_cover_data") or cd.get("cover_url")):
+                cover = shelf_import.cover_for_import(cd)
+                if cover:
+                    rec["cover_path"] = cover
             db.update_cd(existing, rec)
             db.mark_edited(existing, cd.get("edited") or [])
             updated += 1
             target = existing
         else:
+            if shelf and (cd.get("_cover_data") or cd.get("cover_url")):
+                cover = shelf_import.cover_for_import(cd)
+                if cover:
+                    rec["cover_path"] = cover
             target = db.insert_cd(rec)
             db.mark_edited(target, cd.get("edited") or [])
             added += 1

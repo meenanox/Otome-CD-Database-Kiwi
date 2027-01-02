@@ -3,8 +3,9 @@
 // the others are how-tos opened from a ? button on their own page (otome.startTour(name)).
 (function () {
 "use strict";
-const { $, esc, store } = window.otome;
+const { $, esc, store, api } = window.otome;
 const DONE_KEY = "otome.tourDone";
+const SETUP_KEY = "otome.setupDone";       // the first-run import/blank choice was made
 
 // sel: what to light up (skipped if it isn't on screen); no sel = a centred card
 // view: the tab the tour talks about, switched to when it starts; done: a key set once it's finished or skipped
@@ -76,7 +77,17 @@ const TOURS = {
   ] },
 };
 
-let tour = null, i = 0, root = null, spot = null, card = null, opener = null, moving = false;
+// A first-run setup card before the main tour. It reuses the same backup importer as Maintenance,
+// so both older apps arrive with their own fields intact.
+const SETUP = { setup: true };
+const setup = { mode: "choose", kind: "", busy: false, result: null, error: "" };
+const SETUP_CHOICES = [
+  ["python", "PY", "Import from Python Otome-CD app", "Use a JSON export from the original Python + browser app."],
+  ["html", "HTML", "Import from HTML app", "Use a backup from Otome CD Shelf, the single-file HTML app."],
+  ["blank", "NEW", "Begin blank", "Start without importing. Add CDs yourself whenever you're ready."],
+];
+
+let tour = null, steps = [], i = 0, root = null, spot = null, card = null, opener = null, moving = false;
 
 const visible = el => el && el.offsetParent !== null && el.offsetHeight > 0;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -89,6 +100,9 @@ async function prepare(s) {
 function start(name = "main") {
   if (root || !TOURS[name]) return;
   tour = TOURS[name];
+  steps = name === "main" && !store.get(DONE_KEY, false) && !store.get(SETUP_KEY, false)
+    ? [SETUP, ...tour.steps] : tour.steps;
+  Object.assign(setup, { mode: "choose", kind: "", busy: false, result: null, error: "" });
   opener = document.activeElement;
   if (document.body.dataset.view !== tour.view) $(`[data-nav="${tour.view}"]`).click();
   scrollTo(0, 0);
@@ -115,7 +129,7 @@ function end() {
 }
 async function go(n) {
   if (moving || !root) return;
-  const steps = tour.steps, dir = n > i ? 1 : -1;
+  const dir = n > i ? 1 : -1;
   moving = true;
   try {
     // skip steps whose target isn't on screen (e.g. no CD chosen yet, or hidden by the current layout)
@@ -132,7 +146,9 @@ async function go(n) {
   render();
 }
 function render() {
-  const steps = tour.steps, s = steps[i], last = i === steps.length - 1;
+  const s = steps[i], last = i === steps.length - 1;
+  card.classList.toggle("wide", !!s.setup);
+  if (s.setup) return drawSetup();
   const body = typeof s.body === "function" ? s.body() : s.body;
   card.innerHTML = `
     <p class="tour-step">${i + 1} / ${steps.length}</p>
@@ -150,10 +166,103 @@ function render() {
   place();
   card.querySelector('[data-tour="next"]').focus();
 }
+function drawSetup() {
+  const choosing = setup.mode === "choose", done = setup.mode === "done";
+  const who = setup.kind === "python" ? "Python Otome-CD app" : "HTML app";
+  const title = choosing ? "Welcome! Bring your CDs with you"
+    : done ? "Your library is ready"
+    : `Import from ${who}`;
+  let body;
+  if (choosing) {
+    body = `<p class="tour-body">How would you like to start? Importing copies the collection into this library.
+      You can also do this later under <b>Maintenance → Backup</b>.</p>
+      <div class="tour-setup" role="group" aria-label="Ways to start">
+        ${SETUP_CHOICES.map(([value, tag, label, note]) => `<button type="button" class="tour-choice" data-tour-setup="${value}">
+          <span class="tour-choice-tag" aria-hidden="true">${tag}</span>
+          <span class="tour-choice-text"><b>${esc(label)}</b><small>${esc(note)}</small></span>
+          <span class="tour-choice-go" aria-hidden="true">→</span></button>`).join("")}
+      </div>`;
+  } else if (done) {
+    const r = setup.result || {};
+    const parts = [];
+    if (r.added) parts.push(`${r.added} CD${r.added === 1 ? "" : "s"} added`);
+    if (r.updated) parts.push(`${r.updated} updated`);
+    if (r.skipped) parts.push(`${r.skipped} already here`);
+    body = `<p class="tour-body">${parts.length ? esc(parts.join(", ")) + "." : "The import finished."}
+      ${r.added || r.updated ? "Your CDs are now in the library." : "There was nothing new to add."}</p>
+      <p class="tour-setup-note">You can import another backup at any time from <b>Maintenance → Backup</b>.</p>`;
+  } else if (setup.kind === "python") {
+    body = `<p class="tour-body">Use the JSON export from the original Python + browser app. It brings over CD details,
+      cast, tags, ratings, notes and listening history. Covers and audio files stay where they are.</p>
+      <ol class="tour-setup-steps">
+        <li>Open the Python app and go to <b>Maintenance → Backup</b>.</li>
+        <li>Under <b>Move the library (JSON)</b>, press <b>Export JSON</b>.</li>
+        <li>Save the <code>otome-cd-backup-….json</code> file.</li>
+        <li>Choose that file below.</li>
+      </ol>`;
+  } else {
+    body = `<p class="tour-body">Use the backup from Otome CD Shelf, the single-file HTML app. CDs, covers, notes and
+      listening progress come with it.</p>
+      <ol class="tour-setup-steps">
+        <li>Open Otome CD Shelf in your browser.</li>
+        <li>Click <b>⚙</b>, then choose <b>Backup</b>. A <code>.json</code> file downloads.</li>
+        <li>Choose that backup file below.</li>
+      </ol>`;
+  }
+  const panel = choosing || done ? "" : `<div class="tour-setup-panel">
+      <div class="tour-setup-pick">
+        <button type="button" class="btn primary" data-tour-setup="pick" ${setup.busy ? "disabled" : ""}>${setup.busy ? "Importing…" : "Choose backup file…"}</button>
+        <input type="file" accept=".json,application/json" data-setup-file hidden>
+      </div>
+      ${setup.error ? `<p class="err tour-setup-err" role="alert">${esc(setup.error)}</p>` : ""}
+      <p class="tour-setup-note">Your current library is kept; CDs already in it are skipped.</p>
+    </div>`;
+  card.innerHTML = `
+    <p class="tour-step">${i + 1} / ${steps.length}</p>
+    <h2 id="tourTitle">${esc(title)}</h2>
+    ${body}
+    ${panel}
+    <div class="tour-dots">${steps.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("")}</div>
+    <div class="tour-actions">
+      <button class="link-btn" data-tour="skip">${tour.done ? "Skip tour" : "Close"}</button>
+      <span class="spacer"></span>
+      ${done ? `<button class="btn primary" data-tour-setup="continue">Continue the tour</button>`
+        : choosing ? "" : `<button class="btn" data-tour-setup="back">Back</button>`}
+    </div>`;
+  place();
+  const focus = done ? card.querySelector('[data-tour-setup="continue"]')
+    : choosing ? card.querySelector(".tour-choice")
+    : setup.busy ? null : card.querySelector('[data-tour-setup="pick"]');
+  if (focus) focus.focus();
+}
+async function importBackup(file) {
+  setup.busy = true;
+  setup.error = "";
+  drawSetup();
+  try {
+    let backup;
+    try { backup = JSON.parse(await file.text()); }
+    catch { setup.error = "That file isn't valid JSON."; return; }
+    setup.result = await api("/api/maintenance/import", {
+      method: "POST", body: { backup, replace: false }, timeout: 600000,
+    });
+    setup.mode = "done";
+    store.set(SETUP_KEY, true);
+    try {
+      await window.OtomeApp.reload();
+      await window.OtomeApp.loadOverview();
+    } catch { /* the import succeeded; the main list can catch up on its next refresh */ }
+  } catch (err) {
+    setup.error = err.message || "The import failed.";
+  } finally {
+    setup.busy = false;
+    if (root) drawSetup();
+  }
+}
 // put the spotlight over the target and the card beside it (below if there's room, else above)
 function place() {
   if (!root) return;
-  const s = tour.steps[i], el = s.sel && $(s.sel);
+  const s = steps[i], el = s.sel && $(s.sel);
   const target = el && visible(el);
   root.classList.toggle("centred", !target);
   if (!target) { spot.removeAttribute("style"); card.removeAttribute("style"); return; }
@@ -175,16 +284,30 @@ function place() {
 function onKey(e) {
   if (!root) return;
   if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); end(); }
-  else if (e.key === "ArrowRight") { e.preventDefault(); go(i + 1); }
-  else if (e.key === "ArrowLeft") { e.preventDefault(); go(i - 1); }
+  else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    if (!steps[i].setup) go(i + (e.key === "ArrowRight" ? 1 : -1));
+  }
 }
 document.addEventListener("click", e => {
   const open = e.target.closest("[data-tour-open]");
   if (open) return start(open.dataset.tourOpen);
+  const choice = root && e.target.closest("[data-tour-setup]")?.dataset.tourSetup;
+  if (choice) {
+    if (choice === "pick") { card.querySelector("[data-setup-file]")?.click(); return; }
+    if (setup.busy) return;
+    if (choice === "back") { setup.mode = "choose"; setup.kind = ""; setup.error = ""; setup.result = null; return drawSetup(); }
+    if (choice === "continue") return go(i + 1);
+    if (choice === "blank") { store.set(SETUP_KEY, true); return go(i + 1); }
+    setup.mode = "how"; setup.kind = choice; setup.error = ""; return drawSetup();
+  }
   const act = root && e.target.closest("[data-tour]")?.dataset.tour;
   if (act === "next") go(i + 1);
   else if (act === "back") go(i - 1);
   else if (act === "skip") end();
+});
+document.addEventListener("change", e => {
+  if (root && e.target.matches("[data-setup-file]") && e.target.files[0]) importBackup(e.target.files[0]);
 });
 $("#tourBtn").addEventListener("click", () => start("main"));
 window.otome.startTour = start;

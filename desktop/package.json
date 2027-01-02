@@ -1,7 +1,7 @@
 {
   "name": "otome-cd-collection",
   "productName": "Otome CD Collection",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Otome CD Collection desktop app",
   "main": "main.js",
   "author": "Otome CD Collection",

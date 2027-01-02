@@ -11,7 +11,9 @@ machine that runs it.
    Start Menu and Desktop shortcuts, and can launch the app when it finishes.
 2. On the first launch choose **Start a new library** (it will live in
    `Documents\Otome CD Collection`) or **Use an existing folder** to keep using a library that
-   already exists (for example, a checkout of this repository).
+   already exists (for example, a checkout of this repository). For a new library, the welcome tour
+   can also import a backup from the original Python app or Otome CD Shelf (the HTML app), showing
+   where to export it, or start blank.
 3. Everything else works as in the browser version: library, scanning, player, Learning,
    Shopping, Tokuten, Maintenance, phone pairing, downloads, Restart and optional tools.
 

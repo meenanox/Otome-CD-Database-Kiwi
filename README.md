@@ -52,7 +52,9 @@ python app.py
    `%LOCALAPPDATA%\Programs\otome-cd-collection` and creates Start Menu and Desktop shortcuts.
 2. On the first launch, choose **Start a new library** or **Use an existing folder…**.
    A new library defaults to `Documents\Otome CD Collection`. An existing library can be the
-   folder of a checkout or a previous Zip install.
+   folder of a checkout or a previous Zip install. If you start a new library, its welcome tour
+   offers to import your collection from the original Python app or Otome CD Shelf (the HTML app),
+   with the export steps, or to begin blank.
 3. A new library created here automatically receives the installer's bundled catalogue seed
    (REJET and StellaPlayer in this release). Nothing is copied over an existing library; the
    Catalogs zip below adds the full public set.

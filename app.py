@@ -166,6 +166,8 @@ SEARCH_BUDGET = 20      # seconds "All sources" waits for any one site
 def media_file(cd, rel):
     """Full path of one of a CD's audio files (rel is relative to its folder), or None."""
     full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    if full:
+        full = archives.real(full)       # a kept archive unpacks only this track, to a temporary file
     ext = full and os.path.splitext(full)[1].lower()
     return full if ext and (ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS) else None
 
@@ -1509,7 +1511,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 raise ApiError(str(e))
         if path == "/api/collection/options":
-            return {"settings": collection.set_options(data.get("unpack_archives"), data.get("delete_archives"))}
+            try:
+                return {"settings": collection.set_options(data.get("archive_mode"),
+                                                           data.get("unpack_archives"),
+                                                           data.get("delete_archives"))}
+            except ValueError as e:
+                raise ApiError(str(e))
         if path == "/api/collection/scan":
             try:
                 return collection.start_scan()
@@ -1546,7 +1553,7 @@ class Handler(BaseHTTPRequestHandler):
             folder = (data.get("audio_dir") or "").strip().strip('"') or None
             if folder and archives.is_archive(folder):
                 try:
-                    archives.extract(folder, data.get("password"))
+                    archives.folder(folder, unpack=True)      # keep mode: just its lightweight view
                 except archives.ArchiveError as e:
                     raise ApiError(str(e))
             elif folder and not os.path.isdir(folder):
@@ -2041,6 +2048,7 @@ def main():
     args = ap.parse_args()
     host = args.host or "127.0.0.1"
     db.db()
+    archives.cleanup()          # remove last run's single-track temp files and rebuildable views
     port = free_port(args.port, host)
     url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/"
     httpd = ThreadingHTTPServer((host, port), Handler)

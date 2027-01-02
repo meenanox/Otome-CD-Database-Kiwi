@@ -241,6 +241,59 @@ def test_llm_needs_model_and_server_errors_are_readable():
         restore()
 
 
+class HtmlError:
+    """LM Studio's bare 500 page when the requested model was just unloaded (model swap)."""
+    status_code = 500
+    text = ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Error</title>"
+            "</head><body>\n<pre>Internal Server Error</pre>\n</body>\n</html>")
+
+    def json(self):
+        raise ValueError("not json")
+
+
+def test_llm_retries_a_model_swap_and_reads_an_html_error_page():
+    states = {"calls": 0}
+    slept = []
+
+    def post(url, **kw):
+        states["calls"] += 1
+        if states["calls"] == 1:
+            return HtmlError()                               # model still swapping: 500 HTML page
+        if states["calls"] == 2:
+            return Resp({"error": "terminated"}, 400)        # the previous generation was cut off
+        return Resp({"choices": [{"message": {"content": "Hello"}}]})
+
+    real_sleep = T.time.sleep
+    T.time.sleep = slept.append
+    fake(post=post)
+    try:
+        assert T.translate(["こんにちは"], "llm", base_url="http://x", model="m") == ["Hello"]
+        assert states["calls"] == 3
+        assert slept == list(T.LLM_RETRY_DELAYS)
+    finally:
+        T.time.sleep = real_sleep
+        restore()
+
+
+def test_llm_gives_up_with_a_readable_error_instead_of_the_html_page():
+    slept = []
+    real_sleep = T.time.sleep
+    T.time.sleep = slept.append
+    fake(post=lambda url, **kw: HtmlError())
+    try:
+        try:
+            T.translate(["こんにちは"], "llm", base_url="http://x", model="m")
+            assert False
+        except T.TranslateError as e:
+            msg = str(e)
+        assert "<html" not in msg and "<!DOCTYPE" not in msg
+        assert "HTTP 500" in msg and "Internal Server Error" in msg
+        assert len(slept) == len(T.LLM_RETRY_DELAYS)
+    finally:
+        T.time.sleep = real_sleep
+        restore()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

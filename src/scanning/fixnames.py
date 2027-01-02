@@ -97,6 +97,8 @@ def _cds(cd_id=None):
             continue
         if not c.get("audio_dir"):
             continue
+        if archives.is_kept(c["audio_dir"]):
+            continue          # a kept archive's paths are read-only; renaming its view would be lost
         base = archives.effective(c["audio_dir"])
         if os.path.isdir(base):
             out.append((c, base))

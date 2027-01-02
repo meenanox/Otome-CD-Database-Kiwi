@@ -4,8 +4,10 @@ Web engines need nothing set up (Google, MyMemory) or a free API key (DeepL).
 The local engine talks to any OpenAI-compatible server — LM Studio, Ollama,
 KoboldCpp, Jan, text-generation-webui — so the user just picks a model.
 """
+import html
 import json
 import re
+import time
 
 import requests
 
@@ -26,6 +28,11 @@ LLM_PRESETS = [
     {"key": "textgen", "name": "text-generation-webui", "url": "http://127.0.0.1:5000/v1"},
 ]
 LLM_TIMEOUT = 300
+# A local server swaps its model when another program asks it for a different one; the request in flight
+# is then aborted (LM Studio answers 400 "terminated" and the next one a bare 500 page). Waiting a moment
+# and asking again lets the model finish loading instead of failing the whole translation/proofreading.
+LLM_RETRY_DELAYS = (1.5, 3.0)
+LLM_RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 
 SYSTEM_PROMPT = (
     "You translate Japanese drama CD metadata (titles, track names, story blurbs) into natural English. "
@@ -238,26 +245,61 @@ def _strip_reasoning(text):
     return text.strip().strip('"“”').strip()
 
 
+def _error_text(r):
+    """The server's own explanation, even when it is an HTML error page (LM Studio answers a request
+    for a model it just unloaded with a bare 500 page) or an OpenAI-style JSON error/string."""
+    text = ""
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        msg = data.get("error") or data.get("detail") or data.get("message")
+        if isinstance(msg, dict):
+            msg = msg.get("message") or msg.get("type") or msg.get("detail")
+        if msg:
+            text = str(msg)
+    if not text:
+        text = r.text or ""
+        found = re.search(r"<pre[^>]*>(.*?)</pre>", text, re.I | re.S)
+        text = html.unescape(re.sub(r"<[^>]+>", " ", found.group(1) if found else text))
+    return re.sub(r"\s+", " ", text).strip()[:300]
+
+
+def _transient(status, msg):
+    """A failure another request a moment later can heal: the model was still loading, being swapped,
+    or the server is briefly busy. Real request errors (bad parameters, missing model) are not retried."""
+    low = (msg or "").lower()
+    return status in LLM_RETRY_STATUS or "terminated" in low or "model is unloaded" in low
+
+
 def _chat(base, model, user, max_tokens=2048, system=SYSTEM_PROMPT, reasoning=None):
     payload = {
         "model": model, "temperature": 0.2, "max_tokens": max_tokens, "stream": False,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if reasoning:
         payload["reasoning_effort"] = reasoning
-    r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json=payload)
-    if reasoning and r.status_code in (400, 422):
-        # Servers differ on this field; one that doesn't know it should still be able to translate. Retry once
-        # without it instead of turning a supported model into an error. A 400/422 hasn't started generating.
-        payload.pop("reasoning_effort", None)
+    for attempt in range(len(LLM_RETRY_DELAYS) + 1):
         r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json=payload)
-    if r.status_code >= 400:
-        try:
-            msg = r.json().get("error")
-            msg = msg.get("message") if isinstance(msg, dict) else msg
-        except ValueError:
-            msg = r.text[:200]
+        msg = _error_text(r) if r.status_code >= 400 else ""
+        if (reasoning and r.status_code in (400, 422) and "reasoning_effort" in payload
+                and not _transient(r.status_code, msg)):
+            # Servers differ on this field; one that doesn't know it should still be able to translate. Retry once
+            # without it instead of turning a supported model into an error. A 400/422 hasn't started generating.
+            # A cut-off generation ("terminated") is different: the field was fine, the model is being swapped.
+            payload.pop("reasoning_effort", None)
+            r = requests.post(base + "/chat/completions", timeout=LLM_TIMEOUT, json=payload)
+            msg = _error_text(r) if r.status_code >= 400 else ""
+        if r.status_code < 400:
+            return _strip_reasoning(r.json()["choices"][0]["message"]["content"])
+        if attempt < len(LLM_RETRY_DELAYS) and _transient(r.status_code, msg):
+            time.sleep(LLM_RETRY_DELAYS[attempt])
+            continue
+        if r.status_code >= 500:
+            raise TranslateError(f"The LLM server said: HTTP {r.status_code}" + (f" — {msg}" if msg else "")
+                                 + ". The model may still be loading, or another program may have made the "
+                                   "server unload it.")
         raise TranslateError(f"The LLM server said: {msg or r.status_code}")
-    return _strip_reasoning(r.json()["choices"][0]["message"]["content"])
 
 
 def _parse_list(reply, n):

@@ -2667,12 +2667,19 @@ mini.addEventListener("click", async e => {
   else if (b.dataset.m === "pop") {
     if (M.pip) { M.pip.close(); return; }
     try {
-      const w = M.pip = await documentPictureInPicture.requestWindow({ width: 525, height: 190 });
+      // The desktop app (Electron) exposes Document Picture-in-Picture but has no window to host it.
+      // A same-origin about:blank popup works there: the desktop shell opens this named popup as a
+      // small always-on-top window, the stylesheets are copied in and the mini element is moved over.
+      const w = M.pip = window.otomeDesktop
+        ? window.open("about:blank", "otome-mini-player", "popup,width=540,height=235")
+        : await documentPictureInPicture.requestWindow({ width: 525, height: 190 });
+      if (!w) throw new Error("pop-out window was blocked");
       for (const sheet of document.styleSheets) {
         if (!sheet.href) continue;
         const l = w.document.createElement("link");
         l.rel = "stylesheet"; l.href = sheet.href; w.document.head.appendChild(l);
       }
+      w.document.title = "Otome mini player";
       w.document.documentElement.dataset.theme = document.documentElement.dataset.theme || "";
       w.document.body.className = "mini-pip";
       w.document.body.appendChild(mini);
@@ -2684,7 +2691,8 @@ mini.addEventListener("click", async e => {
   }
   updateMini();
 });
-if ("documentPictureInPicture" in window) mq('[data-m="pop"]').hidden = false;
+if ("documentPictureInPicture" in window || window.otomeDesktop) mq('[data-m="pop"]').hidden = false;
+addEventListener("pagehide", () => { try { if (M.pip) M.pip.close(); } catch { /* ignore */ } });
 for (const ev of ["play", "pause", "loadedmetadata", "timeupdate", "emptied"]) audio.addEventListener(ev, () => {
   if (ev === "play") M.dismissed = false;
   updateMini();

@@ -662,9 +662,15 @@ def track_length(path):
 
 def add_lengths(audio_dir, tracks):
     """Fill each scan() track's "duration" (seconds or None)."""
+    if archives.is_kept(audio_dir):
+        # Reading every header here would unpack every track. The Player gets a track's duration
+        # when it actually opens it; lists can show no duration rather than pay that cost.
+        for t in tracks:
+            t.setdefault("duration", None)
+        return tracks
     base = archives.effective(audio_dir)
     for t in tracks:
-        t["duration"] = track_length(os.path.join(base, t["path"]))
+        t["duration"] = track_length(archives.real(os.path.join(base, t["path"])))
     return tracks
 
 
@@ -690,6 +696,10 @@ def _keeper_path(audio, audio_dir, ext=".srt"):
     """The file that is this track's keeper, or None. Both exist after a re-transcribe with "Save next to the
     audio" switched off; scan() reads the newer copy, so everything else has to agree on that one."""
     paths = [p for p in _transcript_paths(audio, audio_dir, ext) if os.path.isfile(p)]
+    if len(paths) > 1 and archives.is_keep_view(archives.effective(audio_dir)):
+        # In a kept archive the generated or translated run in the app store is the current one;
+        # a subtitle shipped inside the archive is the fallback, not a newer sibling.
+        return paths[-1]
     return max(paths, key=os.path.getmtime) if paths else None
 
 
@@ -870,6 +880,12 @@ def save_run(audio_dir, track_rel, kind, model, candidates, text=None, src=None)
     target = None
     for path in candidates:
         try:
+            if archives.is_keep_view(audio_dir) or archives.is_keep_view(os.path.dirname(path)):
+                # A kept archive's view is rebuilt from the archive; generated subtitles belong in
+                # the app's transcript store, never written into that disposable view.
+                if os.path.commonpath([os.path.abspath(path), os.path.abspath(archives.effective(audio_dir))]) \
+                        == os.path.abspath(archives.effective(audio_dir)):
+                    continue
             if src:
                 _atomic_copy(src, path)
             else:
@@ -1491,7 +1507,7 @@ def _pcm(path):
 def transcribe_file(cd, audio_path, audio_dir, settings, on_progress=lambda f: None, should_stop=lambda: False,
                     prompt=None):
     model, device = _get_model(settings["model"], settings["device"], settings["concurrency"])
-    audio = load_audio(audio_path)
+    audio = load_audio(archives.real(audio_path))
     # passed as hotwords, not initial_prompt: faster-whisper repeats hotwords before every 30 s window, while an
     # initial prompt only reaches the first one when condition_on_previous_text is off (the default here)
     hot = fit_prompt(model, prompt if prompt is not None else prompt_for(cd)) if settings["hotwords"] else None

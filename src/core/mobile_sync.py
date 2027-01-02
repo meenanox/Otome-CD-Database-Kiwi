@@ -278,8 +278,11 @@ def _summary(summarize, audio_dir, track):
 
 def media_file(cd_id, rel):
     from audio import transcribe
+    from scanning import archives
     cd = db.get_cd(int(cd_id))
     full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
+    if full:
+        full = archives.real(full)
     if not full or os.path.splitext(full)[1].lower() not in PLAYABLE:
         return None
     return full
@@ -324,6 +327,7 @@ def download_plan(cd_id):
     the size of both choices (Original, Phone copy). Whether phone copies can be made at all
     depends on FFmpeg being installed on this PC."""
     from audio import optional_tools, transcribe
+    from scanning import archives
     cd = db.get_cd(int(cd_id))
     listing = tracks(cd_id)
     if listing["error"]:
@@ -333,6 +337,7 @@ def download_plan(cd_id):
         full = transcribe.resolve(cd["audio_dir"], t["path"])
         if not full:
             continue
+        full = archives.real(full)
         size = os.path.getsize(full)
         subs = _subtitle_files(cd["audio_dir"], t)
         out.append({"path": t["path"], "name": t["name"], "length": t.get("length"), "playable": t["playable"],
@@ -347,10 +352,12 @@ def download_plan(cd_id):
 def subtitle_or_audio(cd_id, rel):
     """A track or subtitle file of this CD (inside its folder only), for copying to the phone."""
     from audio import transcribe
+    from scanning import archives
     cd = db.get_cd(int(cd_id))
     full = cd and cd.get("audio_dir") and transcribe.resolve(cd["audio_dir"], rel or "")
     if not full:
         return None
+    full = archives.real(full)
     ext = os.path.splitext(full)[1].lower()
     return full if ext in SUB_EXTS or ext in transcribe.AUDIO_EXTS or ext in transcribe.VIDEO_EXTS else None
 
@@ -445,12 +452,14 @@ def anki_card(data):
     AnkiConnect: the phone adds it to AnkiDroid. Media come as base64."""
     import base64
     from audio import anki, transcribe
+    from scanning import archives
     cd = db.get_cd(int(data.get("cd_id") or 0))
     folder = cd and cd.get("audio_dir")
     full = folder and transcribe.resolve(folder, data.get("path") or "")
     ja = folder and data.get("transcript") and transcribe.resolve(folder, data["transcript"])
     if not full or not ja:
         raise ValueError("That track or its subtitles aren't in this CD's folder on the PC any more.")
+    full = archives.real(full)
     en = data.get("translation") and transcribe.resolve(folder, data["translation"])
     segments = transcribe.read_subtitles(ja)
     want = (data.get("text") or "").strip()

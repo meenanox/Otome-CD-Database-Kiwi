@@ -1,5 +1,5 @@
-"""Main Collection's "Include archives": .zip / .7z / .rar are unpacked next to themselves and imported,
-password-protected ones are skipped, and with "Delete" on the archive goes to the Recycle Bin."""
+"""Main Collection's "Unzip files and delete zip": .zip / .7z / .rar are unpacked next to themselves
+and imported, password-protected ones are skipped, and the original archive goes to the Recycle Bin."""
 import os, subprocess, sys, tempfile, time, zipfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -29,6 +29,7 @@ make_zip(os.path.join(root, "Series", "Vol.2.zip"), ["01.mp3", "02.mp3"])
 only = os.path.join(root, "Only archive")
 make_zip(os.path.join(only, "audio.zip"), ["01.mp3", "02.mp3"])
 collection.save_settings(directories=[root])
+collection.set_options(archive_mode="unzip")
 early = db.insert_cd({"title": "Only archive", "audio_dir": only, "source": "folder", "source_id": "Only archive",
                       "voice_actors": [], "tags": []})
 # and a password-protected one (7-Zip makes it, when installed)
@@ -51,11 +52,7 @@ def scan():
     return job
 
 
-# off by default: nothing is unpacked
-job = scan()
-assert job["unpacked"] == 0 and os.path.isfile(os.path.join(root, "Series", "Vol.2.zip"))
-
-collection.set_options(unpack_archives=True, delete_archives=True)
+# the selected unzip mode unpacks every archive and deletes the original after it succeeds
 job = scan()
 assert job["unpacked"] == 3, job
 assert job["password"] == (1 if os.path.exists(locked) else 0) and job["deleted"] == 3, job
@@ -69,20 +66,20 @@ dirs = {os.path.normcase(c["audio_dir"]): c for c in db.list_cds()}
 assert os.path.normcase(work) in dirs and dirs[os.path.normcase(work)]["catalog_no"] == "RJ01234567"
 # folders imported by the first scan when they held only an archive get the unpacked tracks
 assert [t["title"] for t in db.get_cd(early)["tracks"]] == ["01", "02"]
-assert [t["title"] for t in dirs[os.path.normcase(os.path.join(root, "Series"))]["tracks"]] == ["01", "02"]
+assert [t["title"] for t in dirs[os.path.normcase(os.path.join(root, "Series", "Vol.2"))]["tracks"]] == ["01", "02"]
 assert not any(n.endswith(".unpacking") for _, dns, _ in os.walk(root) for n in dns)
 
 # nothing left to do on a re-scan
 assert scan()["unpacked"] == 0
 
-# with Delete off, an archive unpacked before is left alone and a folder of the same name is never touched
-collection.set_options(delete_archives=False)
+# an existing folder of the same name is never touched, and its archive is left because nothing was unpacked
 make_zip(os.path.join(root, "Again.zip"), ["01.mp3", "02.mp3"])
 os.makedirs(os.path.join(root, "Taken"))
 open(os.path.join(root, "Taken", "mine.txt"), "w").close()
 make_zip(os.path.join(root, "Taken.zip"), ["01.mp3"])
 job = scan()
-assert job["unpacked"] == 1 and os.path.isfile(os.path.join(root, "Again.zip"))
+assert job["unpacked"] == 1 and not os.path.exists(os.path.join(root, "Again.zip"))
+assert os.path.isfile(os.path.join(root, "Taken.zip"))
 assert os.listdir(os.path.join(root, "Taken")) == ["mine.txt"]
 assert collection.unpack_archive(os.path.join(root, "Again.zip"))[0] == "done before"
 print("ok")

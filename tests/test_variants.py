@@ -125,7 +125,9 @@ def test_a_broken_index_still_lists_the_files():
 
 def test_an_archive_cd_is_keyed_by_its_unpacked_folder():
     import zipfile
+    from core import collection
     from scanning import archives
+    collection.set_options(archive_mode="unzip")
     zip_path = os.path.join(d, "Archive CD.zip")
     with zipfile.ZipFile(zip_path, "w") as z:
         z.writestr("01 Track.mp3", b"x")

@@ -154,6 +154,10 @@ def source_folder(source, unpack=False):
     source = os.path.normpath(source)
     if archives.is_archive(source):
         try:
+            if archives.mode() == "keep":
+                # Exporting the whole CD needs every file; do the one explicit full unpack here
+                # rather than hashing placeholder files from the listing view.
+                return archives.extract(source)
             return archives.folder(source, unpack=unpack)
         except archives.ArchiveError as e:
             raise ZipExportError(str(e))

@@ -697,7 +697,8 @@ def _make(job, cd, words):
                     subs[u["transcript"]] = transcribe.read_subtitles(path)
                 if w["spelling"] in in_anki([w["spelling"]]):
                     raise anki.AnkiError("already in Anki")
-                card = anki.build_pick(cd, os.path.join(base, u["track"]), u["track"], subs[u["transcript"]],
+                card = anki.build_pick(cd, archives.real(os.path.join(base, u["track"])), u["track"],
+                                       subs[u["transcript"]],
                                        u["line"], u["start"], u["end"], None, u.get("track_no") or None, "web",
                                        headword=(w["spelling"], w.get("reading"), w.get("meanings")))
                 have = anki.call("modelFieldNames", s, modelName=card["model"]) or []

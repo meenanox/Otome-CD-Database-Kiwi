@@ -1842,27 +1842,39 @@ function renderColl() {
   pill.hidden = !running;
   if (running) pill.textContent = job.phase === "unpacking"
     ? `Unpacking archives… ${job.unpacked} done${job.added ? ` · ${job.added} added` : ""}`
-    : `Scanning… ${job.added} added`;
+    : job.phase === "scanning archives"
+      ? `Reading archives… ${job.kept || 0} kept zipped${job.added ? ` · ${job.added} added` : ""}`
+      : `Scanning… ${job.added} added`;
   if (!body.dataset.ready) {
     body.dataset.ready = "1";
     body.innerHTML = `<p class="hint">Pick the folders your downloads live in (DLsite or anything else), one per line. Each work folder — however deep — becomes one CD, marked owned, with its audio and cover linked. Nothing is matched online.</p>
       <form id="collForm" class="searchbar"><textarea id="collDir" rows="3" placeholder="E:\\AUDIO-CD" autocomplete="off" spellcheck="false"></textarea>
         <button class="btn" type="button" id="collPick">Browse…</button><button class="btn" type="submit">Save</button></form>
-      <div class="hint coll-opts">
-        <label><input type="checkbox" id="collUnpack"> Include archives: unpack each .zip / .7z / .rar into a folder next to it before scanning, so it's imported and can be matched like any other folder (password-protected archives are skipped)</label>
-        <label><input type="checkbox" id="collDelete"> Delete the archive once it has unpacked without errors (it goes to the Recycle Bin)</label></div>
+      <fieldset class="hint coll-opts coll-archives">
+        <legend><b>Archives (.zip / .7z / .rar)</b></legend>
+        <label><input type="radio" name="collArchiveMode" value="keep">
+          <span><b>Keep files zipped (readable by the app)</b><br>
+          Archives stay where they are. Covers and subtitles are read from the archive; only the track you play or transcribe is unpacked, briefly, to a temporary file. Audio quality is unchanged, and only one track at a time needs free space.</span></label>
+        <label><input type="radio" name="collArchiveMode" value="unzip">
+          <span><b>Unzip files and delete zip</b><br>
+          Each archive is unpacked into a folder beside it and imported from there. Once unpacking succeeds, the original archive goes to the Recycle Bin. Password-protected archives are skipped.</span></label>
+        <p class="hint">In both choices the archive is never changed while it is being read.</p>
+      </fieldset>
       <div id="collStatus"></div>`;
     $("#collDir").value = (s.directories || []).join("\n");
-    $("#collUnpack").checked = !!s.unpack_archives;
-    $("#collDelete").checked = !!s.delete_archives;
-    $("#collDelete").disabled = !s.unpack_archives;
-    const saveOpts = async () => {
-      $("#collDelete").disabled = !$("#collUnpack").checked;
-      try { await api("/api/collection/options", { method: "POST", body: { unpack_archives: $("#collUnpack").checked, delete_archives: $("#collDelete").checked } }); }
-      catch (err) { toast(err.message, true); }
-    };
-    $("#collUnpack").addEventListener("change", saveOpts);
-    $("#collDelete").addEventListener("change", saveOpts);
+    body.querySelectorAll('input[name="collArchiveMode"]').forEach(r => r.addEventListener("change", async () => {
+      const previous = (collData && collData.settings && collData.settings.archive_mode) || "keep";
+      if (!r.checked) return;
+      try {
+        const res = await api("/api/collection/options", { method: "POST", body: { archive_mode: r.value } });
+        collData.settings = { ...collData.settings, ...(res.settings || {}) };
+        toast(r.value === "keep" ? "Archives will stay zipped" : "Archives will be unzipped, then the original zip deleted");
+      } catch (err) {
+        const back = body.querySelector(`input[name="collArchiveMode"][value="${previous}"]`);
+        if (back) back.checked = true;
+        toast(err.message, true);
+      }
+    }));
     $("#collForm").addEventListener("submit", async e => {
       e.preventDefault();
       try { await api("/api/collection/directory", { method: "POST", body: { directories: $("#collDir").value.split("\n") } }); toast("Folder saved"); pollColl(); }
@@ -1880,6 +1892,8 @@ function renderColl() {
       } catch (err) { toast(err.message, true); }
     });
   }
+  const archiveMode = (collData.settings && collData.settings.archive_mode) || "keep";
+  body.querySelectorAll('input[name="collArchiveMode"]').forEach(r => { r.checked = r.value === archiveMode; });
   $("#collStatus").innerHTML = `
     <div class="crawl"><div class="crawl-h"><b>Scan</b>
       ${running ? `<button class="btn ghost" data-coll="cancel">Stop</button>` :
@@ -1887,7 +1901,7 @@ function renderColl() {
       <p class="hint">${s.last_scan ? `Last scan ${esc(s.last_scan.replace("T", " ").slice(0, 16))} UTC` + (s.last_result ? ` — ${s.last_result.added} added` : "") + "." : "Not scanned yet."} Re-scans only add folders that aren't in the library yet; already-imported folders aren't opened again.</p>
       ${job ? `<div class="progress"><div style="width:${running ? 60 : 100}%"></div></div>
         <p class="hint">${running ? "Scanning" : job.state === "done" ? "Finished" : job.state === "cancelled" ? "Stopped" : "Failed"}:
-          ${job.added} new CD${job.added === 1 ? "" : "s"} added${job.moved ? ` · ${job.moved} renamed or moved folder${job.moved === 1 ? "" : "s"} relinked to ${job.moved === 1 ? "its CD" : "their CDs"}` : ""}${job.skipped_known ? ` · ${job.skipped_known} already in the library` : ""}${job.no_audio ? ` · ${job.no_audio} without audio files` : ""}${job.unpack ? ` · ${job.unpacked} archive${job.unpacked === 1 ? "" : "s"} unpacked${job.deleted ? ` (${job.deleted} moved to the Recycle Bin)` : ""}${job.password ? ` · ${job.password} password-protected, skipped` : ""}` : ""}</p>
+          ${job.added} new CD${job.added === 1 ? "" : "s"} added${job.moved ? ` · ${job.moved} renamed or moved folder${job.moved === 1 ? "" : "s"} relinked to ${job.moved === 1 ? "its CD" : "their CDs"}` : ""}${job.skipped_known ? ` · ${job.skipped_known} already in the library` : ""}${job.no_audio ? ` · ${job.no_audio} without audio files` : ""}${job.unpack ? ` · ${job.unpacked} archive${job.unpacked === 1 ? "" : "s"} unpacked${job.deleted ? ` (${job.deleted} moved to the Recycle Bin)` : ""}${job.password ? ` · ${job.password} password-protected, skipped` : ""}` : ` · ${job.kept || 0} archive${job.kept === 1 ? "" : "s"} kept zipped${job.password ? ` · ${job.password} password-protected, skipped` : ""}`}</p>
         ${(job.password_files || []).length ? `<details class="hint"><summary>Password-protected archives (left as they are)</summary>${job.password_files.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : ""}
         ${running && job.current ? `<p class="hint">Now: ${esc(job.current)}</p>` : ""}
         ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}

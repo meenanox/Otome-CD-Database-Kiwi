@@ -142,8 +142,10 @@ def test_orphan_transcripts():
 
 
 def test_orphan_archives():
+    from core import collection
     from scanning import archives
     import zipfile
+    collection.set_options(archive_mode="unzip")
     archives.ARCHIVES_DIR = d + "/arch"
     z = os.path.join(d, "kept.zip")
     with zipfile.ZipFile(z, "w") as zf:

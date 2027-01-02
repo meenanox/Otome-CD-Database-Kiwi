@@ -15,6 +15,8 @@ const APP_NAME = "Otome CD Collection";
 const TITLE_HEIGHT = 34;
 const ICON = path.join(__dirname, "assets", "rabbit.ico");
 const PARTITION = "persist:otome";
+// The player's pop-out mini player opens itself as this named about:blank popup (src/static/audio.js).
+const MINI_PLAYER_FRAME = "otome-mini-player";
 
 if (process.env.OTOME_DESKTOP_USERDATA) app.setPath("userData", process.env.OTOME_DESKTOP_USERDATA);
 if (process.env.OTOME_DESKTOP_DOWNLOAD_DIR) {
@@ -431,7 +433,21 @@ function openExternal(url) {
 
 function setupContent(shell) {
   const wc = shell.content.webContents;
-  wc.setWindowOpenHandler(({ url }) => {
+  wc.setWindowOpenHandler((details) => {
+    const { url, frameName } = details;
+    // The player's pop-out mini player: a small window that stays above other applications. Electron's own
+    // Document Picture-in-Picture has no window behind it, so the page opens this named about:blank popup
+    // instead and fills it with the mini player (stylesheets copied, the element moved over).
+    if (url === "about:blank" && frameName === MINI_PLAYER_FRAME) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 540, height: 235, minWidth: 360, minHeight: 160, maxWidth: 900, maxHeight: 640,
+          alwaysOnTop: true, fullscreenable: false, maximizable: false, autoHideMenuBar: true,
+          title: APP_NAME, backgroundColor: "#fdf7f4",
+        },
+      };
+    }
     if (url === "about:blank") return { action: "deny" };
     if (isLocalUrl(url)) {
       openChildWindow(url);
@@ -439,6 +455,29 @@ function setupContent(shell) {
     }
     openExternal(url);
     return { action: "deny" };
+  });
+  // Remember where the user put the mini player and put it back there next time.
+  wc.on("did-create-window", (child, details) => {
+    if (details.frameName !== MINI_PLAYER_FRAME) return;
+    // Keep it above other applications. Electron's default "floating" level does not reliably make a
+    // window topmost on Windows, so pin it with an explicit level whenever the window is shown.
+    const pin = () => {
+      if (!child.isDestroyed()) child.setAlwaysOnTop(true, "screen-saver");
+    };
+    pin();
+    child.on("show", pin);
+    child.webContents.on("did-finish-load", pin);
+    try {
+      const saved = config.load().miniBounds;
+      const onScreen = saved && saved.width && saved.height && screen.getAllDisplays().some((d) => {
+        const a = d.workArea;
+        return saved.x < a.x + a.width && saved.x + saved.width > a.x && saved.y < a.y + a.height && saved.y + saved.height > a.y;
+      });
+      if (onScreen) child.setBounds(saved);
+    } catch { /* keep the default position */ }
+    child.on("close", () => {
+      try { config.save({ miniBounds: child.getBounds() }); } catch { /* ignore */ }
+    });
   });
   wc.on("will-navigate", (event, url) => {
     if (isLocalUrl(url)) return;

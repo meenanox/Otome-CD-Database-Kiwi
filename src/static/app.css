@@ -1518,6 +1518,11 @@ body.mini-pip { margin: 0; background: var(--card); }
 
 .coll-opts { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .coll-opts label { display: flex; gap: 6px; align-items: flex-start; }
+.coll-archives { border: 1px solid var(--line, rgba(120, 100, 95, .18)); border-radius: 10px; padding: 10px 12px 8px; gap: 10px; }
+.coll-archives legend { padding: 0 6px; }
+.coll-archives label { line-height: 1.45; cursor: pointer; }
+.coll-archives input { margin-top: 3px; flex: 0 0 auto; }
+.coll-archives p { margin: 0; opacity: .8; }
 
 /* Anki mining (Player): ⛏ Mine button, its panel, and the line that was just mined */
 .pill.bad { background: var(--bad-bg); color: var(--bad); }

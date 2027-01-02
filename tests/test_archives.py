@@ -8,10 +8,15 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+tmp = tempfile.mkdtemp()
+from core import db as _db
+_db.DATA_DIR = os.path.join(tmp, "data")
+os.makedirs(_db.DATA_DIR, exist_ok=True)
+from core import collection as _collection
+_collection.set_options(archive_mode="unzip")
 from scanning import archives
 from audio import transcribe
 
-tmp = tempfile.mkdtemp()
 archives.ARCHIVES_DIR = os.path.join(tmp, "arch")
 
 

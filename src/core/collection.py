@@ -7,10 +7,10 @@ audio folder linked, a cover picked from the folder's images, and the DLsite cod
 Re-scans are cheap: the walk only lists directories, and a folder that is already in the
 library (same audio folder) is skipped without looking inside it.
 
-With "Include archives" on, each .zip / .7z / .rar under the folder is first unpacked next to
-itself, into a folder named after it, so the walk imports it like any other work. Archives
-that need a password are left alone. With "Delete the archive after unpacking" on too, the
-archive goes to the Recycle Bin once it has unpacked without errors.
+Archives have two modes. "Keep zipped" leaves each .zip / .7z / .rar in place and imports it as its
+own CD, read straight from the archive. "Unzip and delete zip" unpacks each one next to itself,
+imports the folder, then sends the original archive to the Recycle Bin once unpacking succeeds.
+Password-protected archives are left alone in both modes.
 """
 import json
 import os
@@ -51,6 +51,10 @@ def get_settings():
         dirs = [s["directory"]] if s.get("directory") else []     # saved before there could be several
     s["directories"] = dirs
     s["directory"] = dirs[0] if dirs else None
+    if s.get("archive_mode") not in ("keep", "unzip"):
+        # Older settings only had two independent ticks. Only an explicit unpack+delete pair is
+        # migrated to unzip; anything else keeps archives, so an update never starts deleting them.
+        s["archive_mode"] = "unzip" if s.get("unpack_archives") and s.get("delete_archives") else "keep"
     return s
 
 
@@ -62,8 +66,20 @@ def save_settings(**kw):
     return s
 
 
-def set_options(unpack_archives=None, delete_archives=None):
-    kw = {k: bool(v) for k, v in (("unpack_archives", unpack_archives), ("delete_archives", delete_archives)) if v is not None}
+def set_options(archive_mode=None, unpack_archives=None, delete_archives=None):
+    """Save the archive storage mode. The old two flags are accepted by older callers/tests:
+    unpack+delete meant the unzip mode; any other combination maps to keeping archives."""
+    if archive_mode is None and (unpack_archives is not None or delete_archives is not None):
+        archive_mode = "unzip" if unpack_archives and delete_archives else "keep"
+    if archive_mode is not None and archive_mode not in ("keep", "unzip"):
+        raise ValueError("Choose either to keep archives zipped or to unzip and delete the zip.")
+    kw = {}
+    if archive_mode is not None:
+        kw.update(archive_mode=archive_mode, unpack_archives=True, delete_archives=(archive_mode == "unzip"))
+    elif unpack_archives is not None:
+        kw["unpack_archives"] = bool(unpack_archives)
+    if delete_archives is not None:
+        kw["delete_archives"] = bool(delete_archives)
     return save_settings(**kw)
 
 
@@ -197,6 +213,46 @@ def build_record(path, entries, root, primary=True):
         rec["links"] = [{"label": "DLsite page", "note": code,
                          "url": f"https://www.dlsite.com/{site}/work/=/product_id/{code}.html"}]
     cover = _pick_cover(path, entries)
+    rec["cover_path"] = _save_cover(cover, stem) if cover else None
+    return {k: v for k, v in rec.items() if v not in (None, "", [])}, len(audio)
+
+
+def build_archive_record(path, root, primary=True):
+    """One archive = one CD, read straight from the archive. The archive stays in place."""
+    view = archives.folder(path)                 # lightweight view: covers/subtitles are real, audio is not unpacked
+    entries = _entries(view)
+    base = view
+    content_name = ""
+    user_kids = [e for e in entries if e.name not in (archives.DONE, archives.VIEW_MARK)
+                 and not e.name.startswith(".")]
+    if len(user_kids) == 1 and user_kids[0].is_dir(follow_symlinks=False):
+        base, content_name = user_kids[0].path, user_kids[0].name
+    archive_name = os.path.basename(path)
+    m = SPLIT_RAR.search(archive_name)
+    stem_name = (archive_name[:m.start()] if m else os.path.splitext(archive_name)[0]).strip() or archive_name
+    # Like unpacking, keep a DLsite code that only the archive's inner folder has.
+    shown = content_name if find_code(content_name) and not find_code(stem_name) else stem_name
+    code = find_code(shown) or find_code(stem_name)
+    rel_parts = os.path.relpath(path, root).split(os.sep)[:-1]
+    if not code:
+        code = next((c for c in map(find_code, reversed(rel_parts)) if c), None)
+    audio = _audio_files(base)
+    rel = os.path.relpath(path, root)
+    sid = rel.replace(os.sep, "/") if primary else os.path.abspath(path).replace(os.sep, "/")
+    stem = f"archive-{code or uuid.uuid5(uuid.NAMESPACE_URL, sid.lower()).hex[:10]}"
+    title = clean_title(shown, code)
+    rec = {"title": title, "title_jp": title if re.search(r"[぀-ヿ㐀-鿿]", title) else None,
+           "catalog_no": code, "source": "folder", "source_id": sid,
+           "audio_dir": os.path.abspath(path), "owned": True, "formats": ["WEB RIP"],
+           "tags": ["Folder import"],
+           "tracks": [{"no": i + 1, "title": os.path.splitext(os.path.basename(p))[0], "duration": None}
+                      for i, p in enumerate(audio[:150])],
+           "source_checked": db.now()}
+    if code:
+        site = DLSITE_SITE.get(code[:2], "maniax")
+        rec["links"] = [{"label": "DLsite page", "note": code,
+                         "url": f"https://www.dlsite.com/{site}/work/=/product_id/{code}.html"}]
+    cover = _pick_cover(base, _entries(base))
     rec["cover_path"] = _save_cover(cover, stem) if cover else None
     return {k: v for k, v in rec.items() if v not in (None, "", [])}, len(audio)
 
@@ -335,6 +391,37 @@ def _unpack_all(root, known, job, delete):
             job["deleted"] += 1
 
 
+def _import_kept_archives(root, known, job, primary):
+    """Import every archive that isn't in the library yet, leaving each where it is."""
+    for path in find_archives(root, known):
+        if job["cancel"]:
+            return
+        if os.path.normcase(os.path.abspath(path)) in known:
+            continue
+        job["phase"] = "scanning archives"
+        job["current"] = os.path.basename(path)
+        rel = os.path.relpath(path, root)
+        try:
+            if archives.needs_password(path):
+                job["password"] += 1
+                job["password_files"] = (job["password_files"] + [rel])[-50:]
+                continue
+            rec, n_audio = build_archive_record(path, root, primary)
+            why = db.ignored_reasons(rec)
+            if why:
+                job["ignored"] = job.get("ignored", 0) + 1
+                continue
+            cd_id = db.insert_cd(rec)
+            series_fill.fill(cd_id, [root])
+            known.add(os.path.normcase(os.path.abspath(path)))
+            job["found"] += 1
+            job["kept"] += 1
+            job["added"] += 1
+            job["titles"] = (job["titles"] + [rec["title"]])[-8:]
+        except Exception as e:
+            job["errors"] = (job["errors"] + [f"{os.path.basename(path)}: {e}"])[-20:]
+
+
 # ---------------------------------------------------------------- renamed / moved folders
 
 def missing_folder_cds():
@@ -423,13 +510,14 @@ def start_scan():
     if len(missing) == len(roots):
         raise ValueError(f"Can't find {missing[0]} — is the drive connected?")
     opts = get_settings()
-    unpack, delete = bool(opts.get("unpack_archives")), bool(opts.get("unpack_archives") and opts.get("delete_archives"))
+    archive_mode = opts.get("archive_mode", "keep")
+    unpack, delete = archive_mode == "unzip", archive_mode == "unzip"
     with jobs.lock:
         if active_job():
             return active_job()
         job = jobs.new("collection", roots=roots, found=0, added=0, skipped_known=0, no_audio=0, errors=[],
                        current=None, unpack=unpack, unpacked=0, password=0, password_files=[], deleted=0,
-                       phase="scanning", titles=[], cancel=False)
+                       kept=0, archive_mode=archive_mode, phase="scanning", titles=[], cancel=False)
 
     def run():
         try:
@@ -444,8 +532,16 @@ def start_scan():
                 if unpack:
                     job["phase"] = "unpacking"
                     _unpack_all(root, known, job, delete)
+                else:
+                    _import_kept_archives(root, known, job, primary=(i == 0))
                 job["phase"] = "scanning"
                 for path, entries in walk_works(root, known, lambda: job["cancel"]):
+                    # A folder that only holds archives (and maybe artwork) is already represented by
+                    # those archives themselves in keep mode; don't add an empty folder-only CD too.
+                    if not unpack and not folderparts.has_audio(path) and any(
+                            e.is_file(follow_symlinks=False) and os.path.splitext(e.name)[1].lower() in UNPACK_EXTS
+                            for e in entries):
+                        continue
                     job["found"] += 1
                     job["current"] = os.path.basename(path)
                     try:
